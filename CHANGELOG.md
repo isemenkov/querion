@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.57] - 2026-11-27 (untagged)
+
+### Added
+
+- SQL files (`.sql`, `.psql`, `.mysql`, `.pgsql`, `.ddl`, `.dml`)
+  highlight, indent and outline: one grammar for PostgreSQL, MySQL and
+  SQLite, with statements, column lists, arguments and comments as
+  text objects, `--` comments joined, tables with their columns, views,
+  functions, procedures, triggers and indexes in the symbol picker and
+  breadcrumbs, and a database file icon. Statements the grammar does
+  not know keep their keywords colored.
+
 ## [0.11.56] - 2026-11-27 (untagged)
 
 ### Changed

@@ -29,6 +29,7 @@ pub enum FileIcon {
     Go,
     Lua,
     Php,
+    Sql,
     Git,
     Docker,
     Make,
@@ -165,7 +166,7 @@ impl FileIcon {
             Self::Folder => return None,
             Self::File => FileColor::File,
             Self::Rust | Self::Cargo => FileColor::Rust,
-            Self::Config | Self::Yaml => FileColor::Config,
+            Self::Config | Self::Yaml | Self::Sql => FileColor::Config,
             Self::Json => FileColor::Json,
             Self::Markdown | Self::Readme => FileColor::Markdown,
             Self::Shell => FileColor::Shell,
@@ -227,6 +228,7 @@ fn by_extension(extension: &str) -> Option<FileIcon> {
         b"go" => FileIcon::Go,
         b"lua" => FileIcon::Lua,
         b"php" => FileIcon::Php,
+        b"sql" | b"psql" | b"mysql" | b"pgsql" | b"ddl" | b"dml" => FileIcon::Sql,
         b"dockerfile" => FileIcon::Docker,
         b"mk" => FileIcon::Make,
         b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"ico" | b"bmp" => FileIcon::Image,
@@ -276,6 +278,9 @@ mod tests {
         assert_eq!(icon("app.Dockerfile"), FileIcon::Docker);
         assert_eq!(icon("logo.svg"), FileIcon::Svg);
         assert_eq!(icon("view.tsx"), FileIcon::React);
+        assert_eq!(icon("schema.sql"), FileIcon::Sql);
+        assert_eq!(icon("dump.PGSQL"), FileIcon::Sql);
+        assert_eq!(FileIcon::Sql.color(), Some(FileColor::Config));
     }
 
     #[test]

@@ -45,7 +45,7 @@ const FUNCTION: u32 = 12;
 pub const DETAIL_CHARS: usize = 120;
 
 /// The children whose start ends a definition's detail.
-const BODIES: [&str; 13] = [
+const BODIES: [&str; 16] = [
     "block",
     "field_declaration_list",
     "enum_variant_list",
@@ -59,6 +59,9 @@ const BODIES: [&str; 13] = [
     "struct_type",
     "interface_type",
     "keyframe_block_list",
+    "column_definitions",
+    "function_body",
+    "procedure_body",
 ];
 
 /// Values whose text is a pair's detail.
@@ -248,7 +251,8 @@ fn impl_name(node: Node<'_>, text: &Rope) -> String {
 /// The definition's text after its name up to its body, or the value's
 /// text of a pair whose value is a scalar, or a markup element's start
 /// tag inside its brackets unless that is the name alone; none for an
-/// impl, a macro's rules, a TOML table or a Markdown heading.
+/// impl, a macro's rules, a TOML table, a Markdown heading or an SQL
+/// view, whose text after its name is the keyword `AS`.
 fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
     let raw = match node.kind() {
         "impl_item"
@@ -256,7 +260,9 @@ fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
         | "table"
         | "table_array_element"
         | "section"
-        | "setext_heading" => {
+        | "setext_heading"
+        | "create_view"
+        | "create_materialized_view" => {
             return None;
         }
         "element" | "template_element" | "script_element" | "style_element" => {
@@ -732,6 +738,44 @@ when = 1979-05-27
                 "5 .list",
                 "  5 &:hover",
                 "  5 .item-#{$gap}",
+            ]
+        );
+    }
+
+    #[test]
+    fn sql_outlines_tables_views_routines_triggers_and_indexes() {
+        assert_eq!(
+            outline(Grammar::Sql, crate::fixtures::SQL_POSTGRES),
+            [
+                "23 shapes",
+                "  8 id | bigint PRIMARY KEY",
+                "  8 name | varchar(40) NOT NULL DEFAULT 'square'",
+                "  8 area | numeric(10, 2)",
+                "  8 created | timestamp",
+                "11 big_shapes",
+                "20 shapes_name | ON shapes (name)",
+                "12 scale | (area numeric, factor integer) RETURNS numeric",
+                "24 shapes_touch | BEFORE UPDATE ON shapes",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Sql, crate::fixtures::SQL_MYSQL),
+            [
+                "23 `orders`",
+                "  8 `id` | int unsigned NOT NULL AUTO_INCREMENT",
+                "  8 `total` | decimal(10, 2) DEFAULT 0",
+                "  8 `note` | text",
+                "20 `orders_total` | ON `orders` (`total`)",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Sql, crate::fixtures::SQL_SQLITE),
+            [
+                "23 notes",
+                "  8 id | INTEGER PRIMARY KEY",
+                "  8 body | TEXT NOT NULL",
+                "  8 done | BOOLEAN DEFAULT FALSE",
+                "11 open_notes",
             ]
         );
     }

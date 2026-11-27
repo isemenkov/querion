@@ -18,13 +18,14 @@ pub enum Grammar {
     Python,
     Rust,
     Scss,
+    Sql,
     Toml,
     Tsx,
     Typescript,
     Vue,
 }
 
-pub const GRAMMARS: [Grammar; 16] = [
+pub const GRAMMARS: [Grammar; 17] = [
     Grammar::Css,
     Grammar::Go,
     Grammar::Html,
@@ -37,6 +38,7 @@ pub const GRAMMARS: [Grammar; 16] = [
     Grammar::Python,
     Grammar::Rust,
     Grammar::Scss,
+    Grammar::Sql,
     Grammar::Toml,
     Grammar::Tsx,
     Grammar::Typescript,
@@ -149,6 +151,7 @@ const SCSS: Queries = Queries {
     blocks: &[scm!("css", "blocks"), scm!("scss", "blocks")],
     injections: &[],
 };
+const SQL: Queries = queries!("sql");
 const TOML: Queries = queries!("toml");
 const TYPESCRIPT: Queries = Queries {
     highlights: &[
@@ -223,6 +226,7 @@ impl Grammar {
             Self::Python => "python",
             Self::Rust => "rust",
             Self::Scss => "scss",
+            Self::Sql => "sql",
             Self::Toml => "toml",
             Self::Tsx => "tsx",
             Self::Typescript => "typescript",
@@ -263,6 +267,7 @@ impl Grammar {
             Self::Python => tree_sitter_python::LANGUAGE.into(),
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
             Self::Scss => tree_sitter_scss::language(),
+            Self::Sql => tree_sitter_sequel::LANGUAGE.into(),
             Self::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
@@ -281,7 +286,7 @@ impl Grammar {
             | Self::Scss
             | Self::Tsx
             | Self::Typescript => &["//"],
-            Self::Lua => &["--"],
+            Self::Lua | Self::Sql => &["--"],
             Self::Php => &["//", "#"],
             Self::Python | Self::Toml => &["#"],
             Self::Css | Self::Html | Self::Markdown | Self::MarkdownInline | Self::Vue => &[],
@@ -302,6 +307,7 @@ impl Grammar {
             Self::Python => &PYTHON,
             Self::Rust => &RUST,
             Self::Scss => &SCSS,
+            Self::Sql => &SQL,
             Self::Toml => &TOML,
             Self::Tsx => &TSX,
             Self::Typescript => &TYPESCRIPT,

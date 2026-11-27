@@ -10,6 +10,9 @@ pub(crate) const PHP: &str = include_str!("../tests/fixtures/php/sample.php");
 pub(crate) const PHP_PAGE: &str = include_str!("../tests/fixtures/php/page.php");
 pub(crate) const PYTHON: &str = include_str!("../tests/fixtures/python/sample.py");
 pub(crate) const SCSS: &str = include_str!("../tests/fixtures/scss/sample.scss");
+pub(crate) const SQL_POSTGRES: &str = include_str!("../tests/fixtures/sql/postgres.sql");
+pub(crate) const SQL_MYSQL: &str = include_str!("../tests/fixtures/sql/mysql.sql");
+pub(crate) const SQL_SQLITE: &str = include_str!("../tests/fixtures/sql/sqlite.sql");
 pub(crate) const TSX: &str = include_str!("../tests/fixtures/tsx/sample.tsx");
 pub(crate) const TYPESCRIPT: &str = include_str!("../tests/fixtures/typescript/sample.ts");
 pub(crate) const VUE_OPTIONS: &str = include_str!("../tests/fixtures/vue/options.vue");
@@ -18,7 +21,7 @@ pub(crate) const VUE_COMPONENTS: &str = include_str!("../tests/fixtures/vue/comp
 pub(crate) const BARREL: &str = include_str!("../tests/fixtures/javascript/barrel.js");
 
 /// The fixture of each grammar that has one.
-pub(crate) const SAMPLES: [(Grammar, &str); 14] = [
+pub(crate) const SAMPLES: [(Grammar, &str); 17] = [
     (Grammar::Css, CSS),
     (Grammar::Go, GO),
     (Grammar::Html, HTML),
@@ -29,6 +32,9 @@ pub(crate) const SAMPLES: [(Grammar, &str); 14] = [
     (Grammar::Php, PHP_PAGE),
     (Grammar::Python, PYTHON),
     (Grammar::Scss, SCSS),
+    (Grammar::Sql, SQL_POSTGRES),
+    (Grammar::Sql, SQL_MYSQL),
+    (Grammar::Sql, SQL_SQLITE),
     (Grammar::Tsx, TSX),
     (Grammar::Typescript, TYPESCRIPT),
     (Grammar::Vue, VUE_OPTIONS),

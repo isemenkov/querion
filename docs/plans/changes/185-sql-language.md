@@ -102,12 +102,32 @@ Modified: `Cargo.toml`, `Cargo.lock`, `crates/glyph-syntax/Cargo.toml`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Size gate: at most 8 MiB more release binary, else stop and ask | +12.8 MiB (37 429 264 to 50 837 832 bytes); asked, and the maintainer kept the grammar if it was the best option. Grammars loaded at run time as `.so` files were compared: the same 13.4 MB of tables on disk and in lazily mapped pages, the same 723 KB compressed in the package, plus `unsafe` loading, ABI checks and packaging. Kept compiled in | The parse tables are the cost wherever they live; only optional or user-installed grammars would save it, a feature of its own (change 032's deferral) |
+| Indent 4 spaces in `default_languages.toml` | No key: languages have none; the indent unit is detected from the text, four spaces by default | Already what the plan asked for |
+| Fixtures of the three dialects with `BEGIN … END` bodies | Fixtures parse without errors (a test asks it of every sample); MySQL procedure bodies with `;` and SQLite trigger bodies, which the grammar does not parse, are in `gaps.sql`, tested for highlights | Dialect gaps of the grammar |
+| `file_icon.rs` if `sql` has no icon | Also `glyph-ui/src/icons.rs` (the glyph, `seti-db` U+E64D) and `docs/architecture/ui.md`; the `config` color group, no new theme key | The icon's glyph lives in the UI crate; a new color key would widen config and themes |
+| Symbol details | `column_definitions`, `function_body`, `procedure_body` end a detail; views have none (their text before the query is `AS`), in `symbol.rs` | Without them a table's detail was `(` and a function's its whole body |
+| Bench: edit then highlight on the long `INSERT` line | `Syntax::edit` of the char instead | The editor does not highlight lines over 4 KiB; the full highlight of the 1 MiB line (175 ms) is a path the editor never takes |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Done 2026-11-27, 0.11.57 (untagged).
+
+Measured (release build, `--bench syntax -- sql`, 1 MiB inputs):
+first parse 221 ms for a dump, 216 ms for one long `INSERT` line,
+586 ms for statements the grammar does not parse; re-parse after one
+char 6.1 ms, 13.2 ms and 587 ms; `Syntax::edit` 2–2.8 µs; the char and
+200 lines of highlights 2.7 ms (dump), 0.45 ms (not parsed). Typing on
+the long line does not stall. No size cap: the re-parse in text full
+of errors runs on the worker, and dumps parse. Each query of the
+grammar compiles in about 40 ms whatever its size; the highlight query
+75–87 ms on first use, as PHP's 100 ms. Clean `glyph-syntax` build 20 s
+to 21 s. Details in [syntax.md](../../architecture/syntax.md#measurements)
+and [workspace.md](../../architecture/workspace.md#dependencies).
 
 | Deferred | Why | Where it would go |
 |---|---|---|
 | A grammar per dialect | One permissive grammar first | Later change if highlighting falls short |
 | SQL in PHP and Rust strings | Open item of 078 | Injection change |
+| Compiling a grammar's queries on a worker before first use | One-time 40–90 ms on the UI thread per query of the SQL grammar (and up to 100 ms for PHP's highlights) | A change for every grammar |
+| Grammars as `.so` files at run time | Saves no disk or download for grammars Glyph ships; only optional or user grammars would | Change 032's deferral |

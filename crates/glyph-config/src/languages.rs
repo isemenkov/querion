@@ -769,7 +769,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/languages.toml";
-    const GRAMMARS: [&str; 15] = [
+    const GRAMMARS: [&str; 16] = [
         "css",
         "go",
         "html",
@@ -781,6 +781,7 @@ mod tests {
         "python",
         "rust",
         "scss",
+        "sql",
         "toml",
         "tsx",
         "typescript",
@@ -817,6 +818,7 @@ mod tests {
                 "python",
                 "rust",
                 "scss",
+                "sql",
                 "toml",
                 "typescript",
                 "typescriptreact",
@@ -867,6 +869,12 @@ mod tests {
             ("old.htm", "html"),
             ("site.css", "css"),
             ("site.scss", "scss"),
+            ("schema.sql", "sql"),
+            ("dump.psql", "sql"),
+            ("dump.mysql", "sql"),
+            ("init.pgsql", "sql"),
+            ("tables.ddl", "sql"),
+            ("rows.dml", "sql"),
             ("App.vue", "vue"),
         ] {
             assert_eq!(name_of(path), Some(name), "{path}");
@@ -1014,7 +1022,7 @@ mod tests {
             ),
             Err(vec![
                 format!(
-                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, markdown, php, python, rust, scss, toml, tsx, typescript, vue"
+                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, markdown, php, python, rust, scss, sql, toml, tsx, typescript, vue"
                 ),
                 format!("{FILE}:10: language rust is already on line 6"),
             ])

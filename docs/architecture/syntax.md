@@ -22,6 +22,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 | `python` | `tree-sitter-python` 0.25.0 | 15 | Glyph's own | Glyph's own |
 | `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
 | `scss` | `tree-sitter-scss` 1.0.0 (`language()`) | 14 | CSS's crate query, then Glyph's | CSS's files, then SCSS's |
+| `sql` | `tree-sitter-sequel` 0.3.13 (`LANGUAGE`) | 15 | Glyph's own | Glyph's own |
 | `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
 | `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Glyph's | as `typescript`, with the JSX parts |
 | `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Glyph's | Glyph's own |
@@ -141,6 +142,30 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   Capture names may hold digits after the first part. Indentation has
   no query: a line break keeps the line's indentation, as without a
   tree.
+- Change [185](../plans/changes/185-sql-language.md) added `sql` from
+  `tree-sitter-sequel` (derekstride's `tree-sitter-sql`, MIT): one
+  permissive grammar for the PostgreSQL, MySQL, SQLite and T-SQL
+  syntax it knows, keywords case-insensitive, each a named
+  `keyword_*` node. The crate's highlight query uses capture names no
+  theme knows (`@field`, `@float`, `@parameter`, `@conditional`,
+  `@storageclass`) and colors every table name `@type`, so Glyph has
+  its own: every `keyword_*` as `keyword`, the keywords of type nodes
+  and the bare type keywords (`text`, `boolean`, `uuid`, `jsonb`, …)
+  as `type.builtin`, `TRUE`, `FALSE` and `NULL` as
+  `constant.builtin`, literals as `string` or, starting with a digit,
+  `number` (the grammar has one `literal` node for both), `--` and
+  `/* */` comments, table and other object names `type`, columns
+  (references, definitions, index fields) `property`, invoked
+  functions and a trigger's `EXECUTE FUNCTION` target
+  `function.call`, created functions and procedures `function`,
+  `$1`, `?` and function arguments `variable.parameter`, `$$` tags
+  `string.special`. Statements the grammar does not know (a MySQL
+  procedure body with `;` inside `BEGIN … END`, an SQLite trigger
+  body) give `ERROR` nodes: their keywords keep their color, their
+  strings and names do not, and recovery can take the statements
+  after them into the same `ERROR` node. No error marks are drawn.
+  Fixtures for the three dialects in `tests/fixtures/sql/`, with
+  `gaps.sql` holding statements it does not parse.
 - Grammars as `.so` files at run time, user query files and shebang or
   modeline detection are deferred (change 032's deferral table).
 
@@ -439,7 +464,7 @@ ranges in and out, the editor converts to chars
     into one comment. `Grammar::line_comments` gives the markers: `//`
     (Go, JavaScript, JSON, Rust, TypeScript, TSX), `#` (Python, TOML),
     both (PHP), `--` (Lua, where a long comment `--[[` or `--[==[` is
-    not one), `//` for SCSS, none for CSS and HTML.
+    not one, and SQL), `//` for SCSS, none for CSS and HTML.
   - HTML, CSS, SCSS (change 121): HTML elements, scripts and styles
     as types (around only), attributes as arguments and as key and
     value; CSS rule sets, `@media`, `@supports`, other at-rules,
@@ -447,6 +472,15 @@ ranges in and out, the editor converts to chars
     selectors and function arguments as arguments, declarations as
     key (the property) and value (the first value); SCSS mixins and
     functions as functions, their parameters as arguments.
+  - SQL (change [185](../plans/changes/185-sql-language.md)): a
+    statement as a function, its around without the `;` (the grammar
+    keeps `;` outside the statement), also top-level `BEGIN … END`
+    blocks and transactions; inside: a created function's or
+    procedure's body, a table's column list, a view's query. Column
+    definitions and table constraints, function arguments, call
+    arguments, value lists, column lists, index fields, select terms
+    and enum values as arguments; `SET a = 1` and a column's name and
+    type as key and value; `--` and `/* */` comments.
   - Markdown (change [123](../plans/changes/123-markdown.md)): an ATX
     heading's section (heading and body) as a function, around only;
     HTML comments as comments, from the HTML layer of the block or
@@ -475,7 +509,12 @@ ranges in and out, the editor converts to chars
   tags as braces do (`<div>|</div>` splits). HTML: elements with both
   tags, scripts, styles; `@indent.ignore` on comments and quoted
   attribute values. CSS and SCSS: blocks, keyframe lists, arguments,
-  parenthesized values, SCSS parameters and `#{…}`.
+  parenthesized values, SCSS parameters and `#{…}`. SQL (change
+  [185](../plans/changes/185-sql-language.md)): `CASE … END`,
+  top-level `BEGIN … END` blocks and `BEGIN ATOMIC … END` procedure
+  bodies as `@indent.tag` (its keywords are named nodes); column
+  lists and definitions, subqueries, value and argument lists, index
+  fields, enum values and window specifications as `@indent`.
 - `@indent.after` (change
   [120](../plans/changes/120-go-python-lua-php-js-ts.md)) is for
   blocks without a closing delimiter and blocks not closed yet: a line
@@ -490,7 +529,11 @@ ranges in and out, the editor converts to chars
   `for`, `while`, `try`, `except`, `finally`, `with`, `match`, `case`
   (a parsed header has an empty block, so the walk finds it); Lua:
   `repeat`, and in `ERROR` nodes (a block whose `end` is not typed
-  yet) `then`, `else`, `do`, `repeat`, `{`, `(` and a parameter list.
+  yet) `then`, `else`, `do`, `repeat`, `{`, `(` and a parameter list;
+  SQL (change 185): `BEGIN` of a dollar-quoted function body (whose
+  node runs from `AS` to the closing `$$`, so the body indents one
+  level from the `CREATE` line), the `(` of a call and of a CTE, and
+  in `ERROR` nodes `(`, `BEGIN` and `CASE`.
   Python dedent after `return` or on a typed `else` is change 033's
   deferral.
 - `indent_for_line(syntax, text, byte) -> Option<LineIndent>` (change
@@ -502,7 +545,7 @@ ranges in and out, the editor converts to chars
   every indent node of the innermost layer and the ones around it;
   `None` inside an `@indent.ignore` node, without a tree, and outside
   every indent node of a grammar with `@indent.after` captures (Python,
-  Lua), whose blocks indentation alone may end.
+  Lua, SQL), whose blocks indentation alone may end.
 - The queries are compiled once per grammar and kind, like the
   highlight query. An edited tree not yet re-parsed is used as it is:
   its byte ranges follow the edits, text typed since the parse has no
@@ -578,6 +621,13 @@ definitions that parsed.
     `scss` rule sets (`class`, named by the selectors), keyframes
     (`module`), SCSS mixins and functions (`function`). Captures
     starting with `_` serve predicates.
+  - `sql` (change [185](../plans/changes/185-sql-language.md)), with
+    no server to match: tables (`struct`) holding their column
+    definitions (`field`), views and materialized views
+    (`interface`), functions and procedures (`function`), triggers
+    (`event`), indexes (`key`), each named as written (backquotes
+    kept); the name is the object after `TABLE`, `FUNCTION` … or `IF
+    NOT EXISTS`, not a custom return type or a trigger's table.
   - `markdown` (change [123](../plans/changes/123-markdown.md)): ATX
     headings by their text, each over its section, so `##` nests
     under `#`; setext headings, which open no section in the grammar,
@@ -589,11 +639,15 @@ definitions that parsed.
   `enum_variant_list`, `declaration_list`, `statement_block`,
   `class_body`, `compound_statement`, `enum_declaration_list`,
   `interface_body`, `enum_body`, `struct_type`, `interface_type`,
-  `keyframe_block_list`) or
+  `keyframe_block_list`, and SQL's `column_definitions`,
+  `function_body`, `procedure_body`) or
   its end, whitespace folded, a trailing `;`, `,` or `:` dropped, at most `DETAIL_CHARS` (120):
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
-  for scalars. Impls, macros, TOML tables and Markdown headings have
-  none.
+  for scalars. Impls, macros, TOML tables, Markdown headings and SQL
+  views (whose text before the query is `AS`) have none: a column's
+  detail is its type and constraints, a function's its arguments and
+  return type, an index's `ON t (c)`, a trigger's first line of
+  timing and event.
 
 ## Imports and component tags
 
@@ -647,7 +701,10 @@ types, JSX elements and expressions. Since change
 [121](../plans/changes/121-injections.md): HTML elements, scripts and
 styles; CSS blocks, keyframe lists and arguments, SCSS parameters too.
 Since change [123](../plans/changes/123-markdown.md): Markdown fenced
-code, block quotes, tables and HTML blocks.
+code, block quotes, tables and HTML blocks. Since change
+[185](../plans/changes/185-sql-language.md): SQL column lists,
+argument lists, function and procedure bodies, `BEGIN … END` blocks,
+`CASE`, subqueries, value lists and parenthesized expressions.
 Code blocks come from the document's own tree only, not its layers
 (the plan's deferral table).
 
@@ -786,6 +843,40 @@ Binary size and build time of the grammars of change
 [120](../plans/changes/120-go-python-lua-php-js-ts.md): release binary
 25.8 MB to 31.0 MB, clean `make build` unchanged at about 100 s
 ([workspace.md](workspace.md#dependencies)).
+
+SQL (change [185](../plans/changes/185-sql-language.md), `--bench
+syntax -- sql`), 1 MiB each: a dump (a table, then one `INSERT` per
+row), one `INSERT` of every row on a single line, and the statements
+of `gaps.sql` that do not parse, repeated. The char goes into the
+middle statement, or the middle row of the long line.
+
+| Bench | dump | long `INSERT` line | not parsed |
+|---|---|---|---|
+| First parse | 221 ms (4.8 MB/s) | 216 ms (4.9 MB/s) | 586 ms (1.8 MB/s) |
+| Re-parse after one typed char | 6.1 ms | 13.2 ms | 587 ms |
+| `Syntax::edit` of that char | 2.0 µs | 2.8 µs | 2.0 µs |
+| The char, then the highlights of the 200 lines around it | 2.7 ms | (not highlighted, over 4 KiB) | 0.45 ms |
+
+- Typing on the long line costs the frame the tree's move alone: the
+  editor does not highlight lines over `HIGHLIGHT_LINE_LIMIT`.
+- In text full of `ERROR` nodes a re-parse reuses nothing and costs
+  a whole parse, on the parse worker: highlights there follow a key
+  by about 0.6 s per MiB. No size cap: dumps (`pg_dump`, `mysqldump`)
+  parse, and files of unknown dialect statements that large are rare.
+- Every query of the grammar costs about 40 ms to compile, whatever
+  its size (Tree-sitter analyses it against the 32 966 parse states):
+  the highlight query 75–87 ms, the indent, text object and symbol
+  queries 40–50 ms each, once per run on first use; PHP's highlight
+  query takes about 100 ms.
+- Release binary 37 429 264 to 50 837 832 bytes (+12.8 MiB; the
+  grammar's static library is 13.4 MB, nearly all parse tables, more
+  than the other 15 grammars together); 723 KB more zstd-compressed,
+  as the package ships it. A clean `glyph-syntax` build: 20 s to 21 s
+  (the parser's C compiles beside the others). The plan's gate was
+  8 MiB; the maintainer kept the grammar after comparing grammars
+  loaded at run time as `.so` files: the same tables on disk, the same
+  lazily mapped pages, plus `unsafe` loading, ABI checks and
+  packaging, for no smaller download or install.
 
 Symbols (change [079](../plans/changes/079-symbol-picker.md),
 `make bench ARGS="--bench symbols"`): the outline of `editor.rs`

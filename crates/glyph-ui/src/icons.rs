@@ -200,6 +200,7 @@ const fn file_glyph(icon: FileIcon) -> &'static str {
         FileIcon::Go => "\u{e627}",
         FileIcon::Lua => "\u{e620}",
         FileIcon::Php => "\u{e608}",
+        FileIcon::Sql => "\u{e64d}",
         FileIcon::Git => "\u{e65d}",
         FileIcon::Docker => "\u{e650}",
         FileIcon::Make => "\u{e673}",
@@ -274,7 +275,7 @@ mod tests {
         icons
     }
 
-    const FILE_ICONS: [FileIcon; 31] = [
+    const FILE_ICONS: [FileIcon; 32] = [
         FileIcon::Folder,
         FileIcon::File,
         FileIcon::Rust,
@@ -298,6 +299,7 @@ mod tests {
         FileIcon::Go,
         FileIcon::Lua,
         FileIcon::Php,
+        FileIcon::Sql,
         FileIcon::Git,
         FileIcon::Docker,
         FileIcon::Make,

@@ -443,8 +443,8 @@ provideFormatter = false
 
 - Grammars: `css`, `go`, `html`, `javascript` (parses JSX too),
   `json`, `lua`, `markdown`, `php` (HTML around `<?php` as plain
-  text), `python`, `rust`, `scss`, `toml`, `tsx`, `typescript`, `vue`
-  ([syntax.md](syntax.md#grammars)). `markdown_inline`, which only
+  text), `python`, `rust`, `scss`, `sql`, `toml`, `tsx`, `typescript`,
+  `vue` ([syntax.md](syntax.md#grammars)). `markdown_inline`, which only
   Markdown injects, is refused as a language's grammar.
 - Built in (`crates/glyph-config/src/default_languages.toml`), names
   being the LSP `languageId`s Glyph sends; the servers are installed by
@@ -464,6 +464,7 @@ provideFormatter = false
   | `python` | `python` | `py`, `pyi` | `pyproject.toml`, `setup.py`, `setup.cfg`, `pyrightconfig.json`, `requirements.txt` | `pyright-langserver --stdio` |
   | `rust` | `rust` | `rs` | `Cargo.toml` | `rust-analyzer` |
   | `scss` | `scss` | `scss` | | as `css` |
+  | `sql` | `sql` | `sql`, `psql`, `mysql`, `pgsql`, `ddl`, `dml` | | |
   | `toml` | `toml` | `toml`, `Cargo.lock` | | |
   | `typescript` | `typescript` | `ts`, `mts`, `cts` | `package.json`, `tsconfig.json` | as `javascript` |
   | `typescriptreact` | `tsx` | `tsx` | as `typescript` | as `javascript` |
@@ -534,7 +535,7 @@ provideFormatter = false
   `roots` default to empty. Every unknown grammar, repeated `name` and
   empty server `command` is reported with its line (`py: no built-in
   grammar "cobol", use one of css, go, html, javascript, json, lua,
-  markdown, php, python, rust, scss, toml, tsx, typescript, vue`), a
+  markdown, php, python, rust, scss, sql, toml, tsx, typescript, vue`), a
   syntax error
   or unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and

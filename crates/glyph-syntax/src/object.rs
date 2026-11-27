@@ -1255,6 +1255,101 @@ mod tests {
     }
 
     #[test]
+    fn sql_selects_its_objects() {
+        use TextObject::{Argument, Comment, Function, Key, Value};
+        let cases: [(&str, TextObject, bool, &str); 14] = [
+            (
+                "SELECT 1;\nSELECT ^a FROM t;\n",
+                Function,
+                true,
+                "SELECT 1;\n[SELECT a FROM t];\n",
+            ),
+            (
+                "CREATE TABLE t (\n    a int,\n    ^b text\n);\n",
+                Function,
+                false,
+                "CREATE TABLE t (\n    [a int,\n    b text]\n);\n",
+            ),
+            (
+                "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n    RETURN ^1;\nEND;\n$$ LANGUAGE plpgsql;\n",
+                Function,
+                false,
+                "CREATE FUNCTION f() RETURNS int [AS $$\nBEGIN\n    RETURN 1;\nEND;\n$$] LANGUAGE plpgsql;\n",
+            ),
+            (
+                "CREATE VIEW v AS SELECT ^a FROM t;\n",
+                Function,
+                false,
+                "CREATE VIEW v AS [SELECT a FROM t];\n",
+            ),
+            (
+                "BEGIN;\nDELETE FROM ^t;\nEND;\n",
+                Function,
+                true,
+                "BEGIN;\n[DELETE FROM t];\nEND;\n",
+            ),
+            (
+                "CREATE TABLE t (a int, ^b text);\n",
+                Argument,
+                false,
+                "CREATE TABLE t (a int, [b text]);\n",
+            ),
+            (
+                "CREATE TABLE t (a int, ^b text);\n",
+                Argument,
+                true,
+                "CREATE TABLE t (a int[, b text]);\n",
+            ),
+            (
+                "CREATE FUNCTION f(^a int, b int) RETURNS int AS 'x';\n",
+                Argument,
+                false,
+                "CREATE FUNCTION f([a int], b int) RETURNS int AS 'x';\n",
+            ),
+            ("SELECT f(a, ^b);\n", Argument, false, "SELECT f(a, [b]);\n"),
+            (
+                "INSERT INTO t VALUES (1, ^2);\n",
+                Argument,
+                false,
+                "INSERT INTO t VALUES (1, [2]);\n",
+            ),
+            (
+                "-- a\n-- ^b\nSELECT 1;\n",
+                Comment,
+                true,
+                "[-- a\n-- b]\nSELECT 1;\n",
+            ),
+            (
+                "/* ^a */ SELECT 1;\n",
+                Comment,
+                false,
+                "[/* a */] SELECT 1;\n",
+            ),
+            (
+                "UPDATE t SET ^a = 1;\n",
+                Key,
+                false,
+                "UPDATE t SET [a] = 1;\n",
+            ),
+            (
+                "CREATE TABLE t (a ^int);\n",
+                Value,
+                false,
+                "CREATE TABLE t (a [int]);\n",
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|&(marked, which, around, expected)| {
+                let found = object(Grammar::Sql, marked, which, around);
+                (found.as_deref() != Some(expected))
+                    .then(|| format!("{which:?} around={around} {marked:?}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn objects_in_injected_code_come_from_its_layer() {
         use TextObject::{Function, Key, Type, Value};
         let script = "<div>\n<script>\nfunction f() {\n  re^turn 1;\n}\n</script>\n</div>\n";

@@ -139,6 +139,11 @@ args = ["--stdio"]
 provideFormatter = true
 
 [[language]]
+name = "sql"
+grammar = "sql"
+file-types = ["sql", "psql", "mysql", "pgsql", "ddl", "dml"]
+
+[[language]]
 name = "toml"
 grammar = "toml"
 file-types = ["toml"]

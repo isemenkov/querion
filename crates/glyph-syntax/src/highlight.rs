@@ -856,6 +856,99 @@ mod tests {
     }
 
     #[test]
+    fn sql_captures_its_tokens_in_three_dialects() {
+        use crate::fixtures::{SQL_MYSQL, SQL_POSTGRES, SQL_SQLITE};
+        const GAPS: &str = include_str!("../tests/fixtures/sql/gaps.sql");
+        let cases: [Tokens; 4] = [
+            (
+                Grammar::Sql,
+                SQL_POSTGRES,
+                &[
+                    ("-- Shapes schema", 0, "comment"),
+                    ("/* Scales an area */", 0, "comment"),
+                    ("CREATE", 0, "keyword"),
+                    ("PRIMARY", 0, "keyword"),
+                    ("shapes", 0, "type"),
+                    ("id", 0, "property"),
+                    ("bigint", 0, "type.builtin"),
+                    ("varchar", 0, "type.builtin"),
+                    ("40", 0, "number"),
+                    ("NULL", 0, "constant.builtin"),
+                    ("'square'", 0, "string"),
+                    ("1.5", 0, "number"),
+                    ("scale", 0, "function"),
+                    ("factor", 0, "variable.parameter"),
+                    ("integer", 0, "type.builtin"),
+                    ("$$", 0, "string.special"),
+                    ("BEGIN", 0, "keyword"),
+                    ("plpgsql", 0, ""),
+                    ("touch", 0, "function.call"),
+                    ("$tag$it's$tag$", 0, "string"),
+                    ("'it''s'", 0, "string"),
+                    ("true", 0, "constant.builtin"),
+                    ("CASE", 0, "keyword"),
+                    ("count", 0, "function.call"),
+                    ("$1", 0, "variable.parameter"),
+                    ("now", 0, "function.call"),
+                    ("scale", 1, "function.call"),
+                    ("=", 0, "operator"),
+                ],
+            ),
+            (
+                Grammar::Sql,
+                SQL_MYSQL,
+                &[
+                    ("`orders`", 0, "type"),
+                    ("`id`", 0, "property"),
+                    ("unsigned", 0, "type.builtin"),
+                    ("AUTO_INCREMENT", 0, "keyword"),
+                    ("ENGINE", 0, "keyword"),
+                    ("sum", 0, "function.call"),
+                    ("?", 0, "variable.parameter"),
+                    ("\"%rush%\"", 0, "string"),
+                    ("OFFSET", 0, "keyword"),
+                ],
+            ),
+            (
+                Grammar::Sql,
+                SQL_SQLITE,
+                &[
+                    ("INTEGER", 0, "type.builtin"),
+                    ("TEXT", 0, "type.builtin"),
+                    ("BOOLEAN", 0, "type.builtin"),
+                    ("FALSE", 0, "constant.builtin"),
+                    ("open_notes", 0, "type"),
+                    ("BEGIN", 0, "keyword"),
+                    ("'%todo%'", 0, "string"),
+                ],
+            ),
+            (
+                Grammar::Sql,
+                GAPS,
+                &[
+                    ("CREATE", 0, "keyword"),
+                    ("DELETE", 0, "keyword"),
+                    ("`total`", 0, "property"),
+                    ("'still'", 0, "string"),
+                    ("notes", 0, "type"),
+                    ("TRIGGER", 0, "keyword"),
+                    ("TRUE", 0, "constant.builtin"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn style_sheets_capture_their_tokens() {
         use crate::fixtures::{CSS, SCSS};
         let cases: [Tokens; 2] = [

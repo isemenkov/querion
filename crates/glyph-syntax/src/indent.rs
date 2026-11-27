@@ -443,6 +443,46 @@ mod tests {
     }
 
     #[test]
+    fn sql_parens_case_and_begin_blocks() {
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(sql("CREATE TABLE t (|\n    a int\n);\n"), at(0, false));
+        assert_eq!(sql("CREATE TABLE t (a int|);\n"), at(0, true));
+        assert_eq!(
+            sql("CREATE TABLE t (\n    a int,|\n    b int\n);\n"),
+            at(0, false)
+        );
+        assert_eq!(sql("CREATE TABLE t (\n    a int\n|);\n"), closing(0));
+        assert_eq!(sql("CREATE TABLE t (|\n"), at(0, false));
+        assert_eq!(
+            sql("SELECT a FROM t WHERE a IN (|\n    SELECT b FROM u\n);\n"),
+            at(0, false)
+        );
+        assert_eq!(sql("INSERT INTO t VALUES (|1, 2);\n"), at(0, false));
+        assert_eq!(sql("SELECT f(|\n"), at(0, false));
+        assert_eq!(
+            sql("SELECT\n    CASE|\n        WHEN a THEN 1\n    END;\n"),
+            at(1, false)
+        );
+        assert_eq!(sql("SELECT CASE WHEN a THEN 1|\nEND;\n"), at(0, false));
+        assert_eq!(sql("SELECT CASE|\n"), at(0, false));
+        assert_eq!(sql("BEGIN;|\nDELETE FROM t;\nEND;\n"), at(0, false));
+        assert_eq!(sql("BEGIN;\nDELETE FROM t;\n|END;\n"), closing(0));
+        assert_eq!(
+            sql(
+                "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN|\n    RETURN 1;\nEND;\n$$ LANGUAGE sql;\n"
+            ),
+            at(0, false)
+        );
+        assert_eq!(
+            sql("CREATE PROCEDURE p() BEGIN ATOMIC|\n    DELETE FROM t;\nEND;\n"),
+            at(0, false)
+        );
+        assert_eq!(sql("SELECT 1;|\n"), None);
+        assert_eq!(sql("-- (|\n"), None);
+        assert_eq!(sql("SELECT '(|';\n"), None);
+    }
+
+    #[test]
     fn lua_keyword_blocks() {
         let lua = |marked| indent(Grammar::Lua, marked);
         assert_eq!(lua("function f()|\nend\n"), at(0, false));
