@@ -14,6 +14,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::explorer::Explorer;
 use crate::frecency::{self, Frecency};
+use crate::git_tree::ChangeTree;
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::jump::{Spot, Where};
 use crate::layout::Axis;
@@ -115,6 +116,8 @@ struct Resume {
     /// The name path of the outline's selected symbol.
     symbol: Option<Vec<String>>,
     prefix: Option<Prefix>,
+    /// The commit files picker's tree.
+    changes: Option<ChangeTree>,
 }
 
 impl Editor {
@@ -185,6 +188,10 @@ impl Editor {
         self.forget_previews();
         let symbol = self.close_outline(&picker);
         self.close_status(&picker);
+        self.close_commit_files(&picker);
+        let changes = matches!(picker.kind(), PickerKind::CommitFiles { .. })
+            .then(|| picker.changes().cloned())
+            .flatten();
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -196,6 +203,7 @@ impl Editor {
             items: picker.items().clone(),
             symbol,
             prefix: picker.prefix(),
+            changes,
         });
         Some(picker)
     }
@@ -534,8 +542,8 @@ impl Editor {
 
     /// Opens the last closed picker again with its query, selection,
     /// scroll, marks and preview scroll, its items listed again; places a
-    /// language server named and the files of a commit are kept as they
-    /// were. Code actions are not
+    /// language server named and the files of a commit (their tree and
+    /// folds) are kept as they were. Code actions are not
     /// resumed: their edits are for the text they were asked for; nor are
     /// remotes, which belong to one push, passwords, which may be gone,
     /// and connections, whose states change.
@@ -561,9 +569,13 @@ impl Editor {
                 }
                 id
             }
-            PickerKind::Locations { .. } | PickerKind::CommitFiles { .. } => {
+            PickerKind::Locations { .. } => {
                 self.open_picker(resume.kind.clone(), resume.items.clone(), false)
             }
+            PickerKind::CommitFiles { .. } => resume
+                .changes
+                .clone()
+                .and_then(|tree| self.open_commit_tree(resume.kind.clone(), tree)),
             PickerKind::GitStatus { root } => {
                 let root = root.clone();
                 self.resume_git_status(&root)
@@ -1009,7 +1021,8 @@ impl Editor {
             | Target::ServerMessage { .. }
             | Target::Password(_)
             | Target::Connection(_)
-            | Target::CommitFile(_) => Ok(()),
+            | Target::CommitFile(_)
+            | Target::CommitDir { .. } => Ok(()),
         }
     }
 
@@ -1118,7 +1131,7 @@ impl Editor {
                 self.copy_server_message(&text);
                 return Ok(());
             }
-            Target::Change { .. } => return Ok(()),
+            Target::Change { .. } | Target::CommitDir { .. } => return Ok(()),
             Target::CommitFile(file) => {
                 self.close_picker();
                 self.open_commit_file(*file);
@@ -1375,7 +1388,8 @@ impl Editor {
             | Target::Change { .. }
             | Target::Prefix(_)
             | Target::Password(_)
-            | Target::Connection(_) => None,
+            | Target::Connection(_)
+            | Target::CommitDir { .. } => None,
         }
     }
 

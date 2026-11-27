@@ -917,18 +917,38 @@ answer is taken, in the window that asked.
   (git 2.56, 2026-11-25) takes about 335 ms and 2.5 MB, so the picker
   reads every file, under the 16 MiB answer limit (about 120 000).
 - **Picker**: `PickerKind::CommitFiles { root, id, title }`, its title
-  `<hash7> <subject>`; a row per file in `diff-tree` order: the letter
-  (`A` in `diff-added`, `M`, `R`, `C`, `T` in `diff-changed`, `D` in
-  `diff-deleted`, as the status picker), `+a −d` dim (`-` for a binary
-  file) and the path, `old -> new` for a rename, matched as a path.
-  `ret` opens (`Target::CommitFile`); no marks. `space .` resumes over
-  the same rows; queries are kept as `commit-files`.
+  `<hash7> <subject>`. Its rows are a tree since change
+  [207](../plans/changes/207-commit-files-tree.md), the status
+  picker's `ChangeTree` under no header (a node's group is `None`):
+  the files under their folders, folders before files, each by name, a
+  folder whose only child is one folder one row; a renamed or copied
+  file under its new path, a deleted one under its old path. A row is
+  guides, fold marker, icon and name, then a rename's or copy's old
+  path dim, then `+a −d` dim (`-` for a binary file), then the letter
+  right-aligned (`A` in `diff-added`, `M`, `R`, `C`, `T` in
+  `diff-changed`, `D` in `diff-deleted`, as the status picker). A
+  folder row shows `+a −d` summed over the files under it, binary files
+  left out, `-` for a folder of binary files only; folded, it keeps its
+  sums. Targets: `Target::CommitFile` on a file, `Target::CommitDir {
+  path }` (absolute) on a folder. `ret` on a folder toggles its fold,
+  on a file opens it; `A-h` / `A-l` / `A-H` / `A-L` fold as in the
+  status picker; no marks. A query matches each file's path, `old ->
+  new` for a rename or copy (`nucleo`, smart case, `%path:` words), its
+  folders shown as dim context rows in tree order, folds ignored; the
+  count is matched files / files. It opens on the first file row no
+  fold hides. Folds are kept per repository root by folder path while
+  Glyph runs, through a project switch, not in the session, written
+  when the picker closes. `space .` resumes over the same tree with its
+  query, folds and selection; queries are kept as `commit-files`. For
+  the 20 000 files of the commit measured above (spread over 2 000
+  folders, release build, 2026-11-27) building the tree takes about
+  50 ms, its rows and items about 35 ms more, a query about 17 ms.
 - **Preview**: `Preview::Commit { root, path, at, blob }` of the
   version that opens, read on the preview worker by the same blob read
   as opening, at most `PREVIEW_BYTES` (`file too large to preview`),
   `not text` otherwise, colored by the path's grammar; kept apart from
   the file and its diffs (`Kept::Commit` in the preview cache). Title
-  `<path> @ <hash7>`.
+  `<path> @ <hash7>`. A folder row has none.
 - **Document**: `Request::GitCommitFile` reads the version that opens
   (the commit's; a deleted file's at the parent) and the parent's (the
   old path of a rename), one batch-check and one filtered read each,

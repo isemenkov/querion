@@ -1,17 +1,19 @@
 //! The git status picker's rows as a tree: a header row per group of
 //! changes (conflicts, staged, work tree changes, untracked files), then
 //! that group's files under their folders, a folder whose only child is
-//! one folder shown as one row. The folds are kept by group and folder
-//! path.
+//! one folder shown as one row. The commit files picker's rows are the
+//! same tree under no header, its folders with the summed line counts of
+//! their files. The folds are kept by group and folder path.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use glyph_git::{EntryKind, StatusEntry};
+use glyph_git::{ChangedFile, EntryKind, FileChange, StatusEntry};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher};
 
 use crate::file_icon::FileIcon;
+use crate::git_commit_files::CommitFile;
 use crate::picker::tree::{FOLDED, Folds, NAME_CELL, Node, Tree, haystack};
 use crate::picker::{Cell, CellChar, CellStyle, GIT_STATUS, Item, Parsed, Target, parse_filters};
 
@@ -104,34 +106,154 @@ pub(crate) fn change_files<'a>(
     files
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
-    Header { count: usize },
-    Dir,
-    File { letter: String, old: Option<String> },
+/// Lines added and deleted by a commit's text files; `text` false while
+/// only binary files are counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Sums {
+    added: u64,
+    deleted: u64,
+    text: bool,
 }
 
-/// One node: its group, what it is, the name shown and its path relative
-/// to the root, empty for a header.
+impl Sums {
+    fn of(file: &ChangedFile) -> Self {
+        match (file.added, file.deleted) {
+            (Some(added), Some(deleted)) => Self {
+                added,
+                deleted,
+                text: true,
+            },
+            _ => Self::default(),
+        }
+    }
+
+    const fn plus(self, other: Self) -> Self {
+        Self {
+            added: self.added + other.added,
+            deleted: self.deleted + other.deleted,
+            text: self.text || other.text,
+        }
+    }
+
+    fn add_to(sums: &mut Option<Self>, more: Option<Self>) {
+        if let Some(more) = more {
+            *sums = Some(sums.unwrap_or_default().plus(more));
+        }
+    }
+
+    fn text(self) -> String {
+        if self.text {
+            format!("+{} −{}", self.added, self.deleted)
+        } else {
+            "-".to_owned()
+        }
+    }
+}
+
+fn count(n: Option<u64>) -> String {
+    n.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+const fn commit_style(change: FileChange) -> CellStyle {
+    match change {
+        FileChange::Added => CellStyle::Added,
+        FileChange::Deleted => CellStyle::Deleted,
+        FileChange::Modified
+        | FileChange::Renamed
+        | FileChange::Copied
+        | FileChange::TypeChanged => CellStyle::Changed,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    Header {
+        count: usize,
+    },
+    /// A folder; a commit's with the sums of the files under it.
+    Dir {
+        sums: Option<Sums>,
+    },
+    File {
+        letter: String,
+        old: Option<String>,
+    },
+    Commit(Box<CommitFile>),
+}
+
+/// One node: its group, none in a commit's tree, what it is, the name
+/// shown and its path relative to the root, empty for a header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Change {
-    group: ChangeGroup,
+    group: Option<ChangeGroup>,
     kind: Kind,
     name: String,
     path: PathBuf,
 }
 
-/// The folders and files of one group while the tree is built.
-#[derive(Debug, Default)]
-struct Folder<'a> {
-    dirs: BTreeMap<String, Folder<'a>>,
-    files: Vec<(String, &'a ChangeFile)>,
+/// A file row the tree is built from.
+trait Leaf {
+    /// Where it sits, relative to the root.
+    fn path(&self) -> &Path;
+    fn kind(&self) -> Kind;
+    /// What it adds to its folders' sums.
+    fn sums(&self) -> Option<Sums>;
 }
 
-impl<'a> Folder<'a> {
-    fn insert(&mut self, file: &'a ChangeFile) {
+impl Leaf for ChangeFile {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::File {
+            letter: self.letter.clone(),
+            old: self
+                .old
+                .as_ref()
+                .map(|old| old.to_string_lossy().into_owned()),
+        }
+    }
+
+    fn sums(&self) -> Option<Sums> {
+        None
+    }
+}
+
+impl Leaf for CommitFile {
+    fn path(&self) -> &Path {
+        &self.file.path
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Commit(Box::new(self.clone()))
+    }
+
+    fn sums(&self) -> Option<Sums> {
+        Some(Sums::of(&self.file))
+    }
+}
+
+/// The folders and files of one group while the tree is built.
+#[derive(Debug)]
+struct Folder<'a, T> {
+    dirs: BTreeMap<String, Self>,
+    files: Vec<(String, &'a T)>,
+}
+
+impl<T> Default for Folder<'_, T> {
+    fn default() -> Self {
+        Self {
+            dirs: BTreeMap::new(),
+            files: Vec::new(),
+        }
+    }
+}
+
+impl<'a, T: Leaf> Folder<'a, T> {
+    fn insert(&mut self, file: &'a T) {
         let names: Vec<String> = file
-            .path
+            .path()
             .components()
             .map(|part| part.as_os_str().to_string_lossy().into_owned())
             .collect();
@@ -146,23 +268,27 @@ impl<'a> Folder<'a> {
     }
 }
 
-/// The changed files of the repository at `root` as a tree.
+/// The folded nodes of a tree, by group (none in a commit's tree) and
+/// path.
+pub(crate) type FoldKeys = BTreeSet<(Option<ChangeGroup>, PathBuf)>;
+
+/// The changed files of the repository at `root` as a tree: the status
+/// picker's under a header per group, a commit's under no header.
 #[derive(Debug, Clone)]
 pub struct ChangeTree {
     root: PathBuf,
     changes: Vec<Change>,
     tree: Tree,
     /// Each node by group, whether it is a header or folder, and path.
-    index: BTreeMap<(ChangeGroup, bool, PathBuf), usize>,
-    /// The folded headers and folders, by group and path.
-    folds: BTreeSet<(ChangeGroup, PathBuf)>,
+    index: BTreeMap<(Option<ChangeGroup>, bool, PathBuf), usize>,
+    folds: FoldKeys,
     files: usize,
 }
 
 impl ChangeTree {
     /// No rows yet, `folds` folded once they come.
     #[must_use]
-    pub fn new(root: PathBuf, folds: BTreeSet<(ChangeGroup, PathBuf)>) -> Self {
+    pub fn new(root: PathBuf, folds: FoldKeys) -> Self {
         Self {
             root,
             changes: Vec::new(),
@@ -188,7 +314,7 @@ impl ChangeTree {
         &self.tree
     }
 
-    pub(crate) const fn folds(&self) -> &BTreeSet<(ChangeGroup, PathBuf)> {
+    pub(crate) const fn folds(&self) -> &FoldKeys {
         &self.folds
     }
 
@@ -209,7 +335,7 @@ impl ChangeTree {
             }
             let at = self.changes.len();
             self.changes.push(Change {
-                group,
+                group: Some(group),
                 kind: Kind::Header { count },
                 name: group.name().to_owned(),
                 path: PathBuf::new(),
@@ -219,16 +345,33 @@ impl ChangeTree {
                 depth: 0,
                 end: at + 1,
             });
-            self.flatten(&folder, group, Path::new(""), at, &mut nodes);
+            self.flatten(&folder, Some(group), Path::new(""), Some(at), &mut nodes);
             nodes[at].end = nodes.len();
         }
-        self.files = files.len();
+        self.finish(nodes, files.len());
+    }
+
+    /// The rows of a commit's `files` in place of the old, under no
+    /// header, the folds kept by path.
+    pub(crate) fn set_commit_files(&mut self, files: &[CommitFile]) {
+        self.changes.clear();
+        let mut nodes = Vec::new();
+        let mut folder = Folder::default();
+        for file in files {
+            folder.insert(file);
+        }
+        self.flatten(&folder, None, Path::new(""), None, &mut nodes);
+        self.finish(nodes, files.len());
+    }
+
+    fn finish(&mut self, nodes: Vec<Node>, files: usize) {
+        self.files = files;
         self.index = self
             .changes
             .iter()
             .enumerate()
             .map(|(n, change)| {
-                let dir = !matches!(change.kind, Kind::File { .. });
+                let dir = change.is_dir();
                 ((change.group, dir, change.path.clone()), n)
             })
             .collect();
@@ -244,16 +387,18 @@ impl ChangeTree {
     }
 
     /// The folders of `folder`, each by name and a chain of single
-    /// folders as one, then its files by name, under node `parent`.
-    fn flatten(
+    /// folders as one, then its files by name, under node `parent`; the
+    /// sums of the files under it.
+    fn flatten<T: Leaf>(
         &mut self,
-        folder: &Folder<'_>,
-        group: ChangeGroup,
+        folder: &Folder<'_, T>,
+        group: Option<ChangeGroup>,
         prefix: &Path,
-        parent: usize,
+        parent: Option<usize>,
         nodes: &mut Vec<Node>,
-    ) {
-        let depth = nodes[parent].depth + 1;
+    ) -> Option<Sums> {
+        let depth = parent.map_or(0, |up| nodes[up].depth + 1);
+        let mut sums = None;
         for (name, sub) in &folder.dirs {
             let mut name = name.clone();
             let mut path = prefix.join(&name);
@@ -270,48 +415,50 @@ impl ChangeTree {
             let at = self.changes.len();
             self.changes.push(Change {
                 group,
-                kind: Kind::Dir,
+                kind: Kind::Dir { sums: None },
                 name,
                 path: path.clone(),
             });
             nodes.push(Node {
-                parent: Some(parent),
+                parent,
                 depth,
                 end: at + 1,
             });
-            self.flatten(sub, group, &path, at, nodes);
+            let inner = self.flatten(sub, group, &path, Some(at), nodes);
+            self.changes[at].kind = Kind::Dir { sums: inner };
+            Sums::add_to(&mut sums, inner);
             nodes[at].end = nodes.len();
         }
-        let mut files: Vec<&(String, &ChangeFile)> = folder.files.iter().collect();
+        let mut files: Vec<&(String, &T)> = folder.files.iter().collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, file) in files {
+            Sums::add_to(&mut sums, file.sums());
             let at = self.changes.len();
             self.changes.push(Change {
                 group,
-                kind: Kind::File {
-                    letter: file.letter.clone(),
-                    old: file
-                        .old
-                        .as_ref()
-                        .map(|old| old.to_string_lossy().into_owned()),
-                },
+                kind: file.kind(),
                 name: name.clone(),
-                path: file.path.clone(),
+                path: file.path().to_path_buf(),
             });
             nodes.push(Node {
-                parent: Some(parent),
+                parent,
                 depth,
                 end: at + 1,
             });
         }
+        sums
     }
 
-    fn key_of(&self, target: &Target) -> Option<(ChangeGroup, bool, PathBuf)> {
-        let Target::Change { group, path, dir } = target else {
-            return None;
-        };
-        let relative = path.strip_prefix(&self.root).ok()?;
-        Some((*group, *dir, relative.to_path_buf()))
+    fn key_of(&self, target: &Target) -> Option<(Option<ChangeGroup>, bool, PathBuf)> {
+        let relative = |path: &Path| Some(path.strip_prefix(&self.root).ok()?.to_path_buf());
+        match target {
+            Target::Change { group, path, dir } => Some((Some(*group), *dir, relative(path)?)),
+            Target::CommitDir { path } => Some((None, true, relative(path)?)),
+            Target::CommitFile(file) if file.root == self.root => {
+                Some((None, false, file.file.path.clone()))
+            }
+            _ => None,
+        }
     }
 
     /// The node `target` is the row of.
@@ -336,9 +483,7 @@ impl ChangeTree {
 
     /// Whether node `n` is a header or a folder.
     pub(crate) fn is_dir(&self, n: usize) -> bool {
-        self.changes
-            .get(n)
-            .is_some_and(|change| !matches!(change.kind, Kind::File { .. }))
+        self.changes.get(n).is_some_and(Change::is_dir)
     }
 
     /// Whether node `n` is a group's header.
@@ -350,7 +495,7 @@ impl ChangeTree {
 
     /// The group of node `n`.
     pub(crate) fn group(&self, n: usize) -> Option<ChangeGroup> {
-        self.changes.get(n).map(|change| change.group)
+        self.changes.get(n)?.group
     }
 
     /// The first file row.
@@ -358,17 +503,33 @@ impl ChangeTree {
         (0..self.changes.len()).find(|&n| !self.is_dir(n))
     }
 
+    /// The first file row no fold hides, else the first file row.
+    pub(crate) fn first_unfolded_file(&self) -> Option<usize> {
+        let hidden = |n: usize| {
+            let mut up = self.tree.parent(n);
+            while let Some(m) = up {
+                if self.tree.is_folded(m) {
+                    return true;
+                }
+                up = self.tree.parent(m);
+            }
+            false
+        };
+        (0..self.changes.len())
+            .find(|&n| !self.is_dir(n) && !hidden(n))
+            .or_else(|| self.first_file())
+    }
+
     /// The files `target` stands for, in their order: itself, or every
-    /// file under a folder or header in its group; with their absolute
-    /// paths.
-    pub(crate) fn files_of(&self, target: &Target) -> Vec<(ChangeGroup, PathBuf)> {
+    /// file under a folder or header in its group; by absolute path.
+    pub(crate) fn files_of(&self, target: &Target) -> Vec<PathBuf> {
         let Some(n) = self.node_of(target) else {
             return Vec::new();
         };
         let end = self.tree.node(n).map_or(n + 1, |node| node.end);
         (n..end)
             .filter(|&m| !self.is_dir(m))
-            .map(|m| (self.changes[m].group, self.root.join(&self.changes[m].path)))
+            .map(|m| self.root.join(&self.changes[m].path))
             .collect()
     }
 
@@ -380,10 +541,28 @@ impl ChangeTree {
         } else {
             self.root.join(&change.path)
         };
-        Target::Change {
-            group: change.group,
-            path,
-            dir: self.is_dir(n),
+        match (&change.kind, change.group) {
+            (Kind::Commit(file), _) => Target::CommitFile(file.clone()),
+            (_, Some(group)) => Target::Change {
+                group,
+                path,
+                dir: change.is_dir(),
+            },
+            (_, None) => Target::CommitDir { path },
+        }
+    }
+
+    /// The text a query matches of node `n`: a file's path, `old -> new`
+    /// for a commit's rename or copy; `None` for a folder or header.
+    fn haystack_of(&self, n: usize) -> Option<String> {
+        let change = &self.changes[n];
+        match &change.kind {
+            Kind::Header { .. } | Kind::Dir { .. } => None,
+            Kind::File { .. } => Some(change.path.to_string_lossy().into_owned()),
+            Kind::Commit(file) => Some(match &file.file.old {
+                Some(old) => format!("{} -> {}", old.display(), file.file.path.display()),
+                None => file.file.path.to_string_lossy().into_owned(),
+            }),
         }
     }
 
@@ -411,7 +590,7 @@ impl ChangeTree {
         let mut matcher = Matcher::new(Config::DEFAULT);
         let mut chars = Vec::new();
         let paths: Vec<Option<String>> = (0..self.changes.len())
-            .map(|n| (!self.is_dir(n)).then(|| self.changes[n].path.to_string_lossy().into_owned()))
+            .map(|n| self.haystack_of(n))
             .collect();
         let scores: Vec<Option<u32>> = paths
             .iter()
@@ -449,7 +628,7 @@ impl ChangeTree {
 
     /// The rows as picker items: guides, fold marker, icon and name
     /// inline, then the folded mark (a header's count first), a rename's
-    /// old path and the change letter.
+    /// old path, in a commit's tree `+a −d`, and the change letter.
     #[must_use]
     pub fn items(&self) -> Vec<Item> {
         let leads = self.tree.leads();
@@ -463,46 +642,87 @@ impl ChangeTree {
             let folded = if lead.folded { FOLDED } else { "" };
             let empty = || Cell::styled("", CellStyle::Normal);
             let name_style = |style| if context { CellStyle::Dim } else { style };
-            let [icon, name, mark, detail, letter] = match &change.kind {
-                Kind::Header { count } => [
-                    Cell::styled("", CellStyle::GroupIcon(change.group)),
-                    Cell::styled(
-                        change.name.as_str(),
-                        CellStyle::Group {
-                            group: change.group,
-                            dim: context,
-                        },
-                    ),
-                    Cell::styled(
-                        format!(" {count}{folded}"),
-                        if lead.folded {
-                            CellStyle::Folded
-                        } else {
-                            CellStyle::Dim
-                        },
-                    ),
-                    empty(),
-                    empty(),
-                ],
-                Kind::Dir => [
+            let file_icon =
+                || Cell::styled("", CellStyle::File(FileIcon::for_name(&change.name, false)));
+            let (icon, name, mark, detail, counts, letter) = match &change.kind {
+                Kind::Header { count } => {
+                    let group = change.group.unwrap_or(ChangeGroup::Changes);
+                    (
+                        Cell::styled("", CellStyle::GroupIcon(group)),
+                        Cell::styled(
+                            change.name.as_str(),
+                            CellStyle::Group {
+                                group,
+                                dim: context,
+                            },
+                        ),
+                        Cell::styled(
+                            format!(" {count}{folded}"),
+                            if lead.folded {
+                                CellStyle::Folded
+                            } else {
+                                CellStyle::Dim
+                            },
+                        ),
+                        empty(),
+                        None,
+                        empty(),
+                    )
+                }
+                Kind::Dir { sums } => (
                     Cell::styled("", CellStyle::File(FileIcon::Folder)),
                     Cell::styled(change.name.as_str(), name_style(CellStyle::Dir)),
                     Cell::styled(folded, CellStyle::Folded),
                     empty(),
+                    sums.map(|sums| Cell::styled(sums.text(), CellStyle::Dim)),
                     empty(),
-                ],
-                Kind::File { letter, old } => [
-                    Cell::styled("", CellStyle::File(FileIcon::for_name(&change.name, false))),
+                ),
+                Kind::File { letter, old } => (
+                    file_icon(),
                     Cell::styled(change.name.as_str(), CellStyle::Normal),
                     empty(),
                     Cell::styled(old.as_deref().unwrap_or_default(), CellStyle::Dim),
-                    Cell::styled(letter.as_str(), letter_style(letter, change.group)),
-                ],
+                    None,
+                    Cell::styled(
+                        letter.as_str(),
+                        letter_style(letter, change.group.unwrap_or(ChangeGroup::Changes)),
+                    ),
+                ),
+                Kind::Commit(file) => (
+                    file_icon(),
+                    Cell::styled(change.name.as_str(), CellStyle::Normal),
+                    empty(),
+                    Cell::styled(
+                        file.file
+                            .old
+                            .as_ref()
+                            .map_or_default(|old| old.to_string_lossy().into_owned()),
+                        CellStyle::Dim,
+                    ),
+                    Some(Cell::styled(
+                        format!("+{} −{}", count(file.file.added), count(file.file.deleted)),
+                        CellStyle::Dim,
+                    )),
+                    Cell::styled(
+                        file.file.change.letter().to_string(),
+                        commit_style(file.file.change),
+                    ),
+                ),
             };
-            let cells = [lead.guides, lead.fold, icon, name, mark, detail, letter];
+            let mut cells = vec![lead.guides, lead.fold, icon, name, mark, detail];
+            if change.group.is_none() {
+                cells.push(counts.unwrap_or_else(empty));
+            }
+            cells.push(letter);
             items.push(Item::new(cells, self.target(n)));
         }
         items
+    }
+}
+
+impl Change {
+    const fn is_dir(&self) -> bool {
+        !matches!(self.kind, Kind::File { .. } | Kind::Commit(_))
     }
 }
 
@@ -648,10 +868,7 @@ mod tests {
         let files = tree.files_of(&tree.target(4));
         assert_eq!(
             files,
-            [
-                (ChangeGroup::Changes, PathBuf::from("/r/p/q/z.rs")),
-                (ChangeGroup::Changes, PathBuf::from("/r/p/w.rs")),
-            ]
+            [PathBuf::from("/r/p/q/z.rs"), PathBuf::from("/r/p/w.rs")]
         );
     }
 
@@ -737,5 +954,156 @@ mod tests {
         assert_eq!(tree.tree().matched(), 1);
         tree.refresh("%nope:x");
         assert_eq!(tree.tree().rows(), 0);
+    }
+
+    fn commit_file(
+        change: FileChange,
+        path: &str,
+        old: Option<&str>,
+        lines: Option<u64>,
+    ) -> CommitFile {
+        let id = |n: usize| {
+            glyph_git::ObjectId::parse(&format!("{n:040x}")).unwrap_or_else(|| panic!("{n}"))
+        };
+        CommitFile {
+            root: PathBuf::from("/r"),
+            id: id(2),
+            parent: Some(id(1)),
+            file: ChangedFile {
+                change,
+                path: PathBuf::from(path),
+                old: old.map(PathBuf::from),
+                new: None,
+                before: None,
+                added: lines,
+                deleted: lines.map(|n| n + 1),
+            },
+        }
+    }
+
+    fn commit_tree(files: &[CommitFile]) -> ChangeTree {
+        let mut tree = ChangeTree::new(PathBuf::from("/r"), FoldKeys::new());
+        tree.set_commit_files(files);
+        tree.refresh("");
+        tree
+    }
+
+    /// Each row's lead and name, folded mark, old path, counts and letter.
+    fn commit_rows(tree: &ChangeTree) -> Vec<String> {
+        tree.items()
+            .iter()
+            .map(|item| {
+                let lead: String = item.cells[..=4].iter().map(|cell| cell.sketch()).collect();
+                let [old, counts, letter] = [5, 6, 7].map(|n| &*item.cells[n].text);
+                format!("{lead} [{old}] [{counts}] {letter}")
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_commits_files_show_under_their_folders_with_sums_and_no_header() {
+        let tree = commit_tree(&[
+            commit_file(FileChange::Modified, "src/b.rs", None, Some(2)),
+            commit_file(FileChange::Renamed, "src/a/x.rs", Some("old/x.rs"), Some(1)),
+            commit_file(FileChange::Deleted, "gone.rs", None, Some(0)),
+            commit_file(FileChange::Added, "src/img.png", None, None),
+            commit_file(FileChange::Added, "art/a/b.png", None, None),
+        ]);
+        assert_eq!(
+            commit_rows(&tree),
+            [
+                "▾ art/a [] [-]",
+                "└╴  b.png [] [+- −-] A",
+                "▾ src [] [+3 −5]",
+                "├╴▾ a [] [+1 −2]",
+                "│ └╴  x.rs [old/x.rs] [+1 −2] R",
+                "├╴  b.rs [] [+2 −3] M",
+                "└╴  img.png [] [+- −-] A",
+                "  gone.rs [] [+0 −1] D",
+            ]
+        );
+        assert_eq!(tree.files(), 5);
+        let items = tree.items();
+        assert_eq!(items[4].cells[7].style, CellStyle::Changed);
+        assert_eq!(items[7].cells[7].style, CellStyle::Deleted);
+        assert_eq!(items[1].cells[7].style, CellStyle::Added);
+        assert_eq!(items[2].cells[6].style, CellStyle::Dim);
+        assert_eq!(items[4].cells[5].style, CellStyle::Dim);
+        assert_eq!(
+            items[2].target,
+            Target::CommitDir {
+                path: PathBuf::from("/r/src")
+            }
+        );
+        let Target::CommitFile(file) = &items[4].target else {
+            panic!("{:?}", items[4].target);
+        };
+        assert_eq!(file.file.path, Path::new("src/a/x.rs"));
+        assert_eq!(tree.node_of(&items[4].target), Some(4));
+        assert_eq!(tree.node_of(&items[2].target), Some(2));
+        assert_eq!(tree.first_file(), Some(1));
+        assert!(!tree.is_header(0));
+    }
+
+    #[test]
+    fn a_commits_folded_folder_keeps_its_sums_and_folds_keep_by_path() {
+        let files = [
+            commit_file(FileChange::Modified, "src/a.rs", None, Some(1)),
+            commit_file(FileChange::Modified, "src/b.rs", None, Some(1)),
+            commit_file(FileChange::Modified, "c.rs", None, Some(1)),
+        ];
+        let mut tree = commit_tree(&files);
+        assert_eq!(tree.fold(1), Some(0));
+        tree.refresh("");
+        assert_eq!(
+            commit_rows(&tree),
+            ["▸ src … [] [+2 −4]", "  c.rs [] [+1 −2] M"]
+        );
+        assert_eq!(
+            tree.folds(),
+            &FoldKeys::from([(None, PathBuf::from("src"))])
+        );
+        let mut next = ChangeTree::new(PathBuf::from("/r"), tree.folds().clone());
+        next.set_commit_files(&files[..1]);
+        next.refresh("");
+        assert_eq!(commit_rows(&next), ["▸ src … [] [+1 −2]"]);
+    }
+
+    #[test]
+    fn a_commit_query_matches_paths_and_old_paths_with_folders_as_context() {
+        let mut tree = commit_tree(&[
+            commit_file(
+                FileChange::Renamed,
+                "src/new.rs",
+                Some("lib/old.rs"),
+                Some(1),
+            ),
+            commit_file(FileChange::Modified, "src/main.rs", None, Some(1)),
+            commit_file(FileChange::Modified, "readme.md", None, Some(1)),
+        ]);
+        tree.refresh("old");
+        let names = |tree: &ChangeTree| -> Vec<String> {
+            tree.items()
+                .iter()
+                .map(|item| item.cells[3].text.to_string())
+                .collect()
+        };
+        assert_eq!(names(&tree), ["src", "new.rs"]);
+        assert!(tree.tree().is_context(0));
+        assert_eq!(tree.tree().indices(1), []);
+        assert_eq!(tree.tree().matched(), 1);
+        tree.refresh("main");
+        assert_eq!(names(&tree), ["src", "main.rs"]);
+        assert_eq!(
+            tree.tree().indices(1),
+            [0, 1, 2, 3].map(|index| CellChar {
+                cell: NAME_CELL,
+                index
+            })
+        );
+        tree.refresh("%path:readme");
+        assert_eq!(names(&tree), ["readme.md"]);
     }
 }

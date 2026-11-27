@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.56] - 2026-11-27 (untagged)
+
+### Changed
+
+- The git log's commit files picker (`d`) shows the commit's files as
+  a tree under their folders, like the git status picker: each folder
+  shows `+a −d` summed over its files, `ret` on a folder and
+  `A-h` / `A-l` / `A-H` / `A-L` fold, and folds stay for the next
+  commit of the same repository while Glyph runs.
+
 ## [0.11.55] - 2026-11-27 (untagged)
 
 ### Fixed

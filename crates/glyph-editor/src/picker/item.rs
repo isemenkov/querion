@@ -388,6 +388,10 @@ pub enum Target {
     },
     /// A file a commit changed, to open as it was in the commit.
     CommitFile(Box<crate::git_commit_files::CommitFile>),
+    /// A folder of the files a commit changed, `path` absolute.
+    CommitDir {
+        path: PathBuf,
+    },
 }
 
 /// A command palette row beside its name.

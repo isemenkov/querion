@@ -18,11 +18,11 @@ fn on() -> Editor {
     editor
 }
 
-fn repo() -> Repo {
+fn repo(root: &str) -> Repo {
     Repo {
-        root: PathBuf::from("/r"),
-        git_dir: PathBuf::from("/r/.git"),
-        common_dir: PathBuf::from("/r/.git"),
+        root: PathBuf::from(root),
+        git_dir: PathBuf::from(root).join(".git"),
+        common_dir: PathBuf::from(root).join(".git"),
     }
 }
 
@@ -59,7 +59,13 @@ fn type_keys(editor: &mut Editor, typed: &str) {
 /// A log of commit 2 ("Fix it", parent 1) over the root commit 1.
 fn log() -> Editor {
     let mut editor = on();
-    run(&mut editor, "git_log").unwrap_or_else(|err| panic!("{err}"));
+    open_log(&mut editor, "/r");
+    editor
+}
+
+/// Opens the log of the repository at `root` as `log`'s.
+fn open_log(editor: &mut Editor, root: &str) {
+    run(editor, "git_log").unwrap_or_else(|err| panic!("{err}"));
     let (load, graph): (u64, SharedGraph) = editor
         .take_requests()
         .into_iter()
@@ -109,14 +115,13 @@ fn log() -> Editor {
     assert!(editor.git_log_batch(
         load,
         LogBatch {
-            repo: Some(repo()),
+            repo: Some(repo(root)),
             refs: Some(RefsState::default()),
             rows,
             done: true,
         },
     ));
     editor.take_requests();
-    editor
 }
 
 fn blob(n: usize) -> FileSide {
@@ -146,6 +151,10 @@ fn files() -> Vec<ChangedFile> {
 /// Runs `git_log_files` on the row under the cursor; its request's
 /// sequence, commit and parent.
 fn listed(editor: &mut Editor) -> (u64, ObjectId, Option<ObjectId>) {
+    listed_at(editor, "/r")
+}
+
+fn listed_at(editor: &mut Editor, at: &str) -> (u64, ObjectId, Option<ObjectId>) {
     run(editor, "git_log_files").unwrap_or_else(|err| panic!("{err}"));
     let asked: Vec<Request> = editor.take_requests();
     let found = asked.iter().find_map(|request| match request {
@@ -155,12 +164,49 @@ fn listed(editor: &mut Editor) -> (u64, ObjectId, Option<ObjectId>) {
             id,
             parent,
         } => {
-            assert_eq!(root, Path::new("/r"));
+            assert_eq!(root, Path::new(at));
             Some((*seq, id.clone(), parent.clone()))
         }
         _ => None,
     });
     found.unwrap_or_else(|| panic!("{asked:?}"))
+}
+
+/// Each row: `*` when selected, `~` as context, its lead and name,
+/// folded mark, old path, counts and letter.
+fn tree_rows(editor: &Editor) -> Vec<String> {
+    let Some(picker) = editor.picker() else {
+        return Vec::new();
+    };
+    (0..picker.len())
+        .filter_map(|n| {
+            let (item, _) = picker.row(n)?;
+            let mark = if picker.selected() == Some(n) {
+                "*"
+            } else if picker.is_context(n) {
+                "~"
+            } else {
+                ""
+            };
+            let lead: String = item.cells[..=4].iter().map(|cell| cell.sketch()).collect();
+            let rest: Vec<&str> = item.cells[5..]
+                .iter()
+                .map(|cell| &*cell.text)
+                .filter(|text| !text.is_empty())
+                .collect();
+            Some(
+                format!("{mark}{lead} {}", rest.join(" "))
+                    .trim_end()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn count(editor: &Editor) -> Option<(usize, usize)> {
+    editor
+        .picker()
+        .map(|picker| (picker.matched(), picker.total()))
 }
 
 fn picked(editor: &mut Editor) -> (u64, CommitFile) {
@@ -227,13 +273,15 @@ fn the_files_of_the_commit_open_a_picker_titled_by_it() {
         Some(title)
     );
     assert_eq!(
-        rows(&editor),
+        tree_rows(&editor),
         [
-            "M  +1 −1  src/a.rs",
-            "A  +1 −1  new.rs",
-            "D  +1 −1  gone.txt"
+            "▾ src +1 −1",
+            "*└╴  a.rs +1 −1 M",
+            "  gone.txt +1 −1 D",
+            "  new.rs +1 −1 A",
         ]
     );
+    assert_eq!(count(&editor), Some((3, 3)));
     assert!(!editor.git_commit_files(seq, Ok(files())), "taken once");
 }
 
@@ -354,7 +402,7 @@ fn opening_one_already_open_focuses_it() {
         .show_document(scratch)
         .unwrap_or_else(|err| panic!("{err}"));
     run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(rows(&editor).len(), 3, "resumed over the same files");
+    assert_eq!(rows(&editor).len(), 4, "resumed over the same files");
     type_keys(&mut editor, "ret");
     assert_eq!(opening(&mut editor), None);
     assert_eq!(editor.focused_view().document(), doc);
@@ -365,7 +413,7 @@ fn an_added_file_is_all_added_and_a_deleted_one_shows_the_parent() {
     let mut editor = log();
     let (seq, ..) = listed(&mut editor);
     assert!(editor.git_commit_files(seq, Ok(files())));
-    type_keys(&mut editor, "down ret");
+    type_keys(&mut editor, "down down ret");
     let (seq, file) = opening(&mut editor).unwrap_or_else(|| panic!("no file asked"));
     assert_eq!(file.file.change, FileChange::Added);
     let read = CommitText {
@@ -391,7 +439,7 @@ fn an_added_file_is_all_added_and_a_deleted_one_shows_the_parent() {
         Some(format!("new.rs @ {}", short(2)))
     );
     run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
-    type_keys(&mut editor, "down ret");
+    type_keys(&mut editor, "up ret");
     let (seq, file) = opening(&mut editor).unwrap_or_else(|| panic!("no file asked"));
     assert_eq!(file.shown_at(), Some(&id(1)));
     let read = CommitText {
@@ -462,7 +510,7 @@ fn the_preview_reads_the_version_that_opens() {
         .unwrap_or_else(|| panic!("no preview"));
     assert_eq!(pane.title, format!("src/a.rs @ {}", short(2)));
     assert!(matches!(pane.body, PreviewBody::Text { line: 0, .. }));
-    type_keys(&mut editor, "down down");
+    type_keys(&mut editor, "down");
     editor.set_picker_room(10, Some(9));
     let deleted = editor
         .take_requests()
@@ -480,4 +528,119 @@ fn the_preview_reads_the_version_that_opens() {
         editor.picker_preview().map(|pane| pane.title),
         Some(format!("gone.txt @ {}", short(1)))
     );
+}
+
+#[test]
+fn ret_on_a_folder_folds_it_and_opens_nothing() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    type_keys(&mut editor, "up ret");
+    assert_eq!(opening(&mut editor), None);
+    assert_eq!(
+        tree_rows(&editor),
+        ["*▸ src … +1 −1", "  gone.txt +1 −1 D", "  new.rs +1 −1 A"]
+    );
+    assert!(editor.picker().is_some());
+    assert_eq!(count(&editor), Some((3, 3)));
+    type_keys(&mut editor, "A-L");
+    assert_eq!(tree_rows(&editor).len(), 4);
+    type_keys(&mut editor, "A-H");
+    assert_eq!(tree_rows(&editor).len(), 3);
+    type_keys(&mut editor, "A-l");
+    assert_eq!(tree_rows(&editor)[0], "*▾ src +1 −1");
+}
+
+#[test]
+fn a_folder_row_has_no_preview() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    type_keys(&mut editor, "up");
+    editor.take_requests();
+    editor.set_picker_room(10, Some(9));
+    assert!(
+        !editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::PreviewCommit { .. }))
+    );
+    assert!(editor.picker_preview().is_none());
+}
+
+#[test]
+fn a_query_shows_the_matches_under_their_folders() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    type_keys(&mut editor, "up ret");
+    type_keys(&mut editor, "a . r s");
+    assert_eq!(tree_rows(&editor), ["~▾ src +1 −1", "*└╴  a.rs +1 −1 M"]);
+    assert_eq!(count(&editor), Some((1, 3)));
+}
+
+#[test]
+fn folds_stay_for_the_next_commit_of_the_root_but_not_another_root() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    type_keys(&mut editor, "A-h esc");
+    let view = editor.focused();
+    let text = editor.focused_document().text().clone();
+    editor
+        .set_selection(view, Selection::point(text.line_to_char(1)))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (seq, commit, _) = listed(&mut editor);
+    assert_eq!(commit, id(1));
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    assert_eq!(tree_rows(&editor)[0], "▸ src … +1 −1");
+    assert_eq!(
+        editor.picker().and_then(glyph_editor::Picker::selected),
+        Some(1),
+        "on the first file row shown"
+    );
+    type_keys(&mut editor, "esc");
+    editor.leave_project();
+    open_log(&mut editor, "/r");
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    assert_eq!(
+        tree_rows(&editor)[0],
+        "▸ src … +1 −1",
+        "kept through a switch"
+    );
+    type_keys(&mut editor, "esc");
+    editor.leave_project();
+    open_log(&mut editor, "/s");
+    let (seq, ..) = listed_at(&mut editor, "/s");
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    assert_eq!(tree_rows(&editor)[0], "▾ src +1 −1");
+}
+
+#[test]
+fn resuming_keeps_the_query_folds_and_selection() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    type_keys(&mut editor, "A-h down esc");
+    run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        tree_rows(&editor),
+        ["▸ src … +1 −1", "*  gone.txt +1 −1 D", "  new.rs +1 −1 A"]
+    );
+    type_keys(&mut editor, "up");
+    type_keys(&mut editor, "esc");
+    run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        tree_rows(&editor)[0],
+        "*▸ src … +1 −1",
+        "a folder kept selected"
+    );
+    type_keys(&mut editor, "n e w esc");
+    run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        editor.picker().map(glyph_editor::Picker::query),
+        Some("new")
+    );
+    assert_eq!(tree_rows(&editor), ["*  new.rs +1 −1 A"]);
 }

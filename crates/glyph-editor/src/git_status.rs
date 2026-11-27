@@ -12,7 +12,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git::Repo;
 use crate::git_diff::file_bytes;
-use crate::git_tree::{ChangeFile, ChangeGroup, ChangeTree, change_files};
+use crate::git_tree::{ChangeFile, ChangeGroup, ChangeTree, FoldKeys, change_files};
 use crate::picker::{Picker, PickerId, PickerKind, Preview, Target};
 use crate::request::{Place, Request};
 use crate::typed::Line;
@@ -82,7 +82,7 @@ pub(crate) struct StatusState {
     /// they arrive.
     show_changes: BTreeSet<PathBuf>,
     /// The picker's folds of each repository root, while Glyph runs.
-    folds: BTreeMap<PathBuf, BTreeSet<(ChangeGroup, PathBuf)>>,
+    folds: BTreeMap<PathBuf, FoldKeys>,
     /// Where the picker of each repository root was closed, while Glyph
     /// runs.
     positions: BTreeMap<PathBuf, Position>,
@@ -205,7 +205,8 @@ impl Editor {
     /// What closing a picker does for the status picker: its folds and
     /// its selected row with its place in the list are kept for its root.
     pub(crate) fn close_status(&mut self, picker: &Picker) {
-        let Some(changes) = picker.changes() else {
+        let (PickerKind::GitStatus { .. }, Some(changes)) = (picker.kind(), picker.changes())
+        else {
             return;
         };
         let root = changes.root().to_path_buf();
@@ -343,7 +344,6 @@ impl Editor {
         targets
             .iter()
             .flat_map(|target| changes.files_of(target))
-            .map(|(_, path)| path)
             .filter(|path| seen.insert(path.clone()))
             .collect()
     }

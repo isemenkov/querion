@@ -234,10 +234,15 @@ const GREP: [Column; 4] = [
     Column::fill(Cut::Right).named("text"),
 ];
 const LINE: [Column; 1] = [Column::fill(Cut::Right)];
-const COMMIT_FILES: [Column; 3] = [
-    Column::up_to(1),
-    Column::up_to(16),
-    Column::fill(Cut::Left).named("path"),
+const COMMIT_FILES: [Column; 8] = [
+    Column::inline(),
+    Column::inline(),
+    Column::inline_icon(),
+    Column::inline(),
+    Column::shrink().named("path"),
+    Column::fill(Cut::Left),
+    Column::up_to(16).right(),
+    Column::up_to(1).right(),
 ];
 const PREFIXES: [Column; 3] = [
     Column::up_to(1),

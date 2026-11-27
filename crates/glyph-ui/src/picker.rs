@@ -1840,6 +1840,67 @@ mod tests {
     }
 
     #[test]
+    fn commit_tree_rows_draw_counts_dim_before_the_right_aligned_letter() {
+        let theme = Theme::default();
+        let columns = PickerKind::CommitFiles {
+            root: std::path::PathBuf::from("/w"),
+            id: glyph_editor::ObjectId::parse(&"a".repeat(40)).unwrap_or_else(|| panic!()),
+            title: String::new(),
+        }
+        .columns();
+        let target = Target::CommitDir {
+            path: std::path::PathBuf::from("/w/src"),
+        };
+        let folder = Item::new(
+            [
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("▾ ", CellStyle::Fold { open: true }),
+                Cell::styled("", CellStyle::File(FileIcon::Folder)),
+                Cell::styled("src", CellStyle::Dir),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("+4 −2", CellStyle::Dim),
+                Cell::styled("", CellStyle::Normal),
+            ],
+            target.clone(),
+        );
+        let file = Item::new(
+            [
+                Cell::guides(vec![Guide::Last], false),
+                Cell::styled("  ", CellStyle::Normal),
+                Cell::styled("", CellStyle::File(FileIcon::Rust)),
+                Cell::styled("b.rs", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("old.rs", CellStyle::Dim),
+                Cell::styled("+4 −2", CellStyle::Dim),
+                Cell::styled("R", CellStyle::Changed),
+            ],
+            target,
+        );
+        let frame = frame(&theme, false);
+        let widths = layout(columns, &[0, 0, 0, 0, 8, 6, 5, 1], 30, false);
+        let draw = |item: &Item| row_text(item, &[], &widths, columns, true, false, &frame);
+        assert_eq!(draw(&folder).text, "  ▾ src                 +4 −2");
+        let shown = draw(&file);
+        assert_eq!(shown.text, "      b.rs  old.rs      +4 −2  R");
+        let color_at = |byte: usize| {
+            shown
+                .spans
+                .iter()
+                .find(|span| span.bytes.contains(&byte))
+                .map(|span| span.color)
+        };
+        let counts = shown.text.find('+').unwrap_or_default();
+        let old = shown.text.find("old").unwrap_or_default();
+        assert_eq!(color_at(counts), color_at(old), "dim as the old path");
+        assert_ne!(
+            color_at(counts),
+            color_at(shown.text.find('b').unwrap_or_default())
+        );
+        assert_eq!(color_at(shown.text.len() - 1), Some(theme.diff_changed));
+    }
+
+    #[test]
     fn file_rows_take_an_icon_column_only_with_icons() {
         let theme = Theme::default();
         let columns = PickerKind::Files {

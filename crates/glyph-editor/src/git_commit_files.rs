@@ -2,6 +2,7 @@
 //! opened in a read-only document as it was in the commit, its changes
 //! marked against the commit's first parent.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use glyph_core::Rope;
@@ -13,7 +14,8 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git::Base;
 use crate::git_log::NOT_IN_LOG;
-use crate::picker::{Cell, CellStyle, Item, Items, PickerKind, Preview, Target};
+use crate::git_tree::{ChangeTree, FoldKeys};
+use crate::picker::{Picker, PickerKind, Preview};
 use crate::request::Request;
 use crate::window::WindowId;
 
@@ -100,7 +102,8 @@ pub(crate) struct CommitAt {
     pub(crate) path: PathBuf,
 }
 
-/// The reads asked for; only the newest answer of each is taken.
+/// The reads asked for, only the newest answer of each taken, and the
+/// picker's folds.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CommitFilesState {
     seq: u64,
@@ -108,14 +111,17 @@ pub(crate) struct CommitFilesState {
     listing: Option<(u64, WindowId, PickerKind, Option<ObjectId>)>,
     /// The file asked to open: its number and window.
     opening: Option<(u64, WindowId)>,
+    /// The picker's folds of each repository root, while Glyph runs.
+    folds: BTreeMap<PathBuf, FoldKeys>,
 }
 
 impl CommitFilesState {
-    /// Emptied for another project; the sequence goes on, so a late
-    /// answer matches nothing.
+    /// Emptied for another project but the folds; the sequence goes on,
+    /// so a late answer matches nothing.
     pub(crate) fn leave(&mut self) {
         *self = Self {
             seq: self.seq,
+            folds: std::mem::take(&mut self.folds),
             ..Self::default()
         };
     }
@@ -137,51 +143,6 @@ fn title(id: &ObjectId, subject: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     format!("{} {subject}", short(id))
-}
-
-fn count(n: Option<u64>) -> String {
-    n.map_or_else(|| "-".to_owned(), |n| n.to_string())
-}
-
-/// A row per file in `diff-tree` order: its letter in the status
-/// picker's colors, `+a −d`, and its path, `old -> new` for a rename.
-pub(crate) fn commit_file_items(
-    root: &Path,
-    id: &ObjectId,
-    parent: Option<&ObjectId>,
-    files: Vec<ChangedFile>,
-) -> Items {
-    files
-        .into_iter()
-        .map(|file| {
-            let style = match file.change {
-                FileChange::Added => CellStyle::Added,
-                FileChange::Deleted => CellStyle::Deleted,
-                FileChange::Modified
-                | FileChange::Renamed
-                | FileChange::Copied
-                | FileChange::TypeChanged => CellStyle::Changed,
-            };
-            let path = match &file.old {
-                Some(old) => format!("{} -> {}", old.display(), file.path.display()),
-                None => file.path.display().to_string(),
-            };
-            let counts = format!("+{} −{}", count(file.added), count(file.deleted));
-            Item::new(
-                [
-                    Cell::styled(file.change.letter().to_string(), style),
-                    Cell::styled(counts, CellStyle::Dim),
-                    Cell::matched(path),
-                ],
-                Target::CommitFile(Box::new(CommitFile {
-                    root: root.to_path_buf(),
-                    id: id.clone(),
-                    parent: parent.cloned(),
-                    file,
-                })),
-            )
-        })
-        .collect()
 }
 
 /// The preview of a row: the version that opens, read on a worker.
@@ -256,8 +217,52 @@ impl Editor {
         let PickerKind::CommitFiles { root, id, .. } = &kind else {
             return;
         };
-        let items = commit_file_items(root, id, parent, files);
-        self.open_picker(kind, items, false);
+        let files: Vec<CommitFile> = files
+            .into_iter()
+            .map(|file| CommitFile {
+                root: root.clone(),
+                id: id.clone(),
+                parent: parent.cloned(),
+                file,
+            })
+            .collect();
+        let folds = self
+            .commit_files
+            .folds
+            .get(root)
+            .cloned()
+            .unwrap_or_default();
+        let mut tree = ChangeTree::new(root.clone(), folds);
+        tree.set_commit_files(&files);
+        self.open_commit_tree(kind, tree);
+    }
+
+    /// Opens the commit files picker over `tree`, on its first file row
+    /// shown.
+    pub(crate) fn open_commit_tree(
+        &mut self,
+        kind: PickerKind,
+        tree: ChangeTree,
+    ) -> Option<crate::picker::PickerId> {
+        let id = self.open_picker_with(|id| Picker::with_changes(id, kind, tree))?;
+        if let Some(picker) = &mut self.window.picker {
+            picker.change_changes(|tree| tree.first_unfolded_file());
+            picker.stop_walking();
+        }
+        Some(id)
+    }
+
+    /// What closing a picker does for the commit files picker: its folds
+    /// are kept for its root.
+    pub(crate) fn close_commit_files(&mut self, picker: &Picker) {
+        if !matches!(picker.kind(), PickerKind::CommitFiles { .. }) {
+            return;
+        }
+        if let Some(changes) = picker.changes() {
+            self.commit_files
+                .folds
+                .insert(changes.root().to_path_buf(), changes.folds().clone());
+        }
     }
 
     /// The document showing `at`, if one is open.
@@ -399,50 +404,6 @@ mod tests {
             ..file
         };
         assert_eq!(root.shown_at(), None);
-    }
-
-    #[test]
-    fn rows_show_the_letter_counts_and_path() {
-        let files = vec![
-            changed(FileChange::Added, "a.rs", None),
-            changed(FileChange::Renamed, "d/new.rs", Some("old.rs")),
-            ChangedFile {
-                added: None,
-                deleted: None,
-                ..changed(FileChange::Deleted, "img.png", None)
-            },
-        ];
-        let items = commit_file_items(Path::new("/r"), &id(A), Some(&id(B)), files);
-        let cells: Vec<Vec<(String, CellStyle)>> = items
-            .iter()
-            .map(|item| {
-                item.cells
-                    .iter()
-                    .map(|cell| (cell.text.to_string(), cell.style))
-                    .collect()
-            })
-            .collect();
-        assert_eq!(
-            cells,
-            [
-                vec![
-                    ("A".to_owned(), CellStyle::Added),
-                    ("+3 −0".to_owned(), CellStyle::Dim),
-                    ("a.rs".to_owned(), CellStyle::Normal),
-                ],
-                vec![
-                    ("R".to_owned(), CellStyle::Changed),
-                    ("+3 −1".to_owned(), CellStyle::Dim),
-                    ("old.rs -> d/new.rs".to_owned(), CellStyle::Normal),
-                ],
-                vec![
-                    ("D".to_owned(), CellStyle::Deleted),
-                    ("+- −-".to_owned(), CellStyle::Dim),
-                    ("img.png".to_owned(), CellStyle::Normal),
-                ],
-            ]
-        );
-        assert!(items.iter().all(|item| item.cells[2].matched));
     }
 
     #[test]

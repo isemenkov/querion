@@ -2398,8 +2398,10 @@ do nothing.
   shown for a query with context rows and the best match, the guides
   and fold markers; the `Folds` trait folds by the owner's keys); its
   items are those rows, built again on every query or fold change. The
-  git status picker's tree ([git.md](git.md#status-picker)) is the
-  other user, so both fold, search and skip context rows alike; the
+  git status picker's tree ([git.md](git.md#status-picker)), also the
+  commit files picker's ([git.md](git.md#commit-files), change
+  [207](../plans/changes/207-commit-files-tree.md)), is the other
+  user, so they fold, search and skip context rows alike; the
   picker keeps a tree's marks by target, those folded away or not
   matched kept and counted. Until the symbols land the
   list is loading (`walking`, [ui.md](ui.md#loader)). The selection starts on the innermost
