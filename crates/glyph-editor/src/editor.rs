@@ -1614,6 +1614,37 @@ impl Editor {
         if !self.is_current(document, version) {
             return Ok(false);
         }
+        self.apply_sealed(document, changes)?;
+        let doc = self.document_mut(document)?;
+        debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
+        doc.saved = Some(doc.history.current());
+        doc.encoding = file.encoding;
+        let hex_changed =
+            (doc.read_only == Some(ReadOnly::Hex)) != (file.read_only == Some(ReadOnly::Hex));
+        doc.read_only = file.read_only;
+        doc.line_ending = detect_line_ending(doc.rope.slice(..));
+        doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
+        self.map_spots(document, changes);
+        if hex_changed {
+            self.pick_language(document);
+            self.ask_git(document);
+        }
+        self.map_views(document, changes);
+        Ok(true)
+    }
+
+    /// Applies `changes` to the text as one sealed revision that undo can
+    /// take back, as a change from outside the editor: no view's
+    /// selection is the one it was made from.
+    ///
+    /// # Errors
+    ///
+    /// `History` if `changes` does not fit the text. Nothing changes then.
+    pub(crate) fn apply_sealed(
+        &mut self,
+        document: DocumentId,
+        changes: &ChangeSet,
+    ) -> Result<(), EditorError> {
         let before = self
             .views
             .values()
@@ -1627,24 +1658,23 @@ impl Editor {
         doc.history.apply(&tx, &before, &mut doc.rope, now)?;
         doc.edited(text_before, changes);
         doc.history.seal();
-        debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
-        doc.saved = Some(doc.history.current());
-        doc.encoding = file.encoding;
-        let hex_changed =
-            (doc.read_only == Some(ReadOnly::Hex)) != (file.read_only == Some(ReadOnly::Hex));
-        doc.read_only = file.read_only;
-        doc.line_ending = detect_line_ending(doc.rope.slice(..));
-        doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
         if !changes.is_identity() {
             doc.version += 1;
             doc.symbols.ask_again();
         }
-        let last = doc.rope.len_lines() - 1;
-        self.map_spots(document, changes);
-        if hex_changed {
-            self.pick_language(document);
-            self.ask_git(document);
-        }
+        Ok(())
+    }
+
+    /// Maps the selections of the views on the document through
+    /// `changes`, applied by `apply_sealed`, and settles them.
+    pub(crate) fn map_views(&mut self, document: DocumentId, changes: &ChangeSet) {
+        let Some(last) = self
+            .documents
+            .get(&document)
+            .map(|doc| doc.rope.len_lines() - 1)
+        else {
+            return;
+        };
         let ids: Vec<ViewId> = self
             .views
             .iter()
@@ -1660,7 +1690,6 @@ impl Editor {
             self.settle_view(id);
         }
         self.scroll_to_cursor(self.window.focused);
-        Ok(true)
     }
 
     /// The status message, shown until the next key.
@@ -2212,6 +2241,7 @@ impl Editor {
         to: Option<PathBuf>,
         force: bool,
     ) -> Result<Request, EditorError> {
+        self.commit_save_asked(document);
         let doc = self.writable(document)?;
         let (path, rename) = match to {
             Some(path) => (path, true),

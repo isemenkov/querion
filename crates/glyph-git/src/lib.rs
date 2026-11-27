@@ -26,8 +26,9 @@ pub use branch::{
 };
 pub use commit::{
     BRANCH_ARGS, COMMENT_CHAR_ARGS, COMMITTED_ARGS, CONFLICTED_ARGS, CommentChar,
-    LAST_MESSAGE_ARGS, MERGE_MESSAGE_FILE, MESSAGE_FILE, SEQUENCE_HEADS, STAGED_ARGS, Staged,
-    Template, commit_args, parse_comment_char, parse_hash_text, parse_paths, parse_staged, strip,
+    LAST_MESSAGE_ARGS, MERGE_MESSAGE_FILE, MESSAGE_FILE, REFLOG_MESSAGES_ARGS, SEQUENCE_HEADS,
+    STAGED_ARGS, Staged, Template, block_range, commit_args, heading, parse_comment_char,
+    parse_hash_text, parse_messages, parse_paths, parse_staged, strip,
 };
 pub use commit_files::{ChangedFile, FileChange, FileSide, commit_files_args, parse_commit_files};
 pub use graph::{

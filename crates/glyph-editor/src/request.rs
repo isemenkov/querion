@@ -286,6 +286,16 @@ pub enum Request {
         amend: bool,
         open: Vec<PathBuf>,
     },
+    /// Read the heading and staged files of the open commit message of
+    /// `repo` again, for a new commit or, with `amend`, for amending
+    /// `HEAD`, as comment lines starting with `comment`. The answer goes
+    /// to `Editor::git_commit_comments` with `seq`.
+    GitCommitComments {
+        seq: u64,
+        repo: Repo,
+        comment: String,
+        amend: bool,
+    },
     /// `git commit` in `repo` with the message in `file`, lines starting
     /// with `comment` dropped, amending `HEAD` with `amend`; the outcome
     /// goes to `Editor::git_committed`. A second one waiting while one

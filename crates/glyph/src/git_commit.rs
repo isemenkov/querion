@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use glyph_editor::{CommitMessage, CommitOutcome, Editor, Repo, Request, StatusAt};
 use glyph_git::{CommentChar, Staged, Template};
-use log::warn;
+use log::{debug, warn};
 
 use crate::activity::Loader;
 use crate::git::{GitError, MAX_ANSWER, RunError, Runner, message};
@@ -21,6 +21,10 @@ pub(crate) enum CommitDone {
         result: Result<CommitMessage, String>,
     },
     Committed(CommitOutcome),
+    Comments {
+        seq: u64,
+        result: Result<String, String>,
+    },
 }
 
 /// A commit to run.
@@ -62,7 +66,8 @@ impl CommitJobs {
         self.running
     }
 
-    /// `GitCommitMessage` and `GitCommit`; others are ignored.
+    /// `GitCommitMessage`, `GitCommitComments` and `GitCommit`; others
+    /// are ignored.
     pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
     where
         T: From<CommitDone> + Send + 'static,
@@ -87,6 +92,33 @@ impl CommitJobs {
                     },
                     move |message| {
                         T::from(CommitDone::Message {
+                            seq,
+                            result: Err(message),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
+            Request::GitCommitComments {
+                seq,
+                repo,
+                comment,
+                amend,
+            } => {
+                let runner = self.runner.clone();
+                let started = workers.blocking(
+                    move || {
+                        let result = comments(&runner, &repo, &comment, amend).map_err(|err| {
+                            let message = message(&err);
+                            debug!("cannot refresh the commit message: {message}");
+                            message
+                        });
+                        T::from(CommitDone::Comments { seq, result })
+                    },
+                    move |message| {
+                        T::from(CommitDone::Comments {
                             seq,
                             result: Err(message),
                         })
@@ -154,6 +186,10 @@ impl CommitJobs {
         match done {
             CommitDone::Message { seq, result } => {
                 editor.git_commit_message(seq, result);
+                None
+            }
+            CommitDone::Comments { seq, result } => {
+                editor.git_commit_comments(seq, result);
                 None
             }
             CommitDone::Committed(outcome) => {
@@ -231,14 +267,13 @@ pub(crate) fn write_message(
             comment,
         });
     }
-    let last = if head {
-        let out = runner.run(&root, glyph_git::LAST_MESSAGE_ARGS, None, MAX_ANSWER)?;
-        glyph_git::parse_hash_text(&out)
+    let (heading, last) = heading(runner, &root, head, amend)?;
+    let mut known = if head {
+        reflog_messages(runner, &root)
     } else {
-        None
+        Vec::new()
     };
-    let branch = read_or_none(runner, &root, glyph_git::BRANCH_ARGS)?
-        .map(|out| String::from_utf8_lossy(&out).trim_end().to_owned());
+    known.extend(last.clone());
     let left = fs::read_to_string(&path).ok();
     let merge = sequence
         .then(|| fs::read_to_string(repo.git_dir.join(glyph_git::MERGE_MESSAGE_FILE)).ok())
@@ -247,15 +282,10 @@ pub(crate) fn write_message(
         &comment_char,
         left.as_deref(),
         merge.as_deref(),
-        last.as_ref().map(|(_, text)| text.as_str()),
-        amend,
+        &known,
+        last.as_deref().filter(|_| amend),
     );
     let comment = comment_char.prefix(&draft);
-    let heading = match (&last, amend, branch) {
-        (Some((hash, _)), true, _) => format!("Amending {hash}"),
-        (_, _, Some(branch)) => format!("Committing on {branch}"),
-        _ => "Committing on a detached HEAD".to_owned(),
-    };
     let text = template_text(&draft, &comment, &heading, &staged);
     fs::write(&path, text).map_err(|err| {
         GitError::Failed(format!("cannot write {}: {err}", glyph_git::MESSAGE_FILE))
@@ -265,6 +295,67 @@ pub(crate) fn write_message(
         path,
         comment,
     })
+}
+
+/// The heading of the message and, when `head` exists, its message.
+fn heading(
+    runner: &Runner,
+    root: &Path,
+    head: bool,
+    amend: bool,
+) -> Result<(String, Option<String>), GitError> {
+    let last = if head {
+        let out = runner.run(root, glyph_git::LAST_MESSAGE_ARGS, None, MAX_ANSWER)?;
+        glyph_git::parse_hash_text(&out)
+    } else {
+        None
+    };
+    let branch = read_or_none(runner, root, glyph_git::BRANCH_ARGS)?
+        .map(|out| String::from_utf8_lossy(&out).trim_end().to_owned());
+    let amending = last
+        .as_ref()
+        .filter(|_| amend)
+        .map(|(hash, _)| hash.as_str());
+    let heading = glyph_git::heading(amending, branch.as_deref());
+    Ok((heading, last.map(|(_, text)| text)))
+}
+
+/// The messages of the commits `HEAD` pointed to lately; none when the
+/// reflog cannot be read.
+fn reflog_messages(runner: &Runner, root: &Path) -> Vec<String> {
+    match runner.run(root, glyph_git::REFLOG_MESSAGES_ARGS, None, MAX_ANSWER) {
+        Ok(out) => glyph_git::parse_messages(&out),
+        Err(err) => {
+            debug!(
+                "cannot read the reflog of {}: {}",
+                root.display(),
+                message(&err.into())
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// The comment lines of the open message of `repo`: its heading and
+/// staged files as they are now.
+///
+/// # Errors
+///
+/// `git` missing or failing.
+fn comments(runner: &Runner, repo: &Repo, comment: &str, amend: bool) -> Result<String, GitError> {
+    let root = &repo.root;
+    let head = read_or_none(runner, root, glyph_git::HEAD_ARGS)?.is_some();
+    let out = runner.run(root, glyph_git::STAGED_ARGS, None, MAX_ANSWER)?;
+    let staged = glyph_git::parse_staged(&out)
+        .ok_or_else(|| GitError::Failed("git diff gave unreadable output".to_owned()))?;
+    let (heading, _) = heading(runner, root, head, amend)?;
+    Ok(Template {
+        draft: "",
+        comment,
+        heading: &heading,
+        staged: &staged,
+    }
+    .comments())
 }
 
 fn template_text(draft: &str, comment: &str, heading: &str, staged: &[Staged]) -> String {
@@ -278,34 +369,36 @@ fn template_text(draft: &str, comment: &str, heading: &str, staged: &[Staged]) -
 }
 
 /// The text the message starts from: a draft `left` in the file by an
-/// earlier attempt, kept unless it is the last commit's message, which
-/// git leaves there after each commit; else the merge's message, else
-/// the last commit's when amending, else nothing.
+/// earlier attempt, kept unless it is one of the `known` messages of
+/// commits `HEAD` pointed to lately, which git leaves there after each
+/// commit; else the merge's message, else `amended`, the last commit's
+/// message when amending, else nothing.
 fn draft(
     comment_char: &CommentChar,
     left: Option<&str>,
     merge: Option<&str>,
-    last: Option<&str>,
-    amend: bool,
+    known: &[String],
+    amended: Option<&str>,
 ) -> String {
     let prefix = match comment_char {
         CommentChar::Prefix(prefix) => prefix.as_str(),
         CommentChar::Auto => "#",
     };
-    let last_text = last.map(|last| glyph_git::strip(last, prefix));
     let left = left
         .map(|left| glyph_git::strip(left, prefix))
-        .filter(|left| !left.is_empty() && Some(left) != last_text.as_ref());
+        .filter(|left| {
+            !left.is_empty()
+                && !known
+                    .iter()
+                    .any(|known| glyph_git::strip(known, prefix) == *left)
+        });
     if let Some(left) = left {
         return left;
     }
     if let Some(merge) = merge {
         return merge.to_owned();
     }
-    match last {
-        Some(last) if amend => last.to_owned(),
-        _ => String::new(),
-    }
+    amended.unwrap_or_default().to_owned()
 }
 
 /// Runs `git commit` for `job` once no file is conflicted and the
@@ -509,6 +602,100 @@ mod tests {
         git(&root, &["add", "a.txt"]);
         let (_, path, _) = ready(&root, false);
         assert!(read(&path).starts_with("\n# Committing on "));
+    }
+
+    fn stage_change(root: &Path, text: &str) {
+        write(&root.join("a.txt"), text);
+        git(root, &["add", "a.txt"]);
+    }
+
+    fn starts_empty(root: &Path) {
+        let (_, path, _) = ready(root, false);
+        let text = read(&path);
+        assert!(text.starts_with("\n# Committing on "), "{text:?}");
+    }
+
+    #[test]
+    fn a_leftover_after_switching_to_an_older_commit_is_not_a_draft() {
+        let (_dir, root) = repo("commit-left-switch");
+        stage_change(&root, "changed\n");
+        git(&root, &["commit", "-q", "-m", "Second"]);
+        git(&root, &["checkout", "-q", "-b", "other", "HEAD~1"]);
+        stage_change(&root, "other\n");
+        starts_empty(&root);
+        assert!(read(&root.join(".git/COMMIT_EDITMSG")).contains("# Committing on other\n"));
+    }
+
+    #[test]
+    fn a_leftover_after_head_moved_without_a_commit_is_not_a_draft() {
+        let (_dir, root) = repo("commit-left-moved");
+        stage_change(&root, "changed\n");
+        git(&root, &["commit", "-q", "-m", "Mine"]);
+        let made = git(
+            &root,
+            &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Theirs"],
+        );
+        git(
+            &root,
+            &["update-ref", "-m", "moved", "HEAD", made.trim_end()],
+        );
+        assert_eq!(subject(&root), "Theirs");
+        stage_change(&root, "again\n");
+        starts_empty(&root);
+    }
+
+    #[test]
+    fn an_earlier_commits_message_is_not_a_draft() {
+        let (_dir, root) = repo("commit-left-earlier");
+        stage_change(&root, "one\n");
+        git(&root, &["commit", "-q", "-m", "One"]);
+        stage_change(&root, "two\n");
+        git(&root, &["commit", "-q", "-m", "Two"]);
+        write(
+            &root.join(".git/COMMIT_EDITMSG"),
+            "One\n\n# Committing on main\n",
+        );
+        stage_change(&root, "three\n");
+        starts_empty(&root);
+    }
+
+    #[test]
+    fn without_a_reflog_the_last_message_is_still_not_a_draft() {
+        let (_dir, root) = repo("commit-left-no-reflog");
+        git(&root, &["config", "core.logAllRefUpdates", "false"]);
+        fs::remove_dir_all(root.join(".git/logs")).unwrap_or_else(|err| panic!("{err}"));
+        stage_change(&root, "changed\n");
+        git(&root, &["commit", "-q", "-m", "Unlogged"]);
+        assert!(!root.join(".git/logs/HEAD").exists());
+        stage_change(&root, "again\n");
+        starts_empty(&root);
+    }
+
+    fn comments_of(root: &Path, amend: bool) -> String {
+        let (repo, _, comment) = ready(root, amend);
+        comments(&runner(), &repo, &comment, amend).unwrap_or_else(|err| panic!("{err:?}"))
+    }
+
+    #[test]
+    fn the_comments_follow_the_branch_and_the_index() {
+        let (_dir, root) = repo("commit-comments");
+        stage_change(&root, "changed\n");
+        let (repo, _, _) = ready(&root, false);
+        git(&root, &["checkout", "-q", "-b", "dev"]);
+        assert_eq!(
+            comments(&runner(), &repo, ";", false).unwrap_or_else(|err| panic!("{err:?}")),
+            "; Committing on dev\n; Staged:\n;   M a.txt\n"
+        );
+        git(&root, &["reset", "-q"]);
+        assert_eq!(
+            comments(&runner(), &repo, "#", false).unwrap_or_else(|err| panic!("{err:?}")),
+            "# Committing on dev\n# No staged changes\n"
+        );
+        let hash = git(&root, &["log", "-1", "--format=%h"]);
+        assert_eq!(
+            comments_of(&root, true),
+            format!("# Amending {}\n# No staged changes\n", hash.trim_end())
+        );
     }
 
     #[test]

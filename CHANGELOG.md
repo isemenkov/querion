@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.55] - 2026-11-27 (untagged)
+
+### Fixed
+
+- A commit message no longer starts from an earlier commit's message
+  after more commits, a pull or a branch switch.
+- An open commit message's heading and staged files follow the
+  repository: a branch switch, staging and unstaging, `git_commit` and
+  `git_commit_amend` update them, the text above left as typed.
+
 ## [0.11.54] - 2026-11-26 (untagged)
 
 ### Added

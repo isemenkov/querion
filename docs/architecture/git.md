@@ -463,9 +463,16 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   (`Committing on a detached HEAD`), or `Amending <hash7>`, then
   `Staged:` and the staged files as `  M path` (`  R old -> new`), or
   `No staged changes`. The draft is, in order: non-comment text left in
-  the file by an earlier attempt, unless it is `HEAD`'s message (git
-  leaves the last message there after every commit, from a terminal
-  too); `<git dir>/MERGE_MSG` during a merge, cherry-pick or revert;
+  the file by an earlier attempt, unless it is the message of a commit
+  `HEAD` pointed to lately (git leaves the last message there after
+  every commit, from a terminal too, and `HEAD` may have moved since by
+  a pull, checkout, reword or rebase): since change
+  [206](../plans/changes/206-commit-draft-leftover.md) the messages of
+  the last 50 entries of `HEAD`'s reflog (`log -g --max-count=50
+  --format=%B%x00 HEAD`) and `HEAD`'s own, which is the only one when
+  the reflog is missing or unreadable (`core.logAllRefUpdates` off),
+  all compared after stripping; a failed attempt's text matches no
+  commit and stays; `<git dir>/MERGE_MSG` during a merge, cherry-pick or revert;
   `HEAD`'s message (`log -1 --format=%h%x00%B`) when amending; else
   empty. The comment prefix is `core.commentChar` (`#` unset); `auto`
   picks the first of `#;@!$%^&|:` no draft line starts with. A message
@@ -473,6 +480,25 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   focused, keeping its text and prefix. It takes the language named
   `git-commit` when `languages.toml` has one, else its file's; the
   status line shows `commit` for its file name.
+- **Refresh** (change 206): the comment block of an open message (its
+  last heading line, `<prefix> Committing on …` or `<prefix> Amending
+  …`, through the end, when every line below the heading is a comment
+  or blank) is read again (`Request::GitCommitComments { seq, repo,
+  comment, amend }`, a blocking job reading `HEAD`, the branch and the
+  staged files as above; only the newest answer,
+  `Editor::git_commit_comments`, is taken) when `git_commit` or
+  `git_commit_amend` focuses it (amend switching the heading to
+  `Amending <hash7>` and back), on a watcher event of its repository
+  and wherever `Git::refresh_all` runs (focus, status writes, switch,
+  pull, operations, a commit that failed). Not while its commit runs.
+  The new block replaces the old one as one sealed revision (undo takes
+  it back, selections map through it); text above it, comment lines
+  there too, is never touched, a message without a heading or with
+  text below it is left as it is, and the same block changes nothing.
+  The draft itself is never rewritten. A message that read unmodified
+  is saved right away and reads unmodified again: that save does not
+  commit and leaves the status message as it was, unless a save of the
+  document is asked before it finishes. A modified one stays modified.
 - **Commit on save**: when the save of the message document finishes
   (`:write`, `:wq`, a save then `buffer_close`),
   `Editor::commit_saved` asks for `Request::GitCommit { repo, file,
@@ -958,7 +984,10 @@ whose state the open explorer shows (a change there reads its status
 again), and since change
 [176](../plans/changes/176-dashboard-current-project.md) for the
 project's repository while a dashboard shows its branch (a change
-there reads its `HEAD` again), it watches the git dir (`HEAD`, `index`,
+there reads its `HEAD` again), and since change
+[206](../plans/changes/206-commit-draft-leftover.md) for the open
+commit message's repository, whose file lives in the git dir (a change
+there reads its comment block again), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
 differs (`packed-refs`) and every directory under `refs/`, a watch
 added for each directory made later. Changes to `*.lock`, `objects`
@@ -967,7 +996,7 @@ rename is the change. Changes of one repository within 200 ms come out
 together and start one refresh; `IN_Q_OVERFLOW` refreshes every
 repository. Two worktrees sharing a common dir share its watches.
 Watches go when the repository has no open document, git log,
-explorer or dashboard left. A watch that
+explorer, dashboard or commit message left. A watch that
 fails (`ENOSPC` past `fs.inotify.max_user_watches`, a file system
 without inotify) logs at `warn` once and that repository falls back to
 the other triggers.

@@ -165,6 +165,7 @@ fn route(request: &Request) -> Route {
         | Request::GitStageFiles { .. }
         | Request::GitOperation { .. }
         | Request::GitCommitMessage { .. }
+        | Request::GitCommitComments { .. }
         | Request::GitCommit { .. }
         | Request::GitRewordMessage { .. }
         | Request::GitReword(_)

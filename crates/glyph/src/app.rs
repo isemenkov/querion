@@ -1742,7 +1742,7 @@ impl App {
         if touched.project {
             self.editor.refresh_project_head();
         }
-        if touched.log || touched.explorer || touched.project {
+        if touched.log || touched.explorer || touched.project || touched.commit {
             self.requests();
         }
     }
@@ -3056,7 +3056,9 @@ impl App {
                 | Request::GitStageFiles { .. }) => {
                     self.git_status.request(&self.workers, request);
                 }
-                request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
+                request @ (Request::GitCommitMessage { .. }
+                | Request::GitCommitComments { .. }
+                | Request::GitCommit { .. }) => {
                     self.git_commit.request(&self.workers, request);
                 }
                 request @ (Request::GitRewordMessage { .. } | Request::GitReword(_)) => {
@@ -3135,6 +3137,8 @@ impl App {
             .watch_explorer(&self.workers, self.editor.explorer_repo());
         self.git
             .watch_project(&self.workers, self.editor.project_repo());
+        self.git
+            .watch_commit(&self.workers, self.editor.commit_repo());
     }
 
     /// Starts the worker job a request asks for, or queues it behind the

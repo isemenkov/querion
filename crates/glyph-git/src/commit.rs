@@ -1,5 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write;
+use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,11 @@ pub const BRANCH_ARGS: &[&str] = &["symbolic-ref", "--quiet", "--short", "HEAD"]
 
 /// The short hash and full message of `HEAD`, NUL between.
 pub const LAST_MESSAGE_ARGS: &[&str] = &["log", "-1", "--format=%h%x00%B"];
+
+/// The messages of the commits of the last 50 entries of `HEAD`'s
+/// reflog, newest first, each followed by a NUL.
+pub const REFLOG_MESSAGES_ARGS: &[&str] =
+    &["log", "-g", "--max-count=50", "--format=%B%x00", "HEAD"];
 
 /// The short hash and subject of `HEAD`, NUL between.
 pub const COMMITTED_ARGS: &[&str] = &["log", "-1", "--format=%h%x00%s"];
@@ -157,6 +163,61 @@ pub fn parse_hash_text(out: &[u8]) -> Option<(String, String)> {
     (!hash.is_empty()).then(|| (hash.to_owned(), rest.trim_end_matches('\n').to_owned()))
 }
 
+/// The messages `REFLOG_MESSAGES_ARGS` listed, blank ones dropped.
+#[must_use]
+pub fn parse_messages(out: &[u8]) -> Vec<String> {
+    out.split(|&byte| byte == 0)
+        .map(|message| {
+            String::from_utf8_lossy(message)
+                .trim_matches('\n')
+                .to_owned()
+        })
+        .filter(|message| !message.trim().is_empty())
+        .collect()
+}
+
+const COMMITTING_ON: &str = "Committing on ";
+const AMENDING: &str = "Amending ";
+
+/// The heading of a commit message: `Amending <hash>` when `amending`
+/// names one, else `Committing on <branch>`, else `Committing on a
+/// detached HEAD`.
+#[must_use]
+pub fn heading(amending: Option<&str>, branch: Option<&str>) -> String {
+    match (amending, branch) {
+        (Some(hash), _) => format!("{AMENDING}{hash}"),
+        (None, Some(branch)) => format!("{COMMITTING_ON}{branch}"),
+        (None, None) => format!("{COMMITTING_ON}a detached HEAD"),
+    }
+}
+
+/// The bytes of `text` from its last heading line, as `heading` makes
+/// it after `comment` and a space, to the end; `None` without one, or
+/// when a line below it is neither a comment line nor blank.
+#[must_use]
+pub fn block_range(text: &str, comment: &str) -> Option<Range<usize>> {
+    let mut start = None;
+    let mut at = 0;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let heading = line
+            .strip_prefix(comment)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .and_then(|rest| {
+                rest.strip_prefix(COMMITTING_ON)
+                    .or_else(|| rest.strip_prefix(AMENDING))
+            })
+            .is_some_and(|rest| !rest.trim().is_empty());
+        if heading {
+            start = Some(at);
+        } else if !line.starts_with(comment) && !line.trim().is_empty() {
+            start = None;
+        }
+        at += raw.len();
+    }
+    start.map(|start| start..text.len())
+}
+
 /// `text` as `--cleanup=strip` leaves it: lines starting with `comment`
 /// dropped, trailing spaces cut, runs of blank lines made one and blank
 /// lines at the start and end dropped.
@@ -185,6 +246,13 @@ pub fn strip(text: &str, comment: &str) -> String {
 
 /// The draft, a blank line, then `heading` as a comment line.
 pub(crate) fn headed(draft: &str, comment: &str, heading: &str) -> String {
+    let mut text = above(draft);
+    let _ = writeln!(text, "{comment} {heading}");
+    text
+}
+
+/// The draft and a blank line after it.
+fn above(draft: &str) -> String {
     let draft = draft.trim_end_matches('\n');
     let mut text = String::new();
     if !draft.is_empty() {
@@ -192,7 +260,6 @@ pub(crate) fn headed(draft: &str, comment: &str, heading: &str) -> String {
         text.push('\n');
     }
     text.push('\n');
-    let _ = writeln!(text, "{comment} {heading}");
     text
 }
 
@@ -208,12 +275,20 @@ pub struct Template<'a> {
 }
 
 impl Template<'_> {
-    /// The draft, a blank line, then the comment lines: the heading and
-    /// the staged files as `  M path`.
+    /// The draft, a blank line, then the comment lines.
     #[must_use]
     pub fn text(&self) -> String {
+        let mut text = above(self.draft);
+        text.push_str(&self.comments());
+        text
+    }
+
+    /// The comment lines: the heading and the staged files as `  M path`.
+    #[must_use]
+    pub fn comments(&self) -> String {
         let comment = self.comment;
-        let mut text = headed(self.draft, comment, self.heading);
+        let mut text = String::new();
+        let _ = writeln!(text, "{comment} {}", self.heading);
         if self.staged.is_empty() {
             let _ = writeln!(text, "{comment} No staged changes");
         } else {
@@ -340,6 +415,86 @@ mod tests {
             template.text(),
             "Fix it\n\nBody\n\n; Amending abc1234\n; No staged changes\n"
         );
+    }
+
+    #[test]
+    fn reflog_messages_are_split() {
+        let out = b"Second\n\x00\nFirst\n\nBody\n\x00\n";
+        assert_eq!(parse_messages(out), ["Second", "First\n\nBody"]);
+        assert_eq!(parse_messages(b""), Vec::<String>::new());
+        assert_eq!(parse_messages(b"\n"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn headings_name_the_amended_commit_or_the_branch() {
+        assert_eq!(heading(Some("abc1234"), Some("main")), "Amending abc1234");
+        assert_eq!(heading(None, Some("main")), "Committing on main");
+        assert_eq!(heading(None, None), "Committing on a detached HEAD");
+    }
+
+    fn block<'a>(text: &'a str, comment: &str) -> Option<&'a str> {
+        block_range(text, comment).map(|range| &text[range])
+    }
+
+    #[test]
+    fn the_block_runs_from_the_heading_to_the_end() {
+        for heading in [
+            "Committing on main",
+            "Committing on a detached HEAD",
+            "Amending abc1234",
+        ] {
+            let text = format!("Fix\n\n# {heading}\n# Staged:\n#   M a\n");
+            assert_eq!(
+                block(&text, "#"),
+                Some(format!("# {heading}\n# Staged:\n#   M a\n").as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn comments_above_the_heading_are_kept() {
+        let text = "Fix\n# mine\n\n# Committing on main\n# No staged changes\n\n";
+        assert_eq!(
+            block(text, "#"),
+            Some("# Committing on main\n# No staged changes\n\n")
+        );
+    }
+
+    #[test]
+    fn text_below_the_block_or_no_heading_leaves_none() {
+        assert_eq!(block("Fix\n\n# Committing on main\nmore\n", "#"), None);
+        assert_eq!(block("Fix\n\n# Staged:\n#   M a\n", "#"), None);
+        assert_eq!(block("Fix\n# Committing on \n", "#"), None);
+        assert_eq!(block("", "#"), None);
+    }
+
+    #[test]
+    fn the_last_heading_wins() {
+        let text = "# Committing on old\nquoted\n\n# Amending abc1234\n# Staged:\n";
+        assert_eq!(block(text, "#"), Some("# Amending abc1234\n# Staged:\n"));
+    }
+
+    #[test]
+    fn the_block_takes_the_prefix_given() {
+        let text = "Fix\n\n# Committing on main\n; Committing on dev\n; Staged:\n";
+        assert_eq!(block(text, ";"), Some("; Committing on dev\n; Staged:\n"));
+        assert_eq!(block("Fix\n\n;Committing on dev\n", ";"), None);
+    }
+
+    #[test]
+    fn the_comments_are_the_text_below_the_draft() {
+        let files = [staged('A', "b", None)];
+        let template = Template {
+            draft: "Fix\n",
+            comment: "#",
+            heading: "Committing on main",
+            staged: &files,
+        };
+        assert_eq!(
+            template.comments(),
+            "# Committing on main\n# Staged:\n#   A b\n"
+        );
+        assert_eq!(template.text(), format!("Fix\n\n{}", template.comments()));
     }
 
     #[test]

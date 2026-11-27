@@ -835,17 +835,27 @@ enum Watched {
     Explorer,
     /// The project's repository, while a dashboard shows its branch.
     Project,
+    /// The open commit message's repository, for its heading and staged
+    /// files.
+    Commit,
 }
 
-const WATCHED: [Watched; 3] = [Watched::Log, Watched::Explorer, Watched::Project];
+const WATCHED: [Watched; 4] = [
+    Watched::Log,
+    Watched::Explorer,
+    Watched::Project,
+    Watched::Commit,
+];
 
 /// Which of the git log's, the explorer's and the dashboard's
 /// repositories a watched change was in.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Touched {
     pub(crate) log: bool,
     pub(crate) explorer: bool,
     pub(crate) project: bool,
+    pub(crate) commit: bool,
 }
 
 /// The git side of the open documents.
@@ -867,6 +877,8 @@ pub(crate) struct Git {
     /// The git dir of the project's repository, watched for the
     /// dashboard's branch.
     project_dir: Option<PathBuf>,
+    /// The git dir of the open commit message's repository.
+    commit_dir: Option<PathBuf>,
     diffs: Diffs,
     /// Index writes by document, one running at a time.
     writes: BTreeMap<DocumentId, Latest<WriteJob>>,
@@ -887,6 +899,7 @@ impl Git {
             log_dir: None,
             explorer_dir: None,
             project_dir: None,
+            commit_dir: None,
             diffs: Diffs::default(),
             writes: BTreeMap::new(),
             loader: Loader::default(),
@@ -924,11 +937,21 @@ impl Git {
         self.watch_for(workers, Watched::Project, repo);
     }
 
+    /// Watches the open commit message's repository, `None` once none is
+    /// open.
+    pub(crate) fn watch_commit<T>(&mut self, workers: &Workers<T>, repo: Option<&Repo>)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        self.watch_for(workers, Watched::Commit, repo);
+    }
+
     fn slot(&self, watched: Watched) -> Option<&PathBuf> {
         match watched {
             Watched::Log => self.log_dir.as_ref(),
             Watched::Explorer => self.explorer_dir.as_ref(),
             Watched::Project => self.project_dir.as_ref(),
+            Watched::Commit => self.commit_dir.as_ref(),
         }
     }
 
@@ -940,6 +963,7 @@ impl Git {
             Watched::Log => &mut self.log_dir,
             Watched::Explorer => &mut self.explorer_dir,
             Watched::Project => &mut self.project_dir,
+            Watched::Commit => &mut self.commit_dir,
         };
         if slot.as_ref() == repo.map(|repo| &repo.git_dir) {
             return;
@@ -964,7 +988,7 @@ impl Git {
     }
 
     /// Whether the git dir is still watched for a document, the git log,
-    /// the explorer or the dashboard.
+    /// the explorer, the dashboard or the commit message.
     fn kept(&self, git_dir: &Path) -> bool {
         self.repos.contains_key(git_dir)
             || WATCHED
@@ -1557,7 +1581,8 @@ impl Git {
     }
 
     /// On focus gained, after git commands and when the watcher lost
-    /// events; a shown dashboard reads the project's `HEAD` too.
+    /// events; a shown dashboard reads the project's `HEAD` too, and an
+    /// open commit message its heading and staged files.
     pub(crate) fn refresh_all<T>(&mut self, editor: &mut Editor, workers: &Workers<T>)
     where
         T: From<GitDone> + Send + 'static,
@@ -1568,11 +1593,13 @@ impl Git {
         }
         if self.live() {
             editor.refresh_project_head();
+            editor.refresh_commit_comments();
         }
     }
 
     /// A change in a watched git dir: whether it is the git log's, the
-    /// explorer's and the dashboard's.
+    /// explorer's, the dashboard's and the commit message's, whose
+    /// comment lines are asked for again.
     pub(crate) fn watched<T>(
         &mut self,
         editor: &mut Editor,
@@ -1586,10 +1613,15 @@ impl Git {
             Changed::Paths(git_dir, paths) => {
                 debug!("git dir {} changed: {paths:?}", git_dir.display());
                 self.refresh_repo(editor, workers, &git_dir);
+                let commit = self.commit_dir.as_ref() == Some(&git_dir);
+                if commit && self.live() {
+                    editor.refresh_commit_comments();
+                }
                 Touched {
                     log: self.log_dir.as_ref() == Some(&git_dir),
                     explorer: self.explorer_dir.as_ref() == Some(&git_dir),
                     project: self.project_dir.as_ref() == Some(&git_dir),
+                    commit,
                 }
             }
             Changed::Overflow => {
@@ -1598,6 +1630,7 @@ impl Git {
                     log: self.log_dir.is_some(),
                     explorer: self.explorer_dir.is_some(),
                     project: self.project_dir.is_some(),
+                    commit: self.commit_dir.is_some(),
                 }
             }
             Changed::Stopped => {
