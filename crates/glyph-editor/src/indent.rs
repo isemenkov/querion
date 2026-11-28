@@ -1,13 +1,20 @@
 //! Indentation of new lines: the document's indent unit, detected from
-//! its text, and the line break `ret` and `o` insert, indented from the
-//! syntax tree or copied from the cursor's line.
+//! its text, the line break `ret` and `o` insert, indented from the
+//! syntax tree or copied from the cursor's line, and the indent step
+//! `tab` inserts in insert mode.
 
 use std::ops::Range;
 
+use glyph_core::grapheme::snap_to_grapheme_next;
 use glyph_core::{Edit, RopeSlice};
+use unicode_width::UnicodeWidthChar;
 
+use crate::command::Context;
+use crate::commands;
 use crate::cursor;
 use crate::document::Document;
+use crate::error::EditorError;
+use crate::mode::Mode;
 use crate::pairs;
 
 /// Lines of a document looked at to detect its indent unit.
@@ -147,6 +154,46 @@ pub(crate) fn line_break(
     (Edit::replace(pos, end, inserted), before)
 }
 
+/// The display column of `pos` in its line, tabs stopping at multiples
+/// of `tab`.
+fn column(text: RopeSlice<'_>, pos: usize, tab: usize) -> usize {
+    let start = cursor::line_start(text, cursor::line_of(text, pos));
+    text.chars_at(start)
+        .take(pos - start)
+        .fold(0, |col, c| match c {
+            '\t' => col + tab - col % tab,
+            _ => col + c.width().unwrap_or(0),
+        })
+}
+
+/// What `tab` inserts at `pos`: a tab, or the spaces up to the next
+/// multiple of the unit's width.
+fn tab_step(unit: IndentUnit, text: RopeSlice<'_>, pos: usize, tab: usize) -> &'static str {
+    match unit {
+        IndentUnit::Tab => "\t",
+        IndentUnit::Spaces(n) => {
+            let n = usize::from(n).clamp(1, SPACES.len());
+            &SPACES[..n - column(text, pos, tab.max(1)) % n]
+        }
+    }
+}
+
+/// Inserts one indent step at each cursor in insert mode, typed text
+/// that undo takes back with the typing around it.
+pub(crate) fn insert_tab(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() != Mode::Insert {
+        return Ok(());
+    }
+    ctx.check_writable()?;
+    let unit = ctx.document().indent_unit();
+    let tab = ctx.tab_width();
+    let tx = commands::cursor_transaction(ctx.text().slice(..), ctx.selection(), |text, pos| {
+        Edit::insert(pos, tab_step(unit, text, pos, tab))
+    })?;
+    ctx.apply(&tx)?;
+    commands::settle_cursors(ctx, snap_to_grapheme_next)
+}
+
 #[cfg(test)]
 mod tests {
     use glyph_core::Rope;
@@ -155,6 +202,26 @@ mod tests {
 
     fn detect(text: &str) -> IndentUnit {
         IndentUnit::detect(Rope::from_str(text).slice(..))
+    }
+
+    fn step(unit: IndentUnit, line: &str) -> &'static str {
+        let text = Rope::from_str(line);
+        tab_step(unit, text.slice(..), line.chars().count(), 4)
+    }
+
+    #[test]
+    fn tab_steps_to_the_next_stop() {
+        assert_eq!(step(IndentUnit::Tab, "ab"), "\t");
+        assert_eq!(step(IndentUnit::Spaces(4), ""), "    ");
+        assert_eq!(step(IndentUnit::Spaces(4), "ab"), "  ");
+        assert_eq!(step(IndentUnit::Spaces(4), "abcd"), "    ");
+        assert_eq!(step(IndentUnit::Spaces(4), "\t"), "    ");
+        assert_eq!(step(IndentUnit::Spaces(4), "a\tb"), "   ");
+        assert_eq!(step(IndentUnit::Spaces(2), ""), "  ");
+        assert_eq!(step(IndentUnit::Spaces(8), "abc"), "     ");
+        assert_eq!(step(IndentUnit::Spaces(4), "x\nab"), "  ");
+        assert_eq!(step(IndentUnit::Spaces(4), "字"), "  ");
+        assert_eq!(step(IndentUnit::Spaces(4), "e\u{301}"), "   ");
     }
 
     #[test]

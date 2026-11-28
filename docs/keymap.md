@@ -332,6 +332,7 @@ Keys without a binding, `C-` or `A-` type their text.
 | `backspace` | `delete_char_backward` | Delete the grapheme before each cursor |
 | `del` | `delete_char_forward` | Delete the grapheme after each cursor |
 | `ret` | `insert_newline` | Insert a line break at each cursor and indent the new line |
+| `tab` | `insert_tab` | Insert one indentation step at each cursor: a tab, or spaces to the next indent stop |
 | `left` | `move_char_left` | Move each cursor one grapheme left |
 | `down` | `move_line_down` | Move each cursor one line down |
 | `up` | `move_line_up` | Move each cursor one line up |

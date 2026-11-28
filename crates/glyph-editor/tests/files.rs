@@ -103,6 +103,7 @@ fn read_only_refuses_edits_and_keeps_text_and_version() {
         editor.set_mode(I);
         for command in [
             "insert_newline",
+            "insert_tab",
             "delete_char_backward",
             "delete_char_forward",
         ] {

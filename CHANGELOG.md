@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2026-11-28 (untagged)
+
+### Fixed
+
+- `tab` in insert mode inserts one indentation step: a tab in
+  tab-indented files, else spaces up to the next indent stop; before,
+  it inserted nothing. An open completion menu and a snippet's tabstops
+  still take `tab` first.
+
 ## [0.12.0] - 2026-11-28 (untagged)
 
 ### Changed

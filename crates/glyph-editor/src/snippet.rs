@@ -769,9 +769,10 @@ pub(crate) const BUILTIN: [Command; 3] = [
 const DELETING: [&str; 2] = ["delete_char_backward", "delete_char_forward"];
 
 /// Commands that replace a selected placeholder with what they insert.
-const REPLACING: [&str; 7] = [
+const REPLACING: [&str; 8] = [
     "insert_newline",
     "insert_register",
+    "insert_tab",
     "paste_after",
     "paste_before",
     "paste_clipboard_after",

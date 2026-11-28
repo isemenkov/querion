@@ -1149,8 +1149,8 @@ and wrapping are tested without a window.
   lowest tabstop in every copy: one range per mirror, a placeholder
   selected from its end back to its start so the cursor is where
   typing goes. While those ranges are still selected, the first edit
-  replaces them: typing, `insert_newline`, the paste commands and
-  `insert_register` delete them first; `delete_char_backward` /
+  replaces them: typing, `insert_newline`, `insert_tab`, the paste
+  commands and `insert_register` delete them first; `delete_char_backward` /
   `_forward` delete them alone. A motion collapses the selection and
   keeps the text. Every transaction maps the ranges (the active stop
   and each copy grow with text inserted at their edges, the others do
@@ -1413,6 +1413,7 @@ key bindings are in the [keymap](#keymap) section.
 | `insert_register` | Paste the register at the cursor; input reads `C-r` and the name in insert mode and runs it, it has no binding | |
 | `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor; backward between an empty pair deletes both ([auto-pairs](#auto-pairs)) | |
 | `insert_newline` | The document's line ending at each cursor and the new line's [indentation](#indentation) | |
+| `insert_tab` | Insert mode: one indent step at each cursor, a tab or spaces to the next stop ([indentation](#indentation)); elsewhere nothing | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
 | `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
 | `command_mode` | Open the `:` prompt | |
@@ -1733,6 +1734,17 @@ Other letters, digits and whitespace: `unknown surround character:
   no config key yet.
 - Every cursor gets its line in one transaction, so `u` removes the
   break and the indentation in one step.
+
+`tab` in insert mode runs `insert_tab` (change
+[211](../plans/changes/211-insert-mode-tab.md); before, `tab` was
+unbound there and its `\t` text, not printable, was dropped): at every
+cursor a tab when the indent unit is a tab, else spaces up to the next
+multiple of the unit's width in display columns, counted from the line
+start with tabs stopping at multiples of the tab width and chars at
+their Unicode width; each cursor reaches its own stop. It is typing:
+refused on a read-only document, not sealed, so it joins the typing
+around it in one undo step. An open completion menu and a snippet
+session take `tab` first.
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after

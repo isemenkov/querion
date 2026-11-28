@@ -69,8 +69,8 @@ fn tab_walks_the_tabstops_and_ends_at_the_final_stop() {
     assert!(!editor.in_snippet());
     assert_eq!(editor.snippet_marks(editor.focused()), []);
     tab(&mut editor, now);
-    assert_eq!(text(&editor), "foo(a, b);\n");
-    assert_eq!(ranges(&editor), [(9, 9)]);
+    assert_eq!(text(&editor), "foo(a, b)   ;\n");
+    assert_eq!(ranges(&editor), [(12, 12)]);
 }
 
 #[test]
@@ -155,8 +155,8 @@ fn leaving_the_snippet_ends_the_session() {
     assert!(!editor.in_snippet());
     keys(&mut editor, "end", now);
     tab(&mut editor, now);
-    assert_eq!(text(&editor), "  foo(a)\n");
-    assert_eq!(ranges(&editor), [(8, 8)]);
+    assert_eq!(text(&editor), "  foo(a)    \n");
+    assert_eq!(ranges(&editor), [(12, 12)]);
 }
 
 #[test]
@@ -270,6 +270,6 @@ fn with_the_experiment_off_snippets_stay_plain_text() {
     assert!(!editor.in_snippet());
     assert_eq!(ranges(&editor), [(8, 8)]);
     tab(&mut editor, now);
-    assert_eq!(text(&editor), "foo(a, );\n");
-    assert_eq!(ranges(&editor), [(8, 8)]);
+    assert_eq!(text(&editor), "foo(a, )    ;\n");
+    assert_eq!(ranges(&editor), [(12, 12)]);
 }

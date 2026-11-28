@@ -1,4 +1,6 @@
-use crate::common::{file_editor, keys, state};
+use std::time::Instant;
+
+use crate::common::{file_editor, keys, run, state};
 use glyph_editor::{IndentUnit, Mode};
 
 const N: Mode = Mode::Normal;
@@ -143,4 +145,45 @@ fn crlf_documents_get_crlf_breaks() {
         "ret",
         "  a\r\n  #[|]#\r\nb",
     );
+}
+
+fn tab(before: &str, after: &str) {
+    check("/a/notes.txt", I, before, "tab", after);
+}
+
+#[test]
+fn tab_inserts_a_tab_in_tab_indented_files() {
+    tab("a\n\tb#[|]#c\n", "a\n\tb\t#[|]#c\n");
+    tab("\t#[|]#a\n", "\t\t#[|]#a\n");
+}
+
+#[test]
+fn tab_inserts_spaces_to_the_next_stop() {
+    tab("#[|]#ab", "    #[|]#ab");
+    tab("ab#[|]#", "ab  #[|]#");
+    tab("abcd#[|]#", "abcd    #[|]#");
+    tab("\t#[|]#x\n    y\n    z\n", "\t    #[|]#x\n    y\n    z\n");
+    tab("a\n  b\n#[|]#", "a\n  b\n  #[|]#");
+    tab("a\n  b\nc#[|]#", "a\n  b\nc #[|]#");
+}
+
+#[test]
+fn every_cursor_reaches_its_own_stop() {
+    tab("#[|]#a\nab#(|)#c", "    #[|]#a\nab  #(|)#c");
+}
+
+#[test]
+fn tab_merges_into_the_typing_undo_step() {
+    let mut editor = file_editor(I, "x#[|]#", "/a/notes.txt");
+    keys(&mut editor, "a tab b");
+    assert_eq!(state(&editor), "xa  b#[|]#");
+    keys(&mut editor, "esc u");
+    assert_eq!(editor.focused_document().text().to_string(), "x");
+}
+
+#[test]
+fn insert_tab_does_nothing_outside_insert_mode() {
+    let mut editor = file_editor(N, "#[a|]#b", "/a/notes.txt");
+    run(&mut editor, "insert_tab", 1, Instant::now());
+    assert_eq!(state(&editor), "#[a|]#b");
 }

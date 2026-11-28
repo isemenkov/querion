@@ -50,7 +50,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 460);
+    assert_eq!(keymap.len(), 461);
 }
 
 #[test]
@@ -144,6 +144,7 @@ fn builtin_bindings() {
     assert_eq!(n("esc"), Lookup::Command("normal_mode"));
     assert_eq!(i("esc"), Lookup::Command("normal_mode"));
     assert_eq!(i("ret"), Lookup::Command("insert_newline"));
+    assert_eq!(i("tab"), Lookup::Command("insert_tab"));
     assert_eq!(n("C-s"), Lookup::Command("write"));
     assert_eq!(i("C-s"), Lookup::Command("write"));
     assert_eq!(n(":"), Lookup::Command("command_mode"));
@@ -400,7 +401,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(286));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(287));
 }
 
 #[test]
