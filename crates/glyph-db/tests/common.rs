@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Cell, Column, Error, Framer, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, decode,
-    encode,
+    Access, Cell, Column, Commit, Error, Framer, FromHelper, Of, RunId, SessionId, Sql, Target,
+    ToHelper, Transaction, decode, encode,
 };
 use rusqlite::Connection;
 
@@ -158,7 +158,22 @@ impl Helper {
     }
 
     pub(crate) fn open_target(&mut self, session: SessionId, target: Target) {
-        self.send(&ToHelper::Open { session, target });
+        self.open_with(
+            session,
+            target,
+            Access {
+                read_only: true,
+                ..Access::default()
+            },
+        );
+    }
+
+    pub(crate) fn open_with(&mut self, session: SessionId, target: Target, access: Access) {
+        self.send(&ToHelper::Open {
+            session,
+            target,
+            access,
+        });
     }
 
     pub(crate) fn execute_in(&mut self, session: SessionId, sql: &str) -> RunId {
@@ -226,6 +241,36 @@ impl Helper {
         }
     }
 
+    /// The session's transaction and mode, as the next message tells them.
+    pub(crate) fn state(&mut self) -> (Transaction, Commit) {
+        match self.next() {
+            FromHelper::State {
+                session,
+                transaction,
+                commit,
+            } => {
+                assert_eq!(session, SESSION);
+                (transaction, commit)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Runs `sql`, which changes the transaction to `transaction`, to its
+    /// end; what it changed.
+    pub(crate) fn change(&mut self, sql: &str, transaction: Transaction) -> Option<u64> {
+        let run = self.execute(sql);
+        assert_eq!(self.state().0, transaction, "{sql}");
+        self.done(run)
+    }
+
+    pub(crate) fn set_commit(&mut self, commit: Commit) {
+        self.send(&ToHelper::SetCommit {
+            session: SESSION,
+            commit,
+        });
+    }
+
     pub(crate) fn failed(&mut self, of: Of) -> Error {
         match self.next() {
             FromHelper::Failed { of: what, error } => {
@@ -243,6 +288,29 @@ impl Helper {
         let (rows, more) = self.rows(run);
         assert!(!more);
         assert_eq!(self.done(run), None);
+        (columns, rows)
+    }
+
+    /// As `select`, of a statement that opens a transaction, which is
+    /// told before its run ends.
+    pub(crate) fn select_in_transaction(&mut self, sql: &str) -> (Vec<Column>, Vec<Vec<Cell>>) {
+        let run = self.execute(sql);
+        let (mut columns, mut rows, mut told) = (Vec::new(), Vec::new(), None);
+        loop {
+            match self.next() {
+                FromHelper::State { transaction, .. } => told = Some(transaction),
+                FromHelper::Columns { columns: got, .. } => columns = got,
+                FromHelper::Rows {
+                    rows: got, more, ..
+                } => {
+                    assert!(!more);
+                    rows = got;
+                }
+                FromHelper::Done { run: of, .. } => break assert_eq!(of, run),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(told, Some(Transaction::Open), "{sql}");
         (columns, rows)
     }
 

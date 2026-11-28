@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use glyph_db_protocol::{
-    AskId, Framer, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, decode, encode,
+    Access, AskId, Framer, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, decode, encode,
     encode_wiped,
 };
 
@@ -215,7 +215,7 @@ impl Helper {
         let mut sessions = Sessions::new(
             Out::new(sender),
             Keyring::new(keyring.clone()),
-            move |_: &Target, mailbox: &Mailbox| serve(&account, &files, &of, mailbox),
+            move |_: &Target, _: Access, mailbox: &Mailbox| serve(&account, &files, &of, mailbox),
         );
         let mut helper = Self {
             take: Box::new(move |message| sessions.take(message)),
@@ -230,6 +230,7 @@ impl Helper {
         (self.take)(ToHelper::Open {
             session,
             target: Target::Sqlite { path: "x".into() },
+            access: Access::default(),
         });
     }
 
@@ -856,7 +857,7 @@ fn fake_helper_process() {
     let sessions = Sessions::new(
         out.clone(),
         Keyring::new(FakeKeyring::with("hunter2-kept")),
-        move |_: &Target, mailbox: &Mailbox| {
+        move |_: &Target, _: Access, mailbox: &Mailbox| {
             serve(&with_keyring(), &files, &server, mailbox);
             panic!("{}", RIGHT);
         },
@@ -910,6 +911,7 @@ fn nothing_of_a_password_is_written() {
     send(&ToHelper::Open {
         session: SESSION,
         target: Target::Sqlite { path: "x".into() },
+        access: Access::default(),
     });
     for typed in ["hunter2-typed", RIGHT] {
         let FromHelper::Secret { ask, .. } = next() else {

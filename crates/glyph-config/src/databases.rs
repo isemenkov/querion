@@ -21,6 +21,18 @@ pub struct Connection {
     pub name: String,
     pub place: Place,
     pub read_only: bool,
+    /// How the transactions of its sessions end at first.
+    pub commit: CommitMode,
+}
+
+/// When a connection's transactions are committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommitMode {
+    /// On `database_commit` only.
+    #[default]
+    Manual,
+    /// Each statement by itself.
+    Auto,
 }
 
 /// Where a connection's database is.
@@ -133,6 +145,7 @@ struct Entry {
     keyring: Option<Spanned<bool>>,
     #[serde(default)]
     read_only: bool,
+    commit: Option<Spanned<String>>,
 }
 
 /// The entry of one connection being checked.
@@ -195,6 +208,21 @@ impl Check<'_> {
         }
         self.key_error(key, at, "not a path from / or ~/");
         None
+    }
+
+    fn commit(&mut self, value: Option<Spanned<String>>) -> CommitMode {
+        let Some(value) = value else {
+            return CommitMode::default();
+        };
+        match value.get_ref().as_str() {
+            "manual" => CommitMode::Manual,
+            "auto" => CommitMode::Auto,
+            other => {
+                let message = format!("{other:?} is not a mode, use manual or auto");
+                self.key_error("commit", value.span().start, &message);
+                CommitMode::default()
+            }
+        }
     }
 
     fn place(&mut self, entry: Entry) -> Option<Place> {
@@ -413,7 +441,7 @@ impl Databases {
         entries.sort_by_key(|(name, _)| name.span().start);
         let mut errors = Vec::new();
         let mut connections = Vec::new();
-        for (name, entry) in entries {
+        for (name, mut entry) in entries {
             let at = name.span().start;
             let name = name.into_inner();
             if !is_name(&name) {
@@ -432,6 +460,7 @@ impl Databases {
                 errors: Vec::new(),
             };
             let read_only = entry.read_only;
+            let commit = check.commit(entry.commit.take());
             let place = check.place(entry);
             errors.append(&mut check.errors);
             if let Some(place) = place {
@@ -439,6 +468,7 @@ impl Databases {
                     name,
                     place,
                     read_only,
+                    commit,
                 });
             }
         }
@@ -506,6 +536,7 @@ mod tests {
              client-key = \"/certs/me.key\"\n\
              read-only = true\n\
              keyring = true\n\
+             commit = \"auto\"\n\
              [connections.file]\n\
              engine = \"sqlite\"\n\
              path = \"~/a.db\"\n",
@@ -531,6 +562,7 @@ mod tests {
                         keyring: true,
                     }),
                     read_only: true,
+                    commit: CommitMode::Auto,
                 },
                 &Connection {
                     name: "file".to_owned(),
@@ -538,6 +570,7 @@ mod tests {
                         path: "~/a.db".to_owned(),
                     },
                     read_only: false,
+                    commit: CommitMode::Manual,
                 },
             ]
         );
@@ -591,6 +624,18 @@ mod tests {
             [
                 ":5: connections.a.tls: \"verify-full\" is not a mode, use off, prefer, require or verify"
             ]
+        );
+    }
+
+    #[test]
+    fn the_commit_mode_is_manual_or_auto() {
+        let commit = |rest: &str| parse(&postgres(rest)).get("a").map(|c| c.commit);
+        assert_eq!(commit(""), Some(CommitMode::Manual));
+        assert_eq!(commit("commit = \"manual\""), Some(CommitMode::Manual));
+        assert_eq!(commit("commit = \"auto\""), Some(CommitMode::Auto));
+        assert_eq!(
+            errors(&postgres("commit = \"on\"")),
+            [":5: connections.a.commit: \"on\" is not a mode, use manual or auto"]
         );
     }
 

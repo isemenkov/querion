@@ -159,6 +159,36 @@ mod path_bytes {
     }
 }
 
+/// How a session's transactions end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Commit {
+    /// Only when told: a transaction is begun before the first statement
+    /// that needs one.
+    #[default]
+    Manual,
+    /// Each statement commits by itself.
+    Auto,
+}
+
+/// What a session may do, and how its transactions end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct Access {
+    /// Each statement in a read-only transaction of its own, transaction
+    /// control refused; `commit` is not used then.
+    pub read_only: bool,
+    pub commit: Commit,
+}
+
+/// The transaction a session is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Transaction {
+    #[default]
+    Idle,
+    Open,
+    /// Failed in PostgreSQL's way: only a rollback ends it.
+    Failed,
+}
+
 /// What Glyph tells the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToHelper {
@@ -170,6 +200,7 @@ pub enum ToHelper {
     Open {
         session: SessionId,
         target: Target,
+        access: Access,
     },
     /// Run one statement; a result still being read in the session is
     /// closed.
@@ -191,6 +222,12 @@ pub enum ToHelper {
     },
     CloseSession {
         session: SessionId,
+    },
+    /// How the session's transactions end from now on; refused with a
+    /// notice while one is open. `State` answers.
+    SetCommit {
+        session: SessionId,
+        commit: Commit,
     },
     /// The answer to a `Secret`; none refuses it.
     Answer {
@@ -256,6 +293,14 @@ pub enum FromHelper {
     Notice {
         session: SessionId,
         text: String,
+    },
+    /// The session's transaction and commit mode, when either changed;
+    /// before the end of the run that changed it. A session opens idle,
+    /// in the mode it was opened with.
+    State {
+        session: SessionId,
+        transaction: Transaction,
+        commit: Commit,
     },
     Failed {
         of: Of,

@@ -12,10 +12,10 @@ use std::process::Stdio;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Connection, Engine, Place};
+use glyph_config::{CommitMode, Connection, Engine, Place};
 use glyph_db_protocol::{
-    Answer, ClientCertificate, Error, FilePath, Framer, FromHelper, Of, RunId, Server, SessionId,
-    Target, TlsMode, ToHelper, decode, encode_wiped,
+    Access, Answer, ClientCertificate, Commit, Error, FilePath, Framer, FromHelper, Of, RunId,
+    Server, SessionId, Target, TlsMode, ToHelper, decode, encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -97,6 +97,18 @@ fn target(connection: &Connection, home: Option<&OsStr>) -> Result<Target, Strin
             })
         }
     })
+}
+
+/// What sessions of `connection` may do; a file opened by path is
+/// read-write in manual commit mode.
+fn access(connection: &Connection) -> Access {
+    Access {
+        read_only: connection.read_only,
+        commit: match connection.commit {
+            CommitMode::Manual => Commit::Manual,
+            CommitMode::Auto => Commit::Auto,
+        },
+    }
 }
 
 /// How the helper's task ended.
@@ -201,6 +213,7 @@ impl Database {
                 self.send(ToHelper::Open {
                     session,
                     target: Target::Sqlite { path },
+                    access: Access::default(),
                 });
             }
             Request::DatabaseConnect {
@@ -221,7 +234,15 @@ impl Database {
                     return;
                 }
                 self.opening.extend(shown.map(|guard| (session, guard)));
-                self.send(ToHelper::Open { session, target });
+                let access = access(&connection);
+                self.send(ToHelper::Open {
+                    session,
+                    target,
+                    access,
+                });
+            }
+            Request::DatabaseSetCommit { session, commit } => {
+                self.send(ToHelper::SetCommit { session, commit });
             }
             Request::DatabaseRun { session, run, sql } => {
                 self.runs.insert(run, session);
@@ -392,6 +413,7 @@ impl Database {
             FromHelper::Hello { .. }
             | FromHelper::Columns { .. }
             | FromHelper::Notice { .. }
+            | FromHelper::State { .. }
             | FromHelper::Connecting { .. }
             | FromHelper::Secret { .. }
             | FromHelper::Keep { .. } => {}

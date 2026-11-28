@@ -673,6 +673,7 @@ ca = "~/certs/ca.pem"
 client-cert = "~/certs/me.pem"
 client-key = "~/certs/me.key"
 read-only = true
+commit = "manual"         # or "auto"
 keyring = false
 
 [connections.orders]
@@ -702,8 +703,15 @@ path = "~/data/local.db"
 - A `password` key is the error `passwords are not kept in config; use
   ~/.pgpass or ~/.my.cnf, the keyring or the prompt`, before any other
   check.
-- `read-only` is parsed; every connection is read-only until writing
-  transactions land.
+- `read-only = true` keeps every statement in a read-only transaction
+  of its own and refuses transaction control; without it a connection
+  is read-write (change [186](../plans/changes/186-sql-console.md);
+  read-only before it).
+- `commit`: `manual` (the default) begins a transaction before the
+  first statement that needs one and ends it only on `database_commit`
+  or `database_rollback`; `auto` commits each statement by itself.
+  `database_commit_mode` switches a session; another value is the error
+  `"x" is not a mode, use manual or auto`.
 - Unknown keys are errors; the file is rejected whole on any error.
 
 ## `keymap.toml`

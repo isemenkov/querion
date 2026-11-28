@@ -1,6 +1,8 @@
 use std::sync::mpsc::{Receiver, channel};
 
-use glyph_db_protocol::{Answer, FromHelper, RunId, SessionId, Sql, Target, ToHelper, decode};
+use glyph_db_protocol::{
+    Access, Answer, FromHelper, RunId, SessionId, Sql, Target, ToHelper, decode,
+};
 
 use super::*;
 use crate::secret::keyring::{Desktop, Keyring};
@@ -24,10 +26,11 @@ fn a_result_not_read_on_is_stopped_and_its_transaction_ended() {
     let my = server::Mysql::start();
     let user = my.user("idle", PASSWORD, "");
     let (sender, frames) = channel();
-    let serve = |target: &Target, mailbox: &Mailbox| {
+    let serve = |target: &Target, access: Access, mailbox: &Mailbox| {
         if let Target::Mysql(server) = target {
             serve_with(
                 server,
+                access,
                 mailbox,
                 Files::default(),
                 Duration::from_millis(300),
@@ -38,6 +41,10 @@ fn a_result_not_read_on_is_stopped_and_its_transaction_ended() {
     sessions.take(ToHelper::Open {
         session: SESSION,
         target: Target::Mysql(my.server(&user)),
+        access: Access {
+            read_only: true,
+            ..Access::default()
+        },
     });
     let FromHelper::Secret { ask, .. } = got(&frames) else {
         panic!("no question");

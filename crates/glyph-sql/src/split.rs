@@ -46,6 +46,49 @@ pub fn statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     found
 }
 
+/// The statement a cursor at byte `at` runs: the one it is in or right
+/// after; between two, the one before when it ends on the cursor's line,
+/// else the next one.
+#[must_use]
+pub fn statement_at(sql: &str, dialect: Dialect, at: usize) -> Option<Statement> {
+    let at = sql.floor_char_boundary(at);
+    let found = statements(sql, dialect);
+    let next = found.partition_point(|statement| statement.range.end < at);
+    if let Some(statement) = found.get(next)
+        && statement.range.start <= at
+    {
+        return Some(statement.clone());
+    }
+    let before = next.checked_sub(1).map(|at| &found[at]);
+    if let Some(before) = before
+        && !sql[before.range.end..at].contains('\n')
+    {
+        return Some(before.clone());
+    }
+    found.get(next).cloned()
+}
+
+/// The parts of the statements the bytes `range` cover, each cut to it
+/// and without the space around it, in order.
+#[must_use]
+pub fn statements_in(sql: &str, dialect: Dialect, range: Range<usize>) -> Vec<Range<usize>> {
+    let (from, to) = (
+        sql.floor_char_boundary(range.start),
+        sql.floor_char_boundary(range.end),
+    );
+    statements(sql, dialect)
+        .into_iter()
+        .filter_map(|statement| {
+            let start = statement.range.start.max(from);
+            let end = statement.range.end.min(to);
+            let part = sql.get(start..end)?;
+            let lead = part.len() - part.trim_start().len();
+            let trimmed = part.trim();
+            (!trimmed.is_empty()).then(|| start + lead..start + lead + trimmed.len())
+        })
+        .collect()
+}
+
 /// What tells the semicolon that ends a statement from those in it.
 enum Rules {
     Postgres(Postgres),

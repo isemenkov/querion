@@ -546,6 +546,7 @@ impl Editor {
         self.next_document += 1;
         self.commit_message_opened(id, &path);
         self.reword_message_opened(id, &path);
+        let console = self.console_opening(&path);
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
@@ -576,6 +577,9 @@ impl Editor {
         if let Some(landing) = landing {
             let selection = landing.landing(self.documents[&id].rope.slice(..));
             self.land_spot(self.window.focused, &selection);
+        }
+        if console {
+            self.console_opened(id);
         }
         id
     }
@@ -1503,6 +1507,9 @@ impl Editor {
         id: DocumentId,
         force: bool,
     ) -> Result<(), EditorError> {
+        if !force && self.close_asks(id) {
+            return Ok(());
+        }
         if self.close_buffer_of(id, force)? {
             self.dashboard_after_last_close();
         }
@@ -2202,8 +2209,13 @@ impl Editor {
         Ok(())
     }
 
-    /// Quits at once with nothing modified; otherwise asks first.
+    /// Quits at once with nothing modified and no transaction open;
+    /// otherwise asks first.
     pub(crate) fn ask_quit(&mut self) {
+        let open = self.sessions_in_transaction();
+        if self.ask_to_roll_back(&open, crate::database_console::RollbackThen::Quit) {
+            return;
+        }
         let modified = self.modified_documents();
         let Some(&first) = modified.first() else {
             self.request(Request::Quit { force: false });
@@ -2300,6 +2312,44 @@ impl Editor {
         let id = self.insert_view(view, axis);
         self.focus(id)?;
         Ok(id)
+    }
+
+    /// A new view on `document` below `from`, in this window, focus left
+    /// where it is; `None` without room or without `from`.
+    pub(crate) fn split_below(&mut self, from: ViewId, document: DocumentId) -> Option<ViewId> {
+        if !self.window.layout.leaves().contains(&from)
+            || self.room(from, Axis::Horizontal).is_err()
+        {
+            return None;
+        }
+        let id = ViewId(self.next_view);
+        self.next_view += 1;
+        self.views.insert(id, View::new(document));
+        if !self.window.layout.split(from, id, Axis::Horizontal) {
+            self.views.remove(&id);
+            return None;
+        }
+        if let Some(doc) = self.documents.get_mut(&document) {
+            doc.shown = self.next_shown;
+            self.next_shown += 1;
+        }
+        self.settle_view(id);
+        Some(id)
+    }
+
+    /// Shows `document` in `view`, which keeps or loses focus as it had.
+    pub(crate) fn show_in(&mut self, view: ViewId, document: DocumentId) {
+        if self.views.get(&view).is_none_or(|v| v.document == document) {
+            return;
+        }
+        let landing = self.landing(view, document);
+        self.put(view, document, landing);
+        if let Some(doc) = self.documents.get_mut(&document) {
+            doc.shown = self.next_shown;
+            self.next_shown += 1;
+        }
+        self.settle_view(view);
+        self.scroll_to_cursor(view);
     }
 
     /// Whether `view` splits along `axis` into halves big enough to read;
@@ -2629,6 +2679,7 @@ impl Editor {
         self.settle_panels();
         self.settle_dashboard();
         self.settle_popups();
+        self.settle_console_errors();
         self.offer_primary();
         self.open_offer();
         result
@@ -2695,6 +2746,20 @@ impl Editor {
                     self.forget_password(item.clone());
                 }
                 Ok(())
+            }
+            PromptKind::DatabaseQuestion => {
+                self.window.prompt = None;
+                self.answer_database_question(yes_key(press));
+                Ok(())
+            }
+            PromptKind::DatabaseRollback(then) => {
+                let then = *then;
+                self.window.prompt = None;
+                if yes_key(press) {
+                    self.roll_back_then(then)
+                } else {
+                    Ok(())
+                }
             }
         }
     }
@@ -3300,7 +3365,9 @@ impl Editor {
             | PromptKind::Answer
             | PromptKind::Secret
             | PromptKind::KeepPassword
-            | PromptKind::ForgetPassword(_) => {
+            | PromptKind::ForgetPassword(_)
+            | PromptKind::DatabaseQuestion
+            | PromptKind::DatabaseRollback(_) => {
                 prompt::remember(&mut self.history, line);
                 return self.run_typed(line, now);
             }

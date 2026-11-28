@@ -250,13 +250,21 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 
 | Keys | Command | What it does |
 |---|---|---|
-| `space q f` | `database_open` | Open a SQLite file, read-only |
+| `space q f` | `database_open` | Open a SQLite file |
 | `space q c` | `database_connect` | Pick a connection of `databases.toml` to open |
 | `space q ,` | `database_config` | Open `databases.toml`, made with a commented example when missing |
-| `space q i` | `database_statement` | Run one SQL statement on the database opened last |
+| `space q q` | `database_console` | Pick a connection and open its console, connected |
+| `space q a` | `database_attach` | Pick a connection for the focused document's statements to run in |
+| `space q r` | `database_run` | Run the selected statements, else the statement under the cursor |
+| `space q R` | `database_run_all` | Run every statement of the document, stopping at the first error |
+| `space q i` | `database_statement` | Run one SQL statement in the focused console's database, else the one opened last |
 | `space q n` | `database_more` | Read the next page of the result, or count pages |
-| `space q x` | `database_cancel` | Cancel the running statement |
-| `space q d` | `database_disconnect` | Close the database of the focused result, else the one opened last |
+| `space q x` | `database_cancel` | Cancel the statement of the focused console or result, else the newest running one |
+| `space q p` | `database_pin` | Keep the focused result when the console runs again, or no longer |
+| `space q w` | `database_commit` | Commit the open transaction of the focused console's database |
+| `space q u` | `database_rollback` | Roll back the open transaction of the focused console's database |
+| `space q m` | `database_commit_mode` | Switch the focused console's database between manual and auto commit |
+| `space q d` | `database_disconnect` | Close the database of the focused console or result, else the one opened last |
 | `space q k` | `database_forget_password` | Pick a database password in the keyring to delete |
 | `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
 

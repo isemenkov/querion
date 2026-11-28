@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Answer, AskId, Cell, Class, ClientCertificate, FilePath, FromHelper, Of, Origin, PAGE_ROWS,
-    RunId, Server, SessionId, Target, TlsMode, ToHelper,
+    Access, Answer, AskId, Cell, Class, ClientCertificate, Commit, FilePath, FromHelper, Of,
+    Origin, PAGE_ROWS, RunId, Server, SessionId, Target, TlsMode, ToHelper, Transaction,
 };
 
 use crate::common::{Helper, SESSION, TestDir, text};
@@ -562,4 +562,180 @@ fn two_sessions_run_apart() {
         }
     }
     assert_eq!(order, [fast, slow]);
+}
+
+const OUTSIDE: &str = "use database_commit_mode to run it outside a transaction";
+
+/// A server with an empty table `w`, a helper and a read-write session in
+/// `commit` mode.
+fn writing(commit: Commit) -> (Postgres, TestDir, Helper) {
+    let postgres = Postgres::start();
+    postgres.psql("CREATE TABLE w (x integer)");
+    let home = TestDir::new();
+    let mut helper = helper_in(home.path());
+    let access = Access {
+        read_only: false,
+        commit,
+    };
+    let target = Target::Postgres(postgres.server(SUPERUSER));
+    helper.open_with(SESSION, target, access);
+    assert!(matches!(helper.next(), FromHelper::Opened { .. }));
+    (postgres, home, helper)
+}
+
+fn count(postgres: &Postgres) -> String {
+    postgres.psql("SELECT count(*) FROM w")
+}
+
+/// Waits until no connection of Glyph's is left.
+fn gone(postgres: &Postgres) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while postgres.psql("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'glyph'")
+        != "0\n"
+    {
+        assert!(Instant::now() < deadline, "the connection stays");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_write_is_seen_once_committed() {
+    let (postgres, _home, mut helper) = writing(Commit::Manual);
+    let (_, rows) = {
+        let run = helper.execute("SHOW transaction_read_only");
+        assert_eq!(helper.state().0, Transaction::Open);
+        let columns = helper.columns(run);
+        let (rows, _) = helper.rows(run);
+        helper.done(run);
+        (columns, rows)
+    };
+    assert_eq!(rows, [[text("off")]]);
+    let run = helper.execute("INSERT INTO w VALUES (1), (2)");
+    assert_eq!(helper.done(run), Some(2));
+    let run = helper.execute("UPDATE w SET x = 3 WHERE x = 2");
+    assert_eq!(helper.done(run), Some(1));
+    assert_eq!(count(&postgres), "0\n");
+    assert_eq!(helper.change("COMMIT", Transaction::Idle), None);
+    assert_eq!(count(&postgres), "2\n");
+}
+
+#[test]
+fn a_failed_transaction_takes_only_a_rollback() {
+    let (postgres, _home, mut helper) = writing(Commit::Manual);
+    helper.change("INSERT INTO w VALUES (1)", Transaction::Open);
+    let run = helper.execute("SELECT 1/0");
+    assert_eq!(helper.state().0, Transaction::Failed);
+    assert_eq!(helper.failed(Of::Run(run)).message, "division by zero");
+    let run = helper.execute("SELECT 1");
+    assert_eq!(
+        helper.failed(Of::Run(run)).message,
+        "current transaction is aborted, commands ignored until end of transaction block"
+    );
+    helper.change("ROLLBACK", Transaction::Idle);
+    assert_eq!(count(&postgres), "0\n");
+}
+
+#[test]
+fn a_statement_that_fails_leaves_no_transaction_begun_for_it() {
+    let (postgres, _home, mut helper) = writing(Commit::Manual);
+    let run = helper.execute("SELECT 1/0");
+    assert_eq!(helper.failed(Of::Run(run)).message, "division by zero");
+    let run = helper.execute("VACUUM w");
+    let error = helper.failed(Of::Run(run));
+    assert_eq!(
+        error.message,
+        "VACUUM cannot run inside a transaction block"
+    );
+    assert_eq!(error.hint.as_deref(), Some(OUTSIDE));
+    helper.set_commit(Commit::Auto);
+    assert_eq!(helper.state(), (Transaction::Idle, Commit::Auto));
+    let run = helper.execute("VACUUM w");
+    assert_eq!(helper.done(run), None);
+    let idle = postgres.psql("SELECT state FROM pg_stat_activity WHERE application_name = 'glyph'");
+    assert_eq!(idle, "idle\n");
+}
+
+#[test]
+fn queries_in_a_transaction_close_their_cursor() {
+    let (_postgres, _home, mut helper) = writing(Commit::Manual);
+    let run = helper.execute("SELECT i FROM generate_series(1, 450) AS i");
+    assert_eq!(helper.state().0, Transaction::Open);
+    helper.columns(run);
+    assert!(helper.rows(run).1);
+    let next = helper.execute("SELECT name FROM pg_cursors");
+    assert!(matches!(helper.next(), FromHelper::RunClosed { .. }));
+    helper.columns(next);
+    assert_eq!(helper.rows(next), (vec![vec![text("glyph cursor")]], false));
+    assert_eq!(helper.done(next), None);
+    let (_, rows) = helper.select("SELECT count(*) FROM pg_cursors");
+    assert_eq!(rows, [[text("1")]], "only the one of this query");
+    let run = helper.execute("INSERT INTO w VALUES (1) RETURNING x");
+    helper.columns(run);
+    helper.rows(run);
+    assert_eq!(helper.done(run), Some(1));
+}
+
+#[test]
+fn auto_mode_commits_each_statement() {
+    let (postgres, _home, mut helper) = writing(Commit::Auto);
+    let run = helper.execute("INSERT INTO w VALUES (1)");
+    assert_eq!(helper.done(run), Some(1));
+    assert_eq!(count(&postgres), "1\n");
+    let run = helper.execute("SELECT i FROM generate_series(1, 450) AS i");
+    helper.columns(run);
+    assert!(helper.rows(run).1);
+    helper.send(&ToHelper::CloseRun { run });
+    assert!(matches!(helper.next(), FromHelper::RunClosed { .. }));
+    helper.change("BEGIN", Transaction::Open);
+    let run = helper.execute("INSERT INTO w VALUES (2)");
+    assert_eq!(helper.done(run), Some(1));
+    assert_eq!(count(&postgres), "1\n");
+    helper.change("COMMIT", Transaction::Idle);
+    assert_eq!(count(&postgres), "2\n");
+}
+
+#[test]
+fn every_way_out_leaves_the_write_unwritten() {
+    let (postgres, home, mut helper) = writing(Commit::Manual);
+    helper.change("INSERT INTO w VALUES (1)", Transaction::Open);
+    helper.send(&ToHelper::CloseSession { session: SESSION });
+    gone(&postgres);
+    assert_eq!(count(&postgres), "0\n");
+    let access = Access::default();
+    let target = Target::Postgres(postgres.server(SUPERUSER));
+    helper.open_with(SessionId(2), target.clone(), access);
+    assert!(matches!(helper.next(), FromHelper::Opened { .. }));
+    let run = helper.execute_in(SessionId(2), "INSERT INTO w VALUES (1)");
+    assert!(matches!(helper.next(), FromHelper::State { .. }));
+    helper.done(run);
+    drop(helper);
+    gone(&postgres);
+    assert_eq!(count(&postgres), "0\n");
+    let mut helper = helper_in(home.path());
+    helper.open_with(SESSION, target, access);
+    assert!(matches!(helper.next(), FromHelper::Opened { .. }));
+    helper.change("INSERT INTO w VALUES (1)", Transaction::Open);
+    postgres.psql(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE application_name = 'glyph'",
+    );
+    loop {
+        match helper.next() {
+            FromHelper::Lost { session, .. } => break assert_eq!(session, SESSION),
+            FromHelper::Notice { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(count(&postgres), "0\n");
+}
+
+#[test]
+fn a_read_only_connection_keeps_refusing_transactions() {
+    let (_postgres, _home, mut helper) = session();
+    assert_eq!(
+        error(&mut helper, "BEGIN"),
+        "transaction control is not available on a read-only connection"
+    );
+    helper.set_commit(Commit::Auto);
+    helper.quiet();
 }

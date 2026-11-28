@@ -22,7 +22,7 @@ use std::process;
 use std::sync::mpsc;
 use std::thread;
 
-use glyph_db_protocol::{Framer, FromHelper, Target, ToHelper, decode};
+use glyph_db_protocol::{Access, Framer, FromHelper, Target, ToHelper, decode};
 use zeroize::{Zeroize, Zeroizing};
 
 use secret::keyring::{Desktop, Keyring};
@@ -65,11 +65,11 @@ fn main() {
     process::exit(code);
 }
 
-fn serve(target: &Target, mailbox: &Mailbox) {
+fn serve(target: &Target, access: Access, mailbox: &Mailbox) {
     match target {
-        Target::Sqlite { path } => sqlite::serve(path, mailbox),
-        Target::Postgres(server) => postgres::serve(server, mailbox),
-        Target::Mysql(server) => mysql::serve(server, mailbox),
+        Target::Sqlite { path } => sqlite::serve(path, access, mailbox),
+        Target::Postgres(server) => postgres::serve(server, access, mailbox),
+        Target::Mysql(server) => mysql::serve(server, access, mailbox),
     }
 }
 
@@ -89,7 +89,7 @@ fn place(location: Option<&Location<'_>>) -> String {
 /// Carries out Glyph's messages until stdin ends.
 fn read<S>(stdin: &mut impl Read, out: &Out, mut sessions: Sessions<S>) -> Result<(), String>
 where
-    S: Fn(&Target, &Mailbox) + Clone + Send + 'static,
+    S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static,
 {
     let mut framer = Framer::wiping();
     // As large as to be read into past the buffer of stdin, which nothing

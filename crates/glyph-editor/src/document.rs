@@ -174,6 +174,8 @@ pub struct Document {
     pub(crate) colors: ColorState,
     /// The symbols the breadcrumbs show, moved with every edit.
     pub(crate) symbols: SymbolCache,
+    /// The statements of a console's runs, moved with every edit.
+    pub(crate) sql_marks: crate::database_console::SqlMarks,
 }
 
 impl Document {
@@ -211,6 +213,7 @@ impl Document {
             inlays: Inlays::default(),
             colors: ColorState::default(),
             symbols: SymbolCache::default(),
+            sql_marks: crate::database_console::SqlMarks::default(),
             rope,
             path,
             version: 0,
@@ -367,6 +370,10 @@ impl Document {
     /// queues the changes for the server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
+        if self.sql_marks.edited(changes) {
+            let database = crate::database_console::DATABASE_DIAGNOSTICS;
+            self.diagnostics.retain(|item| item.server != database);
+        }
         self.symbols.edited(changes);
         self.inlays.edited(changes);
         self.colors

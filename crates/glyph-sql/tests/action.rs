@@ -130,14 +130,20 @@ fn mysql_transactions_and_their_mode() {
                 "SET TRANSACTION READ WRITE",
                 "SET SESSION TRANSACTION READ WRITE",
                 "set global transaction isolation level serializable",
-                "SET autocommit = 0",
-                "SET @@autocommit = 0",
                 "SET @@session.transaction_read_only = 0",
                 "SET SESSION tx_read_only = OFF",
+                "SET STATEMENT tx_read_only = 0 FOR SELECT 1",
+            ],
+        ),
+        (
+            MysqlAction::Autocommit,
+            &[
+                "SET autocommit = 0",
+                "SET @@autocommit = 0",
                 "SET a = 1, `autocommit` = 0",
                 "SET completion_type = 'RELEASE'",
-                "SET STATEMENT tx_read_only = 0 FOR SELECT 1",
                 "SET STATEMENT a = 1 FOR SET autocommit = 0",
+                "SET STATEMENT tx_read_only = 0, autocommit = 1 FOR SELECT 1",
             ],
         ),
         (

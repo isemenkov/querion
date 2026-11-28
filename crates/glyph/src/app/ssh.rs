@@ -101,6 +101,7 @@ fn route(request: &Request) -> Route {
         | Request::SshHosts { .. }
         | Request::DatabaseConnect { .. }
         | Request::DatabaseRun { .. }
+        | Request::DatabaseSetCommit { .. }
         | Request::DatabaseMore { .. }
         | Request::DatabaseCancel { .. }
         | Request::DatabaseCloseRun { .. }
@@ -153,6 +154,9 @@ fn route(request: &Request) -> Route {
         Request::DatabaseOpen { .. } => Route::Refused("sqlite files are not available over ssh"),
         Request::DatabaseConfig => {
             Route::Refused("databases.toml is not editable over ssh; edit it on this machine")
+        }
+        Request::DatabaseConsole { .. } => {
+            Route::Refused("console files are not available over ssh")
         }
         Request::LanguageServer { .. }
         | Request::GitRepo { .. }

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Answer, Cell, Class, ClientCertificate, FilePath, FromHelper, Of, Origin, PAGE_ROWS, RunId,
-    Server, Target, TlsMode, ToHelper,
+    Access, Answer, Cell, Class, ClientCertificate, Commit, FilePath, FromHelper, Of, Origin,
+    PAGE_ROWS, RunId, Server, Target, TlsMode, ToHelper, Transaction,
 };
 
 use crate::common::{Helper, SESSION, TestDir, text};
@@ -384,8 +384,133 @@ fn the_option_file_is_used_without_asking(my: &Mysql) {
     assert!(greeting.starts_with('M'), "{greeting}");
 }
 
+/// A helper and a read-write session in `commit` mode, with an empty
+/// table `w`.
+fn writing(my: &Mysql, commit: Commit) -> (TestDir, Helper) {
+    let (home, helper, _) = writing_as(my, commit);
+    (home, helper)
+}
+
+/// As `writing`, with the user's name.
+fn writing_as(my: &Mysql, commit: Commit) -> (TestDir, Helper, String) {
+    my.admin(&format!(
+        "CREATE TABLE {}.w (x int) ENGINE = InnoDB",
+        my.database
+    ));
+    let home = TestDir::new();
+    let mut helper = helper_in(home.path());
+    let user = my.user("glyph", PASSWORD, "");
+    let access = Access {
+        read_only: false,
+        commit,
+    };
+    helper.open_with(SESSION, Target::Mysql(my.server(&user)), access);
+    answer(&mut helper, PASSWORD);
+    loop {
+        match helper.next() {
+            FromHelper::Opened { .. } => break,
+            FromHelper::Notice { .. } | FromHelper::Keep { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    (home, helper, user)
+}
+
+fn count(my: &Mysql) -> Option<String> {
+    my.value(&format!("SELECT count(*) FROM {}.w", my.database))
+}
+
+fn a_write_is_seen_once_committed(my: &Mysql) {
+    let (_home, mut helper) = writing(my, Commit::Manual);
+    let (_, rows) = helper.select_in_transaction("SELECT count(*) FROM w");
+    assert_eq!(rows, [[text("0")]]);
+    let (_, rows) = helper.select("SELECT @@autocommit");
+    assert_eq!(rows, [[text("0")]]);
+    let run = helper.execute("INSERT INTO w VALUES (1), (2)");
+    assert_eq!(helper.done(run), Some(2));
+    assert_eq!(count(my).as_deref(), Some("0"));
+    assert_eq!(helper.change("COMMIT", Transaction::Idle), None);
+    assert_eq!(count(my).as_deref(), Some("2"));
+}
+
+fn a_statement_that_commits_ends_the_transaction(my: &Mysql) {
+    let (_home, mut helper) = writing(my, Commit::Manual);
+    helper.change("INSERT INTO w VALUES (1)", Transaction::Open);
+    helper.change("CREATE TABLE v (y int)", Transaction::Idle);
+    assert_eq!(count(my).as_deref(), Some("1"));
+    let run = helper.execute("CREATE PROCEDURE p() BEGIN INSERT INTO w VALUES (2); SELECT 1; END");
+    assert_eq!(helper.done(run), None, "routines are not prepared");
+    let (_, rows) = helper.select_in_transaction("CALL p()");
+    assert_eq!(rows, [[text("1")]]);
+    assert_eq!(helper.change("ROLLBACK", Transaction::Idle), None);
+    assert_eq!(count(my).as_deref(), Some("1"));
+}
+
+fn auto_mode_commits_each_statement(my: &Mysql) {
+    let (_home, mut helper) = writing(my, Commit::Manual);
+    helper.set_commit(Commit::Auto);
+    assert_eq!(helper.state(), (Transaction::Idle, Commit::Auto));
+    let run = helper.execute("INSERT INTO w VALUES (1)");
+    assert_eq!(helper.done(run), Some(1));
+    assert_eq!(count(my).as_deref(), Some("1"));
+    helper.change("START TRANSACTION", Transaction::Open);
+    helper.set_commit(Commit::Manual);
+    assert_eq!(
+        helper.next(),
+        FromHelper::Notice {
+            session: glyph_db_protocol::SessionId(1),
+            text: "a transaction is open; commit or roll it back first".to_owned(),
+        }
+    );
+    let run = helper.execute("INSERT INTO w VALUES (2)");
+    assert_eq!(helper.done(run), Some(1));
+    helper.change("ROLLBACK", Transaction::Idle);
+    assert_eq!(count(my).as_deref(), Some("1"));
+    let run = helper.execute("SET autocommit = 0");
+    assert_eq!(
+        helper.failed(Of::Run(run)).message,
+        "not available: database_commit_mode sets how transactions end"
+    );
+}
+
+fn a_closed_session_leaves_the_write_unwritten(my: &Mysql) {
+    let (_home, mut helper, user) = writing_as(my, Commit::Manual);
+    helper.change("INSERT INTO w VALUES (1)", Transaction::Open);
+    helper.send(&ToHelper::CloseSession {
+        session: glyph_db_protocol::SessionId(1),
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let connected =
+        format!("SELECT count(*) FROM information_schema.processlist WHERE user = '{user}'");
+    while my.value(&connected).as_deref() != Some("0") {
+        assert!(Instant::now() < deadline, "the transaction stays");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(count(my).as_deref(), Some("0"));
+}
+
 mod mariadb {
     use super::*;
+
+    #[test]
+    fn a_write_is_seen_once_committed() {
+        super::a_write_is_seen_once_committed(&Mysql::start());
+    }
+
+    #[test]
+    fn a_statement_that_commits_ends_the_transaction() {
+        super::a_statement_that_commits_ends_the_transaction(&Mysql::start());
+    }
+
+    #[test]
+    fn auto_mode_commits_each_statement() {
+        super::auto_mode_commits_each_statement(&Mysql::start());
+    }
+
+    #[test]
+    fn a_closed_session_leaves_the_write_unwritten() {
+        super::a_closed_session_leaves_the_write_unwritten(&Mysql::start());
+    }
 
     #[test]
     fn the_session_is_read_only_and_utf8mb4() {
@@ -662,6 +787,30 @@ mod mariadb {
 /// Against the MySQL of `make test-mysql`.
 mod mysql84 {
     use super::*;
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn a_write_is_seen_once_committed() {
+        super::a_write_is_seen_once_committed(&Mysql::remote());
+    }
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn a_statement_that_commits_ends_the_transaction() {
+        super::a_statement_that_commits_ends_the_transaction(&Mysql::remote());
+    }
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn auto_mode_commits_each_statement() {
+        super::auto_mode_commits_each_statement(&Mysql::remote());
+    }
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn a_closed_session_leaves_the_write_unwritten() {
+        super::a_closed_session_leaves_the_write_unwritten(&Mysql::remote());
+    }
 
     #[test]
     #[ignore = "needs the MySQL of make test-mysql"]

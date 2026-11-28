@@ -1,6 +1,8 @@
-//! MySQL and MariaDB. A statement runs in a read-only transaction of its
-//! own over the text protocol, and its rows are read off the connection a
-//! page at a time: the server waits while they are not read.
+//! MySQL and MariaDB. On a read-only connection a statement runs in a
+//! read-only transaction of its own; on a read-write one with
+//! `autocommit` off in manual commit mode. Statements go over the text
+//! protocol, and their rows are read off the connection a page at a
+//! time: the server waits while they are not read.
 
 use std::future::{Future, ready};
 use std::pin::pin;
@@ -8,10 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Cell, Class, Column, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Server, Sql,
-    TlsMode, fit_row, row_weight,
+    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
+    Server, Sql, TlsMode, Transaction, fit_row, row_weight,
 };
-use glyph_sql::{Dialect, MysqlAction, mysql_action, statements};
+use glyph_sql::{
+    Dialect, MysqlAction, begins_transaction, ends_transaction, mysql_action, mysql_commits,
+    statements,
+};
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::prelude::Queryable;
 use mysql_async::{
@@ -24,6 +29,7 @@ use tokio::time::timeout;
 use crate::answers::{After, Answers, Ended, Wait};
 use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Idle, Mail, Mailbox, Notices};
+use crate::sqlite::OPEN;
 use crate::tls;
 
 const BEGIN: &str = "START TRANSACTION READ ONLY";
@@ -46,16 +52,20 @@ const ACCESS_DENIED: [u16; 2] = [1045, 1698];
 const INTERRUPTED: u16 = 1317;
 /// `ER_NO_SUCH_THREAD`: the connection to stop has ended.
 const NO_SUCH_THREAD: u16 = 1094;
+/// `ER_UNSUPPORTED_PS`: the statement cannot be prepared.
+const UNSUPPORTED_PS: u16 = 1295;
+/// `ER_LOCK_DEADLOCK`, which rolls the transaction back.
+const DEADLOCK: u16 = 1213;
 /// The character set number of binary data.
 const BINARY: u16 = 63;
 /// The `sql_mode`s that change how statements are read.
 const READING_MODES: [&str; 2] = ["ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"];
 
-pub(crate) fn serve(server: &Server, mailbox: &Mailbox) {
-    serve_with(server, mailbox, Files::from_env(), IDLE);
+pub(crate) fn serve(server: &Server, access: Access, mailbox: &Mailbox) {
+    serve_with(server, access, mailbox, Files::from_env(), IDLE);
 }
 
-fn serve_with(server: &Server, mailbox: &Mailbox, files: Files, idle: Duration) {
+fn serve_with(server: &Server, access: Access, mailbox: &Mailbox, files: Files, idle: Duration) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => return mailbox.not_opened(Error::new(err.to_string())),
@@ -70,6 +80,7 @@ fn serve_with(server: &Server, mailbox: &Mailbox, files: Files, idle: Duration) 
         .interrupt_with(move || stop.notify_one());
     let mut session = Session {
         server,
+        access,
         account: account(server),
         files,
         mailbox,
@@ -141,6 +152,7 @@ impl Kill {
 
 struct Session<'a> {
     server: &'a Server,
+    access: Access,
     account: Account,
     files: Files,
     mailbox: &'a Mailbox,
@@ -255,8 +267,9 @@ impl Session<'_> {
 
     fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
         let notices = self.mailbox.notices();
+        let access = self.access;
         self.runtime.block_on(async {
-            let connected = connect(self.server, &self.account, password, &notices);
+            let connected = connect(self.server, &self.account, password, &notices, access);
             tokio::select! {
                 connected = connected => connected,
                 () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
@@ -281,12 +294,14 @@ impl Session<'_> {
                     None => return,
                 },
             };
-            if let Mail::Execute { run, sql } = mail {
-                match self.execute(run, &sql) {
+            match mail {
+                Mail::Execute { run, sql } => match self.execute(run, &sql) {
                     After::Next => {}
                     After::Take(mail) => next = Some(mail),
                     After::Close => return,
-                }
+                },
+                Mail::Commit(to) => self.set_commit(to),
+                _ => {}
             }
         }
     }
@@ -304,6 +319,51 @@ impl Session<'_> {
         self.mailbox.lost(reason);
     }
 
+    /// Sets `autocommit` for the mode; refused while a transaction may be
+    /// open, as turning it on commits.
+    fn set_commit(&mut self, to: Commit) {
+        if self.access.read_only {
+            return;
+        }
+        if to != self.access.commit {
+            if self.mailbox.transaction() != Transaction::Idle {
+                self.mailbox.notice(OPEN.to_owned());
+            } else if let Some(live) = &mut self.live {
+                let on = u8::from(to == Commit::Auto);
+                let set = self
+                    .runtime
+                    .block_on(live.conn.query_drop(format!("SET autocommit = {on}")));
+                match set {
+                    Ok(()) => self.access.commit = to,
+                    Err(err) => self.mailbox.notice(error_of(&err).message),
+                }
+            } else {
+                self.access.commit = to;
+            }
+        }
+        self.mailbox
+            .state(self.mailbox.transaction(), self.access.commit);
+    }
+
+    /// The transaction after `sql` ran: what MariaDB says; MySQL has no
+    /// variable for it, so its own is a guess on the safe side.
+    fn transaction_after(&mut self, sql: &str, ok: bool, code: Option<u16>) -> Transaction {
+        let before = self.mailbox.transaction();
+        if let Some(live) = self.live.as_mut().filter(|live| live.mariadb) {
+            let read = self
+                .runtime
+                .block_on(live.conn.query_first::<i64, _>("SELECT @@in_transaction"));
+            if let Ok(Some(open)) = read {
+                return if open == 1 {
+                    Transaction::Open
+                } else {
+                    Transaction::Idle
+                };
+            }
+        }
+        guessed(before, self.access.commit, sql, ok, code)
+    }
+
     /// Runs a statement and serves its pages until it ends.
     fn execute(&mut self, run: RunId, sql: &Sql) -> After {
         let mailbox = self.mailbox;
@@ -314,7 +374,8 @@ impl Session<'_> {
             }
             after
         };
-        if let Some(error) = refusal(&sql.0) {
+        let read_only = self.access.read_only;
+        if let Some(error) = refusal(&sql.0, read_only) {
             return tell(answers.failed(error));
         }
         if answers.timed(|| ()).is_none() {
@@ -338,12 +399,13 @@ impl Session<'_> {
                 }
             }
         }
+        let text = sent(&sql.0);
         let Ran {
             halt,
             begun,
             ok,
             unread,
-        } = self.run(&mut answers, sent(&sql.0));
+        } = self.run(&mut answers, text);
         let ended = match halt {
             Halt::Ended(ended) => *ended,
             Halt::Lost(reason) => {
@@ -354,6 +416,16 @@ impl Session<'_> {
             Halt::Close(reason) => return self.close_with(&answers, reason),
         };
         let finished = self.finish(begun, ok, unread);
+        if !read_only && matches!(finished, Finished::Ok | Finished::Refused(_)) {
+            let code = match &ended.0 {
+                Some(FromHelper::Failed { error, .. }) => {
+                    error.code.as_deref().and_then(|code| code.parse().ok())
+                }
+                _ => None,
+            };
+            let transaction = self.transaction_after(text, ok, code);
+            self.mailbox.state(transaction, self.access.commit);
+        }
         match finished {
             Finished::Ok => tell(ended),
             Finished::Refused(error) => tell(answers.failed(error)),
@@ -391,14 +463,17 @@ impl Session<'_> {
 
     fn run(&mut self, answers: &mut Answers<'_>, sql: &str) -> Ran {
         let mut begun = false;
+        let read_only = self.access.read_only;
         let started = self.timed(answers, async |live| {
             settle(live).await?;
-            live.conn
-                .query_drop(BEGIN)
-                .await
-                .map_err(|err| Fault::of(&err))?;
-            begun = true;
-            start(live, sql).await
+            if read_only {
+                live.conn
+                    .query_drop(BEGIN)
+                    .await
+                    .map_err(|err| Fault::of(&err))?;
+                begun = true;
+            }
+            start(live, sql, read_only).await
         });
         let ran = |halt, ok, unread| Ran {
             halt,
@@ -410,6 +485,14 @@ impl Session<'_> {
             Ok(started) => started,
             Err(halt) => return ran(halt, false, false),
         };
+        let mariadb = self.live.as_ref().is_some_and(|live| live.mariadb);
+        // MariaDB's own word comes once the rows are read.
+        if !read_only && !mariadb {
+            let commit = self.access.commit;
+            let before = self.mailbox.transaction();
+            self.mailbox
+                .state(guessed(before, commit, sql, true, None), commit);
+        }
         let run = answers.run;
         if !columns.is_empty() {
             self.mailbox.send(&FromHelper::Columns { run, columns });
@@ -590,17 +673,28 @@ async fn settle(live: &mut Live) -> Result<(), Fault> {
 }
 
 /// Prepares the statement, which the server takes one at a time, then
-/// runs it up to its first page; without columns up to its end.
-async fn start(live: &mut Live, sql: &str) -> Result<(Vec<Column>, Rows, Page), Fault> {
-    let statement = live.conn.prep(sql).await.map_err(|err| Fault::of(&err))?;
-    let params = statement.num_params();
-    live.conn
-        .close(statement)
-        .await
-        .map_err(|err| Fault::of(&err))?;
-    if params > 0 {
-        let error = "the statement has parameters without values";
-        return Err(Fault::own(Error::new(error)));
+/// runs it up to its first page; without columns up to its end. On a
+/// read-write connection a statement the server cannot prepare, as a
+/// routine being created, runs as it is.
+async fn start(
+    live: &mut Live,
+    sql: &str,
+    read_only: bool,
+) -> Result<(Vec<Column>, Rows, Page), Fault> {
+    match live.conn.prep(sql).await {
+        Ok(statement) => {
+            let params = statement.num_params();
+            live.conn
+                .close(statement)
+                .await
+                .map_err(|err| Fault::of(&err))?;
+            if params > 0 {
+                let error = "the statement has parameters without values";
+                return Err(Fault::own(Error::new(error)));
+            }
+        }
+        Err(mysql_async::Error::Server(err)) if !read_only && err.code == UNSUPPORTED_PS => {}
+        Err(err) => return Err(Fault::of(&err)),
     }
     let result = live
         .conn
@@ -704,7 +798,10 @@ async fn end(live: &mut Live, begun: bool, ok: bool, unread: bool) -> Finished {
         }
     }
     if !begun {
-        return Finished::Ok;
+        return match settle(live).await {
+            Err(fault) => Finished::Lost(fault.error.message),
+            Ok(()) => Finished::Ok,
+        };
     }
     if let Err(fault) = settle(live).await {
         return Finished::Lost(fault.error.message);
@@ -734,19 +831,24 @@ async fn end(live: &mut Live, begun: bool, ok: bool, unread: bool) -> Finished {
 }
 
 /// Why a statement is not sent.
-fn refusal(sql: &str) -> Option<Error> {
+fn refusal(sql: &str, read_only: bool) -> Option<Error> {
     if sql.contains('\0') {
         return Some(Error::new("the statement has a NUL character"));
     }
     if statements(sql, Dialect::Mysql).is_empty() {
         return Some(Error::new("no statement"));
     }
-    let why = match mysql_action(sent(sql)) {
+    let action = mysql_action(sent(sql));
+    if !read_only {
+        return (action == MysqlAction::Autocommit)
+            .then(|| Error::new("not available: database_commit_mode sets how transactions end"));
+    }
+    let why = match action {
         MysqlAction::Other => return None,
         MysqlAction::Transaction => {
             "transaction control is not available on a read-only connection"
         }
-        MysqlAction::Mode => {
+        MysqlAction::Mode | MysqlAction::Autocommit => {
             "not available on a read-only connection: it sets how transactions begin and end"
         }
         MysqlAction::Executable => {
@@ -762,6 +864,31 @@ fn sent(sql: &str) -> &str {
     match statements(sql, Dialect::Mysql).as_slice() {
         [one] => &sql[one.range.clone()],
         _ => sql,
+    }
+}
+
+/// The transaction of a MySQL session after `sql`, which MySQL does not
+/// tell: on when unsure. In manual mode every statement opens one but
+/// those that end one; a deadlock rolls it back.
+fn guessed(
+    before: Transaction,
+    commit: Commit,
+    sql: &str,
+    ok: bool,
+    code: Option<u16>,
+) -> Transaction {
+    if code == Some(DEADLOCK) {
+        return Transaction::Idle;
+    }
+    if ok && begins_transaction(sql, Dialect::Mysql) {
+        return Transaction::Open;
+    }
+    if ok && (ends_transaction(sql, Dialect::Mysql) || mysql_commits(sql)) {
+        return Transaction::Idle;
+    }
+    match commit {
+        Commit::Manual => Transaction::Open,
+        Commit::Auto => before,
     }
 }
 
@@ -913,8 +1040,9 @@ async fn connect(
     account: &Account,
     password: Option<&Password>,
     notices: &Notices,
+    access: Access,
 ) -> Result<(Live, String), Refused> {
-    let work = connect_now(server, account, password, notices);
+    let work = connect_now(server, account, password, notices, access);
     timeout(CONNECT_TIMEOUT, work).await.unwrap_or_else(|_| {
         Err(Refused::Other(Error::new(format!(
             "cannot connect to {}, port {}: timed out",
@@ -928,6 +1056,7 @@ async fn connect_now(
     account: &Account,
     password: Option<&Password>,
     notices: &Notices,
+    access: Access,
 ) -> Result<(Live, String), Refused> {
     let mode = tls::mode(server, account.is_loopback());
     let pass = password
@@ -974,10 +1103,18 @@ async fn connect_now(
     };
     let mut conn = conn;
     let other = |err: mysql_async::Error| Refused::Other(error_of(&err));
-    for setup in [
-        "SET SESSION TRANSACTION READ ONLY".to_owned(),
-        format!("SET SESSION net_write_timeout = {NET_WRITE_TIMEOUT}"),
-    ] {
+    let transactions = match access {
+        Access {
+            read_only: true, ..
+        } => Some("SET SESSION TRANSACTION READ ONLY"),
+        Access {
+            commit: Commit::Manual,
+            ..
+        } => Some("SET autocommit = 0"),
+        Access { .. } => None,
+    };
+    let timeout_setup = format!("SET SESSION net_write_timeout = {NET_WRITE_TIMEOUT}");
+    for setup in transactions.into_iter().chain([timeout_setup.as_str()]) {
         conn.query_drop(setup).await.map_err(other)?;
     }
     let (version, sql_mode): (String, String) = conn

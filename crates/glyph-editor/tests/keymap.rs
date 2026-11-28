@@ -50,7 +50,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 444);
+    assert_eq!(keymap.len(), 460);
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(278));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(286));
 }
 
 #[test]

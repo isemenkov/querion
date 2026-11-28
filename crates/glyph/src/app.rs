@@ -680,7 +680,9 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::GitReword { .. }
         | PromptKind::Secret
         | PromptKind::KeepPassword
-        | PromptKind::ForgetPassword(_) => false,
+        | PromptKind::ForgetPassword(_)
+        | PromptKind::DatabaseQuestion
+        | PromptKind::DatabaseRollback(_) => false,
     }
 }
 
@@ -748,6 +750,8 @@ enum Outcome {
     Database(DatabaseDone),
     /// The path of `databases.toml`, or why it cannot be made.
     DatabasesMade(Result<PathBuf, String>),
+    /// A console file made, or why not.
+    ConsoleMade(Result<PathBuf, String>),
     SessionWritten(Result<(), String>),
     Logo(glyph_editor::WindowId, Result<Image, String>),
     /// The logo resized to a width and height in physical pixels.
@@ -913,6 +917,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::Lsp(_)
         | Outcome::Database(_)
         | Outcome::DatabasesMade(_)
+        | Outcome::ConsoleMade(_)
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
@@ -1446,7 +1451,7 @@ impl App {
                 self.requests();
                 self.redraw_soon();
             }
-            Outcome::DatabasesMade(made) => {
+            Outcome::DatabasesMade(made) | Outcome::ConsoleMade(made) => {
                 self.databases_made(made);
                 self.requests();
                 self.redraw_soon();
@@ -1818,6 +1823,17 @@ impl App {
         let started = self.workers.blocking(
             move || Outcome::DatabasesMade(config_files::make_databases(&dir)),
             |message| Outcome::DatabasesMade(Err(message)),
+        );
+        if let Err(message) = started {
+            self.editor.set_message(message);
+        }
+    }
+
+    /// Makes the console file at `path` when missing, then opens it.
+    fn make_console(&mut self, path: PathBuf) {
+        let started = self.workers.blocking(
+            move || Outcome::ConsoleMade(config_files::make_console(&path)),
+            |message| Outcome::ConsoleMade(Err(message)),
         );
         if let Err(message) = started {
             self.editor.set_message(message);
@@ -3079,6 +3095,7 @@ impl App {
                     None => self.editor.set_message("no log file, logging to stderr"),
                 },
                 Request::DatabaseConfig => self.make_databases(),
+                Request::DatabaseConsole { path } => self.make_console(path),
                 Request::SetSelection { target, text } => match self.clipboard.set(target, text) {
                     Ok(()) => self.editor.set_selection_owned(target, true),
                     Err(error) => {
@@ -3149,6 +3166,7 @@ impl App {
                 }
                 request @ (Request::DatabaseOpen { .. }
                 | Request::DatabaseRun { .. }
+                | Request::DatabaseSetCommit { .. }
                 | Request::DatabaseMore { .. }
                 | Request::DatabaseCancel { .. }
                 | Request::DatabaseCloseRun { .. }
@@ -3878,10 +3896,13 @@ impl App {
             self.requests();
             return;
         }
-        let asking = self
-            .editor
-            .prompt()
-            .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::Quit { .. }));
+        let asking = self.editor.prompt().is_some_and(|prompt| {
+            matches!(
+                prompt.kind(),
+                PromptKind::Quit { .. }
+                    | PromptKind::DatabaseRollback(glyph_editor::RollbackThen::Quit)
+            )
+        });
         if asking || self.quitting.is_some() {
             warn!("window closed again, quitting without waiting");
             self.exit(event_loop);

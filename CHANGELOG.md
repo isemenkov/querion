@@ -4,6 +4,42 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-11-28 (untagged)
+
+### Changed
+
+- **Breaking:** a database connection without `read-only = true` in
+  `databases.toml` opens read-write, as does a file opened with
+  `database_open`; before, every connection was read-only. Writes are
+  kept in a transaction until `database_commit`; `commit = "auto"` on a
+  connection commits each statement instead.
+- `database_statement` runs in the focused console's connection when
+  there is one, and asks first before a dangerous statement.
+- `database_cancel` and `database_disconnect` act on the focused
+  console's connection too; disconnecting with uncommitted changes asks
+  first.
+
+### Added
+
+- SQL consoles: `database_console` (`space q q`) opens a connection's
+  console file, connected; `database_attach` (`space q a`) binds any
+  document to a connection. Each console has a connection of its own.
+- `database_run` (`space q r`) runs the selected statements, else the
+  statement under the cursor; `database_run_all` (`space q R`) runs the
+  whole document one statement at a time, stopping at the first error.
+  Results open as grids in a split below the console, replacing the
+  last run's unless pinned with `database_pin` (`space q p`); an error
+  is marked at its place in the statement.
+- Transactions: `database_commit` (`space q w`), `database_rollback`
+  (`space q u`) and `database_commit_mode` (`space q m`); the status
+  bar shows an open or failed transaction and auto mode.
+- Questions before an `UPDATE` or `DELETE` without a `WHERE`, `DROP`,
+  `TRUNCATE`, `ALTER … DROP`, and on MySQL a statement that commits the
+  open transaction; before closing a console, disconnecting or quitting
+  with uncommitted changes, which are rolled back, never committed.
+- The `database messages` document collects the servers' notices and
+  the consoles' errors.
+
 ## [0.11.60] - 2026-11-27 (untagged)
 
 ### Fixed

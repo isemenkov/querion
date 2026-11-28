@@ -4,10 +4,10 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use glyph_db_protocol::{
-    Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, ERROR_LIMIT, Error,
-    FilePath, FromHelper, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT,
-    RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target, TlsMode, ToHelper, decode,
-    encode, encode_wiped, fit_row, row_weight,
+    Access, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
+    ERROR_LIMIT, Error, FilePath, FromHelper, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin,
+    PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target,
+    TlsMode, ToHelper, Transaction, decode, encode, encode_wiped, fit_row, row_weight,
 };
 use proptest::prelude::*;
 use zeroize::Zeroizing;
@@ -63,10 +63,15 @@ fn every_message_round_trips() {
             target: Target::Sqlite {
                 path: "/tmp/ä.db".into(),
             },
+            access: Access::default(),
         },
         ToHelper::Open {
             session,
             target: Target::Sqlite { path: odd.clone() },
+            access: Access {
+                read_only: true,
+                commit: Commit::Auto,
+            },
         },
         ToHelper::Open {
             session,
@@ -81,6 +86,7 @@ fn every_message_round_trips() {
                 client: None,
                 keyring: false,
             }),
+            access: Access::default(),
         },
         ToHelper::Open {
             session,
@@ -98,6 +104,7 @@ fn every_message_round_trips() {
                 }),
                 keyring: true,
             }),
+            access: Access::default(),
         },
         ToHelper::Execute {
             session,
@@ -108,6 +115,10 @@ fn every_message_round_trips() {
         ToHelper::Cancel { run },
         ToHelper::CloseRun { run },
         ToHelper::CloseSession { session },
+        ToHelper::SetCommit {
+            session,
+            commit: Commit::Auto,
+        },
     ] {
         round_trip(&message);
     }
@@ -137,6 +148,11 @@ fn every_message_round_trips() {
             elapsed_us: 12,
         },
         FromHelper::Cancelled { run },
+        FromHelper::State {
+            session,
+            transaction: Transaction::Failed,
+            commit: Commit::Manual,
+        },
         FromHelper::RunClosed {
             run,
             reason: "closed".to_owned(),

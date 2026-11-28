@@ -470,7 +470,7 @@ pub(crate) fn load_databases(
     })
 }
 
-const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect.
+const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect and :database_console.
 # Passwords are not kept here: they come from ~/.pgpass or ~/.my.cnf, from
 # the keyring with keyring = true, or are asked for.
 #
@@ -484,7 +484,8 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # ca = "~/certs/ca.pem"          # instead of the system's
 # client-cert = "~/certs/me.pem"
 # client-key = "~/certs/me.key"
-# read-only = true
+# read-only = true              # read-write when left out
+# commit = "manual"              # or "auto": each statement commits
 # keyring = false
 #
 # [connections.orders]
@@ -517,6 +518,27 @@ pub(crate) fn make_databases(dir: &Path) -> Result<PathBuf, String> {
     match made {
         Ok(()) => Ok(path),
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(path),
+        Err(err) => Err(format!("cannot make {}: {err}", path.display())),
+    }
+}
+
+/// Makes the console file at `path`, empty, when missing: its directory
+/// `0700`, the file `0600`, as statements may hold values.
+pub(crate) fn make_console(path: &Path) -> Result<PathBuf, String> {
+    let made = path
+        .parent()
+        .map_or(Ok(()), crate::paths::create_private_dir)
+        .and_then(|()| {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .map(drop)
+        });
+    match made {
+        Ok(()) => Ok(path.to_path_buf()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(path.to_path_buf()),
         Err(err) => Err(format!("cannot make {}: {err}", path.display())),
     }
 }

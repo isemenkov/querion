@@ -423,6 +423,8 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::ProfileReport
         | Request::SshHosts { .. }
         | Request::DatabaseConfig
+        | Request::DatabaseConsole { .. }
+        | Request::DatabaseSetCommit { .. }
         | Request::DatabaseCancel { .. }
         | Request::DatabaseCloseRun { .. }
         | Request::DatabaseClose { .. }

@@ -2,7 +2,7 @@
 //! messages from a mailbox. Cancels reach the driver from the reader
 //! thread, past a session busy in it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    AskId, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql, Target, ToHelper, encode,
+    Access, AskId, Commit, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql, Target,
+    ToHelper, Transaction, encode,
 };
 
 use crate::secret::Password;
@@ -51,10 +52,15 @@ impl Out {
 /// What a session's thread is told.
 #[derive(Debug)]
 pub(crate) enum Mail {
-    Execute { run: RunId, sql: Sql },
+    Execute {
+        run: RunId,
+        sql: Sql,
+    },
     More(RunId),
     Cancel(RunId),
     CloseRun(RunId),
+    /// How transactions end from now on.
+    Commit(Commit),
     Close,
 }
 
@@ -231,6 +237,8 @@ pub(crate) struct Mailbox {
     keyring: Keyring,
     out: Out,
     canceller: Canceller,
+    /// What Glyph was last told of the transaction and the commit mode.
+    told: Cell<(Transaction, Commit)>,
 }
 
 impl Mailbox {
@@ -238,7 +246,10 @@ impl Mailbox {
         &self.canceller
     }
 
+    /// Connected, at first or anew: no transaction is open.
     pub(crate) fn opened(&self, server: String) {
+        let (_, commit) = self.told.get();
+        self.told.set((Transaction::Idle, commit));
         self.out.send(&FromHelper::Opened {
             session: self.session,
             server,
@@ -267,6 +278,22 @@ impl Mailbox {
         self.notices().send(text);
     }
 
+    /// Tells Glyph the transaction and the commit mode when either changed.
+    pub(crate) fn state(&self, transaction: Transaction, commit: Commit) {
+        if self.told.replace((transaction, commit)) != (transaction, commit) {
+            self.out.send(&FromHelper::State {
+                session: self.session,
+                transaction,
+                commit,
+            });
+        }
+    }
+
+    /// The transaction Glyph was last told of.
+    pub(crate) fn transaction(&self) -> Transaction {
+        self.told.get().0
+    }
+
     pub(crate) fn notices(&self) -> Notices {
         Notices {
             session: self.session,
@@ -274,7 +301,10 @@ impl Mailbox {
         }
     }
 
+    /// The server is gone, and with it any transaction.
     pub(crate) fn lost(&self, reason: String) {
+        let (_, commit) = self.told.get();
+        self.told.set((Transaction::Idle, commit));
         self.out.send(&FromHelper::Lost {
             session: self.session,
             reason,
@@ -491,7 +521,7 @@ pub(crate) struct Sessions<S> {
     runs: BTreeMap<RunId, SessionId>,
 }
 
-impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
+impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
     /// `serve` opens a target and answers its mailbox until it closes, on
     /// a thread of its own.
     pub(crate) fn new(out: Out, keyring: Keyring, serve: S) -> Self {
@@ -508,7 +538,11 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
     pub(crate) fn take(&mut self, message: ToHelper) {
         match message {
             ToHelper::Hello { .. } => {}
-            ToHelper::Open { session, target } => self.open(session, target),
+            ToHelper::Open {
+                session,
+                target,
+                access,
+            } => self.open(session, target, access),
             ToHelper::Execute { session, run, sql } => {
                 let sent = self
                     .open
@@ -538,6 +572,11 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 if let Some(handle) = self.open.remove(&session) {
                     handle.canceller.close();
                     handle.send(Mail::Close);
+                }
+            }
+            ToHelper::SetCommit { session, commit } => {
+                if let Some(handle) = self.open.get(&session) {
+                    handle.send(Mail::Commit(commit));
                 }
             }
             ToHelper::Answer { ask, answer } => {
@@ -582,7 +621,7 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
         }
     }
 
-    fn open(&mut self, session: SessionId, target: Target) {
+    fn open(&mut self, session: SessionId, target: Target, access: Access) {
         let (sender, mail) = channel();
         let post = Arc::new(PostBox {
             post: sender,
@@ -599,12 +638,14 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             keyring: self.keyring.clone(),
             out: self.out.clone(),
             canceller: canceller.clone(),
+            told: Cell::new((Transaction::Idle, access.commit)),
         };
         let serve = self.serve.clone();
         let started = thread::Builder::new()
             .name("session".to_owned())
             .spawn(move || {
-                let served = panic::catch_unwind(AssertUnwindSafe(|| serve(&target, &mailbox)));
+                let served =
+                    panic::catch_unwind(AssertUnwindSafe(|| serve(&target, access, &mailbox)));
                 if served.is_err() {
                     mailbox.send(&FromHelper::SessionClosed {
                         session,
@@ -655,7 +696,7 @@ mod tests {
 
     /// Opens, then panics at the first statement of the target `panics`
     /// and answers those of any other.
-    fn serve(target: &Target, mailbox: &Mailbox) {
+    fn serve(target: &Target, _: Access, mailbox: &Mailbox) {
         let Target::Sqlite { path } = target else {
             return;
         };
@@ -699,6 +740,7 @@ mod tests {
             sessions.take(ToHelper::Open {
                 session: SessionId(id),
                 target: target(name),
+                access: Access::default(),
             });
             assert_eq!(
                 got(&frames),

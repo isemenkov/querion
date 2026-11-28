@@ -440,6 +440,16 @@ pub enum Request {
     },
     /// Open `databases.toml`, made with a commented example when missing.
     DatabaseConfig,
+    /// Open the console file at `path`, made (its directory `0700`, the
+    /// file `0600`) when missing.
+    DatabaseConsole {
+        path: PathBuf,
+    },
+    /// How the session's transactions end from now on.
+    DatabaseSetCommit {
+        session: SessionId,
+        commit: glyph_db_protocol::Commit,
+    },
     /// Run a statement.
     DatabaseRun {
         session: SessionId,

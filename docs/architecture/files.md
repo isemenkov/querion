@@ -543,6 +543,12 @@ restore and history merge, pure); the recent projects since change
   the count a number, `last` Unix seconds, at most 2 000); both may be
   missing, as in files written before. Registers land in the file as
   typed, so a yanked password does too, as with Vim's `viminfo`.
+- **Consoles**, one per connection of `databases.toml`:
+  `<state dir>/consoles/<name>.sql` (directory `0700`, file `0600`, as
+  statements may hold values), made empty by `database_console` when
+  missing (change [186](../plans/changes/186-sql-console.md),
+  [database.md](database.md#consoles)). An ordinary document otherwise:
+  saved, restored with the session and recovered as any.
 - **Recent projects**, one for every project: `<state dir>/projects.json`,
   `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
   first, each project once, at most 50, `last-used` in Unix seconds.

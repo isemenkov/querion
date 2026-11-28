@@ -1,7 +1,7 @@
 use glyph_core::Range;
 use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{
-    DatabaseLink, Diagnostic, Editor, Focus, Hits, INSERT_REGISTER, Mode, Prompt, Severity, ViewId,
+    Diagnostic, Editor, Focus, Hits, INSERT_REGISTER, Mode, Prompt, Severity, ViewId,
     cursor_position, grapheme_column,
 };
 use glyph_render::{Layer, Rect, TextRun};
@@ -163,15 +163,14 @@ impl StatusBar {
         })
     }
 
-    /// The session segment of the focused view's database result, and
-    /// whether the session is lost.
+    /// The session segment of the focused view's database result or bound
+    /// document, and whether it shows as an error.
     #[must_use]
     pub fn database(editor: &Editor, id: ViewId) -> Option<(String, bool)> {
         if editor.focused_on() != Focus::View(id) {
             return None;
         }
-        let (text, link) = editor.database_status(editor.view(id).ok()?.document())?;
-        Some((text, link == DatabaseLink::Lost))
+        editor.database_status(editor.view(id).ok()?.document())
     }
 
     /// The host segment of a remote Glyph's focused view, and how the
@@ -314,13 +313,13 @@ impl Component for StatusBar {
                 color: frame.theme.error,
             });
         }
-        if let (Some(session), Some((_, lost))) = (shaped.get(database_at), database) {
+        if let (Some(session), Some((_, alert))) = (shaped.get(database_at), database) {
             x -= gap + session.width();
             layer.text.push(TextRun {
                 lines: first + database_at..first + database_at + 1,
                 origin: (x, y),
                 clip: area,
-                color: if lost {
+                color: if alert {
                     frame.theme.error
                 } else {
                     frame.theme.status_inactive_foreground

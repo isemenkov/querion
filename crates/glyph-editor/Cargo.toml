@@ -14,6 +14,7 @@ glyph-core.workspace = true
 glyph-syntax.workspace = true
 glyph-config.workspace = true
 glyph-db-protocol.workspace = true
+glyph-sql.workspace = true
 glyph-git.workspace = true
 glyph-remote.workspace = true
 csscolorparser.workspace = true

@@ -1119,7 +1119,7 @@ impl Editor {
             }
             Target::Connection(name) => {
                 self.close_picker();
-                self.connect(&name);
+                self.connection_picked(&name);
                 return Ok(());
             }
             Target::Prefix(prefix) => {

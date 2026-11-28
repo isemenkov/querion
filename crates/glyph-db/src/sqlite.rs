@@ -1,13 +1,15 @@
-//! SQLite files, opened read-only.
+//! SQLite files, opened read-only or read-write; in manual commit mode a
+//! transaction is begun before the first statement that needs one.
 
 use std::fs;
 use std::path::{self, Path};
 use std::time::Duration;
 
 use glyph_db_protocol::{
-    Cell, Class, Column, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Sql, fit_row,
-    row_weight,
+    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
+    Sql, Transaction, fit_row, row_weight,
 };
+use glyph_sql::{Dialect, controls_transaction};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
@@ -17,9 +19,13 @@ use crate::answers::{After, Answers, Ended, Wait};
 use crate::session::{Mail, Mailbox};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Said with an error a statement gives inside the transaction begun
+/// for it.
+pub(crate) const OUTSIDE: &str = "use database_commit_mode to run it outside a transaction";
+pub(crate) const OPEN: &str = "a transaction is open; commit or roll it back first";
 
-pub(crate) fn serve(path: &Path, mailbox: &Mailbox) {
-    let (connection, text) = match open(path) {
+pub(crate) fn serve(path: &Path, access: Access, mailbox: &Mailbox) {
+    let (connection, text) = match open(path, access.read_only) {
         Ok(opened) => opened,
         Err(error) => return mailbox.not_opened(error),
     };
@@ -28,12 +34,20 @@ pub(crate) fn serve(path: &Path, mailbox: &Mailbox) {
         .canceller()
         .interrupt_with(move || interrupt.interrupt());
     mailbox.opened(format!("SQLite {}", rusqlite::version()));
+    let mut commit = access.commit;
+    let state = |commit| {
+        if !access.read_only {
+            mailbox.state(transaction(&connection), commit);
+        }
+    };
     let mut next = mailbox.next();
     while let Some(mail) = next {
         next = match mail {
             Mail::Execute { run, sql } => {
+                let mode = (!access.read_only).then_some(commit);
                 // Told once the statement, and the snapshot it held, is gone.
-                let (message, after) = execute(&connection, &text, mailbox, run, &sql);
+                let (message, after) = execute(&connection, &text, mailbox, run, &sql, mode);
+                state(commit);
                 if let Some(message) = message {
                     mailbox.end(run, &message);
                 }
@@ -43,14 +57,33 @@ pub(crate) fn serve(path: &Path, mailbox: &Mailbox) {
                     After::Close => None,
                 }
             }
+            Mail::Commit(to) => {
+                if !access.read_only {
+                    if connection.is_autocommit() {
+                        commit = to;
+                    } else if to != commit {
+                        mailbox.notice(OPEN.to_owned());
+                    }
+                    state(commit);
+                }
+                mailbox.next()
+            }
             Mail::More(_) | Mail::Cancel(_) | Mail::CloseRun(_) | Mail::Close => mailbox.next(),
         };
     }
 }
 
+fn transaction(connection: &Connection) -> Transaction {
+    if connection.is_autocommit() {
+        Transaction::Idle
+    } else {
+        Transaction::Open
+    }
+}
+
 /// The file's connection, and a database in memory whose casts give a
 /// float the text SQLite gives it.
-fn open(path: &Path) -> Result<(Connection, Connection), Error> {
+fn open(path: &Path, read_only: bool) -> Result<(Connection, Connection), Error> {
     // A name such as `file:x` or `:memory:` would not mean a file.
     let path = path::absolute(path).map_err(|err| Error::new(err.to_string()))?;
     // SQLite would wait for the writer of a pipe.
@@ -58,30 +91,80 @@ fn open(path: &Path) -> Result<(Connection, Connection), Error> {
     if !meta.is_file() {
         return Err(Error::new("not a file"));
     }
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let flags = if read_only {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let opened = || {
         let connection = Connection::open_with_flags(&path, flags)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
-        // `VACUUM INTO` writes a new file from a read-only connection; it
-        // attaches that file first.
-        connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+        if read_only {
+            // `VACUUM INTO` writes a new file from a read-only connection;
+            // it attaches that file first.
+            connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+        }
         connection.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
         Ok((connection, Connection::open_in_memory()?))
     };
     opened().map_err(|err| error_of(&err, ""))
 }
 
-/// Runs a statement and serves its pages until it ends.
+/// Runs a statement and serves its pages until it ends; with a `mode`, of
+/// a read-write connection, the transaction is told once the statement
+/// started, and in manual mode one is begun for it when none is open. One
+/// begun for a statement that fails or is cancelled is rolled back, as
+/// nothing else is in it.
 fn execute(
     connection: &Connection,
     text: &Connection,
     mailbox: &Mailbox,
     run: RunId,
     sql: &Sql,
+    mode: Option<Commit>,
+) -> Ended {
+    let own = mode == Some(Commit::Manual)
+        && connection.is_autocommit()
+        && !controls_transaction(&sql.0, Dialect::Sqlite);
+    let ended = execute_in(connection, text, mailbox, run, sql, (own, mode));
+    if !own || connection.is_autocommit() {
+        return ended;
+    }
+    match ended {
+        (Some(FromHelper::Failed { of, mut error }), after) => {
+            connection.execute_batch("ROLLBACK").ok();
+            if error.message.contains("within a transaction") {
+                error.hint.get_or_insert_with(|| OUTSIDE.to_owned());
+            }
+            (Some(FromHelper::Failed { of, error }), after)
+        }
+        (Some(cancelled @ FromHelper::Cancelled { .. }), after) => {
+            connection.execute_batch("ROLLBACK").ok();
+            (Some(cancelled), after)
+        }
+        ended => ended,
+    }
+}
+
+fn execute_in(
+    connection: &Connection,
+    text: &Connection,
+    mailbox: &Mailbox,
+    run: RunId,
+    sql: &Sql,
+    (own, commit): (bool, Option<Commit>),
 ) -> Ended {
     let mut answers = Answers::new(mailbox, run);
-    let prepared = answers.timed(|| prepare(connection, &sql.0));
+    let prepared = answers.timed(|| {
+        let statement = prepare(connection, &sql.0)?;
+        if own {
+            connection
+                .execute_batch("BEGIN")
+                .map_err(|err| error_of(&err, ""))?;
+        }
+        Ok(statement)
+    });
     let mut statement = match prepared {
         Some(Ok(statement)) => statement,
         Some(Err(error)) => return answers.failed(error),
@@ -104,6 +187,9 @@ fn execute(
         Some(Err(err)) => return failed_by(&answers, &err, &sql.0),
         None => return answers.cancelled(),
     };
+    if let Some(commit) = commit {
+        mailbox.state(transaction(connection), commit);
+    }
     if width == 0 {
         let affected = writes.then(|| connection.changes());
         return answers.done(affected);

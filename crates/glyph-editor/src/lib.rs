@@ -9,6 +9,7 @@ pub mod completion_style;
 mod cursor;
 pub mod dashboard;
 mod database;
+mod database_console;
 pub mod database_grid;
 mod diagnostic;
 pub mod dock;
@@ -98,6 +99,7 @@ pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
 pub use dashboard::{CurrentProject, DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
 pub use database::Link as DatabaseLink;
+pub use database_console::RollbackThen;
 pub use diagnostic::{Diagnostic, Severity};
 pub use dock::{Dock, DockSide, Docks};
 pub use document::{

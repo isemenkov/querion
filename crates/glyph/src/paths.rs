@@ -65,6 +65,11 @@ impl Paths {
         self.state.join("projects.json")
     }
 
+    /// Where the SQL consoles are, one file per connection.
+    pub(crate) fn consoles_dir(&self) -> PathBuf {
+        self.state.join("consoles")
+    }
+
     pub(crate) fn ensure_state_dir(&self) -> io::Result<()> {
         create_private_dir(&self.state)
     }
@@ -286,6 +291,15 @@ mod tests {
         assert_eq!(
             paths("/c", "/s/glyph", "/k").recovery_dir(),
             PathBuf::from("/s/glyph/recovery")
+        );
+    }
+
+    #[test]
+    fn consoles_are_in_the_state_dir() {
+        let paths = paths("/c/glyph", "/h/.local/state/glyph", "/k/glyph");
+        assert_eq!(
+            paths.consoles_dir(),
+            PathBuf::from("/h/.local/state/glyph/consoles")
         );
     }
 

@@ -1,10 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    BYTES_LIMIT, Cell, Class, FromHelper, Of, Origin, PAGE_ROWS, SessionId, TEXT_LIMIT, ToHelper,
-    row_weight,
+    Access, BYTES_LIMIT, Cell, Class, Commit, FromHelper, Of, Origin, PAGE_ROWS, SessionId,
+    TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
 };
 use rusqlite::Connection;
 
@@ -451,4 +451,140 @@ fn a_closed_session_lets_another_open() {
         helper.next(),
         FromHelper::Opened { session, .. } if session == other
     ));
+}
+
+const OUTSIDE: &str = "use database_commit_mode to run it outside a transaction";
+
+/// A file with an empty table `t` open read-write as `SESSION`.
+fn writing(commit: Commit) -> (TestDir, PathBuf, Helper) {
+    let dir = TestDir::new();
+    let path = dir.database("w.db", "CREATE TABLE t(x)");
+    let mut helper = Helper::new();
+    let target = Target::Sqlite { path: path.clone() };
+    let access = Access {
+        read_only: false,
+        commit,
+    };
+    helper.open_with(SESSION, target, access);
+    assert!(matches!(helper.next(), FromHelper::Opened { .. }));
+    (dir, path, helper)
+}
+
+/// The rows of `t` another connection sees.
+fn count(path: &Path) -> i64 {
+    let connection = Connection::open(path).unwrap_or_else(|err| panic!("{err}"));
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|err| panic!("{err}"));
+    connection
+        .query_row("SELECT count(*) FROM t", [], |row| row.get(0))
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Whether another connection can write: no transaction holds the file.
+fn writes_after(path: &Path) {
+    let connection = Connection::open(path).unwrap_or_else(|err| panic!("{err}"));
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|err| panic!("{err}"));
+    connection
+        .execute("INSERT INTO t VALUES ('other')", [])
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[test]
+fn a_write_is_seen_once_committed() {
+    let (_dir, path, mut helper) = writing(Commit::Manual);
+    assert_eq!(
+        helper.change("INSERT INTO t VALUES (1)", Transaction::Open),
+        Some(1)
+    );
+    assert_eq!(count(&path), 0);
+    assert_eq!(helper.change("COMMIT", Transaction::Idle), None);
+    assert_eq!(count(&path), 1);
+}
+
+#[test]
+fn every_way_out_leaves_the_write_unwritten() {
+    let (_dir, path, mut helper) = writing(Commit::Manual);
+    helper.change("INSERT INTO t VALUES (1)", Transaction::Open);
+    assert_eq!(helper.change("ROLLBACK", Transaction::Idle), None);
+    assert_eq!(count(&path), 0);
+    helper.change("INSERT INTO t VALUES (1)", Transaction::Open);
+    helper.send(&ToHelper::CloseSession { session: SESSION });
+    writes_after(&path);
+    assert_eq!(count(&path), 1, "only the other's");
+    let target = Target::Sqlite { path: path.clone() };
+    helper.open_with(SessionId(2), target, Access::default());
+    assert!(matches!(helper.next(), FromHelper::Opened { .. }));
+    let run = helper.execute_in(SessionId(2), "INSERT INTO t VALUES (2)");
+    assert!(matches!(helper.next(), FromHelper::State { .. }));
+    assert_eq!(helper.done(run), Some(1));
+    drop(helper);
+    writes_after(&path);
+    assert_eq!(count(&path), 2, "the other's two");
+}
+
+#[test]
+fn auto_mode_commits_each_statement() {
+    let (_dir, path, mut helper) = writing(Commit::Auto);
+    let run = helper.execute("INSERT INTO t VALUES (1)");
+    assert_eq!(helper.done(run), Some(1));
+    assert_eq!(count(&path), 1);
+    helper.change("BEGIN", Transaction::Open);
+    let run = helper.execute("INSERT INTO t VALUES (2)");
+    assert_eq!(helper.done(run), Some(1));
+    helper.change("ROLLBACK", Transaction::Idle);
+    assert_eq!(count(&path), 1);
+}
+
+#[test]
+fn the_mode_changes_only_without_a_transaction() {
+    let (_dir, path, mut helper) = writing(Commit::Manual);
+    helper.set_commit(Commit::Auto);
+    assert_eq!(helper.state(), (Transaction::Idle, Commit::Auto));
+    let run = helper.execute("INSERT INTO t VALUES (1)");
+    assert_eq!(helper.done(run), Some(1));
+    helper.set_commit(Commit::Manual);
+    assert_eq!(helper.state(), (Transaction::Idle, Commit::Manual));
+    helper.change("INSERT INTO t VALUES (2)", Transaction::Open);
+    helper.set_commit(Commit::Auto);
+    assert_eq!(
+        helper.next(),
+        FromHelper::Notice {
+            session: SESSION,
+            text: "a transaction is open; commit or roll it back first".to_owned(),
+        }
+    );
+    helper.quiet();
+    helper.change("COMMIT", Transaction::Idle);
+    assert_eq!(count(&path), 2);
+}
+
+#[test]
+fn a_statement_that_fails_leaves_no_transaction_begun_for_it() {
+    let (_dir, path, mut helper) = writing(Commit::Manual);
+    let run = helper.execute("INSERT INTO t VALUES (abs(-9223372036854775808))");
+    assert_eq!(helper.failed(Of::Run(run)).message, "integer overflow");
+    let run = helper.execute("VACUUM");
+    let error = helper.failed(Of::Run(run));
+    assert_eq!(error.message, "cannot VACUUM from within a transaction");
+    assert_eq!(error.hint.as_deref(), Some(OUTSIDE));
+    writes_after(&path);
+    helper.set_commit(Commit::Auto);
+    helper.state();
+    let run = helper.execute("VACUUM");
+    assert_eq!(helper.done(run), Some(0));
+}
+
+#[test]
+fn a_read_only_file_stays_read_only() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute("INSERT INTO t VALUES (1)");
+    assert_eq!(
+        helper.failed(Of::Run(run)).message,
+        "attempt to write a readonly database"
+    );
+    helper.set_commit(Commit::Auto);
+    helper.quiet();
 }

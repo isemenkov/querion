@@ -166,13 +166,24 @@ Modified: `crates/glyph-sql/src/`, `crates/glyph-db/src/` (`session.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| With one connection bound to the project, `database_console` opens its console without a picker | Always the picker | Binding connections to projects is change 196, not landed yet; 196 adds it |
+| Renaming a connection in 196's form renames its console file | Not done | Same: the form is 196's |
+| Not a statement: `FOR UPDATE`, `ON UPDATE`, `DO UPDATE` | Also after `KEY` (upserts, `FOR NO KEY UPDATE`), `THEN` (`MERGE`), `BEFORE`, `AFTER`, `OF`, `OR` (triggers), `GRANT`, `REVOKE` and a comma (privileges) | Each is a word that makes the `UPDATE` or `DELETE` part of another statement; asking there would be noise |
+| A failed statement leaves PostgreSQL's failed transaction, shown in the status bar | So in a transaction the user had; one Glyph began for that statement alone, in manual mode, is rolled back when it fails or is cancelled | Nothing else is in it, so the rollback loses nothing, and a typo does not leave a transaction only a rollback ends |
+| — | PostgreSQL read-write: a result closed early is read to its end instead of cancelled; a cursor in a transaction that goes on is closed | A cancel fails the transaction it is in; the next query declares the cursor again |
+| — | MySQL read-write: a statement the server cannot prepare (`CREATE PROCEDURE`) runs as it is; `SET autocommit` and `completion_type` are refused | Routines are written in consoles; the commit mode is `database_commit_mode`'s, which a `SET` would leave out of step |
+| Connections without `read-only` open read-write | `database_open`'s files too, in manual mode | A file opened by path has no `read-only` key; manual commit keeps it unwritten until asked |
+| — | `State` is told once a statement started and before its run ends, only when it changed | The status bar shows a transaction a query opened while its rows are still read; existing read-only tests see no new messages |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Implemented 2026-11-28 as 0.12.0 (untagged): every
+phase; `make ci` (3912 tests) and `make test-mysql` (MySQL 8.4) pass.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
+| The console of the one connection bound to the project without a picker; renaming the console file with its connection | They need change 196 | 196 |
+| SQL highlighting in a remote Glyph's scratch console | A scratch has no path to pick the language by | Later change if missed |
 | Parameters (`:id`, `?`) asked before a run | Not asked for | Later change if asked |
 | Query history | Open item of 078 | Later change |
 | Attachments kept in the session file | Needs a session format change | Later change if missed |

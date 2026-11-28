@@ -1,6 +1,6 @@
 use glyph_db_protocol::{
-    Cell, FrameError, Framer, FromHelper, MAX_FRAME, RunId, SessionId, Sql, Target, ToHelper,
-    decode, encode,
+    Access, Cell, FrameError, Framer, FromHelper, MAX_FRAME, RunId, SessionId, Sql, Target,
+    ToHelper, decode, encode,
 };
 use proptest::prelude::*;
 
@@ -82,6 +82,7 @@ fn to_helper() -> impl Strategy<Value = ToHelper> {
         (any::<u64>(), any::<String>()).prop_map(|(id, path)| ToHelper::Open {
             session: SessionId(id),
             target: Target::Sqlite { path: path.into() },
+            access: Access::default(),
         }),
         (any::<u64>(), any::<u64>(), any::<String>()).prop_map(|(session, run, sql)| {
             ToHelper::Execute {

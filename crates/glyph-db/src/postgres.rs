@@ -1,5 +1,7 @@
-//! PostgreSQL. A statement runs in a read-only transaction of its own,
-//! a query through a cursor, and its values are the server's text.
+//! PostgreSQL. On a read-only connection a statement runs in a read-only
+//! transaction of its own; on a read-write one in the transaction that is
+//! open, one begun for it in manual commit mode. A query runs through a
+//! cursor, and its values are the server's text.
 
 mod connect;
 mod stream;
@@ -11,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use glyph_db_protocol::{
-    Cell, Class, Column, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Server, Sql,
-    fit_row, row_weight,
+    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
+    Server, Sql, fit_row, row_weight,
 };
-use glyph_sql::{Action, Dialect, action, statements};
+use glyph_sql::{Action, Dialect, action, controls_transaction, statements};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Notify;
 use tokio::time::{sleep_until, timeout};
@@ -25,6 +27,7 @@ use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
 use crate::answers::{After, Answers, Ended, Wait};
 use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Look, Mail, Mailbox};
+use crate::sqlite::{OPEN, OUTSIDE};
 use connect::{Live, error_of};
 use stream::Transaction;
 
@@ -38,12 +41,14 @@ const END_WAIT: Duration = Duration::from_secs(30);
 /// closed connection its end.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const LEFT: &str = "the statement left its read-only transaction; the connection was closed";
+/// `active_sql_transaction`: the statement cannot run in a transaction.
+const IN_TRANSACTION: &str = "25001";
 
-pub(crate) fn serve(server: &Server, mailbox: &Mailbox) {
-    serve_with(server, mailbox, Files::from_env(), IDLE);
+pub(crate) fn serve(server: &Server, access: Access, mailbox: &Mailbox) {
+    serve_with(server, access, mailbox, Files::from_env(), IDLE);
 }
 
-fn serve_with(server: &Server, mailbox: &Mailbox, files: Files, idle: Duration) {
+fn serve_with(server: &Server, access: Access, mailbox: &Mailbox, files: Files, idle: Duration) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(err) => return mailbox.not_opened(Error::new(err.to_string())),
@@ -58,6 +63,7 @@ fn serve_with(server: &Server, mailbox: &Mailbox, files: Files, idle: Duration) 
         .interrupt_with(move || stop.notify_one());
     let mut session = Session {
         server,
+        access,
         account: account(server),
         files,
         mailbox,
@@ -89,6 +95,7 @@ fn account(server: &Server) -> Account {
 
 struct Session<'a> {
     server: &'a Server,
+    access: Access,
     account: Account,
     files: Files,
     mailbox: &'a Mailbox,
@@ -129,6 +136,8 @@ struct Ran {
     rows: Option<Rows>,
     /// Why the connection is gone, when it is.
     lost: Option<String>,
+    /// Whether the cursor was declared.
+    declared: bool,
 }
 
 /// How the transaction of a run ended.
@@ -164,8 +173,10 @@ impl Session<'_> {
 
     fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
         let notices = self.mailbox.notices();
+        let read_only = self.access.read_only;
         self.runtime.block_on(async {
-            let connected = connect::connect(self.server, &self.account, password, &notices);
+            let connected =
+                connect::connect(self.server, &self.account, password, &notices, read_only);
             tokio::select! {
                 connected = connected => connected,
                 () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
@@ -193,6 +204,7 @@ impl Session<'_> {
                     After::Take(mail) => next = Some(mail),
                     After::Close => return,
                 },
+                Event::Mail(Mail::Commit(to)) => self.set_commit(to),
                 Event::Mail(_) | Event::Idle => {}
                 Event::Lost(reason) => self.lose(reason),
                 Event::Closed => return,
@@ -212,6 +224,47 @@ impl Session<'_> {
     fn lose(&mut self, reason: String) {
         self.live = None;
         self.mailbox.lost(reason);
+    }
+
+    /// The transaction the server is in, as Glyph is told it.
+    fn transaction(&self) -> glyph_db_protocol::Transaction {
+        use glyph_db_protocol::Transaction as Told;
+        match self.live.as_ref().map(|live| live.state.get()) {
+            Some(Transaction::Open) => Told::Open,
+            Some(Transaction::Failed) => Told::Failed,
+            _ => Told::Idle,
+        }
+    }
+
+    fn report(&self) {
+        if !self.access.read_only {
+            self.mailbox.state(self.transaction(), self.access.commit);
+        }
+    }
+
+    fn set_commit(&mut self, to: Commit) {
+        if self.access.read_only {
+            return;
+        }
+        let open = self.transaction() != glyph_db_protocol::Transaction::Idle;
+        if open && to != self.access.commit {
+            self.mailbox.notice(OPEN.to_owned());
+        } else {
+            self.access.commit = to;
+        }
+        self.report();
+    }
+
+    /// Whether a statement of a read-write session gets a transaction
+    /// begun for it: none is open, and it is in manual mode or a query,
+    /// whose cursor needs one.
+    fn own_transaction(&self, sql: &str) -> bool {
+        let idle = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.state.get() == Transaction::Idle);
+        idle && !controls_transaction(sql, Dialect::Postgres)
+            && (self.access.commit == Commit::Manual || action(sql) == Action::Query)
     }
 
     /// Waits for mail, the connection being served meanwhile.
@@ -261,7 +314,8 @@ impl Session<'_> {
             }
             after
         };
-        if let Some(error) = refusal(&sql.0) {
+        let read_only = self.access.read_only;
+        if let Some(error) = refusal(&sql.0, read_only) {
             return tell(answers.failed(error));
         }
         if answers.timed(|| ()).is_none() {
@@ -285,17 +339,49 @@ impl Session<'_> {
                 }
             }
         }
+        let own = !read_only && self.own_transaction(&sql.0);
+        let begin = if read_only {
+            Some(BEGIN)
+        } else {
+            own.then_some("BEGIN")
+        };
         let Ran {
             ended,
             begun,
             commit,
             rows,
             lost,
-        } = self.run(&mut answers, &sql.0);
+            declared,
+        } = self.run(&mut answers, &sql.0, begin);
+        let kept = !matches!(
+            ended.0,
+            Some(FromHelper::Failed { .. } | FromHelper::Cancelled { .. })
+        );
         let finished = match lost {
             Some(reason) => Finished::Lost(reason),
-            None => self.finish(begun, commit, rows),
+            None if read_only => self.finish(begun, commit, rows),
+            None => {
+                let ending = Ending {
+                    own: own && begun != Begun::No,
+                    commit: self.access.commit,
+                    kept,
+                    declared,
+                };
+                self.finish_writing(ending, rows)
+            }
         };
+        let ended = match ended {
+            (Some(FromHelper::Failed { of, mut error }), after)
+                if own && error.code.as_deref() == Some(IN_TRANSACTION) =>
+            {
+                error.hint.get_or_insert_with(|| OUTSIDE.to_owned());
+                (Some(FromHelper::Failed { of, error }), after)
+            }
+            ended => ended,
+        };
+        if !matches!(finished, Finished::Lost(_) | Finished::Left) {
+            self.report();
+        }
         match finished {
             Finished::Ok => tell(ended),
             Finished::Refused(error) => tell(answers.failed(error)),
@@ -318,28 +404,38 @@ impl Session<'_> {
         }
     }
 
-    fn run(&mut self, answers: &mut Answers<'_>, sql: &str) -> Ran {
+    /// Runs a statement, after `opening` when there is one.
+    fn run(&mut self, answers: &mut Answers<'_>, sql: &str, opening: Option<&str>) -> Ran {
         let mut begun = Begun::No;
         let started = self.timed(answers, async |client| {
-            begun = Begun::Sent;
-            client
-                .batch_execute(BEGIN)
-                .await
-                .map_err(|err| Fault::of(&err, 0))?;
-            begun = Begun::Yes;
+            if let Some(begin) = opening {
+                begun = Begun::Sent;
+                client
+                    .batch_execute(begin)
+                    .await
+                    .map_err(|err| Fault::of(&err, 0))?;
+                begun = Begun::Yes;
+            }
             start(client, sql).await
         });
-        let ran = |ended, rows, lost| Ran {
+        let mut declared = false;
+        let ran = |ended, rows, lost, declared| Ran {
             ended,
             begun,
             commit: false,
             rows,
             lost,
+            declared,
         };
         let (columns, mut rows, mut page) = match started {
             Ok(started) => started,
-            Err(ended) => return ran(*ended, None, None),
+            Err(ended) => return ran(*ended, None, None, declared),
         };
+        declared = rows.cursor;
+        // A transaction of auto mode, for a cursor, is never the user's.
+        if opening.is_none() || self.access.commit == Commit::Manual {
+            self.report();
+        }
         let run = answers.run;
         let shown = !columns.is_empty();
         if shown {
@@ -360,20 +456,21 @@ impl Session<'_> {
             }
             match self.wait(answers) {
                 Waited::More => {}
-                Waited::Ended(ended) => return ran(ended, Some(rows), None),
+                Waited::Ended(ended) => return ran(ended, Some(rows), None, declared),
                 Waited::Lost(reason) => {
-                    return ran(answers.failed(Error::new(&reason)), None, Some(reason));
+                    let failed = answers.failed(Error::new(&reason));
+                    return ran(failed, None, Some(reason), declared);
                 }
             }
             page = match self.timed(answers, async |client| rows.page(client).await) {
                 Ok(page) => page,
-                Err(ended) => return ran(*ended, None, None),
+                Err(ended) => return ran(*ended, None, None, declared),
             };
         }
         let affected = changes_rows(sql).then_some(rows.affected).flatten();
         Ran {
             commit: true,
-            ..ran(answers.done(affected), None, None)
+            ..ran(answers.done(affected), None, None, declared)
         }
     }
 
@@ -465,6 +562,86 @@ impl Session<'_> {
             Err(_) => Finished::Lost("the server does not answer".to_owned()),
         }
     }
+}
+
+/// How a run of a read-write session ends.
+#[derive(Clone, Copy)]
+struct Ending {
+    /// A transaction was begun for it.
+    own: bool,
+    commit: Commit,
+    /// It neither failed nor was cancelled.
+    kept: bool,
+    /// Its cursor was declared.
+    declared: bool,
+}
+
+impl Session<'_> {
+    /// Ends a run of a read-write session: what is left of its rows read,
+    /// the transaction begun for it committed in auto mode when the run
+    /// was kept, else rolled back, or in manual mode rolled back when it
+    /// was not kept; in a transaction that goes on, its cursor closed.
+    fn finish_writing(&mut self, ending: Ending, rows: Option<Rows>) -> Finished {
+        let Self { runtime, live, .. } = self;
+        let Some(live) = live else {
+            return Finished::Ok;
+        };
+        let finished = runtime.block_on(async {
+            let end = end_writing(live, ending, rows);
+            timeout(END_WAIT, end).await
+        });
+        match finished {
+            Ok(Some(finished)) => finished,
+            Ok(None) => {
+                let ended = runtime.block_on(async { timeout(CLOSE_WAIT, &mut live.driver).await });
+                Finished::Lost(ended.map_or_else(|_| "the connection failed".to_owned(), gone))
+            }
+            Err(_) => Finished::Lost("the server does not answer".to_owned()),
+        }
+    }
+}
+
+/// `Session::finish_writing` on the connection; `None` when it is gone.
+async fn end_writing(live: &Live, ending: Ending, rows: Option<Rows>) -> Option<Finished> {
+    let Ending {
+        own,
+        commit,
+        kept,
+        declared,
+    } = ending;
+    let auto = commit == Commit::Auto;
+    let client = &live.client;
+    // Stopping the statement would fail the transaction it is in.
+    if let Some(mut rows) = rows {
+        rows.drain().await;
+    }
+    if !kept {
+        client.batch_execute("").await.ok()?;
+    }
+    let open = live.state.get() == Transaction::Open;
+    let end = match (own, auto) {
+        (true, true) if kept && open => Some("COMMIT"),
+        (true, true) => Some("ROLLBACK"),
+        (true, false) if !kept => Some("ROLLBACK"),
+        _ => None,
+    };
+    if let Some(sql) = end {
+        return match client.batch_execute(sql).await {
+            Ok(()) => Some(Finished::Ok),
+            Err(err) if err.as_db_error().is_some() && sql == "COMMIT" => {
+                Some(Finished::Refused(error_of(&err, 0)))
+            }
+            Err(_) => None,
+        };
+    }
+    if declared && open {
+        let close = format!("CLOSE {CURSOR}");
+        match client.batch_execute(&close).await {
+            Err(err) if err.as_db_error().is_none() => return None,
+            _ => {}
+        }
+    }
+    Some(Finished::Ok)
 }
 
 /// Ends the transaction of a run; `None` when the connection is gone.
@@ -569,7 +746,7 @@ impl Fault {
 }
 
 /// Why a statement is not sent.
-fn refusal(sql: &str) -> Option<Error> {
+fn refusal(sql: &str, read_only: bool) -> Option<Error> {
     if sql.contains('\0') {
         return Some(Error::new("the statement has a NUL character"));
     }
@@ -578,6 +755,7 @@ fn refusal(sql: &str) -> Option<Error> {
     }
     let why = match action(sql) {
         Action::Query | Action::Other => return None,
+        Action::Transaction if !read_only => return None,
         Action::Transaction => "transaction control is not available on a read-only connection",
         Action::Copy => "COPY is not available",
         Action::Deallocate => {
@@ -742,6 +920,8 @@ struct Page {
 struct Rows {
     /// `None` once it is read.
     stream: Option<Pin<Box<SimpleQueryStream>>>,
+    /// Read through the cursor.
+    cursor: bool,
     /// The rows the last fetch asked for, of a cursor.
     asked: Option<usize>,
     got: usize,
@@ -758,6 +938,7 @@ impl Rows {
             .map_err(|err| Fault::of(&err, 0))?;
         Ok(Self {
             stream: Some(Box::pin(stream)),
+            cursor: false,
             asked: None,
             got: 0,
             held: None,
@@ -770,6 +951,7 @@ impl Rows {
         let first = PAGE_ROWS + 1;
         Ok(Self {
             asked: Some(first),
+            cursor: true,
             ..Self::of(client, &fetch(first)).await?
         })
     }
@@ -777,6 +959,16 @@ impl Rows {
     /// Whether the server has nothing more to send.
     const fn is_read(&self) -> bool {
         self.stream.is_none()
+    }
+
+    /// Reads what the server still sends, without asking for more.
+    async fn drain(&mut self) {
+        while let Some(stream) = &mut self.stream {
+            match stream.next().await {
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => self.stream = None,
+            }
+        }
     }
 
     async fn row(&mut self, client: &Client) -> Result<Option<Vec<Cell>>, Fault> {

@@ -1878,7 +1878,17 @@ questions use git sync's question prompts.
 [180](../plans/changes/180-database-helper.md)) and
 `database_forget_password` (change
 [181](../plans/changes/181-database-credentials.md)), keys under `space q`:
-[database.md](database.md#commands).
+[database.md](database.md#commands). Change
+[186](../plans/changes/186-sql-console.md) adds the console's:
+`database_console`, `database_attach`, `database_run`,
+`database_run_all`, `database_pin`, `database_commit`,
+`database_rollback` and `database_commit_mode`
+([database.md](database.md#consoles)). A console's statements are
+marked in its document (`SqlMarks`, moved with every edit as
+diagnostics are), so a statement's error lands where it now is, or is
+dropped when an edit touched it; the error is a diagnostic of source
+`database` beside the servers' ones, gone once an edit touches its
+statement or the console runs again.
 
 ### Explorer, git and symbol commands
 
@@ -2058,6 +2068,9 @@ for whether to detach `HEAD` at a git log row's commit
 }` for whether to rewrite a pushed commit ([git.md](git.md#reword),
 change [198](../plans/changes/198-git-log-reword.md)), `DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
+`DatabaseQuestion` before a dangerous statement and
+`DatabaseRollback(then)` before what would roll back an open
+transaction (change [186](../plans/changes/186-sql-console.md)),
 `Secret` for a database's password too, `KeepPassword` and
 `ForgetPassword(item)` for the keyring (change
 [181](../plans/changes/181-database-credentials.md),

@@ -1085,20 +1085,14 @@ fn a_lost_session_shows_and_connects_on_its_next_statement() {
     editor.database_message(rows(RUN, &["1"], false));
     let result = editor.focused_view().document();
     let status = |editor: &Editor| editor.database_status(result);
-    assert_eq!(
-        status(&editor),
-        Some(("shop RO".to_owned(), glyph_editor::DatabaseLink::Up))
-    );
+    assert_eq!(status(&editor), Some(("shop".to_owned(), false)));
     editor.database_message(FromHelper::Lost {
         session: SESSION,
         reason: "the server\nis gone".to_owned(),
     });
     assert_eq!(
         status(&editor),
-        Some((
-            "shop disconnected".to_owned(),
-            glyph_editor::DatabaseLink::Lost
-        ))
+        Some(("shop disconnected".to_owned(), true))
     );
     assert_eq!(
         editor.message(),
@@ -1124,7 +1118,7 @@ fn a_lost_session_shows_and_connects_on_its_next_statement() {
     assert_eq!(editor.message(), Some("connected again to shop"));
     assert_eq!(
         status(&editor).map(|(text, _)| text).as_deref(),
-        Some("shop RO")
+        Some("shop")
     );
     assert_eq!(editor.database_status(before), None);
 }

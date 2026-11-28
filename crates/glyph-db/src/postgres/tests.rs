@@ -1,6 +1,6 @@
 use std::sync::mpsc::{Receiver, channel};
 
-use glyph_db_protocol::{FromHelper, RunId, SessionId, Sql, Target, ToHelper, decode};
+use glyph_db_protocol::{Access, FromHelper, RunId, SessionId, Sql, Target, ToHelper, decode};
 
 use super::*;
 use crate::secret::keyring::{Desktop, Keyring};
@@ -23,10 +23,11 @@ fn got(frames: &Receiver<Vec<u8>>) -> FromHelper {
 fn a_result_not_read_on_is_closed_with_its_transaction() {
     let postgres = server::Postgres::start();
     let (sender, frames) = channel();
-    let serve = |target: &Target, mailbox: &Mailbox| {
+    let serve = |target: &Target, access: Access, mailbox: &Mailbox| {
         if let Target::Postgres(server) = target {
             serve_with(
                 server,
+                access,
                 mailbox,
                 Files::default(),
                 Duration::from_millis(300),
@@ -37,6 +38,10 @@ fn a_result_not_read_on_is_closed_with_its_transaction() {
     sessions.take(ToHelper::Open {
         session: SESSION,
         target: Target::Postgres(postgres.server(server::SUPERUSER)),
+        access: Access {
+            read_only: true,
+            ..Access::default()
+        },
     });
     assert!(matches!(got(&frames), FromHelper::Opened { .. }));
     sessions.take(ToHelper::Execute {

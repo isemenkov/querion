@@ -4,8 +4,10 @@ Change [180](../plans/changes/180-database-helper.md); the phase's
 steps are in the [implementation plan](../implementation-plan.md). The
 drivers run in a process of their own, `glyph-db`; the statements,
 results and prompts are the editor's. So far: SQLite files,
-PostgreSQL, MySQL and MariaDB servers, read-only, results as
-grids (change [184](../plans/changes/184-result-grid.md)), where
+PostgreSQL, MySQL and MariaDB servers, read-write unless a connection
+says `read-only` (change [186](../plans/changes/186-sql-console.md)),
+results as grids (change [184](../plans/changes/184-result-grid.md)),
+SQL consoles with manual commit ([below](#consoles)), where
 passwords come from (change
 [181](../plans/changes/181-database-credentials.md)), named connections
 in `databases.toml` (change
@@ -21,14 +23,23 @@ bytes of JSON; a length over 64 MiB is a protocol error on either side.
 by the helper.
 
 - To the helper: `Hello`, `Open`, `Execute`, `More`, `Cancel`,
-  `CloseRun`, `CloseSession`, `Answer`, `Kept`, `Passwords`, `Forget`.
+  `CloseRun`, `CloseSession`, `SetCommit`, `Answer`, `Kept`,
+  `Passwords`, `Forget`.
 - From the helper: `Hello`, `Opened`, `Columns`, `Rows`, `Done`,
-  `Cancelled`, `RunClosed`, `Notice`, `Failed`, `SessionClosed`,
-  `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`, `Forgotten`,
-  `KeyringFailed`. A run ends with one of `Done`, `Cancelled`, `Failed`
+  `Cancelled`, `RunClosed`, `Notice`, `State`, `Failed`,
+  `SessionClosed`, `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`,
+  `Forgotten`, `KeyringFailed`. A run ends with one of `Done`, `Cancelled`, `Failed`
   and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
+- **Transactions** (change [186](../plans/changes/186-sql-console.md)):
+  `Open` carries an `Access`, `read_only` and the commit mode, `Manual`
+  or `Auto`; `SetCommit` changes the mode, refused with the notice `a
+  transaction is open; commit or roll it back first` while one is. A
+  read-write session sends `State` (its `Transaction`: `Idle`, `Open`,
+  or PostgreSQL's `Failed`, and its mode) when either changed: once a
+  statement started, and before the end of its run. A session opens,
+  connects anew and is lost idle, without a `State`.
 - `Open` names a `Target`: `Sqlite` with a path, or `Postgres` or
   `Mysql` with a `Server` (name, host or socket, port, user, database,
   TLS mode, CA, client certificate, keyring); a socket is PostgreSQL's
@@ -127,11 +138,14 @@ are `Zeroizing` or wiped as they go. Copies inside the drivers,
 
 ## SQLite
 
-`rusqlite` with the bundled library, `SQLITE_OPEN_READ_ONLY`, busy
-timeout 5 s, `trusted_schema` off. What read-only does not cover is
-closed apart: `VACUUM INTO` would create a file from a read-only
-connection, so the limit of attached databases is 0, which refuses it
-and `ATTACH`. Extensions: `rusqlite`'s `load_extension` is not compiled
+`rusqlite` with the bundled library, busy timeout 5 s, `trusted_schema`
+off. A read-only connection opens `SQLITE_OPEN_READ_ONLY`, and what that
+does not cover is closed apart: `VACUUM INTO` would create a file from
+a read-only connection, so the limit of attached databases is 0, which
+refuses it and `ATTACH`. A read-write one opens `SQLITE_OPEN_READ_WRITE`
+(never `CREATE`); in manual mode a statement gets `BEGIN` when no
+transaction is open and it is not transaction control itself. The
+transaction is SQLite's autocommit flag. Extensions: `rusqlite`'s `load_extension` is not compiled
 in and the SQL function is off (the library itself is built with the
 code). Temporary tables work.
 
@@ -177,7 +191,21 @@ session settings.
   stream. The driver's portals give binary values only, which would need
   a decoder per type. A volatile function in a query runs only for the
   rows fetched, as in every paging client.
-- **A transaction per statement**: `BEGIN READ ONLY`, then `SELECT 1`,
+- **Read-write** (change [186](../plans/changes/186-sql-console.md)):
+  `default_transaction_read_only` is left alone and transaction control
+  is sent. A statement runs in the transaction that is open; with none,
+  manual mode sends `BEGIN` first, unless it is transaction control
+  itself, and auto mode does so only for a query's cursor, committed
+  when the run ends unless it failed or was cancelled. A transaction
+  begun for a statement that fails or is cancelled is rolled back, as
+  nothing else is in it, so a typo leaves no failed transaction; one
+  the user had fails as the server says, `transaction failed` until a
+  rollback. A result closed early is read to its end rather than
+  cancelled, which would fail the transaction, and a cursor in a
+  transaction that goes on is closed (`CLOSE`). `cannot run inside a
+  transaction block` (`25001`) in a transaction begun for it gets the
+  hint `use database_commit_mode to run it outside a transaction`.
+- **A transaction per statement**, read-only: `BEGIN READ ONLY`, then `SELECT 1`,
   which takes the snapshot, after which the server refuses to make the
   transaction read-write by `SET` or `set_config` alike. It ends when
   the rows are read (`COMMIT`, so what the statement `SET` stays), when
@@ -236,6 +264,16 @@ takes a `String`. Connect timeout 15 s, TCP keepalive 30 s.
   sends `DO 0` after any kill. Where the second connection cannot be
   opened, the session closes and says so. A `SLEEP` told to stop ends as
   if it was not, and counts as cancelled.
+- **Read-write** (change [186](../plans/changes/186-sql-console.md)):
+  manual mode sets `autocommit = 0` at each connect, auto mode leaves it
+  on; no statement is wrapped. `SET autocommit` and `completion_type`
+  are refused (`not available: database_commit_mode sets how
+  transactions end`); the rest of what read-only refuses is sent. A
+  statement the server cannot prepare (`1295`, a routine being created)
+  runs as it is. The transaction is MariaDB's `@@in_transaction`;
+  MySQL has no variable for it, so it is guessed on the safe side: in
+  manual mode every statement opens one but a commit, a rollback and
+  those that commit implicitly, and a deadlock (`1213`) ends it.
 - **Read-only**: `SET SESSION TRANSACTION READ ONLY`, and each statement
   in `START TRANSACTION READ ONLY`, which the server keeps for DDL as
   well (`1792`). Refused before they are sent: transaction control and
@@ -337,20 +375,23 @@ as the connections and the helper are this machine's, and
 
 | Command | Does |
 |---|---|
-| `database_open` | Prompt for a file; `tab` / `S-tab` complete it a directory at a time, listed off the UI thread; `up` / `down` go through the files opened before |
+| `database_open` | Prompt for a file, opened read-write in manual mode; `tab` / `S-tab` complete it a directory at a time, listed off the UI thread; `up` / `down` go through the files opened before |
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
-| `database_statement` | Prompt for a statement on the database opened last; its history is in memory only, as statements may hold values |
+| `database_statement` | Prompt for a statement in the focused console's session, else the database opened last, after the [questions](#consoles); its history is in memory only, as statements may hold values |
 | `database_more` | The focused result's next page, with a count that many, else the newest result's |
-| `database_cancel` | The focused result's run, else the newest busy one |
-| `database_disconnect` | Close the focused result's database, else the one opened last |
+| `database_cancel` | The focused console's run, its statements left dropped, or the focused result's, else the newest busy one |
+| `database_disconnect` | Close the focused console's or result's database, else the one opened last; an open transaction asks first |
 | `database_restart` | Stop the helper; the next open starts it |
 | `database_forget_password` | Pick one of the keyring's items that Glyph stored and delete it after a `y` |
 
 A session is connecting, open or disconnected; a closed one is gone.
-The status line of a result shows its session: `<name> RO` (every
-session is read-only for now), `connecting to <name>…`, or `<name>
-disconnected` in `diagnostic-error`.
+The status line of a result or a bound document shows its session:
+`<name> RO` for a read-only one, `<name>`, `<name>: auto` in auto mode,
+`<name>: transaction open`, `connecting to <name>…`, or in
+`diagnostic-error` `<name>: transaction failed` and `<name>
+disconnected`. A lost session with a transaction open says `<name> was
+lost; its transaction was rolled back`.
 
 Questions of the helper are those of git and ssh
 ([git.md](git.md#push-pull-and-fetch)): one at a time, when nothing else
@@ -421,3 +462,62 @@ with a tab, line break or `"`; CSV is RFC 4180 (CRLF between rows, a
 value with a comma, line break or `"` quoted, `"` doubled). A value the
 helper cut is refused: `<column> is longer than 64 KiB; export it`
 (4 KiB for bytes).
+
+## Consoles
+
+Change [186](../plans/changes/186-sql-console.md);
+`crates/glyph-editor/src/database_console.rs`.
+
+- **Binding.** A document bound to a connection runs its statements in a
+  session of its own (`owner`), so two consoles' transactions never mix.
+  `database_console` picks a connection and opens its console file,
+  `<state dir>/consoles/<name>.sql` ([files.md](files.md#sessions)),
+  connected; any document there is that connection's console, bound when
+  first run. In a remote Glyph the console is a scratch bound to it.
+  `database_attach` binds any document for this run; the binding is not
+  kept in the session file.
+- **What runs.** `database_run` runs each selection in order: its text,
+  cut into its statements, when it is longer than a grapheme, else the
+  statement under its cursor (`glyph_sql::statement_at`: the one it is in
+  or right after; between two, the one before when it ends on the
+  cursor's line, else the next; none after the last). `database_run_all`
+  runs every statement. The document's text is cut by the connection's
+  dialect, never by the Tree-sitter tree, which errors make wrong. One
+  statement goes at a time: the next once the one before ended or gave
+  its first page; the first error or a cancel drops the rest. A console
+  running one refuses another run (`<name> is running a statement;
+  database_cancel stops it`).
+- **Questions** before anything is sent, one after another, `y` to go
+  on, any other key to run nothing: an `UPDATE` or `DELETE` without a
+  `WHERE` at its own parenthesis level, wherever it stands (a CTE too;
+  one after `FOR`, `ON`, `DO`, `KEY`, `THEN`, `BEFORE`, `AFTER`, `OF`,
+  `OR`, `GRANT`, `REVOKE` or a comma is part of another statement),
+  `DROP`, `TRUNCATE` and `ALTER … DROP` (`glyph_sql::danger`); on MySQL
+  in manual mode a statement that commits implicitly while a transaction
+  is open (`glyph_sql::mysql_commits`, the server's list). They name the
+  connection and the statement's first line. Statements inside a
+  string, such as a `DO` block's or a routine's body, are not seen.
+  Read-only connections ask nothing.
+- **Results.** A statement with rows opens a grid in a view split below
+  the console, made by the first and reused, focus left in the console;
+  more grids of a run are tabs. The first grid of a run closes those of
+  the run before, unless `database_pin` pinned them. A statement without
+  rows says what it did: `updated 3 rows in 12 ms`. Notices go to the
+  message and to the generated document `database messages`, as do
+  errors, which also mark their statement as a diagnostic of source
+  `database` with detail and hint for the hover. Statements are marked
+  in the console as they are sent, moved with edits; an edit in one
+  drops its mark, and its error then shows in the message only.
+- **Transactions.** `database_commit` and `database_rollback` send
+  `COMMIT` and `ROLLBACK` in the session (`<name>: committed`); a
+  failed transaction refuses the commit (`<name>: the transaction
+  failed; only database_rollback ends it`). `database_commit_mode`
+  switches between manual and auto, refused while a transaction is
+  open. A commit or rollback closes a result still being read, which
+  keeps its rows.
+- **Closing.** Closing a console, disconnecting and quitting with a
+  transaction open ask `uncommitted changes on <name>; roll back? y/n`;
+  `y` closes the session, which rolls it back. Nothing on these paths
+  commits; `:q!` and a second close of the window quit without asking,
+  rolling back the same way. A closed console's session closes, its
+  grids keeping their rows.

@@ -5,12 +5,17 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use glyph_config::{Connection, Databases, Place};
+use glyph_config::{CommitMode, Connection, Databases, Engine, Place};
 use glyph_core::{Rope, Selection};
-use glyph_db_protocol::{Cell, Column, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql};
+use glyph_db_protocol::{
+    Access, Cell, Column, Commit, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql,
+    Transaction,
+};
+use glyph_sql::Dialect;
 
 use crate::command::{Command, Context, Scope};
 use crate::cursor::cursor_position;
+use crate::database_console::{ConsoleState, RollbackThen};
 use crate::database_grid::{GRID_AHEAD, Grid, thousands};
 use crate::document::{DocumentId, ReadOnly};
 use crate::editor::Editor;
@@ -31,7 +36,7 @@ const NOT_OPEN: &str = "no database is open; database_open opens one";
 pub(crate) const BUILTIN: [Command; 9] = [
     Command {
         name: "database_open",
-        doc: "Open a SQLite file, read-only.",
+        doc: "Open a SQLite file.",
         run: database_open,
         scope: Scope::Global,
     },
@@ -49,7 +54,7 @@ pub(crate) const BUILTIN: [Command; 9] = [
     },
     Command {
         name: "database_statement",
-        doc: "Run one SQL statement on the database opened last.",
+        doc: "Run one SQL statement in the focused console's database, else the one opened last.",
         run: database_statement,
         scope: Scope::Global,
     },
@@ -61,13 +66,13 @@ pub(crate) const BUILTIN: [Command; 9] = [
     },
     Command {
         name: "database_cancel",
-        doc: "Cancel the running statement.",
+        doc: "Cancel the statement of the focused console or result, else the newest running one.",
         run: database_cancel,
         scope: Scope::Global,
     },
     Command {
         name: "database_disconnect",
-        doc: "Close the database of the focused result, else the one opened last.",
+        doc: "Close the database of the focused console or result, else the one opened last.",
         run: database_disconnect,
         scope: Scope::Global,
     },
@@ -99,18 +104,56 @@ pub enum Link {
 
 /// A connection to a database.
 #[derive(Debug, Clone)]
-struct Session {
-    id: SessionId,
-    name: String,
-    window: WindowId,
+pub(crate) struct Session {
+    pub(crate) id: SessionId,
+    pub(crate) name: String,
+    pub(crate) window: WindowId,
     /// The connection of `databases.toml` it was opened from.
     connection: Option<String>,
-    link: Link,
+    pub(crate) link: Link,
+    /// The document it runs the statements of: a console or one attached.
+    pub(crate) owner: Option<DocumentId>,
+    pub(crate) access: Access,
+    pub(crate) transaction: Transaction,
+    pub(crate) dialect: Dialect,
+}
+
+impl Session {
+    pub(crate) fn connection_name(&self) -> Option<&str> {
+        self.connection.as_deref()
+    }
+
+    /// Whether its transaction holds changes that a close would roll back.
+    pub(crate) fn is_in_transaction(&self) -> bool {
+        self.transaction != Transaction::Idle && self.link != Link::Lost
+    }
+}
+
+/// How a connection's sessions open.
+pub(crate) fn access_of(connection: &Connection) -> Access {
+    Access {
+        read_only: connection.read_only,
+        commit: match connection.commit {
+            CommitMode::Manual => Commit::Manual,
+            CommitMode::Auto => Commit::Auto,
+        },
+    }
+}
+
+/// The rules its statements are read by.
+pub(crate) const fn dialect_of(connection: &Connection) -> Dialect {
+    match &connection.place {
+        Place::Sqlite { .. } => Dialect::Sqlite,
+        Place::Server(server) => match server.engine {
+            Engine::Postgres => Dialect::Postgres,
+            Engine::Mysql => Dialect::Mysql,
+        },
+    }
 }
 
 /// Where a run's result is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum State {
+pub(crate) enum State {
     /// A page is waited for.
     Reading,
     /// More rows can be asked for.
@@ -126,12 +169,22 @@ impl State {
     }
 }
 
+/// What a run is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunKind {
+    Statement,
+    /// `database_commit`'s.
+    Commit,
+    /// `database_rollback`'s.
+    Rollback,
+}
+
 /// A statement and its result.
 #[derive(Debug, Clone)]
-struct Run {
-    session: SessionId,
-    name: String,
-    window: WindowId,
+pub(crate) struct Run {
+    pub(crate) session: SessionId,
+    pub(crate) name: String,
+    pub(crate) window: WindowId,
     /// The view and document focused when it was asked for.
     from: (ViewId, DocumentId),
     columns: Option<Vec<Column>>,
@@ -144,6 +197,49 @@ struct Run {
     sql: String,
     /// Pages are read on to the end, the views at the last row following.
     to_end: bool,
+    pub(crate) kind: RunKind,
+    /// The console whose run it is part of.
+    pub(crate) console: Option<DocumentId>,
+    /// The mark of its statement in the console.
+    pub(crate) mark: Option<u64>,
+    /// The console's next statement was sent after it.
+    pub(crate) continued: bool,
+}
+
+impl Run {
+    pub(crate) fn new(session: &Session, from: (ViewId, DocumentId), sql: String) -> Self {
+        Self {
+            session: session.id,
+            name: session.name.clone(),
+            window: session.window,
+            from,
+            columns: None,
+            document: None,
+            rows: 0,
+            state: State::Reading,
+            pages: 0,
+            sql,
+            to_end: false,
+            kind: RunKind::Statement,
+            console: None,
+            mark: None,
+            continued: false,
+        }
+    }
+
+    /// Of the console `document`, its statement at `mark`.
+    pub(crate) fn of_console(self, document: DocumentId, mark: Option<u64>) -> Self {
+        Self {
+            console: Some(document),
+            mark,
+            ..self
+        }
+    }
+
+    /// Whether its statement still runs: no page and no end came.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.state == State::Reading && self.document.is_none()
+    }
 }
 
 /// The directory `tab` listed for the file prompt.
@@ -161,57 +257,68 @@ struct Listing {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DatabaseState {
     /// The connections of `databases.toml`.
-    connections: Databases,
+    pub(crate) connections: Databases,
     /// In the order they were opened or picked.
-    sessions: Vec<Session>,
-    runs: BTreeMap<RunId, Run>,
+    pub(crate) sessions: Vec<Session>,
+    pub(crate) runs: BTreeMap<RunId, Run>,
     /// The grid of each result document.
     pub(crate) grids: BTreeMap<DocumentId, Grid>,
     next_session: u64,
-    next_run: u64,
+    pub(crate) next_run: u64,
     /// Statements run, oldest first; kept in memory only, as they may
     /// hold values.
     statements: VecDeque<String>,
     listing: Option<Listing>,
     /// The window `database_forget_password` was run in, until answered.
     passwords_for: Option<WindowId>,
+    pub(crate) console: ConsoleState,
+}
+
+/// What a new session is.
+pub(crate) struct NewSession {
+    pub(crate) name: String,
+    pub(crate) window: WindowId,
+    pub(crate) connection: Option<String>,
+    pub(crate) owner: Option<DocumentId>,
+    pub(crate) access: Access,
+    pub(crate) dialect: Dialect,
 }
 
 impl DatabaseState {
-    fn session(&self, id: SessionId) -> Option<&Session> {
+    pub(crate) fn session(&self, id: SessionId) -> Option<&Session> {
         self.sessions.iter().find(|session| session.id == id)
     }
 
-    fn session_mut(&mut self, id: SessionId) -> Option<&mut Session> {
+    pub(crate) fn session_mut(&mut self, id: SessionId) -> Option<&mut Session> {
         self.sessions.iter_mut().find(|session| session.id == id)
     }
 
-    /// The open session of the connection named `name`.
+    /// The open session of the connection named `name` that no document
+    /// owns.
     fn of_connection(&self, name: &str) -> Option<&Session> {
         self.sessions
             .iter()
-            .find(|session| session.connection.as_deref() == Some(name))
+            .find(|session| session.connection.as_deref() == Some(name) && session.owner.is_none())
     }
 
-    fn add_session(
-        &mut self,
-        name: String,
-        window: WindowId,
-        connection: Option<String>,
-    ) -> SessionId {
+    pub(crate) fn add_session(&mut self, new: NewSession) -> SessionId {
         self.next_session += 1;
         let id = SessionId(self.next_session);
         self.sessions.push(Session {
             id,
-            name,
-            window,
-            connection,
+            name: new.name,
+            window: new.window,
+            connection: new.connection,
             link: Link::Connecting { again: false },
+            owner: new.owner,
+            access: new.access,
+            transaction: Transaction::Idle,
+            dialect: new.dialect,
         });
         id
     }
 
-    fn run_of(&self, document: DocumentId) -> Option<RunId> {
+    pub(crate) fn run_of(&self, document: DocumentId) -> Option<RunId> {
         self.runs
             .iter()
             .find(|(_, run)| run.document == Some(document))
@@ -220,7 +327,7 @@ impl DatabaseState {
 
     /// Ends the runs `of` picks: those with a result shown keep `reason`,
     /// the others go.
-    fn close_runs(&mut self, of: impl Fn(&Run) -> bool, reason: &str) {
+    pub(crate) fn close_runs(&mut self, of: impl Fn(&Run) -> bool, reason: &str) {
         for run in self.runs.values_mut().filter(|run| of(run)) {
             if run.state.is_open() {
                 run.state = State::Closed(reason.to_owned());
@@ -231,17 +338,52 @@ impl DatabaseState {
             .retain(|_, run| run.state.is_open() || run.document.is_some());
     }
 
-    /// Removes the session and ends its runs.
-    fn end_session(&mut self, id: SessionId, reason: &str) -> Option<Session> {
+    /// Removes the session and ends its runs; its document's statements
+    /// waiting go.
+    pub(crate) fn end_session(&mut self, id: SessionId, reason: &str) -> Option<Session> {
         self.close_runs(|run| run.session == id, reason);
         let at = self.sessions.iter().position(|session| session.id == id)?;
-        Some(self.sessions.remove(at))
+        let session = self.sessions.remove(at);
+        if let Some(binding) = session
+            .owner
+            .and_then(|owner| self.console.bindings.get_mut(&owner))
+        {
+            binding.session = None;
+            binding.queue.clear();
+        }
+        Some(session)
     }
 
     /// Removes every session and ends every run.
     fn end_all(&mut self, reason: &str) -> Vec<Session> {
         self.close_runs(|_| true, reason);
+        for binding in self.console.bindings.values_mut() {
+            binding.session = None;
+            binding.queue.clear();
+        }
         std::mem::take(&mut self.sessions)
+    }
+
+    /// The session statements of the focused document run in: its own,
+    /// that of the result, else the one opened last.
+    pub(crate) fn session_for(&self, document: DocumentId) -> Option<SessionId> {
+        let owned = self
+            .console
+            .bindings
+            .get(&document)
+            .and_then(|binding| binding.session);
+        let of_result = || Some(self.runs.get(&self.run_of(document)?)?.session);
+        let last = || {
+            self.sessions
+                .iter()
+                .rev()
+                .find(|session| session.owner.is_none())
+                .map(|session| session.id)
+        };
+        owned
+            .or_else(of_result)
+            .filter(|&id| self.session(id).is_some())
+            .or_else(last)
     }
 }
 
@@ -272,13 +414,13 @@ fn connection(item: &KeyringItem) -> &str {
     item.label.strip_prefix("Glyph: ").unwrap_or(&item.label)
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-fn error_text(error: &Error) -> String {
+pub(crate) fn error_text(error: &Error) -> String {
     let mut text = one_line(&error.message);
     if let Some(position) = error.position {
         write!(text, " at char {}", position + 1).ok();
@@ -290,7 +432,7 @@ fn error_text(error: &Error) -> String {
 }
 
 /// `12 µs`, `3 ms`, `1.5 s`.
-fn elapsed(us: u64) -> String {
+pub(crate) fn elapsed(us: u64) -> String {
     match us {
         0..1_000 => format!("{us} µs"),
         1_000..1_000_000 => format!("{} ms", us / 1_000),
@@ -298,7 +440,7 @@ fn elapsed(us: u64) -> String {
     }
 }
 
-fn counted(count: u64, what: &str) -> String {
+pub(crate) fn counted(count: u64, what: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
     format!("{count} {what}{s}")
 }
@@ -328,7 +470,14 @@ impl Editor {
             || typed.to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let session = self.database.add_session(name, self.window.id, None);
+        let session = self.database.add_session(NewSession {
+            name,
+            window: self.window.id,
+            connection: None,
+            owner: None,
+            access: Access::default(),
+            dialect: Dialect::Sqlite,
+        });
         self.requests.push(Request::DatabaseOpen { session, path });
     }
 
@@ -345,6 +494,11 @@ impl Editor {
 
     /// `database_connect`: the picker of the connections.
     fn connect_picker(&mut self) {
+        self.connections_picker(crate::database_console::Picking::Connect);
+    }
+
+    /// The picker of the connections, for what `picking` does with one.
+    pub(crate) fn connections_picker(&mut self, picking: crate::database_console::Picking) {
         if self.database.connections.is_empty() {
             self.set_message("databases.toml has no connections; database_config opens it");
             return;
@@ -369,18 +523,33 @@ impl Editor {
                 )
             })
             .collect();
+        self.database.console.picking = Some((self.window.id, picking));
         self.open_picker(PickerKind::Connections, rows, false);
     }
 
-    /// A connection chosen in the picker: opened, or made the one
+    /// A connection chosen in the picker, for what it was opened for.
+    pub(crate) fn connection_picked(&mut self, name: &str) {
+        use crate::database_console::Picking;
+        let picking = self
+            .database
+            .console
+            .picking
+            .take()
+            .filter(|(window, _)| *window == self.window.id)
+            .map_or(Picking::Connect, |(_, picking)| picking);
+        match picking {
+            Picking::Connect => self.connect(name),
+            Picking::Console => self.open_console(name),
+            Picking::Attach(document) => self.attach(document, name),
+        }
+    }
+
+    /// A connection chosen to connect to: opened, or made the one
     /// statements run in when it is open.
     pub(crate) fn connect(&mut self, name: &str) {
-        if let Some(at) = self
-            .database
-            .sessions
-            .iter()
-            .position(|session| session.connection.as_deref() == Some(name))
-        {
+        if let Some(at) = self.database.sessions.iter().position(|session| {
+            session.connection.as_deref() == Some(name) && session.owner.is_none()
+        }) {
             let session = self.database.sessions.remove(at);
             let message = match session.link {
                 Link::Lost => format!("{name} is disconnected; its next statement connects"),
@@ -394,36 +563,74 @@ impl Editor {
             self.set_message(format!("databases.toml has no connection {name}"));
             return;
         };
-        let session =
-            self.database
-                .add_session(name.to_owned(), self.window.id, Some(name.to_owned()));
+        self.open_session(&connection, None);
+    }
+
+    /// A session of `connection`, owned by `owner`, asked to open.
+    pub(crate) fn open_session(
+        &mut self,
+        connection: &Connection,
+        owner: Option<DocumentId>,
+    ) -> SessionId {
+        let session = self.database.add_session(NewSession {
+            name: connection.name.clone(),
+            window: self.window.id,
+            connection: Some(connection.name.clone()),
+            owner,
+            access: access_of(connection),
+            dialect: dialect_of(connection),
+        });
         self.requests.push(Request::DatabaseConnect {
             session,
-            connection,
+            connection: connection.clone(),
         });
+        session
     }
 
     /// The segment the status line shows for the session of the result
-    /// `document`, and how it is linked.
+    /// or bound document `document`, and whether it is shown as an
+    /// error: lost, or in a failed transaction.
     #[must_use]
-    pub fn database_status(&self, document: DocumentId) -> Option<(String, Link)> {
-        let id = self.database.run_of(document)?;
-        let session = self
-            .database
-            .session(self.database.runs.get(&id)?.session)?;
-        let name = &session.name;
-        let text = match session.link {
-            // Every session is read-only until writing transactions land.
-            Link::Up => format!("{name} RO"),
-            Link::Connecting { .. } => format!("connecting to {name}…"),
-            Link::Lost => format!("{name} disconnected"),
+    pub fn database_status(&self, document: DocumentId) -> Option<(String, bool)> {
+        let binding = self.database.console.bindings.get(&document);
+        let session = match binding {
+            Some(binding) => binding.session,
+            None => Some(
+                self.database
+                    .runs
+                    .get(&self.database.run_of(document)?)?
+                    .session,
+            ),
         };
-        Some((text, session.link))
+        let Some(session) = session.and_then(|id| self.database.session(id)) else {
+            return binding.map(|binding| (binding.connection.name.clone(), false));
+        };
+        let name = &session.name;
+        Some(match session.link {
+            Link::Connecting { .. } => (format!("connecting to {name}…"), false),
+            Link::Lost => (format!("{name} disconnected"), true),
+            Link::Up if session.access.read_only => (format!("{name} RO"), false),
+            Link::Up => match (session.transaction, session.access.commit) {
+                (Transaction::Open, _) => (format!("{name}: transaction open"), false),
+                (Transaction::Failed, _) => (format!("{name}: transaction failed"), true),
+                (Transaction::Idle, Commit::Auto) => (format!("{name}: auto"), false),
+                (Transaction::Idle, Commit::Manual) => (name.clone(), false),
+            },
+        })
     }
 
-    /// `database_statement`: asks for the statement.
+    /// `database_statement`: asks for the statement, run in the focused
+    /// console's session, else the one opened last.
     fn database_statement_prompt(&mut self) {
-        let Some(session) = self.database.sessions.last() else {
+        let document = self.focused_view().document;
+        if self.binding_of(document).is_some() {
+            self.console_session(document);
+        }
+        let Some(session) = self
+            .database
+            .session_for(document)
+            .and_then(|id| self.database.session(id))
+        else {
             self.set_message(NOT_OPEN);
             return;
         };
@@ -432,40 +639,45 @@ impl Editor {
         self.open_prompt(Prompt::new(kind, label));
     }
 
-    /// The statement prompt's line: run in `session`.
+    /// The statement prompt's line: run in `session` after the questions
+    /// its dangers ask.
     pub(crate) fn accept_statement(&mut self, session: SessionId, line: &str) {
         let sql = line.trim();
         if sql.is_empty() {
             return;
         }
         prompt::remember(&mut self.database.statements, sql);
-        let Some(Session { name, .. }) = self.database.session(session) else {
+        if self.database.session(session).is_none() {
+            self.set_message("the connection is closed");
+            return;
+        }
+        self.ask_and_run(
+            crate::database_console::RunIn::Session(session),
+            vec![crate::database_console::Piece {
+                sql: sql.to_owned(),
+                mark: None,
+            }],
+        );
+    }
+
+    /// Runs `sql` in `session` as a statement of its own.
+    pub(crate) fn run_in_session(&mut self, session: SessionId, sql: String, kind: RunKind) {
+        let Some(open) = self.database.session(session) else {
             self.set_message("the connection is closed");
             return;
         };
-        let name = name.clone();
+        let from = (self.window.focused, self.focused_view().document);
+        let run = Run {
+            kind,
+            ..Run::new(open, from, sql.clone())
+        };
         self.database.next_run += 1;
         let id = RunId(self.database.next_run);
-        self.database.runs.insert(
-            id,
-            Run {
-                session,
-                name,
-                window: self.window.id,
-                from: (self.window.focused, self.focused_view().document),
-                columns: None,
-                document: None,
-                rows: 0,
-                state: State::Reading,
-                pages: 0,
-                sql: sql.to_owned(),
-                to_end: false,
-            },
-        );
+        self.database.runs.insert(id, run);
         self.requests.push(Request::DatabaseRun {
             session,
             run: id,
-            sql: Sql(sql.to_owned()),
+            sql: Sql(sql),
         });
     }
 
@@ -518,9 +730,27 @@ impl Editor {
         self.set_message(message);
     }
 
-    /// `database_cancel`: the focused result's run, else the newest one
+    /// `database_cancel`: the run of the focused console, its waiting
+    /// statements dropped, or of the focused result, else the newest one
     /// that is busy.
     fn cancel_statement(&mut self) {
+        let document = self.focused_view().document;
+        if let Some(binding) = self.database.console.bindings.get_mut(&document) {
+            let dropped = std::mem::take(&mut binding.queue).len();
+            let out = self
+                .database
+                .runs
+                .iter()
+                .rev()
+                .find(|(_, run)| run.console == Some(document) && run.state.is_open())
+                .map(|(&id, _)| id);
+            match out {
+                Some(run) => self.requests.push(Request::DatabaseCancel { run }),
+                None if dropped > 0 => self.set_message("the statements left were dropped"),
+                None => self.set_message("no statement is running"),
+            }
+            return;
+        }
         let runs = &self.database.runs;
         let focused = self
             .focused_run()
@@ -536,18 +766,38 @@ impl Editor {
         }
     }
 
-    /// `database_disconnect`.
+    /// `database_disconnect`: the session of the focused console or
+    /// result, else the one opened last; one with an open transaction
+    /// asks first.
     fn disconnect(&mut self) {
-        let of_result = self
-            .focused_run()
-            .and_then(|id| self.database.runs.get(&id))
-            .map(|run| run.session)
-            .filter(|&id| self.database.session(id).is_some());
+        let document = self.focused_view().document;
+        let owned = self
+            .database
+            .console
+            .bindings
+            .get(&document)
+            .and_then(|binding| binding.session);
+        let of_result = || {
+            self.focused_run()
+                .and_then(|id| self.database.runs.get(&id))
+                .map(|run| run.session)
+        };
         let last = || self.database.sessions.last().map(|session| session.id);
-        let Some(id) = of_result.or_else(last) else {
+        let Some(id) = owned
+            .or_else(of_result)
+            .filter(|&id| self.database.session(id).is_some())
+            .or_else(last)
+        else {
             self.set_message(NOT_OPEN);
             return;
         };
+        if !self.ask_to_roll_back(&[id], RollbackThen::Disconnect(id)) {
+            self.disconnect_now(id);
+        }
+    }
+
+    /// Closes the session, rolling back what it did not commit.
+    pub(crate) fn disconnect_now(&mut self, id: SessionId) {
         let Some(name) = self.database.session(id).map(|s| s.name.clone()) else {
             return;
         };
@@ -589,8 +839,10 @@ impl Editor {
         self.open_offer();
     }
 
-    /// `document` closed: its run needs no more pages.
+    /// `document` closed: its run needs no more pages; a console's
+    /// session closes, its transaction rolled back.
     pub(crate) fn database_result_closed(&mut self, document: DocumentId) {
+        self.console_closed(document);
         self.database.grids.remove(&document);
         if let Some(id) = self.database.run_of(document)
             && let Some(run) = self.database.runs.remove(&id)
@@ -605,31 +857,24 @@ impl Editor {
     pub fn database_message(&mut self, message: FromHelper) {
         match message {
             FromHelper::Hello { .. } => {}
-            FromHelper::Opened { session, server } => {
-                let text = |name: &str, link| match link {
-                    Link::Connecting { again: true } => format!("connected again to {name}"),
-                    _ => format!("opened {name}, {}", one_line(&server)),
-                };
-                self.link_to(session, Link::Up, text);
-            }
-            FromHelper::Lost { session, reason } => {
-                let text = |name: &str, _| {
-                    let reason = one_line(&reason);
-                    format!("{name} disconnected: {reason}; the next statement connects again")
-                };
-                self.link_to(session, Link::Lost, text);
+            FromHelper::Opened { session, server } => self.session_opened(session, &server),
+            FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
+            FromHelper::State {
+                session,
+                transaction,
+                commit,
+            } => {
+                if let Some(open) = self.database.session_mut(session) {
+                    open.transaction = transaction;
+                    open.access.commit = commit;
+                }
             }
             FromHelper::Connecting { session } => {
                 if let Some(open) = self.database.session_mut(session) {
                     open.link = Link::Connecting { again: true };
                 }
             }
-            FromHelper::Notice { session, text } => {
-                if let Some(open) = self.database.session(session) {
-                    let text = format!("{}: {}", open.name, one_line(&text));
-                    self.say_in(open.window, text);
-                }
-            }
+            FromHelper::Notice { session, text } => self.session_notice(session, &text),
             FromHelper::Failed {
                 of: Of::Session(session),
                 error,
@@ -660,11 +905,17 @@ impl Editor {
                 affected,
                 elapsed_us,
             } => self.run_done(run, affected, elapsed_us),
-            FromHelper::Cancelled { run } => self.run_ended(run, "the statement was cancelled"),
+            FromHelper::Cancelled { run } => {
+                self.console_stopped(run, None);
+                self.run_ended(run, "the statement was cancelled");
+            }
             FromHelper::Failed {
                 of: Of::Run(run),
                 error,
-            } => self.run_ended(run, &error_text(&error)),
+            } => {
+                self.console_stopped(run, Some(&error));
+                self.run_ended(run, &error_text(&error));
+            }
             FromHelper::RunClosed { run, reason } => {
                 if let Some(run) = self.database.runs.get_mut(&run) {
                     run.state = State::Closed(one_line(&reason));
@@ -695,6 +946,45 @@ impl Editor {
                 self.set_message(error_text(&error));
             }
         }
+    }
+
+    fn session_opened(&mut self, session: SessionId, server: &str) {
+        let text = |name: &str, link| match link {
+            Link::Connecting { again: true } => format!("connected again to {name}"),
+            _ => format!("opened {name}, {}", one_line(server)),
+        };
+        if let Some(open) = self.database.session_mut(session) {
+            open.transaction = Transaction::Idle;
+        }
+        self.link_to(session, Link::Up, text);
+    }
+
+    /// What the server said, in the message and the log.
+    fn session_notice(&mut self, session: SessionId, text: &str) {
+        if let Some(open) = self.database.session(session) {
+            let text = format!("{}: {}", open.name, one_line(text));
+            let window = open.window;
+            self.log_database(&text);
+            self.say_in(window, text);
+        }
+    }
+
+    /// The session lost its server, and with it any transaction.
+    fn session_lost(&mut self, session: SessionId, reason: &str) {
+        let rolled_back = self.database.session_mut(session).is_some_and(|open| {
+            let was = open.transaction != Transaction::Idle;
+            open.transaction = Transaction::Idle;
+            was
+        });
+        let text = |name: &str, _| {
+            let reason = one_line(reason);
+            if rolled_back {
+                format!("{name} was lost; its transaction was rolled back: {reason}")
+            } else {
+                format!("{name} disconnected: {reason}; the next statement connects again")
+            }
+        };
+        self.link_to(session, Link::Lost, text);
     }
 
     /// The session is now `link`; `text` of its name and former link is
@@ -786,19 +1076,46 @@ impl Editor {
         let window = run.window;
         run.to_end = false;
         if matches!(run.state, State::Closed(_)) {
+            self.console_continue(id);
             return;
         }
-        let what = if run.document.is_some() {
+        let text = if run.document.is_some() {
             run.state = State::Done;
-            counted(run.rows as u64, "row")
+            format!(
+                "{} in {}",
+                counted(run.rows as u64, "row"),
+                elapsed(elapsed_us)
+            )
         } else {
-            self.database.runs.remove(&id);
-            match affected {
-                Some(count) => format!("{} changed", counted(count, "row")),
-                None => "done".to_owned(),
+            let session = run.session;
+            let dialect = self
+                .database
+                .session(session)
+                .map_or(Dialect::Postgres, |session| session.dialect);
+            let Some(run) = self.database.runs.get(&id) else {
+                return;
+            };
+            match run.kind {
+                RunKind::Commit => format!("{}: committed", run.name),
+                RunKind::Rollback => format!("{}: rolled back", run.name),
+                RunKind::Statement => crate::database_console::done_text(
+                    &run.sql,
+                    dialect,
+                    affected,
+                    &elapsed(elapsed_us),
+                ),
             }
         };
-        self.say_in(window, format!("{what} in {}", elapsed(elapsed_us)));
+        self.console_continue(id);
+        if self
+            .database
+            .runs
+            .get(&id)
+            .is_some_and(|run| run.document.is_none())
+        {
+            self.database.runs.remove(&id);
+        }
+        self.say_in(window, text);
     }
 
     /// A page of a result: the first one opens its grid. Rows past the
@@ -841,11 +1158,18 @@ impl Editor {
         }
         let count = grid.len();
         self.database.grids.insert(document, grid);
-        if let Some(run) = self.database.runs.get_mut(&id) {
+        let console = self.database.runs.get_mut(&id).and_then(|run| {
             run.document = Some(document);
-        }
+            run.console
+        });
         self.paged(id, count, more, capped);
-        self.in_window(window, |editor| editor.show_result(document, from));
+        match console {
+            Some(console) => self.show_console_result(console, document, window),
+            None => {
+                self.in_window(window, |editor| editor.show_result(document, from));
+            }
+        }
+        self.console_continue(id);
     }
 
     /// A page was taken: the next one asked for when wanted, the run

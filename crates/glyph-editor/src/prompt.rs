@@ -110,6 +110,12 @@ pub enum PromptKind {
     /// Whether to delete a password from the keyring: `y` deletes, any
     /// other key keeps it.
     ForgetPassword(KeyringItem),
+    /// Whether to run a statement a danger was found in: `y` asks the
+    /// next question or runs, any other key runs nothing.
+    DatabaseQuestion,
+    /// Whether to roll back an open transaction to go on: `y` does what
+    /// waited, any other key keeps the transaction.
+    DatabaseRollback(crate::database_console::RollbackThen),
 }
 
 impl PromptKind {
@@ -134,7 +140,9 @@ impl PromptKind {
             | Self::GitDetach { .. }
             | Self::GitReword { .. }
             | Self::KeepPassword
-            | Self::ForgetPassword(_) => false,
+            | Self::ForgetPassword(_)
+            | Self::DatabaseQuestion
+            | Self::DatabaseRollback(_) => false,
         }
     }
 }

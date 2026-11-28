@@ -221,8 +221,9 @@ pub(super) async fn connect(
     account: &Account,
     password: Option<&Password>,
     notices: &Notices,
+    read_only: bool,
 ) -> Result<(Live, String), Refused> {
-    let work = connect_now(server, account, password, notices);
+    let work = connect_now(server, account, password, notices, read_only);
     timeout(CONNECT_TIMEOUT, work).await.unwrap_or_else(|_| {
         Err(Refused::Other(Error::new(format!(
             "cannot connect to {}, port {}: timed out",
@@ -236,6 +237,7 @@ async fn connect_now(
     account: &Account,
     password: Option<&Password>,
     notices: &Notices,
+    read_only: bool,
 ) -> Result<(Live, String), Refused> {
     let mode = tls::mode(server, account.is_loopback());
     let host = server.host.trim_start_matches('[').trim_end_matches(']');
@@ -296,10 +298,12 @@ async fn connect_now(
         ));
         (client, version, driver)
     };
-    client
-        .batch_execute("SET default_transaction_read_only = on")
-        .await
-        .map_err(|err| Refused::Other(error_of(&err, 0)))?;
+    if read_only {
+        client
+            .batch_execute("SET default_transaction_read_only = on")
+            .await
+            .map_err(|err| Refused::Other(error_of(&err, 0)))?;
+    }
     let encrypted = encrypted.load(Ordering::Acquire);
     if mode == TlsMode::Require {
         notices.send("the server's certificate is not checked".to_owned());
