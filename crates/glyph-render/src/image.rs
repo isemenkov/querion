@@ -154,22 +154,19 @@ fn downsample(level: &Level) -> Level {
 }
 
 /// The source texels output `n` of `to` covers in a row of `from`, with
-/// the share of each, summing to one.
+/// the share of each, summing to one. Spans are in units of
+/// `1 / (from · to)` of the row, so every overlap is an exact integer.
 fn taps(from: u32, to: u32, n: u32) -> Vec<(usize, f32)> {
-    let ratio = f64::from(from) / f64::from(to);
-    let start = f64::from(n) * ratio;
-    let end = start + ratio;
-    let mut out = Vec::new();
-    let mut x = start.floor();
-    while x < end {
-        let covered = (x + 1.0).min(end) - x.max(start);
-        if covered > 0.0 {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            out.push((x as usize, (covered / ratio) as f32));
-        }
-        x += 1.0;
-    }
-    out
+    let (from, to, n) = (u64::from(from), u64::from(to), u64::from(n));
+    let start = n * from;
+    let end = start + from;
+    (start / to..=(end - 1) / to)
+        .filter_map(|x| {
+            let overlap = ((x + 1) * to).min(end) - (x * to).max(start);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+            (overlap > 0).then(|| (x as usize, overlap as f32 / from as f32))
+        })
+        .collect()
 }
 
 /// `value` as IEEE 754 binary16 bits, rounded to nearest even.
@@ -574,6 +571,48 @@ mod tests {
             .collect();
         assert_eq!(sizes, [(1, 5), (1, 2), (1, 1)]);
         assert_eq!(mip_chain(&image(1, 1, [255; 4]), true).len(), 1);
+    }
+
+    #[test]
+    fn mip_chain_of_sizes_that_rounded_past_the_row() {
+        let levels = mip_chain(&image(112, 107, [255; 4]), true);
+        assert_eq!(
+            levels.last().map(|level| (level.width, level.height)),
+            Some((1, 1))
+        );
+        assert!(
+            levels
+                .iter()
+                .flat_map(|level| &level.texels)
+                .all(|texel| close(texel[3], 1.0))
+        );
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn taps_cover_every_source_texel_once() {
+        for from in 1..=4096u32 {
+            let to = (from / 2).max(1);
+            let mut per_source = vec![0.0f64; from as usize];
+            for n in 0..to {
+                let taps = taps(from, to, n);
+                let mut sum = 0.0f64;
+                for &(x, weight) in &taps {
+                    assert!(
+                        x < from as usize && weight > 0.0,
+                        "{from} {to} {n} {taps:?}"
+                    );
+                    sum += f64::from(weight);
+                    per_source[x] += f64::from(weight);
+                }
+                assert!((sum - 1.0).abs() < 1e-6, "{from} {to} {n} {sum}");
+            }
+            let share = f64::from(to) / f64::from(from);
+            assert!(
+                per_source.iter().all(|total| (total - share).abs() < 1e-6),
+                "{from} {to}"
+            );
+        }
     }
 
     #[test]

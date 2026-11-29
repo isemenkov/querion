@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] - 2026-11-29 (untagged)
+
+### Fixed
+
+- No crash when drawing an image of certain odd sizes, such as the
+  start dashboard's logo at some window sizes.
+
 ## [0.12.1] - 2026-11-28 (untagged)
 
 ### Fixed

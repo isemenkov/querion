@@ -237,4 +237,4 @@ for 16 to 512), `share/doc/glyph/README.md` and the licenses
 
 ## Dependency check
 
-Last checked: 2026-11-22
+Last checked: 2026-11-29

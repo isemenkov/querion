@@ -308,7 +308,8 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   RGBA8 pixels, no file format, so the crate stays format-free and the
   binary decodes. `Renderer::add_image(gpu, &Image) -> ImageId` makes
   one texture with its whole mip chain, built on the CPU with an
-  area-weighted box filter (odd sizes keep their mean) in
+  area-weighted box filter (odd sizes keep their mean; texel spans in
+  exact integer units, so no tap rounds past the row) in
   premultiplied colour: linear light in `Rgba16Float` (packed with a
   round-to-nearest-even `f16` conversion; `f16` is not stable on the
   pinned toolchain) for an sRGB target, the sRGB values in
