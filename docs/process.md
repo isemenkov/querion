@@ -41,7 +41,8 @@ steps run with `--locked`, so a version bump needs `cargo update
 The container pins the toolchain and system libraries. The full check
 is the `CI` workflow: `docker/ci.sh --check` (the steps of `make ci`
 with formatting checked, not applied) in the dev image on an Ubicloud
-runner for every push to `master` and every pull request
+runner for every push to `master`, or started by hand on a branch;
+pull requests start no run, so a commit is checked once
 ([cloud runs](architecture/testing.md#cloud-runs)). `make ci` is
 optional locally and the agent runs it only when the maintainer asks;
 a change is checked locally with narrow commands in the container (one

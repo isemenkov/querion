@@ -9,7 +9,7 @@ All notable changes to this project are documented here. Format:
 ### Added
 
 - Cloud CI: the full check runs on Ubicloud for every push to `master`
-  and every pull request, with formatting checked instead of applied.
+  (or by hand on a branch), with formatting checked instead of applied.
 - Mutation runs (`Mutants` workflow: changed crates, all, or a diff)
   and benchmark profiling runs (`Profile` workflow: base against head,
   flamegraphs, differential flamegraphs, hot functions and divan

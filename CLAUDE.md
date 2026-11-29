@@ -73,7 +73,7 @@ workflow. Mixed → strongest. Cache clearing and the disk check apply
 only when building.
 
 The full check is the `CI` workflow (`docker/ci.sh --check` on
-Ubicloud, on every push to `master` and every pull request), not a
+Ubicloud, on every push to `master`; never pull requests), not a
 local run. Never run `make ci` locally unless the maintainer asks;
 check a change locally only with narrow commands in the container (one
 crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), and report
