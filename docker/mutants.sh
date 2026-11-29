@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # cargo mutants over the pure crates, run by `make mutants` in the
-# mutants compose service. Arguments go to cargo mutants.
+# mutants compose service. Arguments go to cargo mutants, except
+# --changed-since <rev|last>, which keeps the crates changed since rev
+# (last: the commit of the last run in docs/architecture/testing.md).
 set -euo pipefail
 
+# ci/mutants-due.sh reads the pure crates from this line.
 crates=(glyph-core glyph-editor glyph-config glyph-db-protocol glyph-lsp glyph-remote glyph-sql glyph-syntax)
 mib=1048576
 # One worker over glyph-editor (2026-11-04): memory.peak and its /tmp
@@ -25,15 +28,20 @@ free_bytes() {
 
 no_limit=false
 user_jobs=""
+changed_since=""
+since_given=false
 lists=false
 args=()
 prev=""
 for arg in "$@"; do
     case "$prev" in
         --jobs | -j) user_jobs=$arg ;;
+        --changed-since) changed_since=$arg; prev=""; continue ;;
     esac
     case "$arg" in
         --no-memory-limit) no_limit=true; prev=$arg; continue ;;
+        --changed-since) since_given=true; prev=$arg; continue ;;
+        --changed-since=*) since_given=true; changed_since=${arg#--changed-since=}; prev=$arg; continue ;;
         --list | --list-files) lists=true ;;
         --jobs=*) user_jobs=${arg#--jobs=} ;;
         -j?*) user_jobs=${arg#-j} ;;
@@ -41,6 +49,19 @@ for arg in "$@"; do
     args+=("$arg")
     prev=$arg
 done
+if [ "$since_given" = true ] && [ -z "$changed_since" ]; then
+    echo "--changed-since needs a revision, or last for the last run's commit" >&2
+    exit 2
+fi
+
+if [ -n "$changed_since" ]; then
+    changed=$("$(dirname "$0")/../ci/mutants-due.sh" changed "$changed_since")
+    if [ -z "$changed" ]; then
+        echo "nothing to mutate"
+        exit 0
+    fi
+    mapfile -t crates <<<"$changed"
+fi
 
 limit=$(cat "$cgroup/memory.max" 2>/dev/null || echo max)
 case "$limit" in

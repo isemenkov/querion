@@ -1,0 +1,11 @@
+jobs:
+  ci:
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/build-push-action@v7 # build
+    uses: ./.github/workflows/other.yml
+      - uses: github/codeql-action/init@v3
+      - name: Step
+        uses: actions/cache/restore@v6

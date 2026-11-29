@@ -3,10 +3,14 @@
 Source: both research docs, "Testing" and "Risk" sections.
 
 - Runner: `cargo nextest` (`.config/nextest.toml`), via `make test` /
-  `make ci` in the dev container. No GitHub CI.
-- `make ci`: `cargo fmt --all` (it formats, so a formatting slip does
-  not stop the run; `make lint` keeps the read-only `--check`), then
-  clippy (`-D warnings`, pedantic), nextest, doc tests, `cargo deny`.
+  `make ci` in the dev container, and the `CI` workflow
+  ([cloud runs](#cloud-runs)).
+- `make ci` runs `docker/ci.sh`: `cargo fmt --all` (it formats, so a
+  formatting slip does not stop the run; `make lint` and the `CI`
+  workflow's `docker/ci.sh --check` keep the read-only `--check`),
+  shellcheck over `ci/` and `docker/` scripts, `ci/test.sh` (the CI
+  scripts against `ci/testdata/`), then clippy (`-D warnings`,
+  pedantic), nextest, doc tests, `cargo deny`.
   The cargo steps run with `--locked`: a `Cargo.lock` out of date with
   `Cargo.toml` fails instead of being rewritten. Which changes run it,
   and which run less or nothing:
@@ -241,7 +245,11 @@ the text length at that step (`edits_from`). Failing cases go to
 `make mutants` runs `docker/mutants.sh` in the `mutants` compose
 service: `cargo mutants -p` over `glyph-core`, `glyph-editor`,
 `glyph-config`, `glyph-db-protocol`, `glyph-lsp`, `glyph-remote`,
-`glyph-sql` and `glyph-syntax`, plus `ARGS`. The service caps memory at `MUTANTS_MEM_PERCENT` (90) % of the host's with
+`glyph-sql` and `glyph-syntax`, plus `ARGS`. `--changed-since <rev>` in `ARGS` keeps
+the crates with a file changed in `rev..HEAD` (`last`: the commit of
+`Last run:` below, every crate when none is recorded), and stops
+without a run when none changed; `ci/mutants-due.sh` reads the crate
+list from the script. The service caps memory at `MUTANTS_MEM_PERCENT` (90) % of the host's with
 no swap, and the script refuses to run without a cgroup memory limit
 unless given `--no-memory-limit`. Each worker builds in the `target/`
 of its own copy under `/tmp` (`CARGO_TARGET_DIR` unset; a shared one
@@ -268,6 +276,10 @@ and adds the column only where the function has two such operators.
 Limits and constants are tested with literal values (`4096`,
 `67108864`), not the constant, which would move with the mutant.
 
+Records the date of the last run and the commit it tested,
+`Last run: YYYY-MM-DD (<commit>)`; `ci/mutants-due.sh due` reads it.
+The 2026-11-08 run's commit was not recorded.
+
 Last run: 2026-11-08
 
 ## Test health check
@@ -283,11 +295,78 @@ follows: [process.md](../process.md#test-health-check).
 
 Last checked: 2026-11-14
 
+## Cloud runs
+
+Change [213](../plans/changes/213-cloud-ci.md), the same setup as
+Locus's. Workflows in `.github/workflows/`:
+
+| Workflow | When | Where | What |
+|---|---|---|---|
+| `CI` (`ci.yml`) | Push to `master`, every pull request (a newer push cancels a pull request's run) | `ubicloud-standard-2`, 120 min | Frees the runner's preinstalled toolchains, builds the dev image with buildx (layer cache `type=gha`, scope `glyph-dev`), restores the cargo registry, git and target dir (bound through `ci/compose.yml` to `$CI_CACHE`), runs `docker/ci.sh --check`; on `master` pushes drops `incremental/` and saves the cache. No secrets |
+| `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, hours | Hetzner server for the run | `make mutants` with `--changed-since last`, nothing or `--in-diff`; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type and the `Last run:` line to record |
+| `Mutation run due` (`mutants-due.yml`) | Mondays 06:17 UTC, or manual | `ubuntu-slim` | `ci/mutants-due.sh due`; when due, opens or updates one issue "Mutation run due". Never starts a run |
+| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
+| `Hetzner reaper` (`hetzner-reaper.yml`) | Every 3 h, or manual with `dry-run` | `ubuntu-slim` | Deletes `glyph-ci` servers past their `deadline` label |
+
+Hetzner servers (`ci/hetzner.sh`): `install` fetches the pinned
+`hcloud` CLI and checks its checksum; `up <name> <kind|type> <hours>
+[--perf]` asks GitHub for a just-in-time runner config labelled with
+the server's name `glyph-ci-<run>-<attempt>`, creates the server from
+the `docker-ce` image with label `glyph-ci`, labels `run` and
+`deadline` (hours + 15 min), firewall `glyph-ci` (no inbound rules, so
+all inbound is dropped) and SSH key `glyph-ci` (only the public half
+exists; without a key Hetzner mails a root password), and waits up to
+10 min for the runner; cloud-init starts the runner as user `runner`,
+and with `--perf` sets `kernel.perf_event_paranoid=1`. The type is
+picked from live `hcloud server-type list` prices at each `up`, every
+candidate tried per location until one is created: `mutants` the
+lowest net price per vCPU-hour among x86 types with at least 1 GiB per
+vCPU and 8 or more vCPUs, `profile` the cheapest x86 type with 4
+dedicated vCPUs; `ci/hetzner.sh types <kind>` lists them. `down`
+deletes the server and the runner registration and runs in an `if:
+always()` job; job timeouts sit 10 min under the chosen hours, as
+Hetzner bills started hours, and the reaper catches the rest. The
+Hetzner jobs cache the dev image under scope `glyph-dev-hetzner`:
+Ubicloud serves the Actions cache from storage the Hetzner runners do
+not reach.
+
+Secrets: `HCLOUD_TOKEN` (Hetzner Cloud project token, read and write)
+and `RUNNER_TOKEN` (fine-grained GitHub token, Administration: write on
+`glyph` alone, for the runner configs). The `CI` workflow needs the
+Ubicloud GitHub App installed for the repository. Locus's servers use
+`locus-ci` names and labels, so the two reapers never touch each
+other's servers in a shared project.
+
+Profiling (`docker/bench-profile.sh`, also `make bench-profile ARGS=...`
+in the `bench-profile` service, the dev image with `CAP_PERFMON`):
+every divan bench of `glyph-bench` (those calling `divan::main`;
+`large_file_memory` and `preview_walk` print their own tables and are
+left out) or one, with an optional divan filter. Each is built with
+`CARGO_PROFILE_BENCH_DEBUG=line-tables-only` and
+`-Wl,-z,separate-code` (perf's libdw unwinder rejects rust-lld's shared
+code and read-only pages), `--timings` runs it once without perf into
+`<bench>.divan.txt`, then `perf record -F 999 --all-user --call-graph
+dwarf` with `--min-time 1`, on `cycles` or on `cpu-clock` where the VM
+has no hardware counters (exit 3 when perf has neither). Stacks are
+demangled with `rustfilt` and collapsed with `inferno` into
+`<bench>.folded` and `<bench>.svg`; `--hot` writes the 15 functions
+with the most self time and their share (`<bench>.hot.md`); the
+`.data` file is deleted unless `--keep-data`. `compare <base> <head>`
+writes a differential flamegraph per bench (`inferno-diff-folded`, red
+where head spends more) and `summary.md`: divan medians base against
+head with the change, and head's hot tables. Cloud timings report;
+they do not fail a run.
+
+`make deps-check` also runs `ci/pins.sh`, which sets each `uses:` pin
+of the workflows and `HCLOUD_VERSION` / `RUNNER_VERSION` of
+`ci/hetzner.sh` against the newest release tag of its repository
+(`git ls-remote`); a major-only pin (`v7`) is current while the newest
+tag has its major.
+
 ## Open questions
 
-- Research proposes CI on a Wayland VM; Glyph has no GitHub CI by
-  process. Headless rendering tests in the container cover rendering;
-  a real compositor run is manual: `make run` opens Glyph on the host
-  Locus session.
+- Research proposes CI on a Wayland VM. The `CI` workflow runs the
+  container's headless rendering tests (lavapipe); a real compositor
+  run is manual: `make run` opens Glyph on the host Locus session.
 - `loom` for LSP concurrency: `glyph-lsp` is sans-io and single-threaded,
   so it is not needed there.

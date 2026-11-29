@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  COMPOSE_FILE: docker-compose.yml:ci/compose.yml
+
+jobs:
+  ci:
+    runs-on: ubicloud-standard-2
+    timeout-minutes: 120
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell
+          df -h /
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Runner user and cache dir
+        run: |
+          {
+            echo "UID=$(id -u)"
+            echo "GID=$(id -g)"
+            echo "CI_CACHE=$HOME/glyph-ci"
+          } >> "$GITHUB_ENV"
+          df -h /
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the dev image
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/dev
+          target: dev
+          build-args: |
+            UID=${{ env.UID }}
+            GID=${{ env.GID }}
+          tags: glyph-dev
+          load: true
+          cache-from: type=gha,scope=glyph-dev
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=glyph-dev,mode=max' || '' }}
+      - name: Restore the cargo cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/glyph-ci
+          key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            cargo-
+      - run: mkdir -p "$CI_CACHE/registry" "$CI_CACHE/git" "$CI_CACHE/target"
+      - name: Check
+        run: docker compose run --rm -T dev docker/ci.sh --check
+      - name: Drop the incremental cache
+        if: github.event_name == 'push'
+        run: |
+          rm -rf "$CI_CACHE"/target/*/incremental
+          du -sh "$CI_CACHE"/* || true
+          df -h /
+      - name: Save the cargo cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/glyph-ci
+          key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}

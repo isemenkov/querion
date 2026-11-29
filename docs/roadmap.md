@@ -246,3 +246,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [210](plans/changes/210-sharp-dashboard-logo.md) | Dashboard logo drawn sharp from a copy resized to its exact pixels, and up to 16 lines high instead of 12 | done | 0.11.60 (untagged) |
 | [211](plans/changes/211-insert-mode-tab.md) | `tab` in insert mode inserts the document's indent step (a tab, or spaces to the next indent stop); before it inserted nothing | done | 0.12.1 (untagged) |
 | [212](plans/changes/212-mip-chain-odd-sizes.md) | No crash drawing images of some odd sizes (such as the dashboard logo at some window sizes): mip levels built with exact integer spans | done | 0.12.2 (untagged) |
+| [213](plans/changes/213-cloud-ci.md) | Cloud CI: the full check on Ubicloud for every push and pull request; mutation and benchmark profiling runs on Hetzner servers created per run; weekly mutation-due issue | implemented, CI run and Hetzner dispatches pending | 0.12.3 (untagged) |

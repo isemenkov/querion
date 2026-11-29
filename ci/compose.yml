@@ -1,0 +1,7 @@
+# Bind mounts instead of the named volumes, so the workflow can cache them.
+services:
+  dev:
+    volumes:
+      - ${CI_CACHE:?}/registry:/usr/local/cargo/registry
+      - ${CI_CACHE:?}/git:/usr/local/cargo/git
+      - ${CI_CACHE:?}/target:/home/dev/target

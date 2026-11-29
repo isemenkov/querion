@@ -1,0 +1,7 @@
+main;run;glyph_core::rope::insert 30
+main;run;glyph_core::rope::insert 20
+main;run;core::str::<impl str>::len|x 10
+main;draw;glyph_render::prepare 25
+main;draw 15
+main;`quoted` 0
+not a stack line

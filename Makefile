@@ -15,7 +15,7 @@ LICENSEDIR ?= $(PREFIX)/share/licenses/glyph
 ICON_SIZES := 16 24 32 48 64 128 256 512
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci test-mysql test-health bench bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-mysql test-health bench bench-profile bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -35,12 +35,8 @@ fmt: ## Format the code
 deny: ## License, advisory, ban and source checks
 	$(DEV) cargo deny check
 
-ci: ## Format, then every check: clippy, tests, doc tests, cargo deny
-	$(DEV) sh -c 'cargo fmt --all \
-		&& cargo clippy --locked --workspace --all-targets -- -D warnings \
-		&& cargo nextest run --locked --workspace --profile ci --no-tests=warn \
-		&& cargo test --locked --workspace --doc \
-		&& cargo deny check'
+ci: ## Format, then every check of the CI workflow: shellcheck, script tests, clippy, tests, doc tests, cargo deny
+	$(DEV) docker/ci.sh
 
 test-mysql: ## The database helper's tests against MySQL 8.4, in a container started and removed for them
 	docker compose --profile mysql up -d --wait mysql
@@ -54,11 +50,15 @@ test-health: ## Time the checks, run the tests RUNS (10) times under load, repor
 bench: ## Large-file benchmarks of the text core: ARGS="..."
 	$(DEV) cargo bench -p glyph-bench $(ARGS)
 
+bench-profile: ## glyph-bench benches under perf into profile/: ARGS="<bench> [filter] [--hot] [--timings]" or ARGS="--all ..."
+	mkdir -p profile
+	docker compose run --rm bench-profile docker/bench-profile.sh $(ARGS)
+
 bench-check: ## Typing latency against its budgets, non-zero exit on a miss
 	$(DEV) env GLYPH_BENCH_BUDGET=1 cargo bench -p glyph-bench --bench typing -- full_
 
-deps-check: ## Report advisories and duplicate dependencies
-	$(DEV) sh -c 'cargo deny check advisories && cargo tree --workspace --duplicates'
+deps-check: ## Report advisories, duplicate dependencies, and the workflow and launcher pins against their newest tags
+	$(DEV) sh -c 'cargo deny check advisories && cargo tree --workspace --duplicates && ci/pins.sh'
 
 release: ## Release build copied to target/install/
 	$(DEV) sh -c 'cargo build --release --locked -p glyph -p glyph-db \
@@ -115,7 +115,7 @@ uninstall-files:
 pkg: ## Arch package of HEAD built and checked in the Arch container, to target/pkg/
 	docker compose run --rm arch docker/arch/pkg.sh
 
-mutants: ## Mutation run over the pure crates, memory capped at MUTANTS_MEM_PERCENT (90)% of the host's: ARGS="..."
+mutants: ## Mutation run over the pure crates (ARGS="--changed-since last": those changed since the last run), memory capped at MUTANTS_MEM_PERCENT (90)% of the host's: ARGS="..."
 	@kib=$$(awk -v p=$(MUTANTS_MEM_PERCENT) '/^MemTotal:/ { printf "%d", $$2 * p / 100 }' /proc/meminfo); \
 	echo "memory limit $$(awk -v k=$$kib 'BEGIN { printf "%.1f", k / 1048576 }') GiB ($(MUTANTS_MEM_PERCENT)% of the host's), no swap"; \
 	MUTANTS_MEM=$${kib}k docker compose run --rm mutants docker/mutants.sh $(ARGS)

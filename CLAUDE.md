@@ -68,25 +68,40 @@ The check depends on what the change touches (table in
 reported as not built); package metadata alone (version, license,
 description) or `LICENSE` files → `cargo update --workspace --offline`
 if the version moved, then `make deny`; Rust code, doc comments,
-dependencies, features, lints, toolchain → `make ci`. Mixed → strongest.
-`make ci` runs once when the change is done; narrow commands while
-working. Cache clearing and the disk check apply only when building.
+dependencies, features, lints, toolchain, CI scripts → the `CI`
+workflow. Mixed → strongest. Cache clearing and the disk check apply
+only when building.
 
-Before `make ci`, check free disk space (`df -h /`). Under 10 GiB:
-clear the incremental cache first; still under 10 GiB, stop and tell
-the maintainer (a full disk kills the linker with `signal 7`).
+The full check is the `CI` workflow (`docker/ci.sh --check` on
+Ubicloud, on every push to `master` and every pull request), not a
+local run. Never run `make ci` locally unless the maintainer asks;
+check a change locally only with narrow commands in the container (one
+crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), and report
+that the full check is left to CI.
+
+Before a local `make ci` (on request) or `make mutants`, check free
+disk space (`df -h /`). Under 10 GiB: clear the incremental cache
+first; still under 10 GiB, stop and tell the maintainer (a full disk
+kills the linker with `signal 7`).
 
 ## Mutation testing
 
-`make mutants` takes hours: run it only when the maintainer explicitly
-asks, never on your own. No "run is due" reminders at session start, no
-runs before tags, after bumps or inside plans. When asked: run what was
-asked (diff via `git diff master > mutants.diff` and
-`make mutants ARGS="--in-diff mutants.diff"`, one crate, or full) in
-the background, report missed mutants per crate, set `Last run:` in
-`docs/architecture/testing.md` (date-only edit, no plan). Missed
-mutants go to follow-up changes; equivalent ones to `exclude_re` in
-`.cargo/mutants.toml` with a reason. One run at a time.
+Mutation runs take hours. Every run, a due one included, starts only
+after explicit approval: say which run and why, then wait. A run is
+due when `Last run: YYYY-MM-DD (<commit>)` under `## Mutation testing`
+in `docs/architecture/testing.md` is 14 or more days old and a pure
+crate changed since that commit (`ci/mutants-due.sh due`; a weekly
+workflow opens a "Mutation run due" issue); no commit recorded counts
+every pure crate as changed. At session start, if one is due, say so.
+No runs before tags, after bumps or inside plans. Once approved: the
+`Mutants` workflow on a Hetzner server (scope `changed`, `full`, or
+`diff` against a base), or locally in the background `make mutants`
+with `ARGS="--changed-since last"`, `ARGS="--in-diff mutants.diff"`
+(`git diff master > mutants.diff`) or none for full. Report missed
+mutants per crate, set the line to the run's date and commit
+(record-only edit, no plan). Missed mutants go to follow-up changes;
+equivalent ones to `exclude_re` in `.cargo/mutants.toml` with a
+reason. One run at a time.
 
 ## Dependencies
 
@@ -169,7 +184,8 @@ step by [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
   `CHANGELOG.md` (Added, Changed, Deprecated, Removed, Fixed, Security);
   breaking entries start with **Breaking:**.
 - Tag only when the maintainer asks; otherwise headings end with
-  ` (untagged)`. No GitHub CI: `make ci` is the check.
+  ` (untagged)`. The `CI` workflow on Ubicloud is the check; `make ci`
+  is optional locally. Releases and `make pkg` stay local.
 - The plan names the bump in its `Decisions` table (level, why, tagged or
   not), and its definition of done includes the version and changelog
   lines. Plans never pin a version number: they say "next patch" (or

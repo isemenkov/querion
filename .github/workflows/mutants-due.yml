@@ -1,0 +1,51 @@
+name: Mutation run due
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  due:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check
+        id: check
+        run: |
+          set +e
+          ci/mutants-due.sh due > due.txt
+          status=$?
+          set -e
+          cat due.txt
+          case $status in
+            0) echo "due=true" >> "$GITHUB_OUTPUT" ;;
+            2) echo "due=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+      - name: Open or update the issue
+        if: steps.check.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Mutation run due"
+          {
+            cat due.txt
+            echo
+            echo "Start it from the Mutants workflow (scope \`changed\`) once approved."
+          } > body.md
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
+          fi

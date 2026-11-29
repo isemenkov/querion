@@ -1,0 +1,150 @@
+name: Profile
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base ref
+        default: master
+      head:
+        description: Head ref (empty for the dispatched commit)
+        default: ""
+      bench:
+        description: "One divan bench of glyph-bench (typing, frames, text, ...); empty for all"
+        default: ""
+      server-type:
+        description: "Hetzner server type; auto: cheapest with 4 dedicated vCPUs"
+        default: auto
+      hours:
+        description: Hours the run may take (the server is billed per started hour)
+        type: choice
+        options: ["1", "2", "3", "4"]
+        default: "2"
+
+concurrency:
+  group: profile
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SERVER: glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  up:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    outputs:
+      server-type: ${{ steps.up.outputs.server-type }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - run: ci/hetzner.sh install
+      - id: up
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+          KIND: ${{ inputs.server-type == 'auto' && 'profile' || inputs.server-type }}
+          HOURS: ${{ inputs.hours }}
+        run: ci/hetzner.sh up "$SERVER" "$KIND" "$HOURS" --perf
+
+  profile:
+    needs: up
+    runs-on: [self-hosted, "glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: ${{ fromJSON('{"1":50,"2":110,"3":170,"4":230}')[inputs.hours] }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.head || github.sha }}
+          path: head
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.base }}
+          path: base
+      - run: |
+          {
+            echo "UID=$(id -u)"
+            echo "GID=$(id -g)"
+          } >> "$GITHUB_ENV"
+          nproc
+          free -h
+          sysctl kernel.perf_event_paranoid
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the dev image
+        uses: docker/build-push-action@v7
+        with:
+          context: head/docker/dev
+          target: dev
+          build-args: |
+            UID=${{ env.UID }}
+            GID=${{ env.GID }}
+          tags: glyph-dev
+          load: true
+          cache-from: type=gha,scope=glyph-dev-hetzner
+          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max
+      - name: Profile base and head
+        env:
+          BENCH: ${{ inputs.bench }}
+        run: |
+          if [ -n "$BENCH" ]; then
+            set -- --hot --timings "$BENCH"
+          else
+            set -- --hot --timings --all
+          fi
+          # head's compose file and script for both trees, so a base from
+          # before them profiles the same way.
+          script="$GITHUB_WORKSPACE/head/docker/bench-profile.sh"
+          for tree in head base; do
+            if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "glyph-$tree" \
+              run --rm -T -v "$script:/usr/local/bin/bench-profile:ro" bench-profile bench-profile "$@"; then
+              if [ "$tree" = head ]; then
+                exit 1
+              fi
+              echo "::warning::profiling base failed; the comparison has head alone where base is missing"
+            fi
+          done
+      - name: Compare
+        run: |
+          mkdir -p base/profile
+          cd head
+          docker compose -p glyph-head run --rm -T -v "$GITHUB_WORKSPACE/base/profile:/base:ro" dev \
+            docker/bench-profile.sh compare /base profile --out profile/compare
+          {
+            echo "Base \`$(git -C ../base rev-parse --short HEAD)\`, head \`$(git rev-parse --short HEAD)\`."
+            echo
+            cat profile/compare/summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profile
+          path: |
+            head/profile/*.svg
+            head/profile/*.hot.md
+            head/profile/*.divan.txt
+            head/profile/compare/*.svg
+            head/profile/compare/summary.md
+            base/profile/*.svg
+            base/profile/*.divan.txt
+          if-no-files-found: ignore
+
+  down:
+    needs: [up, profile]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - run: ci/hetzner.sh install
+      - env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+        run: ci/hetzner.sh down "$SERVER"

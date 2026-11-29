@@ -24,6 +24,8 @@ RUN apt-get update \
       openssl \
       postgresql-common \
       python3 \
+      shellcheck \
+      linux-perf \
  && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
  && apt-get install -y --no-install-recommends postgresql mariadb-server mariadb-client \
  && rm -rf /var/lib/apt/lists/* /var/lib/mysql/*
@@ -32,7 +34,7 @@ RUN rustup component add clippy rustfmt rust-analyzer rust-src
 
 RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.26.1/cargo-binstall-$(uname -m)-unknown-linux-musl.tgz" \
       | tar -xz -C /usr/local/cargo/bin \
- && cargo binstall --no-confirm --locked cargo-nextest@0.9.150 cargo-deny@0.20.2 cargo-insta@1.49.0 cargo-mutants@27.1.0 \
+ && cargo binstall --no-confirm --locked cargo-nextest@0.9.150 cargo-deny@0.20.2 cargo-insta@1.49.0 cargo-mutants@27.1.0 inferno@0.12.8 rustfilt@0.2.1 \
  && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
 
 RUN groupadd -g "$GID" dev \
@@ -53,7 +55,6 @@ FROM dev AS gui
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      linux-perf \
       mesa-utils \
       vulkan-tools \
       wayland-utils \

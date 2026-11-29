@@ -1,0 +1,136 @@
+name: Mutants
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "changed: every pure crate changed since the last run; full: every pure crate; diff: functions changed against base"
+        type: choice
+        options: [changed, full, diff]
+        default: changed
+      base:
+        description: Base ref for the diff scope
+        default: master
+      server-type:
+        description: "Hetzner server type; auto: lowest price per vCPU-hour"
+        default: auto
+      hours:
+        description: Hours the run may take (the server is billed per started hour)
+        type: choice
+        options: ["1", "2", "3", "4", "6", "8"]
+        default: "3"
+
+concurrency:
+  group: mutants
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SERVER: glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  up:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    outputs:
+      server-type: ${{ steps.up.outputs.server-type }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - run: ci/hetzner.sh install
+      - id: up
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+          KIND: ${{ inputs.server-type == 'auto' && 'mutants' || inputs.server-type }}
+          HOURS: ${{ inputs.hours }}
+        run: ci/hetzner.sh up "$SERVER" "$KIND" "$HOURS"
+
+  mutants:
+    needs: up
+    runs-on: [self-hosted, "glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: ${{ fromJSON('{"1":50,"2":110,"3":170,"4":230,"6":350,"8":470}')[inputs.hours] }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          {
+            echo "UID=$(id -u)"
+            echo "GID=$(id -g)"
+          } >> "$GITHUB_ENV"
+          nproc
+          free -h
+          df -h /
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the dev image
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/dev
+          target: dev
+          build-args: |
+            UID=${{ env.UID }}
+            GID=${{ env.GID }}
+          tags: glyph-dev
+          load: true
+          cache-from: type=gha,scope=glyph-dev-hetzner
+          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max
+      - name: Mutation run
+        env:
+          SCOPE: ${{ inputs.scope }}
+          BASE: ${{ inputs.base }}
+        run: |
+          case $SCOPE in
+            changed) args="--changed-since last" ;;
+            full) args="" ;;
+            diff)
+              git diff "origin/$BASE...HEAD" > mutants.diff
+              args="--in-diff mutants.diff"
+              ;;
+          esac
+          make mutants ARGS="$args"
+      - name: Summary
+        if: always()
+        env:
+          SCOPE: ${{ inputs.scope }}
+          SERVER_TYPE: ${{ needs.up.outputs.server-type }}
+        run: |
+          if [ -d mutants.out ]; then
+            ci/mutants-due.sh summary mutants.out >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo
+            echo "Server type: $SERVER_TYPE."
+            if [ "$SCOPE" != diff ]; then
+              echo
+              echo "Record this run in docs/architecture/testing.md:"
+              echo "\`Last run: $(date -u +%F) ($(git rev-parse --short HEAD))\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants.out
+          path: mutants.out/
+          if-no-files-found: ignore
+
+  down:
+    needs: [up, mutants]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - run: ci/hetzner.sh install
+      - env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
+        run: ci/hetzner.sh down "$SERVER"

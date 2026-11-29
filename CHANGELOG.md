@@ -4,6 +4,32 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.3] - 2026-11-29 (untagged)
+
+### Added
+
+- Cloud CI: the full check runs on Ubicloud for every push to `master`
+  and every pull request, with formatting checked instead of applied.
+- Mutation runs (`Mutants` workflow: changed crates, all, or a diff)
+  and benchmark profiling runs (`Profile` workflow: base against head,
+  flamegraphs, differential flamegraphs, hot functions and divan
+  timings) on Hetzner Cloud servers created for one run and deleted
+  after it; a reaper deletes servers left past their deadline.
+- A weekly check opens a "Mutation run due" issue when a run is due.
+- `make bench-profile` records `glyph-bench` benches with perf into
+  flamegraphs, hot-function tables and divan timings.
+- `make mutants ARGS="--changed-since <rev|last>"` mutates only the
+  pure crates changed since a revision or the last run.
+
+### Changed
+
+- A mutation run is due when the last one is 14 or more days old and a
+  pure crate changed since its commit; `Last run:` records the commit.
+- `make deps-check` also reports the pinned GitHub Actions, `hcloud`
+  CLI and Actions runner against their newest tags.
+- `make ci` also runs shellcheck over the scripts and the CI scripts'
+  tests.
+
 ## [0.12.2] - 2026-11-29 (untagged)
 
 ### Fixed

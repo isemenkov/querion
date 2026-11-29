@@ -235,6 +235,34 @@ for 16 to 512), `share/doc/glyph/README.md` and the licenses
   and checks that `glyph --bogus` exits 2 with the usage line (no
   display in the container) and that `glyph-db` ends with its stdin. Output in `target/pkg/`.
 
+## CI tools
+
+Change [213](../plans/changes/213-cloud-ci.md) (workflows:
+[testing.md](testing.md#cloud-runs)). Tools, none of them a crate
+dependency:
+
+- Dev image (`docker/dev/Dockerfile`, `dev` stage): `shellcheck` and
+  `linux-perf` from Debian (perf moved from the `gui` stage, which
+  inherits it); `inferno` 0.12.8 (collapsed stacks, flamegraphs,
+  differential flamegraphs) and `rustfilt` 0.2.1 (demangles Rust's
+  legacy and v0 symbols in `perf script` output) through
+  `cargo binstall`, pinned like `cargo-nextest`.
+- `ci/hetzner.sh`: the official Hetzner `hcloud` CLI (`HCLOUD_VERSION`,
+  checksum checked) and the GitHub Actions runner (`RUNNER_VERSION`),
+  so no third-party action sees the Hetzner or runner token.
+- Workflows: `actions/checkout`, `actions/cache`,
+  `actions/upload-artifact`, `docker/setup-buildx-action` and
+  `docker/build-push-action` by major tag.
+
+The CI scripts are Bash (`ci/`, `docker/ci.sh`,
+`docker/bench-profile.sh`), shellchecked and tested by `ci/test.sh`,
+like the existing `docker/mutants.sh` and `docker/test-health.sh`; no
+xtask crate. `make deps-check` reports the script and workflow pins
+against their newest tags (`ci/pins.sh`).
+
 ## Dependency check
+
+`make deps-check`: `cargo deny check advisories`, `cargo tree
+--duplicates` and `ci/pins.sh`.
 
 Last checked: 2026-11-29

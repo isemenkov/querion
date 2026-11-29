@@ -38,8 +38,16 @@ never on the host: `make build`, `make test`, `make lint`, `make fmt`,
 for what it changed; `make lint` only checks formatting. Its cargo
 steps run with `--locked`, so a version bump needs `cargo update
 --workspace --offline` before it.
-The container pins the toolchain and system libraries. Nothing runs on
-GitHub: `make ci` is the only check, run before pushing.
+The container pins the toolchain and system libraries. The full check
+is the `CI` workflow: `docker/ci.sh --check` (the steps of `make ci`
+with formatting checked, not applied) in the dev image on an Ubicloud
+runner for every push to `master` and every pull request
+([cloud runs](architecture/testing.md#cloud-runs)). `make ci` is
+optional locally and the agent runs it only when the maintainer asks;
+a change is checked locally with narrow commands in the container (one
+crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), and the
+report says the full check is left to CI. Releases and `make pkg` stay
+local.
 `make test-mysql` runs the database helper's tests against MySQL 8.4
 (change [183](plans/changes/183-database-mysql.md)), in a `mysql`
 service under its own profile, started and removed for them; `make ci`
@@ -69,16 +77,16 @@ Which check a change runs depends on what it touches:
 | Markdown alone: `docs/`, `README.md`, `CHANGELOG.md`, `CLAUDE.md` | none |
 | Configuration values alone (config-only) | none; reported as not built |
 | Package metadata alone (`[workspace.package]` or `[package]` fields such as version, license, description, repository; no dependency, feature or lint table) and `LICENSE` files | `cargo update --workspace --offline` if the version moved, then `make deny` |
-| Rust code, doc comments, dependencies, features, lint tables, toolchain, `.cargo/`, `.config/nextest.toml` | `make ci` |
+| Rust code, doc comments, dependencies, features, lint tables, toolchain, `.cargo/`, `.config/nextest.toml`, `ci/`, `docker/*.sh`, workflows | the `CI` workflow; narrow commands locally |
 
 A change touching several rows runs the strongest check among them.
-`make ci` runs once, when the change is done; while working, use
-narrow commands (`docker compose run --rm dev cargo nextest run -p
-<crate>`, `make lint`), not a full run per edit or phase.
+While working, use narrow commands (`docker compose run --rm dev cargo
+nextest run -p <crate>`, `make lint`, `docker compose run --rm dev
+ci/test.sh`), not a full run per edit or phase.
 
 The cache-clearing and disk-space rules apply to changes that build.
-Before `make ci`, check free space on the disk holding the target
-volume (`df -h /`). Under 10 GiB free, clear the incremental cache as
+Before a local `make ci` (on request) or `make mutants`, check free
+space on the disk holding the target volume (`df -h /`). Under 10 GiB free, clear the incremental cache as
 above first; still under 10 GiB, stop and tell the maintainer instead
 of running it. A full disk makes the linker die with a bus error
 (`signal 7`), which reads like a toolchain bug.
@@ -98,18 +106,30 @@ flaky tests first.
 
 ## Mutation testing
 
-`make mutants` runs `cargo mutants` over the pure crates (`glyph-core`,
-`glyph-editor`, `glyph-config`, `glyph-db-protocol`, `glyph-lsp`,
+`make mutants` runs `cargo mutants` over the pure crates (the list in
+`docker/mutants.sh`: `glyph-core`, `glyph-editor`, `glyph-config`,
+`glyph-db-protocol`, `glyph-lsp`, `glyph-remote`, `glyph-sql`,
 `glyph-syntax`) with memory capped at 90% of the host's
 (`MUTANTS_MEM_PERCENT`). How to read its output: [testing](architecture/testing.md#mutation-testing).
 
-Mutation runs take hours, so they run only when the maintainer asks
-for one, never on the agent's own initiative: no reminder that a run is
-due, no run at session start, before a tag, after a toolchain bump or
-as part of a plan. When asked, run what was asked (diff, one crate with
-`--package <crate>`, or full) in the background, then set `Last run:`
-in [testing](architecture/testing.md#mutation-testing) (a date-only
-edit needs no plan).
+Mutation runs take hours. Every run, a due one included, starts only
+after the maintainer approves it: name the run (changed crates, diff,
+one crate or full) and why, then wait. No run before a tag, after a
+toolchain bump or as part of a plan.
+
+| When | Run |
+|---|---|
+| On request | What was asked: changed crates, diff, one crate (`--package <crate>`) or full |
+| `Last run: YYYY-MM-DD (<commit>)` under `## Mutation testing` in [testing](architecture/testing.md#mutation-testing) is 14 or more days old and a pure crate changed since that commit (`ci/mutants-due.sh due`; the weekly `Mutation run due` workflow opens an issue), at the start of a session | Say a run of the changed crates is due; a line without a commit counts every pure crate as changed |
+
+Once approved, start the `Mutants` workflow, which runs `make mutants`
+on a Hetzner server created for the run (scope `changed`, `full`, or
+`diff` against a base; [cloud runs](architecture/testing.md#cloud-runs)),
+or run `make mutants` locally in the background (`ARGS="--changed-since
+last"`, `ARGS="--in-diff mutants.diff"` after `git diff master >
+mutants.diff`, or none for full). Report missed mutants per crate, then
+set the line to the run's date and commit, which the workflow's summary
+prints (a record-only edit needs no plan).
 
 Missed mutants go to follow-up changes. Equivalent mutants get an
 `exclude_re` entry in `.cargo/mutants.toml` with a one-line reason.

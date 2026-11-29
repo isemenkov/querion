@@ -44,6 +44,13 @@ services:
     cap_add:
       - PERFMON
 
+  # The dev service allowed to open perf events, for make bench-profile.
+  bench-profile:
+    extends: dev
+    profiles: [bench-profile]
+    cap_add:
+      - PERFMON
+
   # memswap_limit equal to mem_limit means no swap, so a mutant at the limit is killed instead of swapping.
   mutants:
     extends: dev
