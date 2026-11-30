@@ -19,17 +19,31 @@ usage() {
 usage: ci/hetzner.sh <command>
 
   install                     download the pinned hcloud CLI into ~/.local/bin
-  types <kind> [min-cores]    list matching server types, cheapest first
-  up <name> <kind|type> <hours> [--perf]
+  types <kind> [min-cores]    list matching server types and locations,
+                              best first, with the ones over MAX_PRICE
+  up <name> <kind|type> [<hours>] [--perf]
                               create a server running one just-in-time
                               GitHub runner labelled <name>, wait until it
                               is online
+  cost <name> <hourly>        print the billed hours and net EUR of the
+                              server so far
   down <name>                 delete the server and its runner registration
   reap [--dry-run]            delete glyph-ci servers past their deadline
 
 kind: mutants (lowest price per vCPU-hour, at least 1 GiB per vCPU, 8 or
 more vCPUs) or profile (dedicated vCPUs, 4 of them, cheapest); any other
 value is a server type name.
+
+MAX_PRICE caps the net EUR per hour of the server (default: 0.05 for
+mutants, 0.10 for profile, none for a named type). When every type and
+location under it is sold out, up waits a minute and tries again, 5
+times, then fails without creating anything.
+
+MAX_COST caps the net EUR of one run: each type may live
+floor(MAX_COST / its hourly price) started hours, at most 24, and a type
+that cannot afford one hour is skipped; <hours> is then not needed.
+Without MAX_COST the server lives <hours> started hours. up outputs the
+hours and job-minutes (hours * 60 - 10) for the job timeout.
 
 up and down read HCLOUD_TOKEN, GH_TOKEN (Administration: write on the
 repository) and GITHUB_REPOSITORY.
@@ -77,12 +91,25 @@ cmd_install() {
     "$dir/hcloud" version
 }
 
-# Prints "<type> <location> <net price per hour> <vCPUs>" per orderable
-# combination, best first.
+default_max_price() {
+    case $1 in
+    mutants) echo 0.05 ;;
+    profile) echo 0.10 ;;
+    *) echo 1000 ;;
+    esac
+}
+
+# Prints "<type> <location> <net EUR per hour> <vCPUs>" for every type of
+# the kind in every location that orders it at or under max, best first;
+# with "over", only the ones above max instead.
 candidates() {
-    local kind=$1 min_cores=${2:-8}
+    local kind=$1 max=$2 which=${3:-within} min_cores=${4:-8}
     need hcloud jq
-    hcloud server-type list -o json | jq -r --arg kind "$kind" --argjson min "$min_cores" '
+    hcloud server-type list -o json | rank "$kind" "$max" "$which" "$min_cores"
+}
+
+rank() {
+    jq -r --arg kind "$1" --argjson max "$2" --arg which "$3" --argjson min "${4:-8}" '
         map(select(.architecture == "x86"
             and ((.deprecated // false) | not)
             and (.deprecation == null)))
@@ -93,20 +120,30 @@ candidates() {
         else
             map(select(.name == $kind))
         end)
-        | [.[] as $t | $t.prices[] | {
-            name: $t.name,
-            location: .location,
-            cores: $t.cores,
-            hourly: (.price_hourly.net | tonumber)
-        }]
-        | (if $kind == "mutants" then sort_by(.hourly / .cores, -.cores) else sort_by(.hourly) end)
+        | [.[] as $t
+            | ([$t.locations // [] | .[] | select(.deprecation == null) | .name]) as $orderable
+            | $t.prices[]
+            | select(($t.locations == null) or (.location as $l | $orderable | any(. == $l)))
+            | {
+                name: $t.name,
+                location: .location,
+                cores: $t.cores,
+                hourly: ((.price_hourly.net | tonumber) + 0)
+            }]
+        | map(select(if $which == "over" then .hourly > $max else .hourly <= $max end))
+        | (if $kind == "mutants" then sort_by(.hourly / .cores, -.cores, .hourly) else sort_by(.hourly) end)
         | .[] | "\(.name) \(.location) \(.hourly) \(.cores)"'
 }
 
 cmd_types() {
     [ $# -ge 1 ] || die "types needs a kind"
     need_env HCLOUD_TOKEN
-    candidates "$@"
+    local kind=$1 min_cores=${2:-8} max
+    max=${MAX_PRICE:-$(default_max_price "$kind")}
+    echo "at most $max EUR/h net:"
+    candidates "$kind" "$max" within "$min_cores"
+    echo "over $max EUR/h net:"
+    candidates "$kind" "$max" over "$min_cores"
 }
 
 ensure_resources() {
@@ -157,17 +194,45 @@ delete_server() {
     fi
 }
 
+# Appends the started hours each candidate may live: <hours> as given,
+# or what MAX_COST affords at its price (at most 24), dropping the ones
+# that cannot afford one.
+with_hours() {
+    awk -v fixed="$1" -v budget="${MAX_COST:-}" '{
+        if (budget == "") h = fixed
+        else { h = int(budget / $3 + 1e-9); if (h > 24) h = 24 }
+        if (h >= 1) print $0, h
+    }'
+}
+
 cmd_up() {
-    [ $# -ge 3 ] || die "up needs a name, a kind or type, and hours"
-    local name=$1 kind=$2 hours=$3 perf=0
-    [ "${4:-}" = --perf ] && perf=1
-    [[ $hours =~ ^[1-9][0-9]*$ ]] || die "hours must be a positive whole number, not $hours"
+    [ $# -ge 2 ] || die "up needs a name and a kind or type"
+    local name=$1 kind=$2 hours="" perf=0 arg
+    shift 2
+    for arg in "$@"; do
+        case $arg in
+        --perf) perf=1 ;;
+        *) hours=$arg ;;
+        esac
+    done
+    if [ -n "${MAX_COST:-}" ]; then
+        [[ $MAX_COST =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "MAX_COST must be a number of EUR, not $MAX_COST"
+    else
+        [[ $hours =~ ^[1-9][0-9]*$ ]] || die "hours must be a positive whole number, not ${hours:-none}"
+    fi
     need_env HCLOUD_TOKEN GH_TOKEN GITHUB_REPOSITORY
     need hcloud gh jq
 
-    local list
-    list=$(candidates "$kind")
-    [ -n "$list" ] || die "no x86 server type matches $kind"
+    local max list over
+    max=${MAX_PRICE:-$(default_max_price "$kind")}
+    [[ $max =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "MAX_PRICE must be a number of EUR per hour, not $max"
+    list=$(candidates "$kind" "$max")
+    over=$(candidates "$kind" "$max" over | awk '{ printf " %s/%s %s", $1, $2, $3 }')
+    [ -n "$list" ] || die "no x86 server type of $kind orders at $max EUR/h net or less; over it:$over"
+    list=$(with_hours "$hours" <<<"$list")
+    [ -n "$list" ] || die "no x86 server type of $kind at $max EUR/h net or less runs one hour for $MAX_COST EUR"
+    echo "at most $max EUR/h net, best first, with the hours each may run:"
+    echo "$list"
     ensure_resources
 
     local jit runner_id encoded
@@ -182,28 +247,37 @@ cmd_up() {
     data=$(mktemp)
     chmod 600 "$data"
     user_data "$encoded" "$perf" >"$data"
-    deadline=$(($(date +%s) + hours * 3600 + 900))
 
-    local created="" type location hourly cores
-    while read -r type location hourly cores; do
-        echo "creating $name: $type in $location, $hourly EUR/h net, $cores vCPUs"
-        if hcloud server create --name "$name" --type "$type" --image docker-ce \
-            --location "$location" --ssh-key "$LABEL" --firewall "$LABEL" \
-            --label "$LABEL=true" --label "run=${GITHUB_RUN_ID:-local}" --label "deadline=$deadline" \
-            --user-data-from-file "$data" >/dev/null; then
-            created=1
-            break
+    local created="" type location hourly cores round
+    for round in 1 2 3 4 5; do
+        while read -r type location hourly cores hours; do
+            deadline=$(($(date +%s) + hours * 3600 + 900))
+            echo "creating $name: $type in $location, $hourly EUR/h net, $cores vCPUs, up to $hours h"
+            if hcloud server create --name "$name" --type "$type" --image docker-ce \
+                --location "$location" --ssh-key "$LABEL" --firewall "$LABEL" \
+                --label "$LABEL=true" --label "run=${GITHUB_RUN_ID:-local}" --label "deadline=$deadline" \
+                --user-data-from-file "$data" >/dev/null; then
+                created=1
+                break
+            fi
+            delete_server "$name"
+        done <<<"$list"
+        [ -n "$created" ] && break
+        if [ "$round" -lt 5 ]; then
+            echo "nothing at $max EUR/h net or less is available; trying again in a minute"
+            sleep 60
         fi
-        delete_server "$name"
-    done <<<"$list"
+    done
     rm -f "$data"
     if [ -z "$created" ]; then
         delete_runner "$name"
-        die "no matching server type could be created in any location"
+        die "no server type at $max EUR/h net or less could be created in 5 tries; over it:$over"
     fi
     output server-type "$type"
     output location "$location"
     output price-hourly "$hourly"
+    output hours "$hours"
+    output job-minutes "$((hours * 60 - 10))"
     output runner-id "$runner_id"
 
     local status=""
@@ -219,6 +293,26 @@ cmd_up() {
     fi
     trap - ERR INT TERM
     echo "runner $name online"
+}
+
+# Hetzner bills each started hour, at least one.
+billed() {
+    awk -v seconds="$1" -v hourly="$2" 'BEGIN {
+        h = int((seconds + 3599) / 3600); if (h < 1) h = 1
+        printf "Server cost: %d h × %s EUR/h = %.4f EUR net\n", h, hourly, h * hourly
+    }'
+}
+
+cmd_cost() {
+    [ $# -eq 2 ] || die "cost needs the name and the hourly price"
+    local name=$1 hourly=$2 created
+    [[ $hourly =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "the hourly price must be a number of EUR, not $hourly"
+    need_env HCLOUD_TOKEN
+    need hcloud jq
+    created=$(hcloud server describe "$name" -o json 2>/dev/null | jq -r .created) ||
+        die "no server $name"
+    created=$(date -d "$created" +%s)
+    billed "$(($(date +%s) - created))" "$hourly"
 }
 
 cmd_down() {
@@ -251,21 +345,28 @@ cmd_reap() {
         done
 }
 
-[ $# -ge 1 ] || {
-    usage
-    exit 1
+main() {
+    [ $# -ge 1 ] || {
+        usage
+        exit 1
+    }
+    local command=$1
+    shift
+    case $command in
+    install) cmd_install "$@" ;;
+    types) cmd_types "$@" ;;
+    up) cmd_up "$@" ;;
+    cost) cmd_cost "$@" ;;
+    down) cmd_down "$@" ;;
+    reap) cmd_reap "$@" ;;
+    -h | --help | help) usage ;;
+    *)
+        usage >&2
+        exit 1
+        ;;
+    esac
 }
-command=$1
-shift
-case $command in
-install) cmd_install "$@" ;;
-types) cmd_types "$@" ;;
-up) cmd_up "$@" ;;
-down) cmd_down "$@" ;;
-reap) cmd_reap "$@" ;;
--h | --help | help) usage ;;
-*)
-    usage >&2
-    exit 1
-    ;;
-esac
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

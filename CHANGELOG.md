@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.8] - 2026-11-30 (untagged)
+
+### Changed
+
+- Hetzner mutation and profile runs only take servers at or under an
+  hourly price cap (`max-price`), retrying when those are sold out
+  instead of taking a dearer type. Mutation runs go on until done,
+  capped by cost per run (`max-cost`) instead of fixed hours, and the
+  job summary shows what the server cost.
+
 ## [0.12.7] - 2026-11-30 (untagged)
 
 ### Added

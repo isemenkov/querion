@@ -14,11 +14,12 @@ on:
       server-type:
         description: "Hetzner server type; auto: lowest price per vCPU-hour"
         default: auto
-      hours:
-        description: Hours the run may take (the server is billed per started hour)
-        type: choice
-        options: ["1", "2", "3", "4", "6", "8"]
-        default: "3"
+      max-price:
+        description: Most the server may cost, EUR per hour net (Hetzner bills started hours)
+        default: "0.05"
+      max-cost:
+        description: Most one run may cost, EUR net; the run goes on until done or until this is spent
+        default: "0.80"
 
 concurrency:
   group: mutants
@@ -33,9 +34,11 @@ env:
 jobs:
   up:
     runs-on: ubuntu-slim
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       server-type: ${{ steps.up.outputs.server-type }}
+      price-hourly: ${{ steps.up.outputs.price-hourly }}
+      job-minutes: ${{ steps.up.outputs.job-minutes }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,13 +50,16 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
           KIND: ${{ inputs.server-type == 'auto' && 'mutants' || inputs.server-type }}
-          HOURS: ${{ inputs.hours }}
-        run: ci/hetzner.sh up "$SERVER" "$KIND" "$HOURS"
+          MAX_PRICE: ${{ inputs.max-price }}
+          MAX_COST: ${{ inputs.max-cost }}
+        run: ci/hetzner.sh up "$SERVER" "$KIND"
 
   mutants:
     needs: up
     runs-on: [self-hosted, "glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
-    timeout-minutes: ${{ fromJSON('{"1":50,"2":110,"3":170,"4":230,"6":350,"8":470}')[inputs.hours] }}
+    # The hours max-cost buys minus 10 minutes: a guard against a hung
+    # run, not a limit on a normal one.
+    timeout-minutes: ${{ fromJSON(needs.up.outputs.job-minutes) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,6 +136,13 @@ jobs:
           persist-credentials: false
           sparse-checkout: ci
       - run: ci/hetzner.sh install
+      - name: Cost
+        if: needs.up.outputs.price-hourly != ''
+        continue-on-error: true
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          PRICE: ${{ needs.up.outputs.price-hourly }}
+        run: ci/hetzner.sh cost "$SERVER" "$PRICE" | tee -a "$GITHUB_STEP_SUMMARY"
       - env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}

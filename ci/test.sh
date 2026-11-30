@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # expected Markdown holds literal backticks
 # Tests of the CI scripts against the fixtures in ci/testdata/, run by
-# docker/ci.sh. Needs git, GNU date and awk.
+# docker/ci.sh. Needs git, GNU date, awk and jq.
 set -uo pipefail
 
 top=$(cd "$(dirname "$0")/.." && pwd)
@@ -169,6 +169,39 @@ b v2 w f1" "$(printf 'b v2 w f1\na v1 u f1\na v1 u f2\na v1 u f1\n' | group)"
     check "full pin current" current "$(pin_status v1.71.0 v1.71.0)"
     check "full pin behind" "v1.72.0 available" "$(pin_status v1.71.0 v1.72.0)"
     check "no tags" "no release tags" "$(pin_status v1 "")"
+
+) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
+
+(
+    # shellcheck source=ci/hetzner.sh
+    source "$top/ci/hetzner.sh"
+    set +e
+    types=$fixtures/server-types.json
+
+    check "mutants within the cap, best per vCPU first" "cx53 fsn1 0.04 16
+cx43 fsn1 0.0256 8
+cx43 nbg1 0.0256 8" "$(rank mutants 0.05 within <"$types")"
+    check "mutants over the cap" "cpx51 ash 0.095 16" "$(rank mutants 0.05 over <"$types")"
+    check "mutants with fewer vCPUs" "cpx31 fsn1 0.015 4" \
+        "$(rank mutants 0.05 within 4 <"$types" | grep cpx31)"
+    check "profile within the cap" "ccx23 fsn1 0.048 4" "$(rank profile 0.10 within <"$types")"
+    check "profile over the cap" "ccx23 ash 0.12 4" "$(rank profile 0.10 over <"$types")"
+    check "named type" "cx43 fsn1 0.0256 8
+cx43 nbg1 0.0256 8" "$(rank cx43 "$(default_max_price cx43)" within <"$types")"
+    check "nothing under a low cap" "" "$(rank mutants 0.01 within <"$types")"
+
+    check "hours given" "cx43 fsn1 0.0256 8 3" "$(echo "cx43 fsn1 0.0256 8" | MAX_COST='' with_hours 3)"
+    check "hours from the cost cap" "cx53 fsn1 0.04 16 20
+cx43 fsn1 0.0256 8 24
+ccx23 fsn1 0.048 4 16" "$(printf '%s\n' "cx53 fsn1 0.04 16" "cx43 fsn1 0.0256 8" "ccx23 fsn1 0.048 4" |
+        MAX_COST=0.80 with_hours "")"
+    check "exact hours from the cost cap" "x a 0.1 8 8" "$(echo "x a 0.1 8" | MAX_COST=0.80 with_hours "")"
+    check "under one hour skipped" "x a 0.5 8 1" "$(printf '%s\n' "y a 0.9 8" "x a 0.5 8" | MAX_COST=0.80 with_hours "")"
+
+    check "billed, under an hour" "Server cost: 1 h × 0.0256 EUR/h = 0.0256 EUR net" "$(billed 3180 0.0256)"
+    check "billed, started hours" "Server cost: 3 h × 0.04 EUR/h = 0.1200 EUR net" "$(billed 7201 0.04)"
+    check "billed, exact hours" "Server cost: 2 h × 0.04 EUR/h = 0.0800 EUR net" "$(billed 7200 0.04)"
+    check "billed, at once" "Server cost: 1 h × 0.04 EUR/h = 0.0400 EUR net" "$(billed 0 0.04)"
 
 ) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
 

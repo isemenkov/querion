@@ -1,0 +1,56 @@
+[
+  {
+    "name": "cx43", "architecture": "x86", "cpu_type": "shared", "cores": 8, "memory": 16,
+    "deprecated": false, "deprecation": null,
+    "locations": [{"name": "fsn1", "deprecation": null}, {"name": "nbg1", "deprecation": null}],
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0256000000", "gross": "0.0304640000"}},
+      {"location": "nbg1", "price_hourly": {"net": "0.0256000000", "gross": "0.0304640000"}}
+    ]
+  },
+  {
+    "name": "cx53", "architecture": "x86", "cpu_type": "shared", "cores": 16, "memory": 32,
+    "deprecated": false, "deprecation": null,
+    "locations": [{"name": "fsn1", "deprecation": null}, {"name": "hel1", "deprecation": {"announced": "2026-01-01T00:00:00Z"}}],
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0400000000", "gross": "0.0476000000"}},
+      {"location": "hel1", "price_hourly": {"net": "0.0400000000", "gross": "0.0476000000"}}
+    ]
+  },
+  {
+    "name": "cpx51", "architecture": "x86", "cpu_type": "shared", "cores": 16, "memory": 32,
+    "deprecated": false, "deprecation": null,
+    "prices": [
+      {"location": "ash", "price_hourly": {"net": "0.0950000000", "gross": "0.1130500000"}}
+    ]
+  },
+  {
+    "name": "cpx31", "architecture": "x86", "cpu_type": "shared", "cores": 4, "memory": 8,
+    "deprecated": false, "deprecation": null,
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0150000000", "gross": "0.0178500000"}}
+    ]
+  },
+  {
+    "name": "cx42", "architecture": "x86", "cpu_type": "shared", "cores": 8, "memory": 16,
+    "deprecated": true, "deprecation": {"announced": "2025-10-01T00:00:00Z"},
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0100000000", "gross": "0.0119000000"}}
+    ]
+  },
+  {
+    "name": "cax41", "architecture": "arm", "cpu_type": "shared", "cores": 16, "memory": 32,
+    "deprecated": false, "deprecation": null,
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0200000000", "gross": "0.0238000000"}}
+    ]
+  },
+  {
+    "name": "ccx23", "architecture": "x86", "cpu_type": "dedicated", "cores": 4, "memory": 16,
+    "deprecated": false, "deprecation": null,
+    "prices": [
+      {"location": "fsn1", "price_hourly": {"net": "0.0480000000", "gross": "0.0571200000"}},
+      {"location": "ash", "price_hourly": {"net": "0.1200000000", "gross": "0.1428000000"}}
+    ]
+  }
+]

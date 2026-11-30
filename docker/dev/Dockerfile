@@ -23,6 +23,7 @@ RUN apt-get update \
       openssh-sftp-server \
       openssl \
       postgresql-common \
+      jq \
       python3 \
       shellcheck \
       linux-perf \

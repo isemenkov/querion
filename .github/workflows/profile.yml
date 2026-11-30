@@ -15,6 +15,9 @@ on:
       server-type:
         description: "Hetzner server type; auto: cheapest with 4 dedicated vCPUs"
         default: auto
+      max-price:
+        description: Most the server may cost, EUR per hour net (Hetzner bills started hours)
+        default: "0.10"
       hours:
         description: Hours the run may take (the server is billed per started hour)
         type: choice
@@ -34,7 +37,7 @@ env:
 jobs:
   up:
     runs-on: ubuntu-slim
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       server-type: ${{ steps.up.outputs.server-type }}
     steps:
@@ -49,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RUNNER_TOKEN }}
           KIND: ${{ inputs.server-type == 'auto' && 'profile' || inputs.server-type }}
           HOURS: ${{ inputs.hours }}
+          MAX_PRICE: ${{ inputs.max-price }}
         run: ci/hetzner.sh up "$SERVER" "$KIND" "$HOURS" --perf
 
   profile:

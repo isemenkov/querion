@@ -303,13 +303,13 @@ Locus's. Workflows in `.github/workflows/`:
 | Workflow | When | Where | What |
 |---|---|---|---|
 | `CI` (`ci.yml`) | Push to `master`, or manual on any branch; not on pull requests, so a commit pushed to a branch with a pull request and then to `master` runs once. A newer push waits for the running one | `ubicloud-standard-2`, 120 min | Frees the runner's preinstalled toolchains, builds the dev image with buildx (layer cache `type=gha`, scope `glyph-dev`), restores the cargo registry, git and target dir (bound through `ci/compose.yml` to `$CI_CACHE`), runs `docker/ci.sh --check`; on `master` pushes drops `incremental/` and saves the cache. No secrets |
-| `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, hours | Hetzner server for the run | `make mutants` with `--changed-since last`, nothing or `--in-diff`; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type and the `Last run:` line to record |
+| `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, `max-price` (0.05 EUR/h net), `max-cost` (0.80 EUR net per run) | Hetzner server for the run | `make mutants` with `--changed-since last`, nothing or `--in-diff`, until done or until `max-cost` is spent; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type, the `Last run:` line to record and the server's cost |
 | `Mutation run due` (`mutants-due.yml`) | Mondays 06:17 UTC, or manual | `ubuntu-slim` | `ci/mutants-due.sh due`; when due, opens or updates one issue "Mutation run due". Never starts a run |
-| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
+| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, `max-price` (0.10 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
 | `Hetzner reaper` (`hetzner-reaper.yml`) | Every 3 h, or manual with `dry-run` | `ubuntu-slim` | Deletes `glyph-ci` servers past their `deadline` label |
 
 Hetzner servers (`ci/hetzner.sh`): `install` fetches the pinned
-`hcloud` CLI and checks its checksum; `up <name> <kind|type> <hours>
+`hcloud` CLI and checks its checksum; `up <name> <kind|type> [<hours>]
 [--perf]` asks GitHub for a just-in-time runner config labelled with
 the server's name `glyph-ci-<run>-<attempt>`, creates the server from
 the `docker-ce` image with label `glyph-ci`, labels `run` and
@@ -322,10 +322,25 @@ picked from live `hcloud server-type list` prices at each `up`, every
 candidate tried per location until one is created: `mutants` the
 lowest net price per vCPU-hour among x86 types with at least 1 GiB per
 vCPU and 8 or more vCPUs, `profile` the cheapest x86 type with 4
-dedicated vCPUs; `ci/hetzner.sh types <kind>` lists them. `down`
-deletes the server and the runner registration and runs in an `if:
-always()` job; job timeouts sit 10 min under the chosen hours, as
-Hetzner bills started hours, and the reaper catches the rest. The
+dedicated vCPUs, in locations that still order them. Only candidates
+at or under `MAX_PRICE` (net EUR per hour; 0.05 for `mutants`, 0.10
+for `profile`, none for a named type) are tried; when all are sold out,
+`up` waits a minute and tries again, 5 times, then fails without
+creating anything, never taking a dearer type. `ci/hetzner.sh types
+<kind>` lists the candidates within and over the cap. With `MAX_COST`
+(net EUR per run, change
+[219](../plans/changes/219-mutants-cost-cap.md)) each candidate gets
+`floor(MAX_COST / hourly)` started hours, at most 24, and one that
+cannot afford an hour is skipped; without it the server gets `<hours>`.
+`up` outputs `hours`, `price-hourly` and `job-minutes` (hours × 60 −
+10), the mutation job's timeout, so a run goes on until done and only a
+hung one is cut off. `down` deletes the server and the runner
+registration and runs in an `if: always()` job; before it, `cost
+<name> <hourly>` writes `Server cost: N h × P EUR/h = C EUR net` (started
+hours since the server's `created`; the primary IPv4 is billed apart)
+to the mutation run's summary. Job timeouts sit 10 min under the
+server's hours, as Hetzner bills started hours, and the reaper catches
+the rest, up to 3 h past the deadline. The
 Hetzner jobs cache the dev image under scope `glyph-dev-hetzner`:
 Ubicloud serves the Actions cache from storage the Hetzner runners do
 not reach.
