@@ -173,7 +173,7 @@ impl Fixture {
             self.editor.set_message("");
             ask(self);
             self.wait(Duration::from_secs(5), |f| {
-                done(f) || f.editor.message() != Some("")
+                done(f) || f.editor.message().is_some_and(|m| !m.is_empty())
             });
             if !done(self) {
                 thread::sleep(Duration::from_millis(200));
@@ -905,7 +905,6 @@ fn rust_analyzer_hovers_and_completes() {
     let doc = fixture.open("src/main.rs", text);
     fixture.until_within(Duration::from_secs(60), "the server", |f| f.served(doc));
     let call = text.find("helper();").unwrap_or_default();
-    let deadline = Instant::now() + Duration::from_secs(120);
     let hovered = |f: &Fixture| {
         f.editor.popups().hover().is_some_and(|hover| {
             hover
@@ -915,18 +914,10 @@ fn rust_analyzer_hovers_and_completes() {
                 .any(|row| row.text.contains("fn helper() -> u32"))
         })
     };
-    while !hovered(&fixture) {
-        assert!(Instant::now() < deadline, "no hover");
-        fixture.at(call);
-        fixture.run("hover");
-        fixture.until_within(Duration::from_secs(2), "a hover answer", |_| true);
-        thread::sleep(Duration::from_millis(500));
-        for result in fixture.workers.take() {
-            fixture
-                .lsp
-                .finished(&mut fixture.editor, &fixture.workers, result);
-        }
-    }
+    fixture.retry("hover", hovered, |f| {
+        f.at(call);
+        f.run("hover");
+    });
     let rows = fixture
         .editor
         .popups()
@@ -946,22 +937,15 @@ fn rust_analyzer_hovers_and_completes() {
     fixture.editor.close_popups();
     fixture.editor.set_mode(glyph_editor::Mode::Insert);
     let after = text.find("s.le").unwrap_or_default() + 4;
-    while !fixture
-        .menu_labels()
-        .iter()
-        .any(|label| label.starts_with("len"))
-    {
-        assert!(Instant::now() < deadline, "no completion");
-        fixture.at(after);
-        fixture.run("completion");
-        thread::sleep(Duration::from_millis(500));
-        for result in fixture.workers.take() {
-            fixture
-                .lsp
-                .finished(&mut fixture.editor, &fixture.workers, result);
-        }
-        fixture.requests();
-    }
+    fixture.retry(
+        "completion",
+        |f| f.menu_labels().iter().any(|label| label.starts_with("len")),
+        |f| {
+            f.at(after);
+            f.run("completion");
+            f.requests();
+        },
+    );
 }
 
 const NAVIGATING: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["x.apply"]},"documentFormattingProvider":true,"documentRangeFormattingProvider":true}"#;
@@ -1333,33 +1317,34 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
         f.lsp.documents.get(&lib_doc).is_some_and(Doc::open)
     });
     fixture.retry(
-        "rename prompt",
-        |f| f.editor.prompt().is_some(),
-        |f| f.run("rename_symbol"),
+        "rename",
+        |f| {
+            f.text_of("src/main.rs")
+                .is_some_and(|t| t.contains("helper2"))
+        },
+        |f| {
+            f.retry(
+                "rename prompt",
+                |f| f.editor.prompt().is_some(),
+                |f| f.run("rename_symbol"),
+            );
+            assert_eq!(
+                f.editor.prompt().map(|p| p.input().to_owned()),
+                Some("helper".to_owned())
+            );
+            f.editor
+                .insert_text("2", Instant::now())
+                .unwrap_or_else(|e| panic!("{e}"));
+            let enter = glyph_editor::KeyPress::new(glyph_config::Key::new(
+                glyph_config::KeyCode::Enter,
+                glyph_config::Modifiers::NONE,
+            ));
+            f.editor
+                .key(&enter, Instant::now())
+                .unwrap_or_else(|e| panic!("{e}"));
+            f.requests();
+        },
     );
-    assert_eq!(
-        fixture.editor.prompt().map(|p| p.input().to_owned()),
-        Some("helper".to_owned())
-    );
-    for c in "2".chars() {
-        fixture
-            .editor
-            .insert_text(&c.to_string(), Instant::now())
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    let enter = glyph_editor::KeyPress::new(glyph_config::Key::new(
-        glyph_config::KeyCode::Enter,
-        glyph_config::Modifiers::NONE,
-    ));
-    fixture
-        .editor
-        .key(&enter, Instant::now())
-        .unwrap_or_else(|e| panic!("{e}"));
-    fixture.requests();
-    fixture.until_within(Duration::from_secs(60), "the rename", |f| {
-        f.text_of("src/main.rs")
-            .is_some_and(|t| t.contains("helper2"))
-    });
     assert!(
         fixture
             .text_of("src/lib.rs")
