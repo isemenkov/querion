@@ -67,7 +67,7 @@ probe() {
         event=(-e cpu-clock)
         echo "no hardware counters for perf here; sampling cpu-clock"
     else
-        echo "perf cannot open perf events here: $(grep -v -e '^Error:$' -e '^ *$' "$err" | head -n 1)" >&2
+        echo "perf cannot open perf events here: $(awk '!/^Error:$/ && !/^ *$/ { print; exit }' "$err")" >&2
         rm -f "$data" "$err"
         exit "$no_perf_events"
     fi
@@ -112,9 +112,8 @@ hot_table() {
         END { for (f in self) printf "%d\t%s\n", self[f], f }
     ' "$folded" |
         LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 |
-        head -n "$rows" |
-        awk -F '\t' -v total="$total" -v chars="$hot_chars" '
-            $1 > 0 {
+        awk -F '\t' -v total="$total" -v chars="$hot_chars" -v rows="$rows" '
+            NR <= rows && $1 > 0 {
                 f = $2
                 gsub(/\|/, "\\|", f)
                 gsub(/`/, "'"'"'", f)

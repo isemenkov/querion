@@ -149,6 +149,12 @@ scroll/100	50000.000000" "$(divan_medians "$fixtures/divan.txt")"
     check "hot table escapes" '| 10.0% | 10 | `core::str::<impl str>::len\|x` |' \
         "$(hot_table typing "$fixtures/stacks.folded" 4 | tail -n 1)"
 
+    awk 'BEGIN { for (i = 1; i <= 50000; i++) printf "main;work;function_%06d %d\n", i, i % 97 + 1 }' \
+        >"$work/large.folded"
+    hot_table large "$work/large.folded" >"$work/large.md"
+    check "hot table of a large profile exits 0" 0 $?
+    check "hot table of a large profile keeps its rows" 15 "$(grep -c '^| [0-9]' "$work/large.md")"
+
 ) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
 
 (

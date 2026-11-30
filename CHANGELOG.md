@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.11] - 2026-11-30 (untagged)
+
+### Fixed
+
+- Profile runs no longer fail after profiling a bench with many hot
+  functions: the hot-function table takes its rows without `head`,
+  whose early exit killed `sort` and stopped the run before base was
+  profiled.
+
 ## [0.12.10] - 2026-11-30 (untagged)
 
 ### Fixed
