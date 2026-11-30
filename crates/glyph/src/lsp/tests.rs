@@ -162,6 +162,25 @@ impl Fixture {
         true
     }
 
+    /// Clears the message and runs `ask` until `done` holds, waiting
+    /// up to 5 s for an answer each time: a real server answers
+    /// nothing useful, or fails with `content modified`, until it has
+    /// indexed the crate, which takes longer on slow machines.
+    fn retry(&mut self, what: &str, done: impl Fn(&Self) -> bool, ask: impl Fn(&mut Self)) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !done(self) {
+            assert!(Instant::now() < deadline, "no {what}");
+            self.editor.set_message("");
+            ask(self);
+            self.wait(Duration::from_secs(5), |f| {
+                done(f) || f.editor.message() != Some("")
+            });
+            if !done(self) {
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+
     fn until_within(&mut self, limit: Duration, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + limit;
         while !done(self) {
@@ -1296,19 +1315,15 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
             && f.lsp.documents.get(&doc).is_some_and(Doc::open)
     });
     let call = text.find("helper").unwrap_or_default() + 1;
-    let deadline = Instant::now() + Duration::from_secs(120);
     let lib = fixture.dir.path().join("src/lib.rs");
-    let in_lib = |f: &Fixture| f.editor.focused_document().path() == Some(lib.as_path());
-    while !in_lib(&fixture) {
-        assert!(Instant::now() < deadline, "no definition");
-        fixture.editor.set_message("");
-        fixture.at(call);
-        fixture.run("goto_definition");
-        fixture.wait(Duration::from_secs(5), |f| {
-            in_lib(f) || f.editor.message() != Some("")
-        });
-        thread::sleep(Duration::from_millis(200));
-    }
+    fixture.retry(
+        "definition",
+        |f| f.editor.focused_document().path() == Some(lib.as_path()),
+        |f| {
+            f.at(call);
+            f.run("goto_definition");
+        },
+    );
     assert_eq!(
         fixture.editor.focused_view().selection().primary().from(),
         7
@@ -1317,10 +1332,11 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
     fixture.until_within(Duration::from_secs(30), "lib.rs synced", |f| {
         f.lsp.documents.get(&lib_doc).is_some_and(Doc::open)
     });
-    fixture.run("rename_symbol");
-    fixture.until_within(Duration::from_secs(30), "the prompt", |f| {
-        f.editor.prompt().is_some()
-    });
+    fixture.retry(
+        "rename prompt",
+        |f| f.editor.prompt().is_some(),
+        |f| f.run("rename_symbol"),
+    );
     assert_eq!(
         fixture.editor.prompt().map(|p| p.input().to_owned()),
         Some("helper".to_owned())
@@ -1364,14 +1380,16 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
         .unwrap_or_else(|e| panic!("{e}"));
     fixture.requests();
     let formatted = "pub fn helper2() -> u32 {\n    1\n}\npub fn other() -> u32 {\n    2\n}\n";
-    fixture
-        .editor
-        .run_typed("format", Instant::now())
-        .unwrap_or_else(|e| panic!("{e}"));
-    fixture.requests();
-    fixture.until_within(Duration::from_secs(60), "the format", |f| {
-        f.text_of("src/lib.rs").as_deref() == Some(formatted)
-    });
+    fixture.retry(
+        "format",
+        |f| f.text_of("src/lib.rs").as_deref() == Some(formatted),
+        |f| {
+            f.editor
+                .run_typed("format", Instant::now())
+                .unwrap_or_else(|e| panic!("{e}"));
+            f.requests();
+        },
+    );
 }
 
 const FILE_OPERATIONS: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"workspace":{"fileOperations":{"willRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.rs","matches":"file"}}]},"didRename":{"filters":[{"pattern":{"glob":"**/*.rs"}}]},"didCreate":{"filters":[{"pattern":{"glob":"**/*.rs"}}]}}}}"#;

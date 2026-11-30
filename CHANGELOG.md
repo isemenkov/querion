@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.4] - 2026-11-30 (untagged)
+
+### Fixed
+
+- The rust-analyzer rename and format test retries both steps until
+  the server is ready, so it passes on slow machines.
+
 ## [0.12.3] - 2026-11-29 (untagged)
 
 ### Added
