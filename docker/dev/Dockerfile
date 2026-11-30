@@ -27,6 +27,7 @@ RUN apt-get update \
       python3 \
       shellcheck \
       linux-perf \
+      libc6-dbg \
  && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
  && apt-get install -y --no-install-recommends postgresql mariadb-server mariadb-client \
  && rm -rf /var/lib/apt/lists/* /var/lib/mysql/*

@@ -311,7 +311,7 @@ Locus's. Workflows in `.github/workflows/`:
 | `CI` (`ci.yml`) | Push to `master`, or manual on any branch; not on pull requests, so a commit pushed to a branch with a pull request and then to `master` runs once. A newer push waits for the running one | `ubicloud-standard-2`, 120 min | Frees the runner's preinstalled toolchains, builds the dev image with buildx (layer cache `type=gha`, scope `glyph-dev`), restores the cargo registry, git and target dir (bound through `ci/compose.yml` to `$CI_CACHE`), runs `docker/ci.sh --check`; on `master` pushes drops `incremental/` and saves the cache. No secrets |
 | `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, `max-price` (0.05 EUR/h net), `max-cost` (0.80 EUR net per run) | `ubuntu-slim` for the gate, then a Hetzner server for the run | First `ci/hetzner.sh ci-passed` checks the newest `CI` run of the dispatched commit: it waits while that run is queued or in progress (up to 45 min, every 30 s) and stops the workflow before any server exists when it failed, was cancelled or never ran. Then `make mutants` with `--changed-since last`, nothing or `--in-diff`, until done or until `max-cost` is spent; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type, the `Last run:` line to record and the server's cost |
 | `Mutation run due` (`mutants-due.yml`) | Mondays 06:17 UTC, or manual | `ubuntu-slim` | `ci/mutants-due.sh due`; when due, opens or updates one issue "Mutation run due". Never starts a run |
-| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, `max-price` (0.15 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
+| `Profile` (`profile.yml`) | Manual: base (empty: head's parent), head (the dispatched commit), one bench or all, server type, `max-price` (0.15 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head resolved to commits; when they are one commit, head alone is profiled and timed. Otherwise both checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot`; then per bench `timings` four times, base, head, head, base (change [224](../plans/changes/224-profile-same-commit-and-noise.md)), and `compare`; artifact and summary below |
 | `Hetzner reaper` (`hetzner-reaper.yml`) | Every 3 h, or manual with `dry-run` | `ubuntu-slim` | Deletes `glyph-ci` servers past their `deadline` label |
 
 Hetzner servers (`ci/hetzner.sh`): `install` fetches the pinned
@@ -366,16 +366,25 @@ left out) or one, with an optional divan filter. Each is built with
 `CARGO_PROFILE_BENCH_DEBUG=line-tables-only` and
 `-Wl,-z,separate-code` (perf's libdw unwinder rejects rust-lld's shared
 code and read-only pages), `--timings` runs it once without perf into
-`<bench>.divan.txt`, then `perf record -F 999 --all-user --call-graph
+`<bench>.divan.txt` (`timings <bench> <dir> <run>` does that alone, run
+2 into `<bench>.divan.2.txt`, building only when the binary is stale),
+then `perf record -F 999 --all-user --call-graph
 dwarf` with `--min-time 1`, on `cycles` or on `cpu-clock` where the VM
 has no hardware counters (exit 3 when perf has neither). Stacks are
 demangled with `rustfilt` and collapsed with `inferno` into
 `<bench>.folded` and `<bench>.svg`; `--hot` writes the 15 functions
-with the most self time and their share (`<bench>.hot.md`); the
+with the most self time and their share (`<bench>.hot.md`), with
+lavapipe's JIT-compiled shaders (`[perf-<pid>.map]`, no symbols by
+nature) as `[JIT code]`; libc's functions are named through the dev
+image's `libc6-dbg`; the
 `.data` file is deleted unless `--keep-data`. `compare <base> <head>`
 writes a differential flamegraph per bench (`inferno-diff-folded`, red
 where head spends more) and `summary.md`: divan medians base against
-head with the change, and head's hot tables. Cloud timings report;
+head, each the mean of the tree's two runs, with the change and a noise
+column (the larger gap between a tree's two runs, relative to their
+mean; `–` with one run), a change within twice the noise marked
+`(noise)`; a bench without base timings gets head's medians and noise
+alone; then head's hot tables. Cloud timings report;
 they do not fail a run.
 
 `make deps-check` also runs `ci/pins.sh`, which sets each `uses:` pin

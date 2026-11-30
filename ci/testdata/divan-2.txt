@@ -1,0 +1,9 @@
+Timer precision: 20 ns
+typing                fastest       │ slowest       │ median        │ mean          │ samples │ iters
+├─ cursor_move_1080p  1.4 ms        │ 1.4 ms        │ 1.4 ms        │ 1.4 ms        │ 100     │ 100
+├─ full_4k                          │               │               │               │         │
+│  ╰─ char            980 µs        │ 980 µs        │ 980 µs        │ 980 µs        │ 100     │ 100
+├─ open               51.75 ns      │ 51.75 ns      │ 51.75 ns      │ 51.75 ns      │ 100     │ 100
+╰─ scroll                           │               │               │               │         │
+   ├─ 10              5 µs          │ 5 µs          │ 5 µs          │ 5 µs          │ 100     │ 100
+   ╰─ 100             50 µs         │ 50 µs         │ 50 µs         │ 50 µs         │ 100     │ 100

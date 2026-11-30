@@ -125,19 +125,48 @@ open	48.250000
 scroll/10	5000.000000
 scroll/100	50000.000000" "$(divan_medians "$fixtures/divan.txt")"
 
-    divan_medians "$fixtures/divan-base.txt" >"$work/base"
-    divan_medians "$fixtures/divan.txt" >"$work/head"
-    check "timing table" '
+    divan_medians "$fixtures/divan.txt" >"$work/head1"
+    divan_medians "$fixtures/divan-2.txt" >"$work/head2"
+    divan_medians "$fixtures/divan-base.txt" >"$work/base1"
+    divan_medians "$fixtures/divan-base-2.txt" >"$work/base2"
+    check "timing table, two runs per tree" '
 ### typing: divan median
 
-| Benchmark | Base | Head | Change |
-|---|---|---|---|
-| `cursor_move_1080p` | 1.600 ms | 1.400 ms | -12.5% |
-| `full_4k/backspace` | – | 3.300 ms | – |
-| `full_4k/char` | – | 980.000 µs | – |
-| `open` | 48.250 ns | 48.250 ns | +0.0% |
-| `scroll/10` | – | 5.000 µs | – |
-| `scroll/100` | – | 50.000 µs | – |' "$(timing_table typing "$work/base" "$work/head")"
+| Benchmark | Base | Head | Change | Noise |
+|---|---|---|---|---|
+| `cursor_move_1080p` | 1.600 ms | 1.400 ms | -12.5% | ±0.0% |
+| `full_4k/backspace` | – | 3.300 ms | – | – |
+| `full_4k/char` | – | 980.000 µs | – | ±0.0% |
+| `open` | 50.000 ns | 50.000 ns | +0.0% (noise) | ±7.0% |
+| `scroll/10` | 4.000 µs | 5.000 µs | +25.0% (noise) | ±12.5% |
+| `scroll/100` | 40.000 µs | 50.000 µs | +25.0% | ±12.4% |' \
+        "$(timing_table typing "$work/head1" "$work/head2" "$work/base1" "$work/base2")"
+
+    : >"$work/none"
+    check "timing table, one run per tree" '| `open` | 48.250 ns | 48.250 ns | +0.0% | – |' \
+        "$(timing_table typing "$work/head1" "$work/none" "$work/head1" "$work/none" | grep open)"
+
+    mkdir -p "$work/cmp/base" "$work/cmp/head"
+    cp "$fixtures/divan.txt" "$work/cmp/head/typing.divan.txt"
+    cp "$fixtures/divan-2.txt" "$work/cmp/head/typing.divan.2.txt"
+    check "compare without base timings" '## Benchmarks, head
+
+### typing: divan median
+
+| Benchmark | Head | Noise |
+|---|---|---|
+| `cursor_move_1080p` | 1.400 ms | ±0.0% |
+| `full_4k/backspace` | 3.300 ms | – |
+| `full_4k/char` | 980.000 µs | ±0.0% |
+| `open` | 50.000 ns | ±7.0% |
+| `scroll/10` | 5.000 µs | ±0.0% |
+| `scroll/100` | 50.000 µs | ±0.0% |' \
+        "$(cmd_compare "$work/cmp/base" "$work/cmp/head" --out "$work/cmp/out")"
+
+    cp "$fixtures/divan-base.txt" "$work/cmp/base/typing.divan.txt"
+    cp "$fixtures/divan-base-2.txt" "$work/cmp/base/typing.divan.2.txt"
+    check "compare with base timings" "## Benchmarks, base against head|| \`scroll/10\` | 4.000 µs | 5.000 µs | +25.0% (noise) | ±12.5% |" \
+        "$(cmd_compare "$work/cmp/base" "$work/cmp/head" --out "$work/cmp/out" | sed -n '1p;/scroll\/10`/p' | paste -sd '|')"
 
     check "hot table" '### typing: hot functions by self time
 
@@ -146,6 +175,9 @@ scroll/100	50000.000000" "$(divan_medians "$fixtures/divan.txt")"
 | 50.0% | 50 | `glyph_core::rope::insert` |
 | 25.0% | 25 | `glyph_render::prepare` |
 | 15.0% | 15 | `draw` |' "$(hot_table typing "$fixtures/stacks.folded" 3)"
+    printf 'main;[perf-123.map] 3\nmain;[perf-456.map] 1\nmain;run 4\n' >"$work/jit.folded"
+    check "hot table labels JIT code" '| 50.0% | 4 | `[JIT code]` |
+| 50.0% | 4 | `run` |' "$(hot_table jit "$work/jit.folded" | tail -n 2)"
     check "hot table escapes" '| 10.0% | 10 | `core::str::<impl str>::len\|x` |' \
         "$(hot_table typing "$fixtures/stacks.folded" 4 | tail -n 1)"
 

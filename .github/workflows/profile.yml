@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: Base ref
-        default: master
+        description: Base ref (empty for head's parent)
+        default: ""
       head:
         description: Head ref (empty for the dispatched commit)
         default: ""
@@ -65,10 +65,29 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.head || github.sha }}
           path: head
+          fetch-depth: 0
+      - name: Resolve base and head
+        id: refs
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          head=$(git -C head rev-parse HEAD)
+          if [ -z "$BASE" ]; then
+            base=$(git -C head rev-parse --verify "$head~1^{commit}")
+          else
+            base=$(git -C head rev-parse --verify -q "refs/remotes/origin/$BASE^{commit}" ||
+              git -C head rev-parse --verify "$BASE^{commit}")
+          fi
+          {
+            echo "head=$head"
+            echo "base=$base"
+            if [ "$base" = "$head" ]; then echo same=true; else echo same=false; fi
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+        if: steps.refs.outputs.same == 'false'
         with:
           persist-credentials: false
-          ref: ${{ inputs.base }}
+          ref: ${{ steps.refs.outputs.base }}
           path: base
       - run: |
           {
@@ -94,32 +113,75 @@ jobs:
       - name: Profile base and head
         env:
           BENCH: ${{ inputs.bench }}
+          SAME: ${{ steps.refs.outputs.same }}
         run: |
           if [ -n "$BENCH" ]; then
-            set -- --hot --timings "$BENCH"
+            set -- --hot "$BENCH"
           else
-            set -- --hot --timings --all
+            set -- --hot --all
           fi
+          trees="head"
+          [ "$SAME" = true ] || trees="head base"
           # head's compose file and script for both trees, so a base from
           # before them profiles the same way.
           script="$GITHUB_WORKSPACE/head/docker/bench-profile.sh"
-          for tree in head base; do
+          for tree in $trees; do
             if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "glyph-$tree" \
               run --rm -T -v "$script:/usr/local/bin/bench-profile:ro" bench-profile bench-profile "$@"; then
               if [ "$tree" = head ]; then
                 exit 1
               fi
               echo "::warning::profiling base failed; the comparison has head alone where base is missing"
+              echo BASE_FAILED=true >> "$GITHUB_ENV"
             fi
           done
+      - name: Time base and head
+        env:
+          BENCH: ${{ inputs.bench }}
+          SAME: ${{ steps.refs.outputs.same }}
+        run: |
+          if [ -n "$BENCH" ]; then
+            benches=$BENCH
+          else
+            benches=$(cd head && docker/bench-profile.sh list)
+          fi
+          order="base head head base"
+          if [ "$SAME" = true ] || [ "${BASE_FAILED:-false}" = true ]; then
+            order="head head"
+          fi
+          script="$GITHUB_WORKSPACE/head/docker/bench-profile.sh"
+          # Per bench, base and head take turns, so both run under the
+          # same machine state; each tree's two runs show its spread.
+          for bench in $benches; do
+            declare -A runs=([head]=0 [base]=0)
+            for tree in $order; do
+              runs[$tree]=$((runs[$tree] + 1))
+              if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "glyph-$tree" \
+                run --rm -T -v "$script:/usr/local/bin/bench-profile:ro" bench-profile \
+                bench-profile timings "$bench" profile "${runs[$tree]}"; then
+                if [ "$tree" = head ]; then
+                  exit 1
+                fi
+                echo "::warning::timing $bench in base failed; its table has head alone"
+              fi
+            done
+            unset runs
+          done
       - name: Compare
+        env:
+          BASE: ${{ steps.refs.outputs.base }}
+          HEAD: ${{ steps.refs.outputs.head }}
         run: |
           mkdir -p base/profile
           cd head
           docker compose -p glyph-head run --rm -T -v "$GITHUB_WORKSPACE/base/profile:/base:ro" dev \
             docker/bench-profile.sh compare /base profile --out profile/compare
           {
-            echo "Base \`$(git -C ../base rev-parse --short HEAD)\`, head \`$(git rev-parse --short HEAD)\`."
+            if [ "$BASE" = "$HEAD" ]; then
+              echo "Base and head are one commit, \`${HEAD:0:7}\`: head profiled once, no change column."
+            else
+              echo "Base \`${BASE:0:7}\`, head \`${HEAD:0:7}\`."
+            fi
             echo
             cat profile/compare/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -130,11 +192,11 @@ jobs:
           path: |
             head/profile/*.svg
             head/profile/*.hot.md
-            head/profile/*.divan.txt
+            head/profile/*.divan*.txt
             head/profile/compare/*.svg
             head/profile/compare/summary.md
             base/profile/*.svg
-            base/profile/*.divan.txt
+            base/profile/*.divan*.txt
           if-no-files-found: ignore
 
   down:

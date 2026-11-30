@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.13] - 2026-11-30 (untagged)
+
+### Changed
+
+- Profile runs compare head with its parent by default instead of
+  `master`, which is the dispatched commit itself; when base and head
+  are one commit, head is profiled once and the summary says so.
+- Profile timings run twice per tree, base and head taking turns per
+  bench; the divan table shows each tree's mean, a noise column and
+  marks changes within twice the noise.
+
+### Fixed
+
+- Hot-function tables name libc's functions (`memcpy`, `malloc`
+  internals) instead of one `[libc.so.6]` row, and show JIT-compiled
+  shaders as `[JIT code]`.
+
 ## [0.12.12] - 2026-11-30 (untagged)
 
 ### Fixed
