@@ -264,6 +264,12 @@ commands. It builds on `glyph-core` for text and transactions,
   diagnostic passing `end_of_line` (the first by start among equals),
   its first message line and how many more pass; none on a line with
   rows, nor on the focused view's cursor line in insert mode.
+  Columns are summed over `glyph_core::grapheme::graphemes` of the
+  line's slice (change
+  [225](../plans/changes/225-inline-diagnostics-placement.md)); setting
+  10 000 diagnostics on a 100 000-line file with `other-lines` on
+  rebuilds the rows in about 55 ms (median, dev container; 90 ms
+  before change 225).
 - **Code blocks** (change [132](../plans/changes/132-code-blocks.md),
   module `code_block`). On by default; `code-blocks` in `config.toml`
   sets it (`Editor::set_code_blocks`), `toggle_code_blocks` (`space

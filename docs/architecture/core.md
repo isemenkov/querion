@@ -110,6 +110,13 @@ base with each hunk's lines replaced is the current text. Numbers in
 `_prev`. Extended clusters (UAX #29, `unicode-segmentation`), char
 indices in and out, clamped at `0` and `len_chars`. A
 `GraphemeCursor` is fed `ropey` chunks directly, no copy of the line.
+`graphemes(slice)` (change
+[225](../plans/changes/225-inline-diagnostics-placement.md)) walks a
+slice's graphemes in order, split exactly where
+`next_grapheme_boundary` steps (cap points included), looking a chunk
+up once per chunk rather than once per grapheme; each item is a
+`Cow<str>` borrowed from its chunk, owned only for a grapheme crossing
+a chunk edge.
 
 `unicode-segmentation` 1.13.3 miscounts regional indicators (and InCB
 linkers) when one cursor is carried across a chunk edge and then asks

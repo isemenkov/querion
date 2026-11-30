@@ -15,6 +15,8 @@
 //! Both depend only on the text, so a step always lands where
 //! `is_grapheme_boundary` holds and snapping keeps it there.
 
+use std::borrow::Cow;
+
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
 use crate::text::RopeSlice;
@@ -77,6 +79,48 @@ pub fn snap_to_grapheme_prev(text: RopeSlice<'_>, char_idx: usize) -> usize {
         char_idx.min(text.len_chars())
     } else {
         prev_grapheme_boundary(text, char_idx)
+    }
+}
+
+/// The graphemes of `text` in order, split where `next_grapheme_boundary`
+/// steps. Each is borrowed from the rope unless it crosses a chunk edge.
+#[must_use]
+pub fn graphemes(text: RopeSlice<'_>) -> Graphemes<'_> {
+    Graphemes {
+        text,
+        chunk: Chunk::containing(text, 0),
+        byte: 0,
+    }
+}
+
+/// Iterator returned by [`graphemes`]; it looks a chunk up once per chunk,
+/// not once per grapheme.
+#[derive(Clone, Debug)]
+pub struct Graphemes<'a> {
+    text: RopeSlice<'a>,
+    chunk: Chunk<'a>,
+    byte: usize,
+}
+
+impl<'a> Iterator for Graphemes<'a> {
+    type Item = Cow<'a, str>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let from = self.byte;
+        if from >= self.text.len_bytes() {
+            return None;
+        }
+        let to = next_boundary_in(self.text, self.chunk, from);
+        self.byte = to;
+        let grapheme = if to <= self.chunk.end() {
+            Cow::Borrowed(&self.chunk.text[from - self.chunk.start..to - self.chunk.start])
+        } else {
+            Cow::Owned(self.text.byte_slice(from..to).chunks().collect())
+        };
+        if to >= self.chunk.end() && to < self.text.len_bytes() {
+            self.chunk = Chunk::containing(self.text, to);
+        }
+        Some(grapheme)
     }
 }
 
@@ -172,9 +216,16 @@ fn char_start_at_or_after(text: RopeSlice<'_>, byte: usize) -> usize {
 }
 
 fn next_boundary_after(text: RopeSlice<'_>, byte: usize) -> usize {
+    next_boundary_in(text, Chunk::containing(text, byte), byte)
+}
+
+/// [`next_boundary_after`] with `chunk`, the chunk containing `byte`,
+/// already found.
+fn next_boundary_in(text: RopeSlice<'_>, chunk: Chunk<'_>, byte: usize) -> usize {
     let mut from = byte;
+    let mut chunk = chunk;
     loop {
-        let found = scan_chunk_forward(text, from);
+        let found = scan_forward_in(text, chunk, from);
         let reach = found.unwrap_or_else(|end| end);
         let mut caps = grid_points(text, from, reach, true)
             .filter(|&g| g >= byte + SCAN_CAP || is_cap_point(text, g));
@@ -185,6 +236,7 @@ fn next_boundary_after(text: RopeSlice<'_>, byte: usize) -> usize {
             return reach;
         }
         from = reach;
+        chunk = Chunk::containing(text, from);
     }
 }
 
@@ -227,9 +279,12 @@ fn uax_next_before(text: RopeSlice<'_>, from: usize, limit: usize) -> usize {
 /// The first UAX #29 boundary after `from` in its chunk, else the chunk's
 /// end.
 fn scan_chunk_forward(text: RopeSlice<'_>, from: usize) -> Result<usize, usize> {
+    scan_forward_in(text, Chunk::containing(text, from), from)
+}
+
+fn scan_forward_in(text: RopeSlice<'_>, chunk: Chunk<'_>, from: usize) -> Result<usize, usize> {
     let len = text.len_bytes();
     let mut cursor = GraphemeCursor::new(from, len, true);
-    let chunk = Chunk::containing(text, from);
     loop {
         match cursor.next_boundary(chunk.text, chunk.start) {
             Ok(Some(next)) => return Ok(next),
@@ -274,7 +329,7 @@ fn provide_context(text: RopeSlice<'_>, cursor: &mut GraphemeCursor, end: usize)
     true
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Chunk<'a> {
     text: &'a str,
     start: usize,
@@ -293,6 +348,8 @@ impl<'a> Chunk<'a> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::text::Rope;
 
@@ -490,5 +547,83 @@ mod tests {
         }
         assert!(is_grapheme_boundary(slice, len - 1));
         assert!(!is_grapheme_boundary(slice, 1));
+    }
+
+    fn stepped(text: RopeSlice<'_>) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < text.len_chars() {
+            let next = next_grapheme_boundary(text, at);
+            out.push(text.slice(at..next).to_string());
+            at = next;
+        }
+        out
+    }
+
+    fn walked(text: RopeSlice<'_>) -> Vec<String> {
+        graphemes(text).map(Cow::into_owned).collect()
+    }
+
+    #[test]
+    fn graphemes_match_steps_across_chunk_edges() {
+        let rope = Rope::from_str("ab👩\u{200d}💻🇺🇦🇺🇦e\u{301}\u{301}\r\n\tx");
+        let slice = rope.slice(..);
+        assert!(chunk_starts(slice).len() > 2);
+        let found = walked(slice);
+        assert_eq!(found, stepped(slice));
+        assert_eq!(
+            found,
+            ["a", "b", "👩\u{200d}💻", "🇺🇦", "🇺🇦", "e\u{301}\u{301}", "\r\n", "\t", "x"]
+        );
+        assert!(graphemes(slice).any(|g| matches!(g, Cow::Owned(_))));
+        assert!(graphemes(slice).any(|g| matches!(g, Cow::Borrowed(_))));
+    }
+
+    #[test]
+    fn graphemes_of_empty_text_and_sub_slices() {
+        let rope = Rope::new();
+        assert_eq!(graphemes(rope.slice(..)).count(), 0);
+        let rope = Rope::from_str("e\u{301}\u{301}x");
+        assert_eq!(walked(rope.slice(1..)), ["\u{301}\u{301}", "x"]);
+        assert_eq!(walked(rope.slice(..2)), ["e\u{301}"]);
+    }
+
+    #[test]
+    fn graphemes_split_a_huge_cluster_at_cap_points() {
+        let text = format!("ab{}x", "\u{301}".repeat(3 * SCAN_CAP / 2));
+        let rope = Rope::from_str(&text);
+        let slice = rope.slice(..);
+        let found = walked(slice);
+        assert_eq!(found, stepped(slice));
+        assert!(found.len() > 4);
+        assert_eq!(found.concat(), text);
+        let flags = "🇺🇦".repeat(3 * SCAN_CAP / 8);
+        let rope = Rope::from_str(&flags);
+        assert_eq!(walked(rope.slice(..)), stepped(rope.slice(..)));
+    }
+
+    fn piece() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "a", "b", " ", "\t", "\r", "\n", "\r\n", "\u{301}", "\u{4e2d}", "🇺", "🇦",
+            "\u{200d}", "👩", "💻", "\u{fe0f}", "\u{94d}", "\u{915}", "\u{1f3fb}",
+        ])
+    }
+
+    proptest! {
+        #[test]
+        fn graphemes_rebuild_the_text_and_follow_the_steps(
+            pieces in prop::collection::vec(piece(), 0..400),
+            cut in 0usize..400,
+        ) {
+            let text = pieces.concat();
+            let rope = Rope::from_str(&text);
+            let len = rope.len_chars();
+            for slice in [rope.slice(..), rope.slice(cut.min(len)..), rope.slice(..cut.min(len))] {
+                let found = walked(slice);
+                prop_assert_eq!(found.concat(), slice.to_string());
+                prop_assert!(found.iter().all(|g| !g.is_empty()));
+                prop_assert_eq!(found, stepped(slice));
+            }
+        }
     }
 }

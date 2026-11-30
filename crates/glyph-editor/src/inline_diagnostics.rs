@@ -1,7 +1,7 @@
 use std::ops;
 
 use glyph_core::RopeSlice;
-use glyph_core::grapheme::next_grapheme_boundary;
+use glyph_core::grapheme::{graphemes, next_grapheme_boundary};
 use unicode_width::UnicodeWidthStr;
 
 use crate::command::{Command, Context, Scope};
@@ -81,12 +81,13 @@ fn passes(severity: Severity, threshold: Option<Severity>) -> bool {
 
 /// The cells of `text` from its start to char `to`, tabs reaching the
 /// next multiple of `tab_width`, with the cells of the texts `inlays`
-/// show before the chars they are at, sorted, up to `to` itself.
+/// show before the chars they are at, sorted, up to `to` itself. A `to`
+/// inside a grapheme counts the whole grapheme.
 fn column(text: RopeSlice<'_>, to: usize, tab_width: usize, inlays: &[(usize, &str)]) -> usize {
-    let to = to.min(text.len_chars());
     let mut at = 0;
     let mut cells = 0;
     let mut inlays = inlays.iter().peekable();
+    let mut graphemes = graphemes(text);
     loop {
         while let Some(&&(pos, shown)) = inlays.peek()
             && pos <= at
@@ -97,15 +98,16 @@ fn column(text: RopeSlice<'_>, to: usize, tab_width: usize, inlays: &[(usize, &s
         if at >= to {
             break;
         }
-        let next = next_grapheme_boundary(text, at).max(at + 1);
-        let grapheme = text.slice(at..next.min(text.len_chars()));
+        let Some(grapheme) = graphemes.next() else {
+            break;
+        };
         if grapheme == "\t" {
             let tab = tab_width.max(1);
             cells = (cells / tab + 1) * tab;
         } else {
-            cells += grapheme.chunks().map(UnicodeWidthStr::width).sum::<usize>();
+            cells += grapheme.width();
         }
-        at = next;
+        at += grapheme.chars().count();
     }
     cells
 }
@@ -398,13 +400,13 @@ fn ellipsize(row: &mut Vec<(&str, Role)>, room: usize) {
     row.push(("…", role));
 }
 
-/// The chars of each line in `lines` and the diagnostics starting on
-/// it, for diagnostics sorted by start.
+/// Each line in `lines` with diagnostics starting on it, its chars and
+/// those diagnostics, for diagnostics sorted by start.
 fn by_line<'a>(
     text: RopeSlice<'_>,
     items: &'a [Diagnostic],
     lines: ops::Range<usize>,
-) -> impl Iterator<Item = (usize, &'a [Diagnostic])> {
+) -> impl Iterator<Item = (usize, ops::Range<usize>, &'a [Diagnostic])> {
     let total = text.len_lines();
     let lines = lines.start.min(total)..lines.end.min(total);
     let from = text.line_to_char(lines.start);
@@ -425,8 +427,9 @@ fn by_line<'a>(
         } else {
             usize::MAX
         };
+        let chars = text.line_to_char(line)..next.min(text.len_chars());
         let stop = at + items[at..end].partition_point(|item| item.start < next);
-        let found = (line, &items[at..stop]);
+        let found = (line, chars, &items[at..stop]);
         at = stop;
         Some(found)
     })
@@ -508,13 +511,13 @@ impl Editor {
         let wrapped = wrap.and_then(|_| self.layout_of(v));
         let mut blocks = Vec::new();
         let mut lines = Vec::new();
-        for (line, items) in by_line(text, doc.diagnostics(), 0..text.len_lines()) {
+        for (line, chars, items) in by_line(text, doc.diagnostics(), 0..text.len_lines()) {
             let threshold = if line == cursor_line {
                 settings.cursor_line
             } else {
                 settings.other_lines
             };
-            let start = text.line_to_char(line);
+            let start = chars.start;
             let breaks = wrapped.as_ref().map(|rows| rows.breaks(line));
             let placed: Vec<Placed<'_>> = items
                 .iter()
@@ -529,8 +532,8 @@ impl Editor {
                             .copied()
                             .unwrap_or(0)
                     });
-                    let from = text.slice(start + part..);
                     let row_start = start + part;
+                    let from = text.slice(row_start..chars.end);
                     let inlays: Vec<(usize, &str)> = doc
                         .inlays
                         .between(row_start, item.start + 1)
@@ -592,7 +595,7 @@ impl Editor {
         let typing = (self.window.mode == Mode::Insert && self.window.focused == view)
             .then(|| text.char_to_line(cursor::cursor_position(text, v.selection.primary())));
         let mut out = Vec::new();
-        for (line, items) in by_line(text, doc.diagnostics(), lines) {
+        for (line, _, items) in by_line(text, doc.diagnostics(), lines) {
             if typing == Some(line) || v.diagnostic_lines.binary_search(&line).is_ok() {
                 continue;
             }
@@ -634,6 +637,9 @@ fn toggle_inline_diagnostics(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 #[cfg(test)]
 mod tests {
+    use glyph_core::Rope;
+    use proptest::prelude::*;
+
     use super::*;
 
     fn item(start: usize, severity: Severity, message: &str) -> Diagnostic {
@@ -847,12 +853,16 @@ mod tests {
             item(8, Severity::Error, "d"),
         ];
         let lines: Vec<(usize, usize)> = by_line(text, &items, 0..3)
-            .map(|(line, items)| (line, items.len()))
+            .map(|(line, _, items)| (line, items.len()))
             .collect();
         assert_eq!(lines, [(0, 2), (2, 2)]);
-        let lines: Vec<usize> = by_line(text, &items, 1..2).map(|(line, _)| line).collect();
+        let chars: Vec<ops::Range<usize>> = by_line(text, &items, 0..3)
+            .map(|(_, chars, _)| chars)
+            .collect();
+        assert_eq!(chars, [0..3, 6..8]);
+        let lines: Vec<usize> = by_line(text, &items, 1..2).map(|(line, _, _)| line).collect();
         assert_eq!(lines, Vec::<usize>::new());
-        let lines: Vec<usize> = by_line(text, &items, 2..9).map(|(line, _)| line).collect();
+        let lines: Vec<usize> = by_line(text, &items, 2..9).map(|(line, _, _)| line).collect();
         assert_eq!(lines, [2]);
     }
 
@@ -862,5 +872,76 @@ mod tests {
         assert!(passes(Severity::Warning, Some(Severity::Warning)));
         assert!(!passes(Severity::Info, Some(Severity::Warning)));
         assert!(!passes(Severity::Error, None));
+    }
+
+    fn stepped_column(
+        text: RopeSlice<'_>,
+        to: usize,
+        tab_width: usize,
+        inlays: &[(usize, &str)],
+    ) -> usize {
+        let to = to.min(text.len_chars());
+        let mut at = 0;
+        let mut cells = 0;
+        let mut inlays = inlays.iter().peekable();
+        loop {
+            while let Some(&&(pos, shown)) = inlays.peek()
+                && pos <= at
+            {
+                cells += shown.width();
+                inlays.next();
+            }
+            if at >= to {
+                break;
+            }
+            let next = next_grapheme_boundary(text, at).max(at + 1);
+            let grapheme = text.slice(at..next.min(text.len_chars())).to_string();
+            if grapheme == "\t" {
+                let tab = tab_width.max(1);
+                cells = (cells / tab + 1) * tab;
+            } else {
+                cells += grapheme.width();
+            }
+            at = next;
+        }
+        cells
+    }
+
+    fn piece() -> impl Strategy<Value = &'static str> {
+        prop::sample::select(vec![
+            "a", "b", " ", "\t", "\r\n", "\n", "\u{301}", "\u{4e2d}", "🇺", "🇦", "\u{200d}",
+            "👩", "💻", "\u{2764}", "\u{fe0f}", "\u{94d}", "\u{915}",
+        ])
+    }
+
+    proptest! {
+        #[test]
+        fn column_on_the_line_matches_steps_on_the_rest_of_the_text(
+            pieces in prop::collection::vec(piece(), 1..3000),
+            at in 0usize..6000,
+            tab_width in 0usize..9,
+            inlays in prop::collection::vec((0usize..200, "[xy]{0,3}"), 0..4),
+        ) {
+            let rope = Rope::from_str(&pieces.concat());
+            let text = rope.slice(..);
+            let at = at % (text.len_chars() + 1);
+            let line = text.char_to_line(at);
+            let start = text.line_to_char(line);
+            let end = if line + 1 < text.len_lines() {
+                text.line_to_char(line + 1)
+            } else {
+                text.len_chars()
+            };
+            let to = at - start;
+            let mut inlays: Vec<(usize, &str)> = inlays
+                .iter()
+                .map(|(pos, shown)| (pos % (to + 1), shown.as_str()))
+                .collect();
+            inlays.sort_by_key(|&(pos, _)| pos);
+            prop_assert_eq!(
+                column(text.slice(start..end), to, tab_width, &inlays),
+                stepped_column(text.slice(start..), to, tab_width, &inlays)
+            );
+        }
     }
 }
