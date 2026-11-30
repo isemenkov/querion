@@ -92,6 +92,7 @@ fn the_last_line_without_a_break_keeps_the_text_without_one() {
     case(N, "a\n#[b|]#", UP, "#[b|]#\na");
     case(N, "#[a|]#\nb", DOWN, "b\n#[a|]#");
     case(N, "#[a\n|]#b", DOWN, "b\n#[a|]#");
+    case(N, "é#[|\n\n]#é", DOWN, "é\n#[|é]#\n");
     case_n(N, "#[a|]#\nb\nc", DOWN, 2, "b\nc\n#[a|]#");
     case(N, "a\r\n#[b|]#", UP, "#[b|]#\r\na");
     case(N, "#[a|]#\r\nb\r\n", DOWN, "b\r\n#[a|]#\r\n");

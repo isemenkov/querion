@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.12] - 2026-11-30 (untagged)
+
+### Fixed
+
+- `move_text_down` of a selection ending in an empty line, past a last
+  line without a break, no longer leaves the normal-mode cursor on a
+  line break: the block sits on the line's content.
+
 ## [0.12.11] - 2026-11-30 (untagged)
 
 ### Fixed

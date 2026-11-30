@@ -138,7 +138,9 @@ const fn unit_width(unit: IndentUnit, tab: usize) -> usize {
 /// `mapped` from `old` on grapheme boundaries of the new text, which can
 /// join a moved grapheme with a mark after it: a block cursor stays the
 /// block at its place, also when the text under it went away, a gap stays
-/// a gap and other ranges grow to whole graphemes.
+/// a gap and other ranges grow to whole graphemes. A range left over one
+/// grapheme is a block cursor, placed as one: a moved empty last line can
+/// leave only a line break of it.
 fn kept(
     old_text: RopeSlice<'_>,
     new: RopeSlice<'_>,
@@ -149,17 +151,18 @@ fn kept(
     if old.is_empty() {
         return Range::point(snap_to_grapheme_prev(new, mapped.head));
     }
-    let block = next_grapheme_boundary(old_text, old.from()) >= old.to();
-    if block || mapped.is_empty() {
-        let pos = mapped.from();
+    let block = |pos: usize| {
         let block = cursor::place(new, pos, mode);
-        return if old.head < old.anchor {
+        if old.head < old.anchor {
             Range::new(block.to(), block.from())
         } else {
             block
-        };
+        }
+    };
+    if next_grapheme_boundary(old_text, old.from()) >= old.to() || mapped.is_empty() {
+        return block(mapped.from());
     }
-    if mapped.anchor <= mapped.head {
+    let grown = if mapped.anchor <= mapped.head {
         Range::new(
             snap_to_grapheme_prev(new, mapped.anchor),
             snap_to_grapheme_next(new, mapped.head),
@@ -169,7 +172,11 @@ fn kept(
             snap_to_grapheme_next(new, mapped.anchor),
             snap_to_grapheme_prev(new, mapped.head),
         )
+    };
+    if next_grapheme_boundary(new, grown.from()) >= grown.to() {
+        return block(grown.from());
     }
+    grown
 }
 
 /// The text after `changes`.

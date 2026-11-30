@@ -1794,7 +1794,12 @@ Change [131](../plans/changes/131-move-text.md), module
 - **Selections** cover the same text at its new place, columns shifted
   by the reindent, the mode kept; a block cursor stays a block, also
   when its whitespace was removed, and ranges stay on grapheme
-  boundaries. Other views on the document map their selections as for
+  boundaries. A range left over one grapheme is a block cursor placed
+  by the cursor model (change
+  [223](../plans/changes/223-move-text-down-cursor-on-break.md)): a
+  moved empty line that becomes the empty line after a final break
+  leaves only a line break of the range, and the block steps onto the
+  line's content. Other views on the document map their selections as for
   any edit.
 - **One undo step.** The view keeps `move_run`, the document, revision,
   selection and mode its last move left. A move joins that move's

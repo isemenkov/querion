@@ -13,3 +13,4 @@ cc 88bf169dfdb3a3eb82393fce7a258969d918ece1a8b26187829ade464b87b5e9 # shrinks to
 cc d9dcf999d53428b0be854a926b363ceda941d749818037ffd317b20d972a5cf0 # shrinks to text = "", seeds = [0], steps = [Run("exp_snippets_next", 1)]
 cc d723b981ebd4413e01249c25ca4afa368b9836f5a78ee39fd5b9c9f94c3b4d6c # shrinks to text = "🇺👩\u{200d}💻aa👩\u{200d}💻aa\r\n \té🇺aa🇺🇦ae\u{301}a🇺🇦", seeds = [13003147334790098121], steps = [Run("move_text_left", 1)]
 cc a333bd7f89383a5f0af87db64b87983edd4b83991bfebec12a27271e5bcb0e8d # shrinks to text = "\u{200d}\r🇺aa🇺\re\u{301}🇺a\r🇺🇺", seeds = [5931976629231432480], steps = [Run("move_text_right", 1)]
+cc 4cfe9d76613ab352469d6bc90a42854e711659e600c4c93eb9633c70f62847a8 # shrinks to text = "é\n\né", seeds = [0], steps = [Run("goto_file_start", 2), Find("find_prev_char", 1, '\n'), Run("move_text_down", 1)]
