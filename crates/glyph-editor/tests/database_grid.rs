@@ -129,16 +129,17 @@ fn rows_stop_at_the_cap() {
     assert!(capped);
     assert_eq!(grid.len(), ROW_CAP);
     assert_eq!(text, "\nNU…");
-    let big = text_of_len(BYTE_CAP / 2);
     let (mut grid, _) = self::grid(vec![column("a", Class::Text)], Vec::new());
-    let (_, capped) = grid.append(vec![vec![big.clone()], vec![big.clone()], vec![big]]);
+    let (_, capped) = grid.append(vec![vec![half_cap()], vec![half_cap()], vec![half_cap()]]);
     assert!(capped);
     assert_eq!(grid.len(), 2);
 }
 
-fn text_of_len(len: usize) -> Cell {
-    Cell::Text {
-        text: "a".repeat(len),
+/// A cell weighing half `BYTE_CAP`: its zeroed bytes are never touched,
+/// as a cell shows only their first few, so it costs no time to build.
+fn half_cap() -> Cell {
+    Cell::Bytes {
+        head: vec![0; BYTE_CAP / 2],
         full: None,
     }
 }

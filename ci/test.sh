@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # expected Markdown holds literal backticks
+# shellcheck disable=SC2031 # the blocks' subshells keep work's top value
 # Tests of the CI scripts against the fixtures in ci/testdata/, run by
 # docker/ci.sh. Needs git, GNU date, awk and jq.
 set -uo pipefail
@@ -202,6 +203,76 @@ ccx23 fsn1 0.048 4 16" "$(printf '%s\n' "cx53 fsn1 0.04 16" "cx43 fsn1 0.0256 8"
     check "billed, started hours" "Server cost: 3 h × 0.04 EUR/h = 0.1200 EUR net" "$(billed 7201 0.04)"
     check "billed, exact hours" "Server cost: 2 h × 0.04 EUR/h = 0.0800 EUR net" "$(billed 7200 0.04)"
     check "billed, at once" "Server cost: 1 h × 0.04 EUR/h = 0.0400 EUR net" "$(billed 0 0.04)"
+
+    # A fake gh answering each run list with the next of the JSON
+    # replies in $work/gh, one per line, through its --jq filter.
+    gh() {
+        local filter="" calls
+        while [ $# -gt 0 ]; do
+            [ "$1" = --jq ] && filter=$2
+            shift
+        done
+        calls=$(($(cat "$work/gh-calls") + 1))
+        echo "$calls" >"$work/gh-calls"
+        sed -n "${calls}p" "$work/gh" | jq -r "$filter"
+    }
+    passed() {
+        echo 0 >"$work/gh-calls"
+        printf '%s\n' "$@" >"$work/gh"
+        (GH_TOKEN=t GITHUB_REPOSITORY=o/r POLL=0 cmd_ci_passed abc123 "${minutes:-1}" 2>&1)
+    }
+    url='"url": "https://github.com/o/r/actions/runs/1"'
+    check "ci passed" "CI passed on abc123: https://github.com/o/r/actions/runs/1" \
+        "$(passed "[{\"status\": \"completed\", \"conclusion\": \"success\", $url}]")"
+    check "ci waited for" "CI on abc123 is queued: https://github.com/o/r/actions/runs/1
+CI on abc123 is in_progress: https://github.com/o/r/actions/runs/1
+CI passed on abc123: https://github.com/o/r/actions/runs/1" "$(passed \
+        "[{\"status\": \"queued\", \"conclusion\": null, $url}]" \
+        "[{\"status\": \"in_progress\", \"conclusion\": \"\", $url}]" \
+        "[{\"status\": \"completed\", \"conclusion\": \"success\", $url}]")"
+    check "ci failed" "hetzner: CI on abc123 ended failure: https://github.com/o/r/actions/runs/1" \
+        "$(passed "[{\"status\": \"completed\", \"conclusion\": \"failure\", $url}]")"
+    passed "[{\"status\": \"completed\", \"conclusion\": \"cancelled\", $url}]" >/dev/null
+    check "ci cancelled refused" 1 $?
+    check "ci never run" "hetzner: no CI run on abc123: push it to master or run CI on it first" \
+        "$(passed "[]")"
+    check "ci still running at the limit" "CI on abc123 is in_progress: https://github.com/o/r/actions/runs/1
+hetzner: CI on abc123 did not finish within 0 minutes" \
+        "$(minutes=0 passed "[{\"status\": \"in_progress\", \"conclusion\": null, $url}]")"
+    unset -f gh
+
+) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
+
+(
+    # shellcheck source=ci/slow-tests.sh
+    source "$top/ci/slow-tests.sh"
+    set +e
+
+    check "seconds of s" 10 "$(seconds_of 10s)"
+    check "seconds of m" 120 "$(seconds_of 2m)"
+    check "seconds of ms" 0.5 "$(seconds_of 500ms)"
+    seconds_of 10 >/dev/null
+    check "duration without unit refused" 1 $?
+
+    printf '[profile.default]\nslow-timeout = { period = "60s", terminate-after = 5 }\n\n[profile.mutants]\nfail-fast = true\nslow-timeout = { period = "10s", terminate-after = 2 }\n' >"$work/n1.toml"
+    check "mutants limit" 20 "$(mutants_limit "$work/n1.toml")"
+    printf '[profile.default]\nslow-timeout = { period = "60s", terminate-after = 5 }\n\n[profile.mutants]\nfail-fast = true\n' >"$work/n2.toml"
+    (mutants_limit "$work/n2.toml" 2>/dev/null)
+    check "mutants limit not set" 1 $?
+    printf '[profile.mutants]\nslow-timeout = { period = "5s" }\n' >"$work/n3.toml"
+    (mutants_limit "$work/n3.toml" 2>/dev/null)
+    check "mutants limit without terminate-after" 1 $?
+    cp "$work/n1.toml" "$work/n4.toml"
+    printf '\n[[profile.mutants.overrides]]\nfilter = "test(x)"\nslow-timeout = "60s"\n' >>"$work/n4.toml"
+    (mutants_limit "$work/n4.toml" 2>/dev/null)
+    check "mutants overrides refused" 1 $?
+    check "this repo's mutants limit is read" 0 "$( (mutants_limit "$top/.config/nextest.toml" >/dev/null) && echo 0)"
+
+    check "slow tests of pure crates" "12.262 glyph-editor::editor database_grid::rows_stop_at_the_cap
+10.500 glyph-core rope::tests::kept_edges_match_fresh_ones_with_a_tree" \
+        "$(slow_tests "$fixtures/junit.xml" 10 glyph-core glyph-editor)"
+    check "no slow tests under a high budget" "" "$(slow_tests "$fixtures/junit.xml" 13 glyph-core glyph-editor)"
+    check "a crate name is matched whole" "" "$(slow_tests "$fixtures/junit.xml" 10 glyph-edito glyph)"
 
 ) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
 

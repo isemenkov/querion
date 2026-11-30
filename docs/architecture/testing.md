@@ -254,8 +254,14 @@ no swap, and the script refuses to run without a cgroup memory limit
 unless given `--no-memory-limit`. Each worker builds in the `target/`
 of its own copy under `/tmp` (`CARGO_TARGET_DIR` unset; a shared one
 makes parallel workers test each other's builds) and tests under the
-nextest `mutants` profile (fail-fast, 5 s per test) with CPUs / jobs
-test threads.
+nextest `mutants` profile (fail-fast, 20 s per test: `period = "10s"`,
+`terminate-after = 2`) with CPUs / jobs test threads. A test over the
+limit fails the baseline (the tests without mutations), so no mutant is
+tested; `docker/ci.sh` therefore runs `ci/slow-tests.sh` on the JUnit
+report of the `ci` profile and fails when a test of a pure crate ran
+longer than half that limit, naming the tests. The script reads the
+limit from `.config/nextest.toml` and the crates from
+`docker/mutants.sh`, and refuses a `mutants` profile with overrides.
 
 Jobs default to the smallest of CPUs / 4, the memory limit / 3200 MiB
 and (free `/tmp` − 2 GiB) / 1600 MiB, between 1 and 8; a `--jobs` or
@@ -303,7 +309,7 @@ Locus's. Workflows in `.github/workflows/`:
 | Workflow | When | Where | What |
 |---|---|---|---|
 | `CI` (`ci.yml`) | Push to `master`, or manual on any branch; not on pull requests, so a commit pushed to a branch with a pull request and then to `master` runs once. A newer push waits for the running one | `ubicloud-standard-2`, 120 min | Frees the runner's preinstalled toolchains, builds the dev image with buildx (layer cache `type=gha`, scope `glyph-dev`), restores the cargo registry, git and target dir (bound through `ci/compose.yml` to `$CI_CACHE`), runs `docker/ci.sh --check`; on `master` pushes drops `incremental/` and saves the cache. No secrets |
-| `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, `max-price` (0.05 EUR/h net), `max-cost` (0.80 EUR net per run) | Hetzner server for the run | `make mutants` with `--changed-since last`, nothing or `--in-diff`, until done or until `max-cost` is spent; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type, the `Last run:` line to record and the server's cost |
+| `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, `max-price` (0.05 EUR/h net), `max-cost` (0.80 EUR net per run) | `ubuntu-slim` for the gate, then a Hetzner server for the run | First `ci/hetzner.sh ci-passed` checks the newest `CI` run of the dispatched commit: it waits while that run is queued or in progress (up to 45 min, every 30 s) and stops the workflow before any server exists when it failed, was cancelled or never ran. Then `make mutants` with `--changed-since last`, nothing or `--in-diff`, until done or until `max-cost` is spent; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type, the `Last run:` line to record and the server's cost |
 | `Mutation run due` (`mutants-due.yml`) | Mondays 06:17 UTC, or manual | `ubuntu-slim` | `ci/mutants-due.sh due`; when due, opens or updates one issue "Mutation run due". Never starts a run |
 | `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, `max-price` (0.15 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
 | `Hetzner reaper` (`hetzner-reaper.yml`) | Every 3 h, or manual with `dry-run` | `ubuntu-slim` | Deletes `glyph-ci` servers past their `deadline` label |

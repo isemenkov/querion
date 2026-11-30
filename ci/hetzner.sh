@@ -19,6 +19,10 @@ usage() {
 usage: ci/hetzner.sh <command>
 
   install                     download the pinned hcloud CLI into ~/.local/bin
+  ci-passed <sha> [minutes]   exit 0 when the newest CI run of the commit
+                              succeeded; wait while it is queued or running,
+                              up to <minutes> (default 45), polling every
+                              POLL seconds (default 30); fail otherwise
   types <kind> [min-cores]    list matching server types and locations,
                               best first, with the ones over MAX_PRICE
   up <name> <kind|type> [<hours>] [--perf]
@@ -45,7 +49,8 @@ that cannot afford one hour is skipped; <hours> is then not needed.
 Without MAX_COST the server lives <hours> started hours. up outputs the
 hours and job-minutes (hours * 60 - 10) for the job timeout.
 
-up and down read HCLOUD_TOKEN, GH_TOKEN (Administration: write on the
+ci-passed reads GH_TOKEN (Actions: read) and GITHUB_REPOSITORY; up and
+down read HCLOUD_TOKEN, GH_TOKEN (Administration: write on the
 repository) and GITHUB_REPOSITORY.
 EOF
 }
@@ -295,6 +300,39 @@ cmd_up() {
     echo "runner $name online"
 }
 
+# Prints "<status> <conclusion or -> <url>" of the newest CI run of the
+# commit, nothing when it has none.
+ci_run() {
+    gh run list -R "$GITHUB_REPOSITORY" --workflow CI --commit "$1" --limit 1 \
+        --json status,conclusion,url \
+        --jq '.[0] // empty | "\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
+}
+
+cmd_ci_passed() {
+    [ $# -ge 1 ] || die "ci-passed needs a commit"
+    local sha=$1 minutes=${2:-45} poll=${POLL:-30} run status conclusion url deadline
+    [[ $minutes =~ ^[0-9]+$ ]] || die "minutes must be a whole number, not $minutes"
+    need_env GH_TOKEN GITHUB_REPOSITORY
+    need gh
+    deadline=$((SECONDS + minutes * 60))
+    while :; do
+        if run=$(ci_run "$sha"); then
+            [ -n "$run" ] || die "no CI run on $sha: push it to master or run CI on it first"
+            read -r status conclusion url <<<"$run"
+            if [ "$status" = completed ]; then
+                [ "$conclusion" = success ] || die "CI on $sha ended $conclusion: $url"
+                echo "CI passed on $sha: $url"
+                return 0
+            fi
+            echo "CI on $sha is $status: $url"
+        else
+            echo "could not read the CI runs of $sha; trying again"
+        fi
+        [ "$SECONDS" -lt "$deadline" ] || die "CI on $sha did not finish within $minutes minutes"
+        sleep "$poll"
+    done
+}
+
 # Hetzner bills each started hour, at least one.
 billed() {
     awk -v seconds="$1" -v hourly="$2" 'BEGIN {
@@ -354,6 +392,7 @@ main() {
     shift
     case $command in
     install) cmd_install "$@" ;;
+    ci-passed) cmd_ci_passed "$@" ;;
     types) cmd_types "$@" ;;
     up) cmd_up "$@" ;;
     cost) cmd_cost "$@" ;;

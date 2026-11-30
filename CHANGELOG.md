@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.10] - 2026-11-30 (untagged)
+
+### Fixed
+
+- Mutation runs no longer pay for a Hetzner server on a commit whose
+  tests fail: the `Mutants` workflow first waits for `CI` on the commit
+  and stops before creating a server unless it passed. Mutation runs
+  give each test 20 s instead of 5 s, which failed tests that pass, and
+  `CI` fails when a test of a pure crate takes over 10 s. The grid row
+  and byte cap test takes 0.3 s instead of 12 s.
+
 ## [0.12.9] - 2026-11-30 (untagged)
 
 ### Fixed

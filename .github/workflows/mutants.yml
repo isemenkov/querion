@@ -27,12 +27,27 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   SERVER: glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
+  ci-passed:
+    runs-on: ubuntu-slim
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: ci
+      - name: CI passed on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/hetzner.sh ci-passed "$GITHUB_SHA" 45
+
   up:
+    needs: ci-passed
     runs-on: ubuntu-slim
     timeout-minutes: 20
     outputs:
@@ -127,7 +142,7 @@ jobs:
 
   down:
     needs: [up, mutants]
-    if: always()
+    if: always() && needs.up.result != 'skipped'
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
