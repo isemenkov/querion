@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.9] - 2026-11-30 (untagged)
+
+### Fixed
+
+- Hetzner mutation and profile runs, and the full check on push, no
+  longer fail when the GitHub Actions cache cannot be written; the
+  next build is only slower. The profile run's default `max-price`
+  rises from 0.10 to 0.15 EUR/h net, so a default dispatch finds the
+  cheapest type with 4 dedicated vCPUs.
+
 ## [0.12.8] - 2026-11-30 (untagged)
 
 ### Changed

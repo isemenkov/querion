@@ -50,7 +50,7 @@ jobs:
           tags: glyph-dev
           load: true
           cache-from: type=gha,scope=glyph-dev
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=glyph-dev,mode=max' || '' }}
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=glyph-dev,mode=max,ignore-error=true' || '' }}
       - name: Restore the cargo cache
         uses: actions/cache/restore@v6
         with:

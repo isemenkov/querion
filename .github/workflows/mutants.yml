@@ -85,7 +85,7 @@ jobs:
           tags: glyph-dev
           load: true
           cache-from: type=gha,scope=glyph-dev-hetzner
-          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max
+          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max,ignore-error=true
       - name: Mutation run
         env:
           SCOPE: ${{ inputs.scope }}

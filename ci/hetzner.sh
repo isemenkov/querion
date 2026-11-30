@@ -35,7 +35,7 @@ more vCPUs) or profile (dedicated vCPUs, 4 of them, cheapest); any other
 value is a server type name.
 
 MAX_PRICE caps the net EUR per hour of the server (default: 0.05 for
-mutants, 0.10 for profile, none for a named type). When every type and
+mutants, 0.15 for profile, none for a named type). When every type and
 location under it is sold out, up waits a minute and tries again, 5
 times, then fails without creating anything.
 
@@ -94,7 +94,7 @@ cmd_install() {
 default_max_price() {
     case $1 in
     mutants) echo 0.05 ;;
-    profile) echo 0.10 ;;
+    profile) echo 0.15 ;;
     *) echo 1000 ;;
     esac
 }

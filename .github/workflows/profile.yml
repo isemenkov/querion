@@ -17,7 +17,7 @@ on:
         default: auto
       max-price:
         description: Most the server may cost, EUR per hour net (Hetzner bills started hours)
-        default: "0.10"
+        default: "0.15"
       hours:
         description: Hours the run may take (the server is billed per started hour)
         type: choice
@@ -90,7 +90,7 @@ jobs:
           tags: glyph-dev
           load: true
           cache-from: type=gha,scope=glyph-dev-hetzner
-          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max
+          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max,ignore-error=true
       - name: Profile base and head
         env:
           BENCH: ${{ inputs.bench }}

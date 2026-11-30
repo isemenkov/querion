@@ -305,7 +305,7 @@ Locus's. Workflows in `.github/workflows/`:
 | `CI` (`ci.yml`) | Push to `master`, or manual on any branch; not on pull requests, so a commit pushed to a branch with a pull request and then to `master` runs once. A newer push waits for the running one | `ubicloud-standard-2`, 120 min | Frees the runner's preinstalled toolchains, builds the dev image with buildx (layer cache `type=gha`, scope `glyph-dev`), restores the cargo registry, git and target dir (bound through `ci/compose.yml` to `$CI_CACHE`), runs `docker/ci.sh --check`; on `master` pushes drops `incremental/` and saves the cache. No secrets |
 | `Mutants` (`mutants.yml`) | Manual: scope `changed` (default), `full` or `diff` (`--in-diff` against `base`), server type, `max-price` (0.05 EUR/h net), `max-cost` (0.80 EUR net per run) | Hetzner server for the run | `make mutants` with `--changed-since last`, nothing or `--in-diff`, until done or until `max-cost` is spent; `mutants.out/` as an artifact; the job summary lists mutants per crate (`ci/mutants-due.sh summary`), the server type, the `Last run:` line to record and the server's cost |
 | `Mutation run due` (`mutants-due.yml`) | Mondays 06:17 UTC, or manual | `ubuntu-slim` | `ci/mutants-due.sh due`; when due, opens or updates one issue "Mutation run due". Never starts a run |
-| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, `max-price` (0.10 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
+| `Profile` (`profile.yml`) | Manual: base (`master`), head (the dispatched commit), one bench or all, server type, `max-price` (0.15 EUR/h net), hours | Hetzner server with dedicated vCPUs | Base and head checked out side by side on one server, each profiled with head's compose file and `docker/bench-profile.sh --hot --timings`, then `compare`; artifact and summary below |
 | `Hetzner reaper` (`hetzner-reaper.yml`) | Every 3 h, or manual with `dry-run` | `ubuntu-slim` | Deletes `glyph-ci` servers past their `deadline` label |
 
 Hetzner servers (`ci/hetzner.sh`): `install` fetches the pinned
@@ -323,7 +323,7 @@ candidate tried per location until one is created: `mutants` the
 lowest net price per vCPU-hour among x86 types with at least 1 GiB per
 vCPU and 8 or more vCPUs, `profile` the cheapest x86 type with 4
 dedicated vCPUs, in locations that still order them. Only candidates
-at or under `MAX_PRICE` (net EUR per hour; 0.05 for `mutants`, 0.10
+at or under `MAX_PRICE` (net EUR per hour; 0.05 for `mutants`, 0.15
 for `profile`, none for a named type) are tried; when all are sold out,
 `up` waits a minute and tries again, 5 times, then fails without
 creating anything, never taking a dearer type. `ci/hetzner.sh types
