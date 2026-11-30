@@ -474,7 +474,10 @@ where the user looks, and kept.
 - **Said.** `showMessage` from info up, crashes (`vls crashed (exit
   status: 1), starting again in 2 s`), missing and failed servers go
   to the minibuffer with `Editor::say_of_server`; `logMessage` does
-  not. `showMessage` errors and failures shown to the user mark the
+  not. A crash's reason (`crash_reason`) is the exit status, or `did
+  not exit` after 1 s; a failed write to the server comes before it
+  (`cannot write to the server: …; exit status: 1`), except a broken
+  pipe to a server that exited, which is only its exit. `showMessage` errors and failures shown to the user mark the
   status bar until the list is opened.
 - **States.** On each change `Lsp::tell` gives the editor the
   `ServerStatus` of every server of each document and of all servers.

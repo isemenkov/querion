@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -3683,6 +3683,23 @@ pub(crate) fn find_marker_root(path: &Path, markers: &[String]) -> Option<PathBu
 
 /// The root of each marker list the language's servers name, `None` for
 /// a list no directory matches.
+/// Why a server ended unasked: its exit, after the write that failed
+/// unless the write broke only because the server had already exited.
+fn crash_reason(write: Option<&io::Error>, status: Option<io::Result<ExitStatus>>) -> String {
+    let exited = matches!(status, Some(Ok(_)));
+    let status = match status {
+        Some(Ok(status)) => status.to_string(),
+        Some(Err(err)) => err.to_string(),
+        None => "did not exit".to_owned(),
+    };
+    match write {
+        Some(err) if !(exited && err.kind() == io::ErrorKind::BrokenPipe) => {
+            format!("cannot write to the server: {err}; {status}")
+        }
+        _ => status,
+    }
+}
+
 fn server_roots(language: &Language, path: &Path) -> ServerRoots {
     language
         .language_servers
@@ -5043,7 +5060,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         let result = {
             let io = async {
                 future::zip(reader, read_errors(&mut errors, &name, &tail)).await;
-                future::pending::<Result<bool, String>>().await
+                future::pending::<io::Result<bool>>().await
             };
             let talk = self.talk(stdin, received, starting, &mut asked, &tail);
             talk.or(io).await
@@ -5064,15 +5081,10 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             .await;
         kill_group(pid);
         self.groups.remove(pid);
-        let status = match status {
-            Some(Ok(status)) => status.to_string(),
-            Some(Err(err)) => err.to_string(),
-            None => "did not exit".to_owned(),
-        };
         let reason = match result {
             Ok(true) => return Ended::Clean,
-            Ok(false) => status,
-            Err(err) => format!("{err}; {status}"),
+            Ok(false) => crash_reason(None, status),
+            Err(err) => crash_reason(Some(&err), status),
         };
         let rest = read_errors(&mut errors, &name, &tail);
         let late = async {
@@ -5101,7 +5113,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
     }
 
     /// The client's side until `exit` is sent (`true`) or the server's
-    /// output ends (`false`).
+    /// output ends (`false`); an error is a failed write to the server.
     async fn talk(
         &self,
         mut stdin: smol::process::ChildStdin,
@@ -5109,7 +5121,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         mut starting: Option<Part>,
         asked: &mut Asked,
         tail: &Tail,
-    ) -> Result<bool, String> {
+    ) -> io::Result<bool> {
         let mut client = Client::new(self.init());
         let mut exited = false;
         let mut closed = false;
@@ -5118,11 +5130,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         loop {
             let out = client.outgoing();
             if !out.is_empty() {
-                stdin
-                    .write_all(&out)
-                    .await
-                    .and(stdin.flush().await)
-                    .map_err(|err| format!("cannot write to the server: {err}"))?;
+                stdin.write_all(&out).await.and(stdin.flush().await)?;
             }
             if exited {
                 return Ok(true);

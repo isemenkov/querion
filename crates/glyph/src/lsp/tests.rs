@@ -363,6 +363,25 @@ fn a_crash_restarts_after_the_backoff_and_gives_up_at_the_limit() {
 }
 
 #[test]
+fn a_broken_pipe_to_a_server_that_exited_reads_as_its_exit() {
+    use std::os::unix::process::ExitStatusExt;
+    let exited = || Some(Ok(ExitStatus::from_raw(3 << 8)));
+    let broken = io::Error::from(io::ErrorKind::BrokenPipe);
+    let other = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert_eq!(crash_reason(Some(&broken), exited()), "exit status: 3");
+    assert_eq!(
+        crash_reason(Some(&broken), None),
+        format!("cannot write to the server: {broken}; did not exit")
+    );
+    assert_eq!(
+        crash_reason(Some(&other), exited()),
+        format!("cannot write to the server: {other}; exit status: 3")
+    );
+    assert_eq!(crash_reason(None, exited()), "exit status: 3");
+    assert_eq!(crash_reason(None, None), "did not exit");
+}
+
+#[test]
 fn a_missing_command_says_so_and_stays_stopped() {
     let dir = TestDir::new("lsp-missing");
     let command = dir.path().join("no-such-server").display().to_string();
