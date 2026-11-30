@@ -419,6 +419,47 @@ fn status_bar_texts() {
 }
 
 #[test]
+fn status_bar_names_the_project_after_the_mode() {
+    let mut case = Case::new(CODE, Some("main.rs"));
+    case.editor
+        .set_directories("/p/glyph".into(), "/p/glyph".into());
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused(), false).0,
+        "NOR  glyph  main.rs"
+    );
+}
+
+#[test]
+fn status_bar_names_no_project_for_no_root_or_the_home_directory() {
+    let mut case = Case::new(CODE, Some("main.rs"));
+    let left = |case: &Case| StatusBar::texts(&case.editor, case.editor.focused(), false).0;
+    assert_eq!(left(&case), "NOR  main.rs");
+    case.editor.set_home(Some("/home/u".into()));
+    case.editor
+        .set_directories("/home/u".into(), "/home/u".into());
+    assert_eq!(left(&case), "NOR  main.rs");
+}
+
+#[test]
+fn status_bar_of_an_unfocused_view_names_no_project() {
+    let mut case = split(Case::new(CODE, Some("main.rs")), "C-w v");
+    case.editor
+        .set_directories("/p/glyph".into(), "/p/glyph".into());
+    let focused = case.editor.focused();
+    let other = case
+        .editor
+        .views()
+        .map(|(id, _)| id)
+        .find(|&id| id != focused)
+        .unwrap_or_else(|| panic!("no second view"));
+    assert_eq!(
+        StatusBar::texts(&case.editor, focused, false).0,
+        "NOR  glyph  main.rs"
+    );
+    assert_eq!(StatusBar::texts(&case.editor, other, false).0, "main.rs");
+}
+
+#[test]
 fn command_prompt_with_the_caret_mid_input() {
     let mut case = Case::new(CODE, Some("main.rs")).keys(":");
     assert_eq!(

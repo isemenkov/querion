@@ -56,7 +56,7 @@ layer 1
     3 "    }"
     4 "    fn length() {}"
   text 10..11 at 8.00 114.00 clip 0.00 112.00 480.00 24.00 #9da0a8ff
-    0 "NOR  shapes.rs"
+    0 "NOR  w  shapes.rs"
   text 11..12 at 304.00 114.00 clip 0.00 112.00 480.00 24.00 #9da0a8ff
     1 "3:9  rust  UTF-8  LF"
   over 472.00 24.00 6.00 50.29 #ffffff4d

@@ -24,7 +24,7 @@ layer 1
     2 "}"
     3 ""
   text 8..9 at 8.00 154.00 clip 0.00 152.00 900.00 24.00 #9da0a8ff
-    0 "NOR  [scratch]"
+    0 "NOR  tmp  [scratch]"
   text 9..10 at 774.40 154.00 clip 0.00 152.00 900.00 24.00 #9da0a8ff
     1 "1:1  UTF-8  LF"
 layer 2

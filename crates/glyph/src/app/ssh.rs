@@ -247,12 +247,13 @@ fn shown_path(path: &TargetPath) -> String {
 }
 
 impl App {
-    /// The window title: `Glyph`, then `— <host>` in a remote Glyph.
+    /// The window title: the project's name, `Glyph`, then the host in
+    /// a remote Glyph.
     pub(super) fn title(&self) -> String {
-        match self.backend.remote() {
-            Some(remote) => format!("Glyph — {}", remote.host()),
-            None => "Glyph".to_owned(),
-        }
+        title(
+            self.editor.project_name().as_deref(),
+            self.backend.remote().map(Remote::host),
+        )
     }
 
     /// Starts connecting a remote Glyph and finding where its target
@@ -440,8 +441,10 @@ impl App {
             .remote()
             .and_then(|remote| remote.client.session().ok())
             .map(|session| session.home.clone());
+        self.editor.set_remote_home(self.remote.home.clone());
         self.editor
             .set_directories(place.dir.clone(), place.root.clone());
+        self.retitle();
         let restore = self.config.settings.config.restore_session;
         let files = self
             .saver
@@ -696,13 +699,32 @@ impl RemoteApp {
     }
 }
 
+/// `<name> — Glyph — <host>`, the name and the host left out without.
+fn title(name: Option<&str>, host: Option<&str>) -> String {
+    let mut title = name.map_or_default(|name| format!("{name} — "));
+    title.push_str("Glyph");
+    if let Some(host) = host {
+        title.push_str(" — ");
+        title.push_str(host);
+    }
+    title
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use glyph_editor::Request;
 
-    use super::{Route, route};
+    use super::{Route, route, title};
+
+    #[test]
+    fn title_names_the_project_then_glyph_then_the_host() {
+        assert_eq!(title(None, None), "Glyph");
+        assert_eq!(title(Some("glyph"), None), "glyph — Glyph");
+        assert_eq!(title(None, Some("box")), "Glyph — box");
+        assert_eq!(title(Some("glyph"), Some("box")), "glyph — Glyph — box");
+    }
 
     #[test]
     fn git_and_servers_are_idle_and_writes_refused() {

@@ -229,7 +229,10 @@ skipped, with no message.
   (`status-inactive-foreground`); `connecting to <host>…` while
   connecting, `<host> disconnected` in `diagnostic-error` while down,
   `<host> is not answering  12s` in `diagnostic-warning`
-  ([ui.md](ui.md#components)). The window title is `Glyph — <host>`.
+  ([ui.md](ui.md#components)). The window title is `<project> — Glyph — <host>`,
+  `Glyph — <host>` until the project is known or when the root is the
+  host's home directory; every window is retitled once the root is
+  found (change [218](../plans/changes/218-project-name-in-status-bar.md)).
   After a reconnect the message is `connected to <host>` and a focus
   check runs.
 - Sessions: `session::key_in(Some(authority), root)` hashes the

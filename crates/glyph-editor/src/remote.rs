@@ -3,6 +3,7 @@
 //! commands that need what the connection does not offer yet.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use glyph_remote::Target;
 
@@ -42,6 +43,8 @@ pub struct Remote {
     pub error: Option<String>,
     /// Whether the target's working directory and project are known.
     pub placed: bool,
+    /// The host's home directory, once the session says it.
+    pub home: Option<PathBuf>,
 }
 
 impl Editor {
@@ -53,7 +56,15 @@ impl Editor {
             status: RemoteStatus::Connecting,
             error: None,
             placed: false,
+            home: None,
         });
+    }
+
+    /// The host's home directory, which is no project.
+    pub fn set_remote_home(&mut self, home: Option<PathBuf>) {
+        if let Some(remote) = &mut self.remote {
+            remote.home = home;
+        }
     }
 
     #[must_use]

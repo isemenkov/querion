@@ -194,7 +194,11 @@ the git log has none.
 
 `StatusBar` (since change 015; one per view since change 039,
 `StatusBar::new(view)`, `texts(editor, view, icons)`): left the mode (`NOR` / `SEL` /
-`INS`, `SEL` since change 027), the
+`INS`, `SEL` since change 027), then two spaces and the project's
+name (change [218](../plans/changes/218-project-name-in-status-bar.md),
+`Editor::project_name`: the last component of the project root, none
+for no root, `/` or the home directory, the host's in a remote Glyph),
+the
 file name (`[scratch]` without a path, `commit` for the commit
 message document of change
 [068](../plans/changes/068-git-commit.md)), the modified mark when the
@@ -1235,7 +1239,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046), git diff marks (change 061); drawn by `Panes` |
 | Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049); horizontal bar for long lines (change 124) |
-| `StatusBar` | One view's status line: mode, file, git branch (change 070), search hit count, position, language, encoding; file and position when unfocused. In a remote Glyph (change 076, [remote.md](remote.md)) the focused view shows the host left of the right-hand segments in `status-inactive-foreground`, `connecting to <host>…` while connecting, `<host> disconnected` in `diagnostic-error` while down; the window title is `Glyph — <host>`. A database result shows its session right of the host (change 182, [database.md](database.md#commands)): `<name> RO`, `connecting to <name>…`, or `<name> disconnected` in `diagnostic-error` |
+| `StatusBar` | One view's status line: mode, project name (change 218), file, git branch (change 070), search hit count, position, language, encoding; file and position when unfocused. In a remote Glyph (change 076, [remote.md](remote.md)) the focused view shows the host left of the right-hand segments in `status-inactive-foreground`, `connecting to <host>…` while connecting, `<host> disconnected` in `diagnostic-error` while down. The window title is `<project> — Glyph`, `<project> — Glyph — <host>` in a remote Glyph, without the project for no project; every OS window is retitled when the project changes (change 218). A database result shows its session right of the host (change 182, [database.md](database.md#commands)): `<name> RO`, `connecting to <name>…`, or `<name> disconnected` in `diagnostic-error` |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |

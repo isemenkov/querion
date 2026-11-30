@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.7] - 2026-11-30 (untagged)
+
+### Added
+
+- The status bar shows the project's name after the mode, and window
+  titles read `<project> — Glyph`, so windows on different projects
+  can be told apart.
+
 ## [0.12.6] - 2026-11-30 (untagged)
 
 ### Fixed

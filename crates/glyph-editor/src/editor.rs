@@ -2109,6 +2109,23 @@ impl Editor {
         self.home = home.filter(|home| home.is_absolute());
     }
 
+    /// The project's name: the last component of its root, lossy as
+    /// UTF-8; `None` without a root, for `/` and for the home directory
+    /// (the host's in a remote Glyph), which are no project.
+    #[must_use]
+    pub fn project_name(&self) -> Option<String> {
+        let home = match &self.remote {
+            Some(remote) => remote.home.as_deref(),
+            None => self.home.as_deref(),
+        };
+        if home == Some(self.project_root.as_path()) {
+            return None;
+        }
+        self.project_root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }
+
     /// The root as shown: under the home directory with `~` for it.
     #[must_use]
     pub fn root_label(&self, root: &Path) -> String {
@@ -5788,5 +5805,57 @@ mod tests {
             ]
         );
         assert_eq!(editor.highlights(ViewId(99), 0..3).len(), 0);
+    }
+
+    fn named(root: &str, home: Option<&str>) -> Option<String> {
+        let mut editor = Editor::new();
+        editor.set_home(home.map(PathBuf::from));
+        editor.set_directories(PathBuf::from(root), PathBuf::from(root));
+        editor.project_name()
+    }
+
+    #[test]
+    fn project_name_is_the_last_component_of_the_root() {
+        assert_eq!(named("/p/glyph", Some("/home/u")), Some("glyph".to_owned()));
+        assert_eq!(
+            named("/home/u/code/glyph/", Some("/home/u")),
+            Some("glyph".to_owned())
+        );
+        assert_eq!(named("/p/glyph", None), Some("glyph".to_owned()));
+    }
+
+    #[test]
+    fn project_name_is_none_for_no_project() {
+        assert_eq!(named("", Some("/home/u")), None);
+        assert_eq!(named("/", Some("/home/u")), None);
+        assert_eq!(named("/home/u", Some("/home/u")), None);
+        assert_eq!(named("/home/u/", Some("/home/u")), None);
+        assert_eq!(named("/", None), None);
+        assert_eq!(named("/home/u", None), Some("u".to_owned()));
+    }
+
+    #[test]
+    fn project_name_is_lossy_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut editor = Editor::new();
+        let root = Path::new("/p").join(OsStr::from_bytes(b"gl\xffph"));
+        editor.set_directories(root.clone(), root);
+        assert_eq!(editor.project_name(), Some("gl\u{fffd}ph".to_owned()));
+    }
+
+    #[test]
+    fn project_name_of_a_remote_glyph_leaves_out_the_hosts_home() {
+        let target =
+            glyph_remote::Target::parse(b"ssh://host/~").unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::new();
+        editor.set_home(Some(PathBuf::from("/home/local")));
+        editor.set_remote(Some(&target));
+        editor.set_remote_home(Some(PathBuf::from("/home/far")));
+        editor.set_directories(PathBuf::from("/home/far"), PathBuf::from("/home/far"));
+        assert_eq!(editor.project_name(), None);
+        editor.set_directories(PathBuf::from("/home/local"), PathBuf::from("/home/local"));
+        assert_eq!(editor.project_name(), Some("local".to_owned()));
     }
 }

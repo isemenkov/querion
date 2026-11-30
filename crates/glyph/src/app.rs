@@ -3042,6 +3042,15 @@ impl App {
         self.redraw_soon();
     }
 
+    /// Titles every OS window after the project, which they share.
+    fn retitle(&self) {
+        let title = self.title();
+        let parked = self.parked.values().map(|parts| &parts.running);
+        for running in std::iter::once(&self.running).chain(parked).flatten() {
+            running.window.set_title(&title);
+        }
+    }
+
     /// Asks every window for a frame: they show the same documents.
     fn redraw_soon(&self) {
         let parked = self.parked.values().map(|parts| &parts.running);
@@ -3723,6 +3732,7 @@ impl App {
             warn!("cannot change to {}: {err}", root.display());
         }
         self.editor.set_directories(root.to_path_buf(), project);
+        self.retitle();
         self.editor
             .touch_project(ProjectAt::local(root.to_path_buf()), project::now());
         let (workspace, problem) = match files.as_ref().map(session::load_workspace) {

@@ -25,7 +25,8 @@ pub enum HostState {
 }
 
 /// One view's status line, the row at the bottom of its pane. For the
-/// focused view: mode, file, the modified and read-only icons (`[+]` and
+/// focused view: mode, the project's name (none for no project), file,
+/// the modified and read-only icons (`[+]` and
 /// `[RO]` with icons off) and the repository's branch
 /// (`(1a2b3c4)` detached, `(no commits)` unborn) and the operation
 /// stopped there (`MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
@@ -135,7 +136,13 @@ impl StatusBar {
         let branch = editor
             .git_head_label(view.document())
             .map_or_default(|label| format!("  {label}"));
-        (format!("{mode}  {file}{marks}{branch}"), parts.join("  "))
+        let project = editor
+            .project_name()
+            .map_or_default(|name| format!("{name}  "));
+        (
+            format!("{mode}  {project}{file}{marks}{branch}"),
+            parts.join("  "),
+        )
     }
 
     /// The operation stopped in the focused view's repository, drawn
