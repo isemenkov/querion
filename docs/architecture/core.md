@@ -99,8 +99,12 @@ with the indent heuristic (tab width 8, as git's), so hunk edges match
 are found by comparing chunks and left out first. `line_count` leaves
 out the empty line ropey counts after a final break, as git does.
 Tests: hunks recorded from `git diff --no-index -U0` for fixed pairs
-(sliders the indent heuristic moves included) and a property that the
-base with each hunk's lines replaced is the current text. Numbers in
+(sliders the indent heuristic moves included), a property that the
+base with each hunk's lines replaced is the current text, one that
+trimmed hunks equal the whole diff for edits over 128 lines from both
+ends, and `common` over hand-split chunks. Known gap: a hunk that
+slides through more than 128 equal lines stops at the trimmed edge
+(change [233](../plans/changes/233-diff-trim-slide-edge.md)). Numbers in
 [git.md](git.md#diff-measurements).
 
 ## Graphemes

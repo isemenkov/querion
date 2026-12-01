@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.16] - 2026-12-01 (untagged)
+
+### Changed
+
+- The mutants the 2026-11-30 mutation run missed in the text core are
+  covered: new tests for diff trimming, long grapheme clusters and line
+  spans, and the equivalent ones excluded from mutation runs with their
+  reasons.
+
 ## [0.12.15] - 2026-12-01 (untagged)
 
 ### Fixed

@@ -302,6 +302,19 @@ mod tests {
     }
 
     #[test]
+    fn a_line_in_one_chunk_borrows_its_text() {
+        let rope = Rope::from_str("ab\n\ncd");
+        let table = LineTable::new(rope.slice(..), 0..3);
+        let spans: Vec<LineSpan<'_>> = (0..3)
+            .map(|line| *table.get(line).expect("a span per line"))
+            .collect();
+        let chunks: Vec<Option<&str>> = spans.iter().map(|span| span.chunk).collect();
+        assert_eq!(chunks, [Some("ab"), Some(""), Some("cd")]);
+        let empty: Vec<bool> = spans.iter().map(LineSpan::is_empty).collect();
+        assert_eq!(empty, [false, true, false]);
+    }
+
+    #[test]
     fn line_table_of_an_empty_run_spans_no_chars() {
         let rope = Rope::from_str("ab\ncd");
         let table = LineTable::new(rope.slice(..), 1..1);

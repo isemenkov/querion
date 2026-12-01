@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "globset",
  "glyph-config",
@@ -1402,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "proptest",
  "semver",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "imara-diff",
  "proptest",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-db"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "futures-util",
  "glyph-db-protocol",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-db-protocol"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "proptest",
  "serde",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "csscolorparser",
  "glyph-config",
@@ -1499,14 +1499,14 @@ dependencies = [
 
 [[package]]
 name = "glyph-git"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "glyph-laravel"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "glyph-config",
  "serde",
@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-lsp"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "globset",
  "proptest",
@@ -1525,14 +1525,14 @@ dependencies = [
 
 [[package]]
 name = "glyph-remote"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "glyph-render"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-sql"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "proptest",
  "sqlparser",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "glyph-core",
  "proptest",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-ui"
-version = "0.12.15"
+version = "0.12.16"
 dependencies = [
  "glyph-config",
  "glyph-core",

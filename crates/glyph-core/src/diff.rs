@@ -545,6 +545,81 @@ mod tests {
         }
     }
 
+    fn untrimmed(base: &Rope, current: &Rope) -> Vec<LineHunk> {
+        let input = InternedInput::new(TextLines(base.slice(..)), TextLines(current.slice(..)));
+        let mut diff = imara_diff::Diff::compute(imara_diff::Algorithm::Myers, &input);
+        diff.postprocess_with_heuristic(
+            &input,
+            IndentHeuristic::new(|token| IndentLevel::for_line(input.interner[token].chars(), 8)),
+        );
+        let at = |range: ops::Range<u32>| range.start as usize..range.end as usize;
+        diff.hunks()
+            .map(|hunk| LineHunk {
+                base: at(hunk.before),
+                current: at(hunk.after),
+            })
+            .collect()
+    }
+
+    fn rope_of_lines(lines: &[impl AsRef<str>]) -> Rope {
+        let mut text = String::new();
+        for line in lines {
+            text.push_str(line.as_ref());
+            text.push('\n');
+        }
+        Rope::from_str(&text)
+    }
+
+    #[test]
+    fn equal_ends_that_overlap_are_trimmed_once() {
+        for (base, current) in [
+            ("a\n".repeat(300), "a\n".repeat(301)),
+            ("a\n".repeat(301), "a\n".repeat(300)),
+            (format!("{}b", "a\n".repeat(300)), "a\n".repeat(300)),
+        ] {
+            let (base, current) = (Rope::from_str(&base), Rope::from_str(&current));
+            assert!(base.chunks().count() > 1);
+            assert_eq!(lines(&base, &current), untrimmed(&base, &current));
+        }
+    }
+
+    fn shared(a: &[&str], b: &[&str], forward: bool) -> usize {
+        if forward {
+            common(a.iter().copied(), b.iter().copied(), true)
+        } else {
+            common(a.iter().rev().copied(), b.iter().rev().copied(), false)
+        }
+    }
+
+    #[test]
+    fn common_counts_the_shared_bytes_across_chunks() {
+        let cases: [(&[&str], &[&str], usize, usize); 9] = [
+            (&["abc"], &["abd"], 2, 0),
+            (&["xbc"], &["ybc"], 0, 2),
+            (&["ab", "cd"], &["a", "bcx"], 3, 0),
+            (&["ab", "cd"], &["xbc", "d"], 0, 3),
+            (&["ab"], &["ab", "c"], 2, 0),
+            (&["x"], &["y"], 0, 0),
+            (&[], &["a"], 0, 0),
+            (&["pqabcz"], &["abc"], 0, 0),
+            (&["Q", "c"], &["cc"], 0, 1),
+        ];
+        for (a, b, prefix, suffix) in cases {
+            assert_eq!(shared(a, b, true), prefix, "{a:?} {b:?}");
+            assert_eq!(shared(b, a, true), prefix, "{b:?} {a:?}");
+            assert_eq!(shared(a, b, false), suffix, "{a:?} {b:?} backward");
+            assert_eq!(shared(b, a, false), suffix, "{b:?} {a:?} backward");
+        }
+    }
+
+    #[test]
+    fn adjacent_changed_words_stay_separate_runs() {
+        assert_eq!(
+            word_runs("a b c", "x b y"),
+            (vec![(0, 1), (4, 5)], vec![(0, 1), (4, 5)])
+        );
+    }
+
     fn rope_lines(text: &str) -> Vec<String> {
         let rope = Rope::from_str(text);
         rope.lines()
@@ -578,6 +653,34 @@ mod tests {
             prop_assert_eq!(rebuilt, current_lines);
         }
 
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn trimmed_line_hunks_equal_the_whole_diff(
+            base in proptest::collection::vec(
+                prop::sample::select(vec!["a", "b", "{", "}", "    a", "    b", ""]),
+                300..360,
+            ),
+            edits in proptest::collection::vec((0usize..12, 0usize..3, "[ab{}]{0,2}"), 1..4),
+        ) {
+            let mut current: Vec<String> = base.iter().map(|line| (*line).to_owned()).collect();
+            let mut at = SLIDE_CONTEXT + 1;
+            for (skip, removed, inserted) in edits {
+                at += skip;
+                let removed = removed.min(current.len().saturating_sub(SLIDE_CONTEXT + 1 + at));
+                current.splice(at..at + removed, [inserted]);
+                at += 1;
+            }
+            let (base, current) = (rope_of_lines(&base), rope_of_lines(&current));
+            prop_assert!(base.chunks().count() > 1);
+            prop_assert_eq!(lines(&base, &current), untrimmed(&base, &current));
+        }
+    }
+
+    proptest! {
         #[test]
         fn ops_of_any_texts_are_contiguous(
             old in "[ab \\n\\ré]{0,40}",

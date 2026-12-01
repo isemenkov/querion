@@ -30,4 +30,22 @@ exclude_re = [
     'indent\.rs:\d+:55: replace < with <= in indent_for_newline$',
     # The first non-space byte after the opener stops the trim before `end` reaches `start`.
     'replace > with >= in between_brackets$',
+    # A tail one line longer only matters when a hunk slides past the trimmed edge, where trimming already differs from the whole diff.
+    'diff\.rs:\d+:86: replace \+ with \* in lines$',
+    # The token estimate is only a capacity hint for the interner.
+    'replace <impl TokenSource for TextLines<.a>>::estimate_tokens -> u32 with [01]$',
+    # similar's word diff never gives two changed runs that touch, so join never merges.
+    'replace match guard last\.end == run\.start with false in join$',
+    # Past SCAN_CAP the end check only meets the text's end, which the forward step returns either way.
+    'grapheme\.rs:\d+:24: replace \|\| with && in is_cap_point$',
+    # Upward, the extra grid point at or below lo is dropped by the filter.
+    'grapheme\.rs:\d+:24: replace \+ with \* in grid_points$',
+    # A scanned range lies in one rope chunk, shorter than SCAN_CAP, so it holds at most one grid point.
+    'grapheme\.rs:\d+:41: replace \+ with - in grid_points$',
+    'grapheme\.rs:\d+:59: replace - with \+ in grid_points$',
+    # Upward grid points come from lo / SCAN_CAP + 1 to hi / SCAN_CAP over char starts, so lo < g <= hi always holds.
+    'grapheme\.rs:\d+:24: replace && with \|\| in grid_points$',
+    'grapheme\.rs:\d+:20: replace < with <= in grid_points$',
+    # A reach of 0 or 1 is only in the text's first chunk, which ends before the first grid point.
+    'replace \+ with \* in prev_boundary_before$',
 ]
