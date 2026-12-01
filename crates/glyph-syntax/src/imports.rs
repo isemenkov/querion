@@ -878,6 +878,49 @@ mod tests {
     }
 
     #[test]
+    fn an_element_outside_the_template_is_no_component_tag() {
+        let source = "<docs><Foo></Foo></docs>\n<template><Bar /></template>\n";
+        assert_eq!(tag(source, "Foo", 0), None);
+        assert_eq!(tag(source, "Bar", 0).as_deref(), Some("Bar"));
+    }
+
+    #[test]
+    fn only_the_components_option_registers_components() {
+        let source =
+            "<script>\nexport default { props: { Foo }, components: Bar, data: 1 };\n</script>\n";
+        let (tree, text) = parsed(Grammar::Vue, source);
+        assert_eq!(script(&tree, &text).components, []);
+    }
+
+    #[test]
+    fn bindings_and_paths_are_found_by_their_bytes() {
+        let source = "import a from 'x';\nimport b from 'y';\n";
+        let (tree, text) = parsed(Grammar::Javascript, source);
+        let found = script(&tree, &text);
+        let binding = |byte| found.binding_at(byte).map(|import| import.binding.as_str());
+        let b = find(source, "b", 0);
+        assert_eq!(binding(b), Some("b"));
+        assert_eq!(binding(b + 1), Some("b"));
+        assert_eq!(binding(b + 2), None);
+        let path = |byte| found.path_at(byte).map(|import| import.path.as_str());
+        let quote = find(source, "'y'", 0);
+        assert_eq!(path(quote), Some("y"));
+        assert_eq!(path(quote + 2), Some("y"));
+        assert_eq!(path(quote + 3), None);
+    }
+
+    #[test]
+    fn a_declared_name_gives_the_byte_of_its_declaration() {
+        let found = Exports {
+            reexports: Vec::new(),
+            declared: vec![("b".to_owned(), 7), ("a".to_owned(), 12)],
+        };
+        assert_eq!(found.declared("a"), Some(12));
+        assert_eq!(found.declared("b"), Some(7));
+        assert_eq!(found.declared("c"), None);
+    }
+
+    #[test]
     fn component_keys_ignore_case_and_dashes() {
         assert_eq!(component_key("UserAccountBalance"), "useraccountbalance");
         assert_eq!(component_key("user-account-balance"), "useraccountbalance");

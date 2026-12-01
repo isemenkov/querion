@@ -1489,4 +1489,18 @@ mod tests {
         let tag = 0..source.find('\n').unwrap_or_default();
         assert_eq!(shrink(&syntax, tag).map(|r| &source[r]), Some("<script>"));
     }
+
+    #[test]
+    fn shrink_over_several_trees_goes_into_a_deeper_layer_inside() {
+        let shrunk = |grammar, source: &'static str, bytes: Range<usize>| {
+            let text = Rope::from_str(source);
+            shrink(&syntax(grammar, &text), bytes).map(|r| &source[r])
+        };
+        let html = "<p>a</p>\n<script>a; b;</script>\n";
+        assert_eq!(shrunk(Grammar::Html, html, 1..22), Some("a;"));
+        let blank = "<p>a</p><script> </script>\n";
+        assert_eq!(shrunk(Grammar::Html, blank, 1..17), None);
+        let quote = "> a\n> b\n";
+        assert_eq!(shrunk(Grammar::Markdown, quote, 1..7), Some("a\n> b"));
+    }
 }

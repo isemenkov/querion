@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.21] - 2026-12-01 (untagged)
+
+### Changed
+
+- The mutants the 2026-11-30 mutation run missed in syntax handling
+  are covered where a test can show them: new tests for layer edits and
+  lookups over many layers, host and layer ranges, injected ranges cut
+  at host gaps, indentation after block headers, imports and Vue
+  component tags, selection shrinking into injected layers, changed
+  ranges and grammar flags; the equivalent ones are excluded from
+  mutation runs with their reasons.
+
 ## [0.12.20] - 2026-12-01 (untagged)
 
 ### Added

@@ -425,6 +425,20 @@ mod tests {
     }
 
     #[test]
+    fn inline_markdown_is_only_injected_and_reparses_fresh() {
+        assert!(Grammar::MarkdownInline.injected_only());
+        assert!(!Grammar::MarkdownInline.reparses_from_old());
+        assert!(!Grammar::Rust.injected_only());
+        assert!(Grammar::Rust.reparses_from_old());
+    }
+
+    #[test]
+    fn has_blocks_follows_the_blocks_file() {
+        assert!(Grammar::Rust.has_blocks());
+        assert!(!Grammar::MarkdownInline.has_blocks());
+    }
+
+    #[test]
     fn every_grammar_loads_and_its_query_compiles() {
         for grammar in GRAMMARS {
             let mut parser = Parser::new();

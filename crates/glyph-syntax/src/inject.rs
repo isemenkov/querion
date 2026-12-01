@@ -1359,6 +1359,202 @@ mod tests {
         out
     }
 
+    fn byte_ranges(layer: &Layer) -> Vec<ops::Range<usize>> {
+        layer
+            .ranges
+            .iter()
+            .map(|range| range.start_byte..range.end_byte)
+            .collect()
+    }
+
+    /// The chars an edit replaces by `mode`: 1 from a bound of a layer's
+    /// range on, 2 up to one, 3 one range whole, 4 the gap between two
+    /// ranges of a layer; `None` for another mode or without such a place.
+    fn place(
+        layers: &[Vec<ops::Range<usize>>],
+        text: &Rope,
+        mode: u8,
+        pick: proptest::sample::Index,
+        deleted: usize,
+    ) -> Option<(usize, usize)> {
+        let len = text.len_chars();
+        let char_of = |byte: usize| text.byte_to_char(byte.min(text.len_bytes()));
+        let choose = |list: Vec<ops::Range<usize>>| {
+            (!list.is_empty()).then(|| list[pick.index(list.len())].clone())
+        };
+        let ranges = || layers.iter().flatten().cloned().collect::<Vec<_>>();
+        let bounds = || {
+            layers
+                .iter()
+                .flatten()
+                .flat_map(|range| [range.start, range.end])
+                .map(|byte| byte..byte)
+                .collect::<Vec<_>>()
+        };
+        match mode {
+            1 => choose(bounds()).map(|at| {
+                let at = char_of(at.start);
+                (at, (at + deleted).min(len))
+            }),
+            2 => choose(bounds()).map(|at| {
+                let at = char_of(at.start);
+                (at.saturating_sub(deleted), at)
+            }),
+            3 => choose(ranges()).map(|range| (char_of(range.start), char_of(range.end))),
+            4 => choose(
+                layers
+                    .iter()
+                    .flat_map(|ranges| ranges.windows(2).map(|pair| pair[0].end..pair[1].start))
+                    .collect(),
+            )
+            .map(|gap| (char_of(gap.start), char_of(gap.end))),
+            _ => None,
+        }
+    }
+
+    fn input(start: usize, old_end: usize, new_end: usize) -> tree_sitter::InputEdit {
+        let zero = Point::new(0, 0);
+        tree_sitter::InputEdit {
+            start_byte: start,
+            old_end_byte: old_end,
+            new_end_byte: new_end,
+            start_position: zero,
+            old_end_position: zero,
+            new_end_position: zero,
+        }
+    }
+
+    fn range(start: usize, end: usize) -> Range {
+        Range {
+            start_byte: start,
+            end_byte: end,
+            start_point: Point::new(0, start),
+            end_point: Point::new(0, end),
+        }
+    }
+
+    fn html_layer() -> Layer {
+        let tree = parsed(Grammar::Php, &Rope::from_str(PHP_PAGE), None);
+        let Some(html) = tree.all().find_map(|layer| layer.layer) else {
+            panic!("no layer");
+        };
+        html.clone()
+    }
+
+    #[test]
+    fn a_layer_an_edit_emptied_stays_emptied() {
+        let mut layer = html_layer();
+        let second = layer.ranges[1];
+        layer.edit(&input(PHP_PAGE.len(), PHP_PAGE.len(), PHP_PAGE.len() + 1));
+        assert!(!layer.emptied);
+        layer.edit(&input(
+            second.start_byte,
+            second.end_byte,
+            second.start_byte,
+        ));
+        assert!(layer.emptied);
+        assert_eq!(layer.ranges.len(), 4);
+        layer.edit(&input(PHP_PAGE.len(), PHP_PAGE.len(), PHP_PAGE.len() + 1));
+        assert!(layer.emptied);
+    }
+
+    #[test]
+    fn a_layer_holds_bytes_up_to_the_end_of_any_of_its_ranges() {
+        let layer = html_layer();
+        for range in &layer.ranges {
+            let (start, end) = (range.start_byte, range.end_byte);
+            assert!(layer.holds(&(start..end)), "{start}..{end}");
+            assert!(layer.holds(&(start + 1..end)), "{start}..{end}");
+        }
+        let (first, second) = (layer.ranges[0], layer.ranges[1]);
+        assert!(!layer.holds(&(first.start_byte..second.end_byte)));
+    }
+
+    #[test]
+    fn a_host_holds_a_range_inside_one_of_its_own() {
+        let root = parsed(Grammar::Html, &Rope::from_str("<p>a</p>"), None);
+        let host = Host {
+            grammar: Grammar::Html,
+            tree: root.root.clone(),
+            ranges: vec![range(0, 5), range(10, 20)],
+            depth: 1,
+            key: None,
+            had: false,
+            dirty: Vec::new(),
+        };
+        assert!(host.holds(&range(0, 5)));
+        assert!(host.holds(&range(12, 20)));
+        assert!(host.holds(&range(10, 15)));
+        assert!(!host.holds(&range(3, 12)));
+        assert!(!host.holds(&range(4, 6)));
+    }
+
+    #[test]
+    fn shift_moves_bounds_past_an_edit_and_keeps_those_before() {
+        let shifted = |mut bytes: ops::Range<usize>, edit| {
+            shift(&mut bytes, &edit);
+            bytes
+        };
+        assert_eq!(shifted(10..20, input(0, 0, 5)), 15..25);
+        assert_eq!(shifted(0..5, input(5, 8, 6)), 0..5);
+        assert_eq!(shifted(0..3, input(5, 8, 6)), 0..3);
+        assert_eq!(shifted(4..9, input(5, 8, 6)), 4..7);
+        assert_eq!(shifted(6..7, input(5, 8, 10)), 5..10);
+    }
+
+    #[test]
+    fn overlap_steps_past_the_range_that_ends_first() {
+        let a = [range(0, 5), range(10, 15)];
+        assert!(overlap(&a, &[range(12, 20)]));
+        assert!(overlap(&[range(12, 20)], &a));
+        assert!(!overlap(&a, &[range(5, 10), range(15, 30)]));
+    }
+
+    #[test]
+    fn a_node_over_two_host_ranges_is_cut_at_the_gap() {
+        let source = "<p>0123456789ab</p>";
+        let tree = parsed(Grammar::Html, &Rope::from_str(source), None);
+        let Some(element) = tree.root.root_node().named_child(0) else {
+            panic!("no element");
+        };
+        let spans: Vec<(usize, usize)> =
+            intersect(&[range(0, 5), range(10, 30)], &[element], Children::All)
+                .into_iter()
+                .map(|range| (range.start_byte, range.end_byte))
+                .collect();
+        assert_eq!(spans, [(0, 5), (10, source.len())]);
+    }
+
+    #[test]
+    fn layers_read_back_after_many_edits_equal_eagerly_moved_ones() {
+        let source = "p *x*\n\n".repeat(4100);
+        let mut text = Rope::from_str(&source);
+        let mut syntax = crate::parse::Syntax::new(Grammar::Markdown);
+        let tree = parsed(Grammar::Markdown, &text, None);
+        let mut layers: Vec<Layer> = tree
+            .settled()
+            .iter()
+            .map(|layer| Layer::clone(layer))
+            .collect();
+        syntax.set_tree(tree);
+        for at in [2, 3] {
+            let changes = ChangeSet::from_edits(text.len_chars(), [Edit::insert(at, "y")])
+                .unwrap_or_else(|err| panic!("{err}"));
+            let input = crate::input_edits(&changes, &text, syntax.tree());
+            syntax.edit(&input);
+            eager(&mut layers, &input);
+            changes
+                .apply(&mut text)
+                .unwrap_or_else(|err| panic!("{err}"));
+            let Some(tree) = syntax.tree() else {
+                panic!("no tree");
+            };
+            let lazy: Vec<Seen> = tree.settled().iter().map(|layer| seen(layer)).collect();
+            let eager: Vec<Seen> = layers.iter().map(seen).collect();
+            assert!(lazy == eager, "after the insert at {at}");
+        }
+    }
+
     const PIECES: [&str; 17] = [
         "<p>a</p>\n",
         "<?php echo 1; ?>\n",
@@ -1406,7 +1602,13 @@ mod tests {
         fn incremental_layers_equal_a_fresh_parse(
             pieces in proptest::collection::vec(0..PIECES.len(), 1..14),
             edits in proptest::collection::vec(
-                (proptest::prelude::any::<proptest::sample::Index>(), 0usize..6, 0..=PIECES.len()),
+                (
+                    proptest::prelude::any::<proptest::sample::Index>(),
+                    0usize..6,
+                    0..=PIECES.len(),
+                    0u8..8,
+                    proptest::prelude::any::<proptest::sample::Index>(),
+                ),
                 1..4,
             ),
             grammar in proptest::sample::select(vec![Grammar::Php, Grammar::Html, Grammar::Markdown]),
@@ -1416,10 +1618,19 @@ mod tests {
             let mut text = Rope::from_str(&source);
             let mut syntax = crate::parse::Syntax::new(grammar);
             syntax.set_tree(parsed(grammar, &text, None));
-            for (at, deleted, inserted) in edits {
+            for (at, deleted, inserted, mode, pick) in edits {
                 let len = text.len_chars();
-                let from = at.index(len + 1);
-                let to = (from + deleted).min(len);
+                let ranges: Vec<Vec<ops::Range<usize>>> = syntax
+                    .tree()
+                    .into_iter()
+                    .flat_map(Tree::all)
+                    .filter_map(|layer| layer.layer)
+                    .map(byte_ranges)
+                    .collect();
+                let (from, to) = place(&ranges, &text, mode, pick, deleted).unwrap_or_else(|| {
+                    let from = at.index(len + 1);
+                    (from, (from + deleted).min(len))
+                });
                 let with = table.get(inserted).copied().unwrap_or_default();
                 let changes = ChangeSet::from_edits(len, [Edit::replace(from, to, with)])
                     .unwrap_or_else(|err| panic!("{err}"));

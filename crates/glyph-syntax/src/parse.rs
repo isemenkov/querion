@@ -543,6 +543,60 @@ fn c() {}
         );
     }
 
+    /// The tree of `source` edited by inserting `inserts` at their bytes
+    /// and the tree parsed from it.
+    fn edited_pair(grammar: Grammar, source: &str, inserts: &[(usize, &str)]) -> (Tree, Tree) {
+        let before = Rope::from_str(source);
+        let Some(mut old) = parse(grammar, &before, None) else {
+            panic!("no tree");
+        };
+        let edits = inserts
+            .iter()
+            .map(|&(at, text)| glyph_core::Edit::insert(before.byte_to_char(at), text));
+        let changes = glyph_core::ChangeSet::from_edits(before.len_chars(), edits)
+            .unwrap_or_else(|err| panic!("{err}"));
+        old.edit(&crate::input_edits(&changes, &before, Some(&old)));
+        let mut after = before;
+        changes
+            .apply(&mut after)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let Some(new) = parse(grammar, &after, Some(&old)) else {
+            panic!("no tree");
+        };
+        (old, new)
+    }
+
+    #[test]
+    fn changes_apart_stay_apart() {
+        let (old, new) = edited_pair(
+            Grammar::Rust,
+            "fn a() {}\nfn b() {}\n",
+            &[(8, "1"), (18, "1")],
+        );
+        let changed = changed_bytes(&old, &new);
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert!(changed[0].end < 11 && changed[1].start >= 11, "{changed:?}");
+    }
+
+    #[test]
+    fn changes_kept_from_a_parse_hold_only_against_its_old_tree() {
+        let (old, new) = edited_pair(Grammar::Html, "<p>a</p>\n<p>b</p>\n", &[(4, "<i>x</i>")]);
+        assert_ne!(changed_bytes(&old, &new), Vec::<Range<usize>>::new());
+        assert_eq!(changed_bytes(&new, &new), Vec::<Range<usize>>::new());
+    }
+
+    #[test]
+    fn the_documents_own_tree_has_depth_zero() {
+        let text = Rope::from_str("<script>a;</script>");
+        let tree = parse(Grammar::Html, &text, None);
+        let depths: Vec<u8> = tree
+            .iter()
+            .flat_map(Tree::all)
+            .map(|layer| layer.depth())
+            .collect();
+        assert_eq!(depths, [0, 1]);
+    }
+
     #[test]
     fn copies_are_equal_and_separate_parses_are_not() {
         let text = Rope::from_str("{}");

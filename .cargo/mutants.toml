@@ -27,7 +27,11 @@ exclude_re = [
     # An empty capture fills no bytes.
     'replace < with <= in highlights$',
     # descendant_for_byte_range only gives nodes ending after the byte, and so their parents.
-    'indent\.rs:\d+:55: replace < with <= in indent_for_newline$',
+    'indent\.rs:\d+:55: replace < with <= in indent_in$',
+    # A header's statement holds the delimited node around the byte only when that node's closer is missing right at the byte; no indents query matches there.
+    'indent\.rs:\d+:21: replace && with \|\| in indent_in$',
+    # descendant_for_byte_range takes only nodes ending past the start, so at..at finds the node at..at + 1 does.
+    'indent\.rs:\d+:62: replace \+ with \* in header_before$',
     # The first non-space byte after the opener stops the trim before `end` reaches `start`.
     'replace > with >= in between_brackets$',
     # The token estimate is only a capacity hint for the interner.
@@ -67,4 +71,59 @@ exclude_re = [
     'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace \+ with \* in Framer::feed$',
     'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace > with (<|==|>=) in Framer::feed$',
     'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace <impl Drop for Framer>::drop with \(\)$',
+    # The walk reaches only nodes ending past the range's start: goto_first_child_for_byte skips those ending at it, and siblings start past it.
+    'block\.rs:\d+:69: replace < with <= in code_blocks$',
+    'block\.rs:\d+:75: replace \+ with \* in code_blocks$',
+    # A sibling starting at the range's end, or a one-line node walked into, adds no multi-line block.
+    'block\.rs:\d+:47: replace < with <= in code_blocks$',
+    'block\.rs:\d+:56: replace > with >= in code_blocks$',
+    # A block starts with a non-blank token, and the byte after its trimmed end is blank or the text's end, on the same line.
+    'block\.rs:\d+:(10|15): replace > with >= in multi_line$',
+    'block\.rs:\d+:49: replace - with / in multi_line$',
+    # Tree-sitter's points count rows and byte columns as advance_rows does, so counting from any node before the byte gives the same point.
+    'edit\.rs:\d+:30: replace > with >= in tree_point$',
+    'replace match guard child\.start_byte\(\) <= byte with (true|false) in tree_point$',
+    'edit\.rs:\d+:47: replace <= with > in tree_point$',
+    # A capture outside the clips paints no byte: the paint loop cuts each one to them.
+    'highlight\.rs:\d+:42: replace && with \|\| in highlights$',
+    # A Vue script block holds only its own script layer: the ECMAScript grammars inject nothing.
+    'replace && with \|\| in programs$',
+    # Editing a layer wholly before the edit changes none of it.
+    'replace Layer::moves -> bool with true$',
+    # No bound reaches GONE: tree-sitter gives it only on 32-bit overflow, and edit_range moves a bound past the edit to its new end or later.
+    'inject\.rs:\d+:68: replace < with <= in Layer::edit$',
+    'inject\.rs:\d+:47: replace && with \|\| in touched_before_new_ranges$',
+    'inject\.rs:\d+:67: replace < with <= in touched_before_new_ranges$',
+    # A touch over no bytes adds a change where nothing changed: tree-sitter only reads more again.
+    'inject\.rs:\d+:19: replace < with <= in touched_before_new_ranges$',
+    # Every caller drops empty clips; a range starting at the bytes' end only adds one.
+    'inject\.rs:\d+:50: replace < with <= in Layer::clips$',
+    # A bound at the edit's start stays there: the edit's start position is that bound's point.
+    'inject\.rs:\d+:(30|32): replace > with >= in edit_range$',
+    # Only single layers' spans are read; span_of gives combined ones'.
+    'delete match arm \(Some\(first\), Some\(last\)\) in span_of$',
+    # Merging more ranges only widens the bytes searched again.
+    'replace match guard range\.start <= last\.end with true in dirty$',
+    'inject\.rs:\d+:39: replace <= with > in dirty$',
+    # A claim that only meets a layer's span or an empty range searched makes the search take the layer in and find it again.
+    'inject\.rs:\d+:38: replace < with <= in Injections::touches$',
+    'inject\.rs:\d+:36: replace \|\| with && in injections$',
+    # An empty range pushes nothing, and the hosts it steps past end before every later range.
+    'inject\.rs:\d+:31: replace < with (<=|==) in intersect$',
+    # A host ending at the range's start holds none of it, and the start moved to a host's start is already there.
+    'inject\.rs:\d+:36: replace > with >= in intersect$',
+    'inject\.rs:\d+:41: replace < with <= in intersect$',
+    # At a host's end both branches push the same range, and later ranges start past that host; the outer check already gives start < end.
+    'inject\.rs:\d+:40: replace < with <= in intersect$',
+    'inject\.rs:919:45: replace < with <= in intersect$',
+    # With no layers an edit has nothing to move; at the edit's start both branches give the start.
+    'layers\.rs:\d+:23: replace > with >= in Layers::edit$',
+    'layers\.rs:\d+:20: replace > with >= in moved_byte$',
+    # A layer starting at `below` is one of the few more `over` may give.
+    'layers\.rs:\d+:64: replace < with <= in Base::over$',
+    'layers\.rs:\d+:52: replace < with <= in Inner::over$',
+    # Each replays a layer from the same or an older copy: the same layer, only slower.
+    'replace match guard (moved\.at == at|at == 0) with false in Inner::get$',
+    'layers\.rs:268:25: replace <= with > in Inner::replay$',
+    'layers\.rs:\d+:29: replace > with (<|>=) in Inner::replay$',
 ]

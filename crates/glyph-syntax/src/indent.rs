@@ -443,6 +443,20 @@ mod tests {
     }
 
     #[test]
+    fn a_header_reads_only_its_own_line() {
+        let python = |marked| indent(Grammar::Python, marked);
+        assert_eq!(python("|def f():\n"), None);
+        assert_eq!(python("def f():|"), at(0, false));
+    }
+
+    #[test]
+    fn a_header_inside_a_delimited_node_indents_from_its_own_line() {
+        let lua = |marked| indent(Grammar::Lua, marked);
+        assert_eq!(lua("t = {\n  if x then|\n}\n"), at(1, false));
+        assert_eq!(lua("f(\n  if x then|\n)\n"), at(1, false));
+    }
+
+    #[test]
     fn sql_parens_case_and_begin_blocks() {
         let sql = |marked| indent(Grammar::Sql, marked);
         assert_eq!(sql("CREATE TABLE t (|\n    a int\n);\n"), at(0, false));
