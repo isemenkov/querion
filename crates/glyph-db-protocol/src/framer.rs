@@ -138,10 +138,6 @@ impl Framer {
 
     /// Adds bytes read from the stream, split anywhere.
     pub fn feed(&mut self, bytes: &[u8]) {
-        if self.start == self.buffer.len() {
-            self.buffer.clear();
-            self.start = 0;
-        }
         let needed = self.buffer.len() + bytes.len();
         if self.wiping && needed > self.buffer.capacity() {
             let mut grown = Vec::with_capacity(needed.saturating_mul(2));
@@ -222,6 +218,22 @@ mod tests {
         assert_eq!(framer.next_frame().map(|got| got.is_some()), Ok(true));
         assert!(!holds(&framer));
         assert_eq!(framer.buffer, b"");
+    }
+
+    #[test]
+    fn a_wiping_framer_zeroes_a_frame_once_cut() {
+        let frame = encode(&"hunter2").unwrap_or_else(|err| panic!("{err}"));
+        let mut framer = Framer::wiping();
+        for _ in 0..3 {
+            framer.feed(&frame);
+        }
+        assert_eq!(framer.next_frame().map(|got| got.is_some()), Ok(true));
+        assert_eq!(framer.start, frame.len());
+        assert!(framer.buffer[..frame.len()].iter().all(|&byte| byte == 0));
+        assert_eq!(
+            framer.buffer[frame.len()..],
+            [&frame[..], &frame[..]].concat()
+        );
     }
 
     #[test]

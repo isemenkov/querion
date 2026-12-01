@@ -78,3 +78,16 @@ fn arguments(rest: &str) -> Vec<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_and_comment_lines_have_no_keyword() {
+        for line in ["", "  \t", "#", "  # Host a"] {
+            assert_eq!(keyword(line), None, "{line:?}");
+        }
+        assert_eq!(keyword(" Host=a"), Some(("Host", "a")));
+    }
+}

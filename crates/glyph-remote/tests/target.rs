@@ -45,13 +45,52 @@ fn a_tilde_path_is_relative_to_the_home() {
         PathBuf::from("/home/me/code/x")
     );
     assert_eq!(
-        home("").resolve(Path::new("/home/me")),
-        PathBuf::from("/home/me")
+        home("").resolve(Path::new("/home/me")).as_os_str(),
+        "/home/me"
     );
     assert_eq!(
         absolute("/~x").resolve(Path::new("/h")),
         PathBuf::from("/~x")
     );
+}
+
+#[test]
+fn a_target_at_the_home_prints_no_path() {
+    let target = parse("ssh://me@box").unwrap();
+    assert_eq!(target.to_string(), "ssh://me@box");
+    let moved = target.with_path(home("x"));
+    assert_eq!(moved.path, home("x"));
+    assert_eq!(moved.to_string(), "ssh://me@box/~/x");
+}
+
+#[test]
+fn a_signed_port_is_refused() {
+    assert_eq!(
+        parse("ssh://box:+1"),
+        Err(TargetError::BadPort("+1".to_owned()))
+    );
+}
+
+#[test]
+fn target_errors_say_what_is_wrong() {
+    let cases = [
+        (TargetError::NotSsh, "a target starts with ssh://"),
+        (TargetError::NoHost, "the target names no host"),
+        (
+            TargetError::BadHost("-x".to_owned()),
+            "\"-x\" is not a host name",
+        ),
+        (
+            TargetError::BadUser("a b".to_owned()),
+            "\"a b\" is not a user name",
+        ),
+        (TargetError::BadPort("0".to_owned()), "\"0\" is not a port"),
+        (TargetError::BadEscape, "the target has a bad % escape"),
+        (TargetError::Nul, "the target path holds a NUL byte"),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+    }
 }
 
 #[test]

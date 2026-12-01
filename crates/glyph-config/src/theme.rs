@@ -157,6 +157,15 @@ mod tests {
             dark.syntax.get("keyword"),
             Some(&SyntaxStyle::from(Color::rgb(0xcf, 0x8e, 0x6d)))
         );
+        let color = Color::rgb(1, 2, 3);
+        assert_eq!(
+            SyntaxStyle::from(color),
+            SyntaxStyle {
+                color: Some(color),
+                bold: false,
+                italic: false,
+            }
+        );
         assert_eq!(
             dark.syntax.get("constant"),
             Some(&SyntaxStyle {

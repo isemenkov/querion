@@ -2137,6 +2137,17 @@ fn flat_symbols_nest_by_containment() {
 }
 
 #[test]
+fn a_container_ranks_one_above_what_it_names() {
+    let items: Vec<SymbolInformation> = serde_json::from_value(json!([
+        information("A", 19, range((0, 0), (9, 1)), None),
+        information("a", 12, range((0, 0), (9, 1)), Some("A")),
+        information("inner", 13, range((0, 0), (9, 1)), Some("a")),
+    ]))
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(tie_ranks(&items), [0, 1, 2]);
+}
+
+#[test]
 fn flat_symbols_whose_names_name_each_other_still_nest() {
     let mut client = symbolic();
     let symbols = document_symbols(
@@ -2307,6 +2318,16 @@ fn volar_requests_become_events_and_answers_go_back_wrapped() {
             id: RawJson("2".to_owned()),
             command: "_vue:getComponentNames".to_owned(),
             args: RawJson(r#"["/w/a.vue"]"#.to_owned()),
+        }]
+    );
+    let array_id =
+        json!({"jsonrpc": "2.0", "method": "tsserver/request", "params": [[3], "_vue:x", null]});
+    assert_eq!(
+        receive(&mut volar, &array_id),
+        [Event::TsserverRequest {
+            id: RawJson("[3]".to_owned()),
+            command: "_vue:x".to_owned(),
+            args: RawJson("null".to_owned()),
         }]
     );
     volar.tsserver_response(

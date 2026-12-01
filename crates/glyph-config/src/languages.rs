@@ -1301,6 +1301,12 @@ mod tests {
             )])
         );
         assert_eq!(
+            parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nlanguage-server = 1\n"),
+            Err(vec![format!(
+                "{FILE}:4: language.language-server: invalid type: integer `1`, expected a table or an array of tables such as {{ command = \"clangd\" }}"
+            )])
+        );
+        assert_eq!(
             parse(
                 "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\n[language.language-server.initialization-options]\nwhen = 1979-05-27\n"
             ),

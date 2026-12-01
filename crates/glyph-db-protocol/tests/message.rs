@@ -373,6 +373,25 @@ fn over_long_names_are_cut_and_their_origin_dropped() {
 }
 
 #[test]
+fn the_limits_are_their_sizes() {
+    assert_eq!(PAGE_WEIGHT, 1_048_576);
+    let exact = |last: usize| {
+        let mut row = vec![Cell::text(&vec![1; 65_496]); 63];
+        row.push(Cell::text(&vec![1; last]));
+        row
+    };
+    let mut row = exact(65_496);
+    assert_eq!(row_weight(&row), 4_194_304);
+    fit_row(&mut row);
+    assert_eq!(row, exact(65_496));
+    let mut row = exact(65_497);
+    fit_row(&mut row);
+    assert_eq!(row_weight(&row), 4_194_304);
+    let long = Error::new("e".repeat(65_537));
+    assert_eq!(long.message.len(), 65_536);
+}
+
+#[test]
 fn errors_point_at_chars_and_stay_short() {
     let error = Error::new("near").with_code("1").at("sélect x", 4);
     assert_eq!(error.position, Some(3));
@@ -466,4 +485,8 @@ fn what_is_not_hexadecimal_is_no_answer() {
     for text in ["\"6\"", "\"6g\"", "\"6A\"", "\"é\"", "7", "null"] {
         assert!(decode::<Answer>(text.as_bytes()).is_err(), "{text}");
     }
+    let err = serde_json::from_str::<Answer>("7")
+        .err()
+        .map_or_default(|err| err.to_string());
+    assert!(err.contains("expected an answer"), "{err}");
 }

@@ -56,6 +56,25 @@ fn oversized_and_empty_lengths_are_refused() {
     assert_eq!(framer.next_packet(), Ok(None));
 }
 
+#[test]
+fn the_limit_is_four_mebibytes() {
+    let mut framer = Framer::new();
+    framer.feed(&4_194_304_u32.to_be_bytes());
+    assert_eq!(framer.next_packet(), Ok(None));
+    let mut framer = Framer::new();
+    framer.feed(&4_194_305_u32.to_be_bytes());
+    assert_eq!(framer.next_packet(), Err(FrameError::TooLarge(4_194_305)));
+}
+
+#[test]
+fn frame_errors_say_what_is_wrong() {
+    assert_eq!(
+        FrameError::TooLarge(4_194_305).to_string(),
+        "sftp packet of 4194305 bytes is over 4194304"
+    );
+    assert_eq!(FrameError::Empty.to_string(), "empty sftp packet");
+}
+
 proptest! {
     #[test]
     fn any_split_gives_the_same_packets(

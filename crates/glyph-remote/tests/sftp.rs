@@ -52,6 +52,30 @@ fn version_lists_the_known_extensions() {
 }
 
 #[test]
+fn each_known_extension_is_read_alone() {
+    let only = |name: &[u8]| {
+        let packet = encode_version(3, &[(name.to_vec(), b"1".to_vec())]);
+        decode_version(&payload(&packet)).map(|(_, extensions)| extensions)
+    };
+    let none = Extensions::default();
+    assert_eq!(
+        only(b"fsync@openssh.com"),
+        Ok(Extensions {
+            fsync: true,
+            ..none
+        })
+    );
+    assert_eq!(
+        only(b"limits@openssh.com"),
+        Ok(Extensions {
+            limits: true,
+            ..none
+        })
+    );
+    assert_eq!(only(b"statvfs@openssh.com"), Ok(none));
+}
+
+#[test]
 fn a_status_without_message_still_decodes() {
     let bytes = [101, 0, 0, 0, 7, 0, 0, 0, 2];
     assert_eq!(
@@ -89,6 +113,19 @@ fn bad_payloads_are_refused() {
         decode_version(&[1, 0, 0, 0, 3]),
         Err(DecodeError::UnknownType(1))
     );
+}
+
+#[test]
+fn decode_errors_say_what_is_wrong() {
+    let cases = [
+        (DecodeError::Short, "sftp packet ends early"),
+        (DecodeError::UnknownType(99), "unknown sftp packet type 99"),
+        (DecodeError::Trailing(2), "sftp packet has 2 bytes too many"),
+        (DecodeError::BadText, "sftp packet text is not UTF-8"),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+    }
 }
 
 #[test]
@@ -146,6 +183,10 @@ fn mode_bits_tell_the_file_type() {
     assert!(Attrs::mode(0o040_755).is_dir());
     assert!(Attrs::mode(0o120_777).is_symlink());
     assert!(!Attrs::default().is_regular());
+    let file = Attrs::mode(0o100_644);
+    assert!(!file.is_dir());
+    assert!(!file.is_symlink());
+    assert_eq!(OpenFlags::READ.with(OpenFlags::READ), OpenFlags::READ);
     assert_eq!(
         OpenFlags::WRITE
             .with(OpenFlags::CREAT)

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.19] - 2026-12-01 (untagged)
+
+### Changed
+
+- The mutants the 2026-11-30 mutation run missed in the SSH remote,
+  database helper protocol, language server client and config readers
+  are covered: new tests for packet framing and its limits, SFTP
+  extensions and file types, remote targets, row and error limits and
+  error texts; a buffer reset no input reached removed, and the
+  equivalent ones excluded from mutation runs with their reasons.
+
 ## [0.12.18] - 2026-12-01 (untagged)
 
 ### Changed

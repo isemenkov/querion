@@ -40,10 +40,6 @@ impl Framer {
 
     /// Adds bytes read from the stream, split anywhere.
     pub fn feed(&mut self, bytes: &[u8]) {
-        if self.start > 0 && self.start == self.buffer.len() {
-            self.buffer.clear();
-            self.start = 0;
-        }
         self.buffer.extend_from_slice(bytes);
     }
 
@@ -75,5 +71,25 @@ impl Framer {
             self.start = 0;
         }
         Ok(Some(payload))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_packets_leave_the_buffer() {
+        let packet = [0, 0, 0, 3, 1, 2, 3];
+        let mut framer = Framer::new();
+        for _ in 0..100 {
+            framer.feed(&packet);
+            framer.feed(&packet[..2]);
+            assert_eq!(framer.next_packet(), Ok(Some(vec![1, 2, 3])));
+            assert_eq!(framer.buffer.len(), 2);
+            framer.feed(&packet[2..]);
+            assert_eq!(framer.next_packet(), Ok(Some(vec![1, 2, 3])));
+            assert_eq!(framer.buffer.len(), 0);
+        }
     }
 }

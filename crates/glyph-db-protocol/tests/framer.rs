@@ -60,6 +60,18 @@ fn a_length_over_the_limit_is_refused() {
 }
 
 #[test]
+fn frame_errors_say_what_is_wrong() {
+    assert_eq!(
+        FrameError::TooLarge(67_108_865).to_string(),
+        "a message of 67108865 bytes is over 67108864"
+    );
+    assert_eq!(
+        FrameError::Json.to_string(),
+        "a message cannot be written as JSON"
+    );
+}
+
+#[test]
 fn an_unreadable_payload_says_where_and_not_what() {
     let err = decode::<ToHelper>(br#"{"Execute":"hunter2"}"#)
         .err()

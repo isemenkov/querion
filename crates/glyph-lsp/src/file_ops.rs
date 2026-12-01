@@ -131,6 +131,20 @@ mod tests {
     }
 
     #[test]
+    fn a_registered_filter_keeps_its_kind() {
+        let kind = |matches: Option<&str>| {
+            let filter: FileOperationFilter = serde_json::from_value(serde_json::json!({
+                "pattern": {"glob": "**", "matches": matches}
+            }))
+            .unwrap_or_else(|err| panic!("{err}"));
+            FileFilter::of(&filter).kind
+        };
+        assert_eq!(kind(Some("file")), Some(FileKind::File));
+        assert_eq!(kind(Some("folder")), Some(FileKind::Folder));
+        assert_eq!(kind(None), None);
+    }
+
+    #[test]
     fn folders_case_and_scheme_are_kept_to() {
         let folders = filter("**", Some(FileKind::Folder), false);
         assert!(folders.matches("/w/src", true));
