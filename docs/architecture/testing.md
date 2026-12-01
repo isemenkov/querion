@@ -284,9 +284,8 @@ Limits and constants are tested with literal values (`4096`,
 
 Records the date of the last run and the commit it tested,
 `Last run: YYYY-MM-DD (<commit>)`; `ci/mutants-due.sh due` reads it.
-The 2026-11-08 run's commit was not recorded.
 
-Last run: 2026-11-08
+Last run: 2026-11-30 (9c41789)
 
 ## Test health check
 
