@@ -96,15 +96,24 @@ git signs, `LineHunk { base, current }` in rope lines, sorted.
 `&str` when in one chunk), Myers, then `postprocess_with_heuristic`
 with the indent heuristic (tab width 8, as git's), so hunk edges match
 `git diff`. Equal lines at both ends, but for `SLIDE_CONTEXT` (128),
-are found by comparing chunks and left out first. `line_count` leaves
-out the empty line ropey counts after a final break, as git does.
+are found by comparing chunks and left out first. A hunk can slide
+through a run of equal lines past that edge, where the lines left out
+would move it (the heuristic slides a group as far as it goes, then
+picks one of the last 100 positions, scoring 20 lines around each):
+when the first or last hunk lands within `SLIDE_REACH` (122) lines of
+a trimmed edge, that end is diffed again with four times the context,
+until none does (change
+[233](../plans/changes/233-diff-trim-slide-edge.md)). Beyond that
+reach the trimmed hunks are the whole diff's; a group aligned with a
+removal lands as over the whole texts. `line_count` leaves out the
+empty line ropey counts after a final break, as git does.
 Tests: hunks recorded from `git diff --no-index -U0` for fixed pairs
 (sliders the indent heuristic moves included), a property that the
 base with each hunk's lines replaced is the current text, one that
 trimmed hunks equal the whole diff for edits over 128 lines from both
-ends, and `common` over hand-split chunks. Known gap: a hunk that
-slides through more than 128 equal lines stops at the trimmed edge
-(change [233](../plans/changes/233-diff-trim-slide-edge.md)). Numbers in
+ends, one that they do for edits in and next to runs of 100 to 400
+equal lines, the case of change 227 pinned to `git diff`'s lines, and
+`equal_ends` and `common` over hand-split chunks. Numbers in
 [git.md](git.md#diff-measurements).
 
 ## Graphemes

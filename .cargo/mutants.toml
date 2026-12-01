@@ -30,8 +30,6 @@ exclude_re = [
     'indent\.rs:\d+:55: replace < with <= in indent_for_newline$',
     # The first non-space byte after the opener stops the trim before `end` reaches `start`.
     'replace > with >= in between_brackets$',
-    # A tail one line longer only matters when a hunk slides past the trimmed edge, where trimming already differs from the whole diff.
-    'diff\.rs:\d+:86: replace \+ with \* in lines$',
     # The token estimate is only a capacity hint for the interner.
     'replace <impl TokenSource for TextLines<.a>>::estimate_tokens -> u32 with [01]$',
     # similar's word diff never gives two changed runs that touch, so join never merges.

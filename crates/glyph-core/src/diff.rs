@@ -70,10 +70,20 @@ fn concat(slices: &impl ops::Index<usize, Output = str>, range: ops::Range<usize
     range.map(|index| &slices[index]).collect()
 }
 
-/// Equal lines kept around the changed part of two texts, so hunk edges
-/// slide as they would over the whole texts: imara-diff's indent
-/// heuristic tries 100 positions and scores 20 lines around each.
+/// Equal lines first kept around the changed part of two texts, more
+/// than `SLIDE_REACH`, so a hunk that does not slide is clear of the
+/// trimmed edges.
 const SLIDE_CONTEXT: usize = 128;
+
+/// How close to a trimmed edge a hunk may land only because the lines
+/// past the edge were left out. imara-diff 0.2 slides a group as far
+/// down as the lines allow, then its indent heuristic picks one of the
+/// last 100 positions (`MAX_SLIDING`), scoring each by the line at it
+/// and the 20 lines before and after it (`MAX_BLANKS`), plus the one
+/// that tells 20 blanks from the start or end of the text. A group it
+/// aligns with a removal instead lands where it would over the whole
+/// texts, since no lines past the edges change.
+const SLIDE_REACH: usize = 122;
 
 /// Lines `base` of one text replaced by lines `current` of another;
 /// one side may be empty.
@@ -88,23 +98,59 @@ pub struct LineHunk {
 /// Lines are compared with their line breaks, so a changed ending is a
 /// change. Line numbers are the rope's. Equal lines at both ends, but
 /// for `SLIDE_CONTEXT`, are left out before the diff, so a few changes
-/// in a large text are quick.
+/// in a large text are quick. When a hunk lands within `SLIDE_REACH` of
+/// a trimmed edge, that end is diffed again with four times the context,
+/// until no hunk does, so the hunks are those of the whole texts.
 #[must_use]
 pub fn lines(base: &Rope, current: &Rope) -> Vec<LineHunk> {
     let (base, current) = (base.slice(..), current.slice(..));
+    let (equal_head, equal_tail) = equal_ends(base, current);
+    let end = line_count(base);
+    let (mut above, mut below) = (SLIDE_CONTEXT, SLIDE_CONTEXT);
+    loop {
+        let head = equal_head.saturating_sub(above);
+        let tail = equal_tail.saturating_sub(below);
+        let hunks = middle_hunks(base, current, head, tail);
+        let top = head > 0
+            && hunks
+                .first()
+                .is_some_and(|hunk| hunk.base.start < head + SLIDE_REACH);
+        let bottom = tail > 0
+            && hunks
+                .last()
+                .is_some_and(|hunk| hunk.base.end + SLIDE_REACH > end - tail);
+        if !top && !bottom {
+            return hunks;
+        }
+        if top {
+            above *= 4;
+        }
+        if bottom {
+            below *= 4;
+        }
+    }
+}
+
+/// The lines equal at the start and at the end of two texts.
+fn equal_ends(base: RopeSlice<'_>, current: RopeSlice<'_>) -> (usize, usize) {
     let prefix = common(base.chunks(), current.chunks(), true);
-    let head = base
-        .byte_to_line(prefix)
-        .min(current.byte_to_line(prefix))
-        .saturating_sub(SLIDE_CONTEXT);
+    let head = base.byte_to_line(prefix).min(current.byte_to_line(prefix));
     let rest = base.len_bytes().min(current.len_bytes()) - prefix;
     let suffix = common(ends(base), ends(current), false).min(rest);
     let tail_of = |text: RopeSlice<'_>| {
         line_count(text).saturating_sub(text.byte_to_line(text.len_bytes() - suffix) + 1)
     };
-    let tail = tail_of(base)
-        .min(tail_of(current))
-        .saturating_sub(SLIDE_CONTEXT);
+    (head, tail_of(base).min(tail_of(current)))
+}
+
+/// The hunks of two texts without their first `head` and last `tail`
+/// lines, in lines of the whole texts.
+fn middle_hunks(
+    base: RopeSlice<'_>,
+    current: RopeSlice<'_>,
+    head: usize,
+    tail: usize,
+) -> Vec<LineHunk> {
     let inner = |text: RopeSlice<'_>| -> (usize, usize) {
         (
             text.line_to_char(head),
@@ -583,6 +629,85 @@ mod tests {
         }
     }
 
+    fn unique(prefix: &str, count: usize) -> Vec<String> {
+        (0..count).map(|n| format!("{prefix}{n}")).collect()
+    }
+
+    #[test]
+    fn a_hunk_sliding_through_a_run_past_the_trimmed_edge_lands_as_in_the_whole_diff() {
+        let run = vec!["a".to_owned(); 300];
+        let shorter = vec!["a".to_owned(); 299];
+        let longer = vec!["a".to_owned(); 301];
+        for current_run in [&shorter, &longer] {
+            for run_after in [true, false] {
+                let text = |changed: &str, run: &[String]| {
+                    let near = unique("near ", 10);
+                    let changed = [changed.to_owned()];
+                    let middle: [&[String]; 3] = if run_after {
+                        [&changed, &near, run]
+                    } else {
+                        [run, &near, &changed]
+                    };
+                    let mut lines = unique("head ", 150);
+                    lines.extend(middle.concat());
+                    lines.extend(unique("tail ", 150));
+                    rope_of_lines(&lines)
+                };
+                let (base, current) = (text("old", &run), text("new", current_run));
+                assert_eq!(
+                    lines(&base, &current),
+                    untrimmed(&base, &current),
+                    "run of {} after the change: {run_after}",
+                    current_run.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deletion_sliding_to_the_end_of_a_run_lands_where_git_diff_puts_it() {
+        let mut base = unique("head ", 150);
+        base.push("old".to_owned());
+        base.extend(unique("near ", 10));
+        let mut current = base.clone();
+        current[150] = "new".to_owned();
+        base.extend(vec!["a".to_owned(); 300]);
+        current.extend(vec!["a".to_owned(); 299]);
+        base.extend(unique("tail ", 150));
+        current.extend(unique("tail ", 150));
+        assert_eq!(
+            lines(&rope_of_lines(&base), &rope_of_lines(&current)),
+            vec![hunk(150..151, 150..151), hunk(460..461, 460..460)]
+        );
+    }
+
+    #[test]
+    fn equal_ends_count_whole_equal_lines() {
+        for (base, current, head, tail) in [
+            (
+                format!("{}b\n{}", "a\n".repeat(200), "a\n".repeat(200)),
+                format!("{}c\n{}", "a\n".repeat(200), "a\n".repeat(200)),
+                200,
+                200,
+            ),
+            (
+                format!("b\n{}", "a\n".repeat(200)),
+                format!("c\n{}", "a\n".repeat(200)),
+                0,
+                200,
+            ),
+            ("a\nb".to_owned(), "a\nc".to_owned(), 1, 0),
+            ("a\n".repeat(100), "b\n".repeat(100), 0, 0),
+        ] {
+            let (base, current) = (Rope::from_str(&base), Rope::from_str(&current));
+            assert_eq!(
+                equal_ends(base.slice(..), current.slice(..)),
+                (head, tail),
+                "{base:?}"
+            );
+        }
+    }
+
     fn shared(a: &[&str], b: &[&str], forward: bool) -> usize {
         if forward {
             common(a.iter().copied(), b.iter().copied(), true)
@@ -676,6 +801,39 @@ mod tests {
             }
             let (base, current) = (rope_of_lines(&base), rope_of_lines(&current));
             prop_assert!(base.chunks().count() > 1);
+            prop_assert_eq!(lines(&base, &current), untrimmed(&base, &current));
+        }
+
+        #[test]
+        fn hunks_sliding_through_long_runs_equal_the_whole_diff(
+            segments in proptest::collection::vec(
+                (
+                    proptest::collection::vec(
+                        prop::sample::select(vec!["b", "{", "}", "    b", ""]),
+                        0..20,
+                    ),
+                    prop::sample::select(vec!["a", "    a", "", "}"]),
+                    100usize..400,
+                    -1isize..=1,
+                    any::<bool>(),
+                ),
+                1..4,
+            ),
+        ) {
+            let (mut base, mut current) = (unique("head ", 150), unique("head ", 150));
+            for (lead, line, len, change, edit_lead) in segments {
+                let lead: Vec<String> = lead.iter().map(|line| (*line).to_owned()).collect();
+                base.extend(lead.iter().cloned());
+                current.extend(lead);
+                if edit_lead {
+                    current.push("changed".to_owned());
+                }
+                base.extend(std::iter::repeat_n(line.to_owned(), len));
+                current.extend(std::iter::repeat_n(line.to_owned(), len.saturating_add_signed(change)));
+            }
+            base.extend(unique("tail ", 150));
+            current.extend(unique("tail ", 150));
+            let (base, current) = (rope_of_lines(&base), rope_of_lines(&current));
             prop_assert_eq!(lines(&base, &current), untrimmed(&base, &current));
         }
     }

@@ -1,7 +1,9 @@
 //! The line diff of the git signs on generated Rust-like text of 1 MiB
 //! and 256 MiB (the whole-file limit): one changed line, every tenth
-//! line changed and every 37th removed, and no change; and the changed
-//! words of 1000 line pairs with a few words changed each.
+//! line changed and every 37th removed, and no change; one changed
+//! line, then 10 lines on a run of 300 equal lines with one removed,
+//! whose hunk slides past the trimmed edge; and the changed words of 1000
+//! line pairs with a few words changed each.
 
 #![allow(clippy::expect_used)]
 
@@ -20,6 +22,8 @@ struct Texts {
     base: Rope,
     one: Rope,
     many: Rope,
+    run: Rope,
+    slid: Rope,
 }
 
 static SMALL: LazyLock<Texts> = LazyLock::new(|| texts(MIB));
@@ -50,10 +54,20 @@ fn texts(size: usize) -> Texts {
     let mut one = base.clone();
     let middle = base[..base.len() / 2].rfind('\n').map_or(0, |at| at + 5);
     one.replace_range(middle..=middle, "X");
+    let mut run = one.clone();
+    let mut slid = base.clone();
+    let after = base[middle..]
+        .match_indices('\n')
+        .nth(10)
+        .map_or(base.len(), |(at, _)| middle + at + 1);
+    run.insert_str(after, &"    a\n".repeat(300));
+    slid.insert_str(after, &"    a\n".repeat(299));
     Texts {
         base: Rope::from_str(&base),
         one: Rope::from_str(&one),
         many: Rope::from_str(&many),
+        run: Rope::from_str(&run),
+        slid: Rope::from_str(&slid),
     }
 }
 
@@ -76,6 +90,11 @@ fn run(bencher: Bencher, texts: &'static LazyLock<Texts>, pick: fn(&Texts) -> &R
     bencher.bench(|| black_box(lines(&texts.base, pick(texts))));
 }
 
+fn slide(bencher: Bencher, texts: &'static LazyLock<Texts>) {
+    let texts = &**texts;
+    bencher.bench(|| black_box(lines(&texts.run, &texts.slid)));
+}
+
 #[divan::bench]
 fn one_change_1mib(bencher: Bencher) {
     run(bencher, &SMALL, |texts| &texts.one);
@@ -91,6 +110,11 @@ fn same_1mib(bencher: Bencher) {
     run(bencher, &SMALL, |texts| &texts.base);
 }
 
+#[divan::bench]
+fn slide_past_edge_1mib(bencher: Bencher) {
+    slide(bencher, &SMALL);
+}
+
 #[divan::bench(sample_count = 3, sample_size = 1)]
 fn one_change_256mib(bencher: Bencher) {
     run(bencher, &LARGE, |texts| &texts.one);
@@ -104,6 +128,11 @@ fn many_changes_256mib(bencher: Bencher) {
 #[divan::bench(sample_count = 3, sample_size = 1)]
 fn same_256mib(bencher: Bencher) {
     run(bencher, &LARGE, |texts| &texts.base);
+}
+
+#[divan::bench(sample_count = 3, sample_size = 1)]
+fn slide_past_edge_256mib(bencher: Bencher) {
+    slide(bencher, &LARGE);
 }
 
 #[divan::bench]

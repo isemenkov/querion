@@ -1008,6 +1008,14 @@ and against itself:
 | 1 MiB | 0.17 ms | 10 ms | 0.18 ms |
 | 256 MiB (whole-file limit) | 66 ms | 3.5 s | 78 ms |
 
+`slide_past_edge_*` (change
+[233](../plans/changes/233-diff-trim-slide-edge.md), 2026-12-01, load
+about 6 of 20 cores): one changed line, 10 lines, then a run of 300
+equal lines with one removed, whose hunk slides past the trimmed edge.
+Growing that end's context to 512 lines and diffing again takes 1 MiB
+from 0.19 ms (wrong hunk) to 0.37 ms and leaves 256 MiB at 72 ms;
+diffing that end untrimmed took 5 to 10 ms and 3.5 s.
+
 Lines equal at both ends, but for 128 kept for the slider heuristic,
 are compared as bytes chunk by chunk before anything is interned;
 without that, the 256 MiB text against itself took 13 s. The worst

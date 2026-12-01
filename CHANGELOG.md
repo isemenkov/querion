@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.17] - 2026-12-01 (untagged)
+
+### Fixed
+
+- Git signs mark the same lines as `git diff` when a change sits in or
+  next to a long run of equal lines, such as a line removed from 300
+  blank lines in a large file.
+
 ## [0.12.16] - 2026-12-01 (untagged)
 
 ### Changed
