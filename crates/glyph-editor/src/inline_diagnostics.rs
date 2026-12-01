@@ -860,9 +860,13 @@ mod tests {
             .map(|(_, chars, _)| chars)
             .collect();
         assert_eq!(chars, [0..3, 6..8]);
-        let lines: Vec<usize> = by_line(text, &items, 1..2).map(|(line, _, _)| line).collect();
+        let lines: Vec<usize> = by_line(text, &items, 1..2)
+            .map(|(line, _, _)| line)
+            .collect();
         assert_eq!(lines, Vec::<usize>::new());
-        let lines: Vec<usize> = by_line(text, &items, 2..9).map(|(line, _, _)| line).collect();
+        let lines: Vec<usize> = by_line(text, &items, 2..9)
+            .map(|(line, _, _)| line)
+            .collect();
         assert_eq!(lines, [2]);
     }
 
@@ -909,8 +913,8 @@ mod tests {
 
     fn piece() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![
-            "a", "b", " ", "\t", "\r\n", "\n", "\u{301}", "\u{4e2d}", "🇺", "🇦", "\u{200d}",
-            "👩", "💻", "\u{2764}", "\u{fe0f}", "\u{94d}", "\u{915}",
+            "a", "b", " ", "\t", "\r\n", "\n", "\u{301}", "\u{4e2d}", "🇺", "🇦", "\u{200d}", "👩",
+            "💻", "\u{2764}", "\u{fe0f}", "\u{94d}", "\u{915}",
         ])
     }
 

@@ -573,7 +573,17 @@ mod tests {
         assert_eq!(found, stepped(slice));
         assert_eq!(
             found,
-            ["a", "b", "👩\u{200d}💻", "🇺🇦", "🇺🇦", "e\u{301}\u{301}", "\r\n", "\t", "x"]
+            [
+                "a",
+                "b",
+                "👩\u{200d}💻",
+                "🇺🇦",
+                "🇺🇦",
+                "e\u{301}\u{301}",
+                "\r\n",
+                "\t",
+                "x"
+            ]
         );
         assert!(graphemes(slice).any(|g| matches!(g, Cow::Owned(_))));
         assert!(graphemes(slice).any(|g| matches!(g, Cow::Borrowed(_))));
@@ -604,8 +614,24 @@ mod tests {
 
     fn piece() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![
-            "a", "b", " ", "\t", "\r", "\n", "\r\n", "\u{301}", "\u{4e2d}", "🇺", "🇦",
-            "\u{200d}", "👩", "💻", "\u{fe0f}", "\u{94d}", "\u{915}", "\u{1f3fb}",
+            "a",
+            "b",
+            " ",
+            "\t",
+            "\r",
+            "\n",
+            "\r\n",
+            "\u{301}",
+            "\u{4e2d}",
+            "🇺",
+            "🇦",
+            "\u{200d}",
+            "👩",
+            "💻",
+            "\u{fe0f}",
+            "\u{94d}",
+            "\u{915}",
+            "\u{1f3fb}",
         ])
     }
 

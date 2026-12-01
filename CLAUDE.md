@@ -76,13 +76,23 @@ The full check is the `CI` workflow (`docker/ci.sh --check` on
 Ubicloud, on every push to `master`; never pull requests), not a
 local run. Never run `make ci` locally unless the maintainer asks;
 check a change locally only with narrow commands in the container (one
-crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), and report
-that the full check is left to CI.
+crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), ending a
+Rust change with `make lint` (formatting is `CI`'s first step), and
+report that the full check is left to CI.
 
 Before a local `make ci` (on request) or `make mutants`, check free
 disk space (`df -h /`). Under 10 GiB: clear the incremental cache
 first; still under 10 GiB, stop and tell the maintainer (a full disk
 kills the linker with `signal 7`).
+
+## Last CI run
+
+At session start and before each new task, check the last `CI` run on
+`master` (`gh run list --workflow CI --branch master --limit 1`).
+Failed: read `gh run view <id> --log-failed`, report cause and commit,
+fix it before the new task (a plan unless config-only, own bump, no
+commit unless asked). Runner, network or cache failure: `gh run rerun
+<id> --failed`. Running: check its result before the task's commit.
 
 ## Mutation testing
 

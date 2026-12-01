@@ -47,7 +47,9 @@ pull requests start no run, so a commit is checked once
 optional locally and the agent runs it only when the maintainer asks;
 a change is checked locally with narrow commands in the container (one
 crate's tests, `cargo clippy -p <crate>`, `ci/test.sh`), and the
-report says the full check is left to CI. Releases and `make pkg` stay
+report says the full check is left to CI. The narrow checks of a Rust
+change end with `make lint`: formatting is the first step of `CI`, and
+tests and clippy do not check it. Releases and `make pkg` stay
 local.
 `make test-mysql` runs the database helper's tests against MySQL 8.4
 (change [183](plans/changes/183-database-mysql.md)), in a `mysql`
@@ -91,6 +93,23 @@ space on the disk holding the target volume (`df -h /`). Under 10 GiB free, clea
 above first; still under 10 GiB, stop and tell the maintainer instead
 of running it. A full disk makes the linker die with a bus error
 (`signal 7`), which reads like a toolchain bug.
+
+## Last CI run
+
+At the start of a session and before starting each new task, check the
+last `CI` workflow run on `master` (`gh run list --workflow CI --branch
+master --limit 1`):
+
+- Success: go on with the task.
+- In progress or queued: say so, go on, and check its result when it
+  ends, before the task's own commit.
+- Failure: read the failed step's log (`gh run view <id>
+  --log-failed`), report the cause and the commit, and fix it before
+  the new task. A failure of the runner, network or cache service, not
+  of the code, is rerun (`gh run rerun <id> --failed`) instead. A code
+  fix follows the usual rules: a plan unless config-only, its own
+  version bump, the check of its row in the table above, and no
+  commit without being asked.
 
 ## Test health check
 
