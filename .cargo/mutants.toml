@@ -46,4 +46,12 @@ exclude_re = [
     'grapheme\.rs:\d+:20: replace < with <= in grid_points$',
     # A reach of 0 or 1 is only in the text's first chunk, which ends before the first grid point.
     'replace \+ with \* in prev_boundary_before$',
+    # `$` is a word byte, so a parameter's word skipped from its `$` ends where it does from the byte after.
+    'lexer\.rs:\d+:51: replace \+ with \* in Tokens<._>::dollar$',
+    # An operator never starts with `--` or `/*`: those are read as comments first.
+    'lexer\.rs:\d+:20: replace \+ with \* in Tokens<._>::postgres_operator$',
+    # Read from the UPDATE or DELETE itself, the rest gains a word that is no WHERE and no paren.
+    'danger\.rs:\d+:32: replace \+ with \* in danger$',
+    # Statements never touch: a cursor at one's end has no next one starting there, and the one before is returned.
+    'replace < with <= in statement_at$',
 ]

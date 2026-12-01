@@ -78,6 +78,7 @@ fn postgres_routine_bodies_hold_semicolons() {
         "CREATE VIEW BEGIN",
         "BEGIN",
         "CREATE OR FUNCTION BEGIN",
+        "CREATE OR ALTER FUNCTION BEGIN",
         "DROP FUNCTION BEGIN",
         "CREATE FUNCTION f(BEGIN)",
         "CREATE FUNCTION f() CASE",
@@ -115,6 +116,13 @@ fn sqlite_triggers_hold_semicolons() {
             Dialect::Sqlite
         ),
         ["CREATE TRIGGER a BEGIN SELECT 1; END x; ; END", "SELECT 2"]
+    );
+    assert_eq!(
+        split(
+            "CREATE TRIGGER a BEGIN SELECT 1; x; END; SELECT 2",
+            Dialect::Sqlite
+        ),
+        ["CREATE TRIGGER a BEGIN SELECT 1; x; END", "SELECT 2"]
     );
     for plain in [
         "CREATE TABLE trigger",

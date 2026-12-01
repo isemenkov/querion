@@ -115,6 +115,7 @@ fn a_selection_runs_its_parts_of_statements() {
     );
     assert_eq!(parts("SELECT 2", "SELECT 2"), ["SELECT 2"]);
     assert_eq!(parts("1;", "x;  \n"), ["1", "SELECT (SELECT 2) AS x"]);
+    assert_eq!(parts(" AS", "x;"), ["AS x"]);
     assert_eq!(statements_in(sql, Dialect::Postgres, 8..10), []);
 }
 

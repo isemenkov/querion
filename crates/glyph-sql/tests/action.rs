@@ -99,7 +99,12 @@ fn copy_and_deallocate_all_are_told() {
     );
     all(
         Action::Other,
-        &["DEALLOCATE a", "DEALLOCATE \"all\"", "DISCARD PLANS"],
+        &[
+            "DEALLOCATE a",
+            "DEALLOCATE \"all\"",
+            "DEALLOCATE PREPARE a",
+            "DISCARD PLANS",
+        ],
     );
 }
 

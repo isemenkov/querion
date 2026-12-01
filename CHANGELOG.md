@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.18] - 2026-12-01 (untagged)
+
+### Changed
+
+- The mutants the 2026-11-30 mutation run missed in the SQL reader are
+  covered: new tests for numbers, dollar quotes, MySQL executable
+  comments and `DELIMITER`, danger checks and statement splitting; code
+  no input could steer removed, and the equivalent ones excluded from
+  mutation runs with their reasons.
+
 ## [0.12.17] - 2026-12-01 (untagged)
 
 ### Fixed

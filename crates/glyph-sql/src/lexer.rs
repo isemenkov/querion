@@ -194,7 +194,7 @@ impl Tokens<'_> {
             at = self.skip(at, |byte| byte != quote && byte != b'\\');
             match (self.byte(at), self.byte(at + 1)) {
                 (None, _) => return (Kind::String, at, false),
-                (Some(b'\\'), Some(_)) => at = self.after_char(at + 1),
+                (Some(b'\\'), Some(_)) => at += 2,
                 (Some(b'\\'), None) => at += 1,
                 (Some(_), Some(next)) if next == quote => at += 2,
                 (Some(_), _) => return (Kind::String, at + 1, true),
@@ -247,20 +247,14 @@ impl Tokens<'_> {
             at = self.skip(at, |byte| byte != b'\'' && !(escapes && byte == b'\\'));
             match (self.byte(at), self.byte(at + 1)) {
                 (None, _) => return (Kind::String, at, false),
-                (Some(b'\\'), Some(_)) => at = self.after_char(at + 1),
                 (Some(b'\\'), None) => at += 1,
-                (Some(_), Some(b'\'')) => at += 2,
+                (Some(b'\\'), Some(_)) | (Some(_), Some(b'\'')) => at += 2,
                 (Some(_), _) => match self.continued(at + 1) {
                     Some(next) => at = next,
                     None => return (Kind::String, at + 1, true),
                 },
             }
         }
-    }
-
-    /// The place after the whole character at `at`.
-    fn after_char(&self, at: usize) -> usize {
-        self.skip(at + 1, |byte| byte & 0b1100_0000 == 0b1000_0000)
     }
 
     /// Where the string that ended at `at` goes on: after the quote that
@@ -288,27 +282,21 @@ impl Tokens<'_> {
     /// it a wrong one.
     fn number(&self, mut at: usize) -> usize {
         let digit = |byte: u8| byte.is_ascii_digit() || byte == b'_';
-        let based = self.byte(at) == Some(b'0')
-            && self.byte(at + 1).is_some_and(|byte| {
-                byte.is_ascii_alphabetic() && !byte.eq_ignore_ascii_case(&b'e')
-            });
-        if !based {
-            at = self.skip(at, digit);
-            let range = self.is_postgres() && self.starts_with(at, b"..");
-            if self.byte(at) == Some(b'.') && !range {
-                at = self.skip(at + 1, digit);
-            }
+        at = self.skip(at, digit);
+        let range = self.is_postgres() && self.starts_with(at, b"..");
+        if self.byte(at) == Some(b'.') && !range {
+            at = self.skip(at + 1, digit);
+        }
+        if self
+            .byte(at)
+            .is_some_and(|byte| byte.eq_ignore_ascii_case(&b'e'))
+        {
+            let sign = usize::from(matches!(self.byte(at + 1), Some(b'+' | b'-')));
             if self
-                .byte(at)
-                .is_some_and(|byte| byte.eq_ignore_ascii_case(&b'e'))
+                .byte(at + 1 + sign)
+                .is_some_and(|byte| byte.is_ascii_digit())
             {
-                let sign = usize::from(matches!(self.byte(at + 1), Some(b'+' | b'-')));
-                if self
-                    .byte(at + 1 + sign)
-                    .is_some_and(|byte| byte.is_ascii_digit())
-                {
-                    at = self.skip(at + 1 + sign, digit);
-                }
+                at = self.skip(at + 1 + sign, digit);
             }
         }
         self.skip(at, in_word)
@@ -343,10 +331,8 @@ impl Tokens<'_> {
     /// A parameter, a dollar-quoted string or a lone `$`.
     fn dollar(&self) -> End {
         let at = self.at;
-        match self.byte(at + 1) {
-            Some(b'0'..=b'9') => return (Kind::Parameter, self.skip(at + 1, in_word), true),
-            Some(byte) if byte == b'$' || starts_word(byte) => {}
-            _ => return (Kind::Other, at + 1, true),
+        if self.byte(at + 1).is_some_and(|byte| byte.is_ascii_digit()) {
+            return (Kind::Parameter, self.skip(at + 1, in_word), true);
         }
         let tag = self.skip(at + 1, |byte| in_word(byte) && byte != b'$');
         if self.byte(tag) != Some(b'$') {

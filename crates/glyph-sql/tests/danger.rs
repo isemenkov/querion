@@ -37,6 +37,10 @@ fn writes_to_every_row_are_dangers() {
             "alter table t alter column a drop default",
             Danger::AlterDrop,
         ),
+        (
+            "ALTER TABLE t ADD c int DEFAULT (1), DROP d",
+            Danger::AlterDrop,
+        ),
     ] {
         assert_eq!(each(sql), Some(found), "{sql}");
     }
@@ -60,6 +64,7 @@ fn bounded_writes_and_other_updates_ask_nothing() {
         "CREATE TRIGGER x AFTER DELETE ON t BEGIN DELETE FROM u WHERE u.id = old.id; END",
         "GRANT SELECT, UPDATE, DELETE ON t TO u",
         "REVOKE UPDATE ON t FROM u",
+        "GRANT DROP ON t TO u",
         "MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN UPDATE SET a = 1",
         "SELECT 'DELETE FROM t', \"update\"",
         "-- DELETE FROM t\nSELECT 1",

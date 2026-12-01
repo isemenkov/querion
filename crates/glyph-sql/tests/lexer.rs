@@ -59,6 +59,7 @@ fn postgres_strings() {
             "$$a;'b$$",
             "$a$ $$ $b$ $a$",
             "$é_1$;$é_1$",
+            "$$$$",
         ],
     );
     assert_eq!(
@@ -132,10 +133,12 @@ fn postgres_operators() {
 #[test]
 fn numbers() {
     let both = [
-        "0", "12", "1.5", "1.", ".5", "1e9", "1E-9", "1.5e+3", "0xFF", "1_000", "12abc",
+        "0", "12", "1.5", "1.", ".5", "1e9", "1E-9", "1.5e+3", "0xFF", "1_000", "12abc", "0.5",
+        "0e+5", "0_1",
     ];
     one(Dialect::Postgres, Kind::Number, &both);
     one(Dialect::Sqlite, Kind::Number, &both);
+    one(Dialect::Mysql, Kind::Number, &both);
     one(Dialect::Postgres, Kind::Number, &["0b101", "0o17"]);
     one(Dialect::Postgres, Kind::Parameter, &["$1", "$12"]);
     assert_eq!(
@@ -185,6 +188,7 @@ fn sqlite_tokens() {
         ]
     );
     assert_eq!(sqlite(": a")[0], (Kind::Other, ":"));
+    assert_eq!(sqlite(" $a::b::c"), [(Kind::Parameter, "$a::b::c")]);
 }
 
 #[test]
@@ -289,6 +293,16 @@ fn mysql_operators() {
         let got: Vec<&str> = mysql(text).into_iter().map(|(_, text)| text).collect();
         assert_eq!(got, parts, "{text}");
     }
+    assert_eq!(
+        mysql("a:b.c"),
+        [
+            (Kind::Word, "a"),
+            (Kind::Other, ":"),
+            (Kind::Word, "b"),
+            (Kind::Other, "."),
+            (Kind::Word, "c")
+        ]
+    );
 }
 
 #[test]
@@ -318,6 +332,16 @@ fn mysql_executable_comments_hold_sql() {
             (Kind::Executable, "*/"),
             (Kind::Semicolon, ";"),
         ]
+    );
+    assert_eq!(
+        mysql("/*! a /*! b */ c */"),
+        [
+            (Kind::Executable, "/*!"),
+            (Kind::Word, "a"),
+            (Kind::Word, "c"),
+            (Kind::Executable, "*/"),
+        ],
+        "a comment in an executable one does not nest"
     );
     assert_eq!(
         mysql("a */"),
@@ -351,6 +375,7 @@ fn mysql_delimiter_is_a_command_of_the_client() {
     for plain in [
         "SELECT 1 DELIMITER //",
         "SELECT 1;DELIMITER //",
+        "SELECT 1\nDELIMITER //",
         "DELIMITER\n//",
         "DELIMITER ",
         "`DELIMITER` //",
