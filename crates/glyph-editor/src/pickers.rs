@@ -816,6 +816,13 @@ impl Editor {
                 picker.browse(&history, back);
                 self.switch_typed_prefix();
             }
+            KeyResult::File(forward) => {
+                let documents = &self.documents;
+                picker.jump_run(forward, |a, b| {
+                    let file = |target| row_file(documents, target);
+                    matches!((file(a), file(b)), (Some(a), Some(b)) if a == b)
+                });
+            }
             KeyResult::Done => self.switch_typed_prefix(),
             KeyResult::Other => {}
         }
@@ -1878,4 +1885,30 @@ fn history_query(picker: &Picker) -> String {
         } => text.clone(),
         _ => picker.query().to_owned(),
     }
+}
+
+/// The file of a picker row, to tell rows of one file apart.
+#[derive(PartialEq, Eq)]
+enum RowFile<'a> {
+    Path(&'a Path),
+    /// A document without a path.
+    Document(DocumentId),
+}
+
+/// The file a row's spot is in: its open document's path, or its path
+/// when closed. `None` for rows that are no spot.
+fn row_file<'a>(
+    documents: &'a BTreeMap<DocumentId, Document>,
+    target: &'a Target,
+) -> Option<RowFile<'a>> {
+    let Target::Spot(spot) = target else {
+        return None;
+    };
+    Some(match &spot.at {
+        Where::Open(id) => documents
+            .get(id)
+            .and_then(Document::path)
+            .map_or(RowFile::Document(*id), RowFile::Path),
+        Where::Closed { path, .. } => RowFile::Path(path),
+    })
 }

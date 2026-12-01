@@ -379,6 +379,9 @@ pub(crate) enum KeyResult {
     Grep(GrepKey),
     /// The prefix deleted: back to the file picker with the query.
     DropPrefix,
+    /// `A-J` (`true`) or `A-K` in a flat picker whose rows have files:
+    /// the editor tells which rows share a file and calls `jump_run`.
+    File(bool),
     /// Not a picker key.
     Other,
 }
@@ -700,6 +703,82 @@ impl Picker {
         self.scroll = header.min(self.len().saturating_sub(self.height.max(1)));
         self.selected = header;
         self.skip_context(true);
+        self.show_selected();
+    }
+
+    /// Moves the selection to the next file row of a tree picker, or the
+    /// previous one, wrapping: a row that is no header, folder or context
+    /// row. Stays when no other row is one.
+    fn step_file(&mut self, forward: bool) {
+        let Some(changes) = self.changes() else {
+            return;
+        };
+        let len = self.len();
+        if len == 0 {
+            return;
+        }
+        let start = self.selected.min(len - 1);
+        let is_file = |row: usize| {
+            !changes.tree().is_context(row)
+                && changes
+                    .tree()
+                    .row_node(row)
+                    .is_some_and(|n| !changes.is_dir(n))
+        };
+        let next = (1..len)
+            .map(|step| {
+                if forward {
+                    (start + step) % len
+                } else {
+                    (start + len - step) % len
+                }
+            })
+            .find(|&row| is_file(row));
+        let Some(row) = next else {
+            return;
+        };
+        self.moved();
+        self.selected = row;
+        self.show_selected();
+    }
+
+    /// Moves the selection to the first row of the next run of rows of
+    /// one file, or of the run before the selected row's, wrapping; `same`
+    /// tells whether two rows' targets are of one file. The row goes to
+    /// the top of the list as far as the list lets it. Stays with one run.
+    pub(crate) fn jump_run(&mut self, forward: bool, same: impl Fn(&Target, &Target) -> bool) {
+        let len = self.len();
+        if len == 0 {
+            return;
+        }
+        let targets: Vec<Option<&Target>> = (0..len)
+            .map(|n| self.row(n).map(|(item, _)| &item.target))
+            .collect();
+        let starts: Vec<usize> = (0..len)
+            .filter(|&n| {
+                n == 0
+                    || !matches!(
+                        (targets[n - 1], targets[n]),
+                        (Some(a), Some(b)) if same(a, b)
+                    )
+            })
+            .collect();
+        let count = starts.len();
+        if count < 2 {
+            return;
+        }
+        let current = starts
+            .partition_point(|&row| row <= self.selected.min(len - 1))
+            .saturating_sub(1);
+        let next = if forward {
+            (current + 1) % count
+        } else {
+            (current + count - 1) % count
+        };
+        let row = starts[next];
+        self.moved();
+        self.scroll = row.min(len.saturating_sub(self.height.max(1)));
+        self.selected = row;
         self.show_selected();
     }
 
@@ -1541,6 +1620,20 @@ impl Picker {
                     return KeyResult::Done;
                 }
                 _ => {}
+            }
+        }
+        if alt && self.kind.files_step() {
+            let forward = match key.code {
+                KeyCode::Char('J') => Some(true),
+                KeyCode::Char('K') => Some(false),
+                _ => None,
+            };
+            if let Some(forward) = forward {
+                if self.changes().is_none() {
+                    return KeyResult::File(forward);
+                }
+                self.step_file(forward);
+                return KeyResult::Done;
             }
         }
         if let PickerKind::Grep { frozen, .. } = &self.kind

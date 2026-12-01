@@ -2643,12 +2643,12 @@ do nothing.
 | Jumps | go to | go to in a split | `A-d` remove (many) |
 | Marks | go to | go to in a split | `A-d` delete (many) |
 | Projects | switch to it | — | `C-o` new window, `A-d` forget |
-| Locations | go to | go to in splits (many) | — |
+| Locations | go to | go to in splits (many) | `A-J` / `A-K` file (kind keys, not actions) |
 | Code actions | apply | — | — |
-| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many); `A-j` / `A-k` group (kind keys, not actions) |
+| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many); `A-j` / `A-k` group, `A-J` / `A-K` file (kind keys, not actions) |
 | Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Workspace symbols | go to | go to in a split | — |
-| Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze (grep keys, not actions) |
+| Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze, `A-J` / `A-K` file (grep keys, not actions) |
 | Go to line | go to | — | — |
 | Prefixes | switch to the prefix's picker | — | — |
 
@@ -2743,6 +2743,7 @@ do nothing.
 | `A-p` | Preview on / off for the run |
 | `A-h` `A-l`, `A-H` `A-L` | Outline and git status: fold / unfold the selected row, fold / unfold all |
 | `A-j` `A-k` | Git status only: next / previous group, wrapping, onto its header (with a query its first match) at the top of the list (change [201](../plans/changes/201-git-status-groups.md)) |
+| `A-J` `A-K` | Git status, commit files, grep and Locations: next / previous file, wrapping. In the trees the next / previous file row, skipping group headers, folders and context rows, kept in view as `down`; in grep and Locations the first row of the next run of rows of one file, or of the run before the selected row's, at the top of the list as far as it allows (`KeyResult::File`: the editor tells rows' files apart, an open document by its path) (change [234](../plans/changes/234-picker-next-file.md)) |
 | `A-r` `A-c` `A-w`, `A-f` | Grep only: regex, case sensitive, whole word on / off; freeze / search again |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |

@@ -552,6 +552,23 @@ fn ret_on_a_folder_folds_it_and_opens_nothing() {
 }
 
 #[test]
+fn shift_alt_j_and_k_step_file_to_file_past_the_folder() {
+    let mut editor = log();
+    let (seq, ..) = listed(&mut editor);
+    assert!(editor.git_commit_files(seq, Ok(files())));
+    let selected = |editor: &Editor| editor.picker().and_then(glyph_editor::Picker::selected);
+    assert_eq!(selected(&editor), Some(1));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        type_keys(&mut editor, "A-J");
+        seen.push(selected(&editor));
+    }
+    assert_eq!(seen, [Some(2), Some(3), Some(1)]);
+    type_keys(&mut editor, "A-K");
+    assert_eq!(selected(&editor), Some(3));
+}
+
+#[test]
 fn a_folder_row_has_no_preview() {
     let mut editor = log();
     let (seq, ..) = listed(&mut editor);

@@ -193,7 +193,7 @@ fn rows_are_a_tree_per_group_with_the_first_file_selected() {
     assert_eq!((picker.matched(), picker.total()), (6, 6));
     assert_eq!(
         picker.kind().hints(),
-        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview"
+        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-J/A-K file  A-p preview"
     );
 }
 
@@ -227,6 +227,93 @@ fn a_j_and_a_k_jump_between_group_headers_wrapping() {
             .picker()
             .is_some_and(|picker| picker.is_group_header(3))
     );
+}
+
+#[test]
+fn shift_alt_j_and_k_step_file_to_file_skipping_headers_and_folders() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        keys(&mut editor, "A-J");
+        seen.push(spot(&editor).0);
+    }
+    assert_eq!(
+        seen,
+        [Some(3), Some(4), Some(7), Some(8), Some(10), Some(1)]
+    );
+    keys(&mut editor, "A-K");
+    assert_eq!(spot(&editor).0, Some(10));
+    keys(&mut editor, "A-K");
+    assert_eq!(spot(&editor).0, Some(8));
+    picker_select(&mut editor, 5);
+    keys(&mut editor, "A-J");
+    assert_eq!(spot(&editor).0, Some(7));
+    picker_select(&mut editor, 5);
+    keys(&mut editor, "A-K");
+    assert_eq!(spot(&editor).0, Some(4));
+}
+
+#[test]
+fn a_file_step_skips_the_files_of_a_folded_folder() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 6);
+    keys(&mut editor, "A-h");
+    assert_eq!(rows(&editor)[6], "*├╴▸ src …");
+    picker_select(&mut editor, 4);
+    keys(&mut editor, "A-J");
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Changes, "gone.rs", false))
+    );
+}
+
+#[test]
+fn with_a_query_a_file_step_skips_context_rows() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    type_text(&mut editor, "b.rs");
+    assert!(rows(&editor).iter().any(|row| row.starts_with('~')));
+    keys(&mut editor, "A-J");
+    let first = selected_target(&editor);
+    keys(&mut editor, "A-J");
+    let second = selected_target(&editor);
+    let mut seen = [first, second];
+    seen.sort_by_key(|target| format!("{target:?}"));
+    let mut wanted = [
+        change(ChangeGroup::Conflicts, "both.rs", false),
+        change(ChangeGroup::Changes, "src/b.rs", false),
+    ]
+    .map(Some);
+    wanted.sort_by_key(|target| format!("{target:?}"));
+    assert_eq!(seen, wanted);
+}
+
+#[test]
+fn a_file_step_with_only_headers_shown_stays() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    keys(&mut editor, "A-H");
+    assert!(rows(&editor).iter().all(|row| row.contains('▸')));
+    let before = spot(&editor);
+    keys(&mut editor, "A-J");
+    assert_eq!(spot(&editor), before);
+    keys(&mut editor, "A-K");
+    assert_eq!(spot(&editor), before);
+}
+
+#[test]
+fn a_file_step_keeps_the_row_out_of_the_pinned_slot() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    editor.set_picker_room(4, None);
+    for _ in 0..12 {
+        keys(&mut editor, "A-J");
+        let (selected, scroll, pinned) = spot(&editor);
+        assert!(selected.is_some_and(|row| row >= scroll && row < scroll + 4));
+        assert!(pinned.is_none() || selected != Some(scroll));
+    }
 }
 
 #[test]
@@ -342,7 +429,7 @@ fn a_selected_header_hints_its_group_actions_until_rows_are_marked() {
     let mut editor = editor();
     opened(&mut editor, status());
     let hints = |editor: &Editor| editor.picker().map(glyph_editor::Picker::hints);
-    let file_hints = "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview";
+    let file_hints = "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-J/A-K file  A-p preview";
     assert_eq!(hints(&editor).as_deref(), Some(file_hints));
     let mut seen = Vec::new();
     for _ in 0..4 {
@@ -352,10 +439,10 @@ fn a_selected_header_hints_its_group_actions_until_rows_are_marked() {
     assert_eq!(
         seen,
         [
-            "ret fold  A-u unstage all  A-j/A-k group  A-p preview",
-            "ret fold  A-s stage all  A-j/A-k group  A-p preview",
-            "ret fold  A-s stage all  A-j/A-k group  A-p preview",
-            "ret fold  A-s mark all resolved  A-j/A-k group  A-p preview",
+            "ret fold  A-u unstage all  A-j/A-k group  A-J/A-K file  A-p preview",
+            "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
+            "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
+            "ret fold  A-s mark all resolved  A-j/A-k group  A-J/A-K file  A-p preview",
         ]
     );
     keys(&mut editor, "tab up");

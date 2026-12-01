@@ -1313,6 +1313,90 @@ fn resumed_locations_are_kept_and_code_actions_are_not_resumed() {
     assert_eq!(message(&editor), Some("nothing to resume"));
 }
 
+/// Opens a Locations picker of a row per path, in order.
+fn locations_of(editor: &mut Editor, paths: &[&str]) {
+    let rows = paths
+        .iter()
+        .enumerate()
+        .map(|(line, path)| {
+            (
+                vec![Cell::new(format!("{path}:{line}"), CellStyle::Normal, true)],
+                Location {
+                    path: PathBuf::from(path),
+                    document: None,
+                    range: None,
+                    line,
+                    column: 0,
+                    text: None,
+                },
+            )
+        })
+        .collect();
+    editor.open_locations("references", rows);
+}
+
+/// The selected row and the first row shown.
+fn picker_spot(editor: &Editor) -> (Option<usize>, usize) {
+    editor
+        .picker()
+        .map_or((None, 0), |picker| (picker.selected(), picker.scroll()))
+}
+
+#[test]
+fn shift_alt_j_and_k_move_between_runs_of_one_file_in_locations() {
+    let (mut editor, _) = served(TEXT, 0);
+    locations_of(
+        &mut editor,
+        &[
+            "/w/x.rs", "/w/x.rs", "/w/x.rs", "/w/y.rs", "/w/z.rs", "/w/z.rs",
+        ],
+    );
+    keys(&mut editor, "down");
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        keys(&mut editor, "A-J");
+        seen.push(picker_spot(&editor).0);
+    }
+    assert_eq!(seen, [Some(3), Some(4), Some(0)]);
+    keys(&mut editor, "up");
+    assert_eq!(picker_spot(&editor).0, Some(5));
+    keys(&mut editor, "A-K");
+    assert_eq!(picker_spot(&editor).0, Some(3));
+    keys(&mut editor, "A-K");
+    assert_eq!(picker_spot(&editor).0, Some(0));
+    keys(&mut editor, "A-K");
+    assert_eq!(picker_spot(&editor).0, Some(4));
+}
+
+#[test]
+fn a_file_move_puts_the_row_at_the_top_as_far_as_the_list_goes() {
+    let (mut editor, _) = served(TEXT, 0);
+    locations_of(
+        &mut editor,
+        &[
+            "/w/x.rs", "/w/x.rs", "/w/x.rs", "/w/y.rs", "/w/z.rs", "/w/z.rs",
+        ],
+    );
+    editor.set_picker_room(3, None);
+    keys(&mut editor, "A-J");
+    assert_eq!(picker_spot(&editor), (Some(3), 3));
+    keys(&mut editor, "A-J");
+    assert_eq!(picker_spot(&editor), (Some(4), 3));
+    keys(&mut editor, "A-J");
+    assert_eq!(picker_spot(&editor), (Some(0), 0));
+}
+
+#[test]
+fn one_file_of_locations_does_not_move() {
+    let (mut editor, _) = served(TEXT, 0);
+    locations_of(&mut editor, &["/w/x.rs", "/w/x.rs", "/w/x.rs"]);
+    keys(&mut editor, "down");
+    keys(&mut editor, "A-J");
+    assert_eq!(picker_spot(&editor).0, Some(1));
+    keys(&mut editor, "A-K");
+    assert_eq!(picker_spot(&editor).0, Some(1));
+}
+
 #[test]
 fn places_from_the_binary_open_as_locations_with_their_cells() {
     let (mut editor, doc) = served(TEXT, 0);

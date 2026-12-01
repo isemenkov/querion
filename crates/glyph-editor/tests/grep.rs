@@ -6,7 +6,7 @@ use crate::picker::{editor, open, rankings, rows, type_text};
 use glyph_core::Rope;
 use glyph_editor::{
     Editor, GrepAnswer, GrepMatch, GrepOptions, Picker, PickerId, PickerKind, Place, PreviewBody,
-    PreviewFile, Request, TitlePart,
+    PreviewFile, Request, Target, TitlePart, Where,
 };
 
 /// A grep search asked for.
@@ -448,4 +448,70 @@ fn title_parts_mark_the_options_on() {
             part("ab", Some(true)),
         ])
     );
+}
+
+fn spot_at(editor: &Editor, row: usize) -> Option<Where> {
+    match &picker(editor).row(row)?.0.target {
+        Target::Spot(spot) => Some(spot.at().clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn shift_alt_j_and_k_go_to_the_first_match_of_the_next_and_previous_file() {
+    let mut editor = editor();
+    keys(&mut editor, "space /");
+    let asked = search(&mut editor, "rank");
+    let mut matches = three();
+    matches.push(found("/w/c.rs", 2, "rank", 0..4));
+    assert!(answer(&mut editor, &asked, matches, true));
+    assert_eq!(
+        rows(&editor),
+        [
+            "a.rs  2:1  rank",
+            "a.rs  10:13  let r = rank(x);",
+            "b.rs  5:4  fn rank() {}",
+            "c.rs  3:1  rank"
+        ]
+    );
+    assert_eq!(picker(&editor).selected(), Some(2));
+    keys(&mut editor, "up");
+    assert_eq!(picker(&editor).selected(), Some(1));
+    keys(&mut editor, "A-J");
+    assert_eq!(picker(&editor).selected(), Some(2));
+    keys(&mut editor, "A-J A-J");
+    assert_eq!(picker(&editor).selected(), Some(0));
+    keys(&mut editor, "down A-K");
+    assert_eq!(picker(&editor).selected(), Some(3));
+}
+
+#[test]
+fn a_file_opened_while_matches_come_is_one_file_with_its_closed_rows() {
+    let mut editor = editor();
+    keys(&mut editor, "space /");
+    let asked = search(&mut editor, "rank");
+    assert!(answer(
+        &mut editor,
+        &asked,
+        vec![found("/w/a.rs", 1, "rank", 0..4)],
+        false
+    ));
+    let doc = open(&mut editor, "/w/a.rs", "one\nrank\nrank\n");
+    assert!(editor.picker().is_some());
+    assert!(answer(
+        &mut editor,
+        &asked,
+        vec![
+            found("/w/a.rs", 2, "rank", 0..4),
+            found("/w/b.rs", 4, "fn rank() {}", 3..7),
+        ],
+        true
+    ));
+    assert!(matches!(spot_at(&editor, 0), Some(Where::Closed { .. })));
+    assert_eq!(spot_at(&editor, 1), Some(Where::Open(doc)));
+    assert_eq!(picker(&editor).selected(), Some(0));
+    keys(&mut editor, "A-J");
+    assert_eq!(picker(&editor).selected(), Some(2));
+    keys(&mut editor, "A-J");
+    assert_eq!(picker(&editor).selected(), Some(0));
 }

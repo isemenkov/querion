@@ -228,6 +228,19 @@ impl PickerKind {
             .any(|action| action.marks == Marks::Many)
     }
 
+    /// Whether `A-J` / `A-K` move to the next / previous file: rows of
+    /// one file sit together and several rows share a file or are none.
+    #[must_use]
+    pub const fn files_step(&self) -> bool {
+        matches!(
+            self,
+            Self::GitStatus { .. }
+                | Self::CommitFiles { .. }
+                | Self::Grep { .. }
+                | Self::Locations { .. }
+        )
+    }
+
     /// Whether the selected row has a preview.
     #[must_use]
     pub const fn previews(&self) -> bool {
@@ -246,7 +259,7 @@ impl PickerKind {
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
     /// marked, the fold keys of the outline and the git status and commit
-    /// files trees, grep's option and freeze keys,
+    /// files trees, grep's option and freeze keys, the file keys,
     /// `A-p preview` last when rows have previews.
     #[must_use]
     pub fn hints(&self) -> String {
@@ -286,6 +299,9 @@ impl PickerKind {
                 parts.push(("A-f".to_owned(), "freeze"));
             }
         }
+        if self.files_step() {
+            parts.push((FILE_KEYS.to_owned(), "file"));
+        }
         if self.previews() {
             parts.push(("A-p".to_owned(), "preview"));
         }
@@ -300,10 +316,13 @@ impl PickerKind {
 /// The keys that move between git status groups.
 const GROUP_KEYS: &str = "A-j/A-k";
 
+/// The keys that move to the next and previous file.
+const FILE_KEYS: &str = "A-J/A-K";
+
 /// The hint row on a git status group's header with no row marked: `ret`
 /// folds it, then the one staging key that applies to the whole group,
 /// unstaging `Staged` and staging the others (a conflict staged is marked
-/// resolved), then the group keys and the preview.
+/// resolved), then the group and file keys and the preview.
 pub(crate) fn group_hints(group: ChangeGroup) -> String {
     let (id, label) = match group {
         ChangeGroup::Staged => (ActionId::Unstage, "unstage all"),
@@ -314,7 +333,7 @@ pub(crate) fn group_hints(group: ChangeGroup) -> String {
         .iter()
         .find(|action| action.id == id)
         .map_or_else(String::new, |action| action.key.to_string());
-    format!("{RET} fold  {key} {label}  {GROUP_KEYS} group  A-p preview")
+    format!("{RET} fold  {key} {label}  {GROUP_KEYS} group  {FILE_KEYS} file  A-p preview")
 }
 
 #[cfg(test)]
@@ -495,10 +514,10 @@ mod tests {
         assert_eq!(
             hints,
             [
-                "ret fold  A-s mark all resolved  A-j/A-k group  A-p preview",
-                "ret fold  A-u unstage all  A-j/A-k group  A-p preview",
-                "ret fold  A-s stage all  A-j/A-k group  A-p preview",
-                "ret fold  A-s stage all  A-j/A-k group  A-p preview",
+                "ret fold  A-s mark all resolved  A-j/A-k group  A-J/A-K file  A-p preview",
+                "ret fold  A-u unstage all  A-j/A-k group  A-J/A-K file  A-p preview",
+                "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
+                "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
             ]
         );
     }
@@ -515,22 +534,22 @@ mod tests {
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
                 "ret open  C-o new window  A-d forget",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-J/A-K file  A-p preview",
                 "ret apply",
                 "ret go to",
                 "ret show",
                 "ret switch",
-                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview",
+                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-J/A-K file  A-p preview",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-J/A-K file  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-J/A-K file  A-p preview",
                 "ret go to  A-p preview",
                 "ret type",
                 "ret copy  A-p preview",
                 "ret forget",
                 "ret connect",
-                "ret open  A-h/A-l fold  A-H/A-L all  A-p preview",
+                "ret open  A-h/A-l fold  A-H/A-L all  A-J/A-K file  A-p preview",
             ]
         );
     }

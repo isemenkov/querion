@@ -346,7 +346,12 @@ changes` and opens nothing. Only the newest read's answer
   follows the selected row (`Picker::hints`): on a header with no row
   marked it shows `ret fold`, the group's one staging key (`A-u unstage
   all` on `Staged`, `A-s mark all resolved` on `Conflicts`, `A-s stage
-  all` on the others), `A-j/A-k group` and `A-p preview`.
+  all` on the others), `A-j/A-k group`, `A-J/A-K file` and `A-p
+  preview`. `A-J` / `A-K` select the next / previous file row,
+  wrapping, skipping headers, folders and context rows, the row kept
+  in view as `down` keeps it (change
+  [234](../plans/changes/234-picker-next-file.md)); a file in two
+  groups is visited once per group.
 - **Opening position**: closing the picker, by any way, keeps for its
   repository root the selected row's target and its offset from the
   top of the list (`StatusState::positions`, written in
@@ -958,8 +963,8 @@ answer is taken, in the window that asked.
   left out, `-` for a folder of binary files only; folded, it keeps its
   sums. Targets: `Target::CommitFile` on a file, `Target::CommitDir {
   path }` (absolute) on a folder. `ret` on a folder toggles its fold,
-  on a file opens it; `A-h` / `A-l` / `A-H` / `A-L` fold as in the
-  status picker; no marks. A query matches each file's path, `old ->
+  on a file opens it; `A-h` / `A-l` / `A-H` / `A-L` fold and `A-J` /
+  `A-K` step file to file as in the status picker; no marks. A query matches each file's path, `old ->
   new` for a rename or copy (`nucleo`, smart case, `%path:` words), its
   folders shown as dim context rows in tree order, folds ignored; the
   count is matched files / files. It opens on the first file row no

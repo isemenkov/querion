@@ -60,5 +60,5 @@ layer 3
       15..19 #9da0a8ff
       28..32 #548af7ff
   text 15..16 at 98.00 121.60 clip 90.00 17.60 720.00 140.80 #9da0a8ff
-    0 "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-p preview"
+    0 "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-J/A-K file  A-p preview"
   over 224.00 21.60 2.00 20.00 #5a5d63ff

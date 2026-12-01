@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.20] - 2026-12-01 (untagged)
+
+### Added
+
+- `A-J` / `A-K` move to the next / previous file: in the git status
+  and commit files pickers to the next file row, past group headers and
+  folders; in project search and Locations to the first row of the next
+  file, or back to the start of the previous one.
+
 ## [0.12.19] - 2026-12-01 (untagged)
 
 ### Changed
