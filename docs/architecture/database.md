@@ -483,6 +483,12 @@ another program of that name is not started. The first `DatabaseOpen`,
 process and no thread. It has its own process group in `Groups`, its
 stderr goes to the log at `debug`.
 
+`App` routes each request of the editor by name, with no catch-all arm
+(change [235](../plans/changes/235-database-connect-routed.md)): a
+new `Request` variant without a destination does not compile, so a
+database request cannot fall silently to the language servers as
+`DatabaseConnect` did from change 182 to 196.
+
 | What happens | What Glyph says |
 |---|---|
 | Not there | `glyph-db is not installed beside glyph` |

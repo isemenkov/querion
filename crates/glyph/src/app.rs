@@ -3321,7 +3321,25 @@ impl App {
                 | Request::PreviewCommit { .. }
                 | Request::PreviewColors { .. }
                 | Request::SyntaxSymbols { .. }) => self.job(request),
-                request => {
+                request @ (Request::LanguageServer { .. }
+                | Request::DidChange { .. }
+                | Request::DidSave { .. }
+                | Request::DidClose { .. }
+                | Request::Hover { .. }
+                | Request::Completion { .. }
+                | Request::Resolve { .. }
+                | Request::SignatureHelp { .. }
+                | Request::RestartLanguageServer { .. }
+                | Request::DocumentSymbols { .. }
+                | Request::WorkspaceSymbols { .. }
+                | Request::Goto { .. }
+                | Request::PrepareRename { .. }
+                | Request::Rename { .. }
+                | Request::CodeActions { .. }
+                | Request::ChooseAction { .. }
+                | Request::Format { .. }
+                | Request::EditDone { .. }
+                | Request::DocumentColors { .. }) => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
                 }
             }

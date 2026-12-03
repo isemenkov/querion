@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.25] - 2026-12-03 (untagged)
+
+### Fixed
+
+- Connections of `databases.toml` open again: connecting by name
+  (`database_connect`, `database_console`) never reached the database
+  helper and did nothing.
+
 ## [0.12.24] - 2026-12-03 (untagged)
 
 ### Added
@@ -27,11 +35,6 @@ All notable changes to this project are documented here. Format:
   never written to a file. Removing a connection deletes its stored
   password; changing its host or user offers to forget the old one.
   An open session of a changed connection shows `(changed)`.
-
-### Fixed
-
-- Connections of `databases.toml` open: the request never reached the
-  database helper.
 
 ## [0.12.23] - 2026-12-03 (untagged)
 

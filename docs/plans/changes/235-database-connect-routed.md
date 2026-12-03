@@ -106,10 +106,17 @@ Roadmap row: [roadmap.md](../../roadmap.md#change-requests). Builds on
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Ordering with 196: both uncommitted, the route in the working tree | 196 was committed first (`4f589be`) with the `DatabaseConnect` route in it; this change adds the exhaustive arm and takes over the record | 196 landed before this change started |
 
 ## Status
 
-Planned.
+Done 2026-12-03, 0.12.25 (untagged). The last arm of `App`'s request
+dispatch lists the 19 language-server requests `Lsp::carry_out` handles
+by name; with the wildcard gone `cargo check -p glyph` passed with no
+other variant missing, so no other request was being dropped.
+`cargo clippy -p glyph`, `cargo nextest run -p glyph` (678 passed) and
+`make lint` pass in the container; the full check is left to `CI`; the
+by-hand check (`space q c`) is the maintainer's.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
