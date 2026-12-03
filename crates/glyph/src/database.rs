@@ -252,6 +252,11 @@ impl Database {
                 self.show_run(run, shown);
                 self.send(ToHelper::Execute { session, run, sql });
             }
+            Request::DatabaseSchema { session, run, read } => {
+                self.runs.insert(run, session);
+                self.show_run(run, shown);
+                self.send(ToHelper::Schema { session, run, read });
+            }
             Request::DatabaseMore { run } => {
                 self.show_run(run, shown);
                 self.send(ToHelper::More { run });
@@ -447,6 +452,8 @@ impl Database {
             | FromHelper::SessionClosed { session, .. } => self.forget_session(*session),
             FromHelper::Rows { run, .. } => drop(self.reading.remove(run)),
             FromHelper::Done { run, .. }
+            | FromHelper::Schema { run, .. }
+            | FromHelper::Definition { run, .. }
             | FromHelper::Cancelled { run }
             | FromHelper::RunClosed { run, .. }
             | FromHelper::Failed {

@@ -22,10 +22,10 @@ bytes of JSON; a length over 64 MiB is a protocol error on either side.
 `SessionId` and `RunId` are numbered by Glyph and never reused, `AskId`
 by the helper.
 
-- To the helper: `Hello`, `Open`, `Execute`, `More`, `Cancel`,
+- To the helper: `Hello`, `Open`, `Execute`, `Schema`, `More`, `Cancel`,
   `CloseRun`, `CloseSession`, `SetCommit`, `Answer`, `Kept`,
   `Passwords`, `Forget`, `Store`, `Has`.
-- From the helper: `Hello`, `Opened`, `Columns`, `Rows`, `Done`,
+- From the helper: `Hello`, `Opened`, `Schema`, `Definition`, `Columns`, `Rows`, `Done`,
   `Cancelled`, `RunClosed`, `Notice`, `State`, `Failed`,
   `SessionClosed`, `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`,
   `Forgotten`, `KeyringFailed`, `Stored`, `Has`. A run ends with one of `Done`, `Cancelled`, `Failed`
@@ -527,6 +527,11 @@ as the connections and the helper are this machine's, and
 | `database_disconnect` | Close the focused console's or result's database, else the one opened last; an open transaction asks first |
 | `database_restart` | Stop the helper; the next open starts it |
 | `database_forget_password` | Pick one of the keyring's items that Glyph stored and delete it after a `y` |
+| `database_tree` | Show the Database panel ([below](#schema-tree)) |
+
+With the Database panel focused, `database_add`, `database_edit`,
+`database_remove` and `database_bind` act on the selected row's
+connection without a picker.
 
 A session is connecting, open or disconnected; a closed one is gone.
 The status line of a result or a bound document shows its session:
@@ -665,3 +670,56 @@ Change [186](../plans/changes/186-sql-console.md);
   commits; `:q!` and a second close of the window quit without asking,
   rolling back the same way. A closed console's session closes, its
   grids keeping their rows.
+
+## Schema tree
+
+Change [187](../plans/changes/187-schema-tree.md). The Database panel
+(`PanelKind::Database`, `[panels] database`, left by default) shows
+this project's connections, every one after `database_tree_all`, as a
+tree: connection (its engine dimmed, `RO` when read-only) → schema
+(none on SQLite) → `tables`, `views`, `routines` (none on SQLite) →
+table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
+`columns` alone). A folder shows its count once read.
+
+- **Reading.** A level is read when a node that holds it is first
+  expanded, in any window: `Schema { session, run, read }` with a
+  `SchemaRead` (`Schemas`, `Objects`, `Parts`, `Definition`), answered
+  by `Schema { run, entries, more }` or `Definition { run, sql }`, or
+  `Failed`. A level lists at most 5 000 entries (`LEVEL_LIMIT`), then
+  a row `and N more`; `loading…` while it is read; a failure is a row
+  with the error. An answer no expanded node waits for any more is
+  dropped. A message over the frame limit fails its run.
+- **Session.** Each connection's tree reads go through a read-only
+  session of the tree's own (`Purpose::Tree`), opened on the first
+  read and closed after 10 idle minutes; it is never the session
+  statements run in, so a read neither fails in an aborted transaction
+  nor holds its locks. Its end fails what it was reading.
+- **Catalogs.** `glyph-db/src/introspect/`. SQLite: `sqlite_schema`
+  and the `pragma_*` table functions; a generated column's expression
+  from the table's text. PostgreSQL: `pg_catalog`, expressions by
+  `pg_get_expr(…, true)`; a table's definition is reconstructed from
+  the catalogs and says so in its first line, as the server has no
+  `SHOW CREATE TABLE`. MySQL and MariaDB: `information_schema` with
+  parameters, definitions by `SHOW CREATE`, whose names are quoted
+  with backticks (doubled inside) since it takes no parameters;
+  routines and triggers wrapped in `DELIMITER ;;`. System schemas
+  (`pg_catalog`, `information_schema`, `mysql`, `sys`,
+  `performance_schema`, `sqlite_` tables) show after
+  `database_tree_system`.
+- **Cache.** `SchemaCache` (`glyph-editor/src/schema.rs`) keeps every
+  level read per connection, for change 189's completion too. A
+  statement that starts with `create`, `alter`, `drop`, `rename`,
+  `truncate` or `comment` in a user session marks its connection
+  stale; the shown levels are read again when the panel is next shown,
+  the old ones kept until the answer comes. `database_tree_refresh`
+  reads the selected node's levels again.
+
+| Command | Key | Does |
+|---|---|---|
+| `database_tree_rows` | `o` | `SELECT * FROM` the selected table or view, its name quoted, in a grid of a read-only session of its own, closed with the grid |
+| `database_tree_console` | `c` | The console of the selected row's connection |
+| `database_tree_copy_name` | `y` | The selected object's name, schema-qualified and quoted for its database where needed, to the clipboard |
+| `database_tree_ddl` | `d` | The statement that makes the selected table, view, routine, index or trigger, in a read-only SQL document `definition: <connection>: <name>` |
+| `database_tree_refresh` | `r` | Read the selected node's part again |
+| `database_tree_system` | `s` | Show or hide the system schemas and tables |
+| `database_tree_all` | `A` | Every connection, or this project's |

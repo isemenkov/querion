@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.26] - 2026-12-03 (untagged)
+
+### Added
+
+- The Database panel (`database_tree`, `space q t`; left dock,
+  `[panels] database`): the project's connections as a tree of
+  schemas, tables, views, routines and their columns, indexes, keys and
+  triggers, each level read when first opened, at most 5 000 entries a
+  level. Its own keys (`[database-tree]`): `o` the rows in a grid, `c`
+  the console, `y` copies the quoted name, `d` shows the statement that
+  makes the object, `r` reads it again, `s` shows system schemas, `A`
+  every connection; `a`, `e`, `D` and `B` add, edit, remove and bind
+  the selected connection. The tree reads in a read-only session of
+  its own, closed after 10 idle minutes, and reads again after a
+  console statement creates, alters or drops something.
+
 ## [0.12.25] - 2026-12-03 (untagged)
 
 ### Fixed

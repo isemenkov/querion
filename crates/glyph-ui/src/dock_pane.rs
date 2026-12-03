@@ -8,6 +8,7 @@ use glyph_render::{ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun, TextSystem
 use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::minibuffer::Minibuffer;
 use crate::picker::cut_right;
@@ -219,6 +220,12 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
     }
     if let Some(severity) = row.severity {
         push(&mut text, "● ", Some(theme.severity(severity)));
+    }
+    if let Some(icon) = row.icon
+        && frame.options.icons
+    {
+        let glyph = format!("{} ", Icon::Tree(icon).show(true));
+        push(&mut text, &glyph, Some(dim));
     }
     let right = row.right.chars().count();
     let used = text.chars().count();

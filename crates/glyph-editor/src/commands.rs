@@ -429,6 +429,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(workspace_edit::BUILTIN)
         .chain(format::BUILTIN)
         .chain(crate::panels::BUILTIN)
+        .chain(crate::database_tree::BUILTIN)
         .chain(crate::git_log::BUILTIN)
         .chain(crate::git_commit_files::BUILTIN)
         .chain(crate::git_reword::BUILTIN)

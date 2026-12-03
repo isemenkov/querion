@@ -610,8 +610,11 @@ Locations, both in the bottom dock by default.
   one); `resize_dock(side, cells)` sets it, clamped (an edge drag).
   `set_dock_size(side, rows, columns)` from the UI each frame: 0 rows
   means not drawn this frame, and focus inside goes back to the view.
-- **Lists.** A panel's `PanelList` is a two-level tree of groups (a
-  file) and items (a place), with collapsed groups, a selection, a
+- **Lists.** A panel's `PanelList` holds a `PanelBody`: `List`, a
+  two-level tree of groups (a file) and items (a place), or `Tree`
+  (change [187](../plans/changes/187-schema-tree.md)), `Node`s in
+  depth-first order with a key, depth, icon and whether they are a
+  branch, folds kept as a set of expanded keys; both have collapsed groups, a selection, a
   scroll offset and an optional filter. Rows are built for what is
   shown only, as plain `PanelRow`s (`depth`, `chevron`, `label`,
   `spans`, `detail`, `right`, `severity`, `dim`). Groups arrive as
@@ -654,6 +657,10 @@ Locations, both in the bottom dock by default.
   `[ l`, `] q` / `[ q` until change 114) select and go to the next or previous item, wrapping, a jump
   pushed, `location 3 of 12`; `no locations` when empty. Not saved in
   the session.
+- **Database.** The schema tree of
+  [database.md](database.md#schema-tree), left dock by default; its
+  count is empty. The filter shows the matching nodes with their
+  ancestors.
 - **Keys.** The `[panel]` keymap table ([keymap](#keymap)); unbound
   keys reach only the normal-mode bindings of global commands.
 - **Mouse.** A click on a row selects it and focuses the panel (with

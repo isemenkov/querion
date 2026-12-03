@@ -269,20 +269,25 @@ impl Pending {
     }
 
     /// A key while a panel has focus: no count or register prefix, the
-    /// panel's keys looked up, nothing typed.
-    pub(crate) fn feed_panel(&mut self, keymap: &Keymap, press: &KeyPress) -> Action<'static> {
+    /// panel's keys looked up after `layer`'s, nothing typed.
+    pub(crate) fn feed_panel(
+        &mut self,
+        keymap: &Keymap,
+        press: &KeyPress,
+        layer: Option<KeyLayer>,
+    ) -> Action<'static> {
         if let Some(name) = self.waiting {
             return self.supply(name, press);
         }
         self.keys.push(press.key);
-        if let Some(action) = self.take(keymap.lookup_panel(&self.keys)) {
+        if let Some(action) = self.take(keymap.lookup_panel_in(layer, &self.keys)) {
             return action;
         }
         if let Some(fallback) = press.fallback {
             if let Some(last) = self.keys.last_mut() {
                 *last = fallback;
             }
-            if let Some(action) = self.take(keymap.lookup_panel(&self.keys)) {
+            if let Some(action) = self.take(keymap.lookup_panel_in(layer, &self.keys)) {
                 return action;
             }
         }

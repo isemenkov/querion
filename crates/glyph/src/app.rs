@@ -577,6 +577,7 @@ pub(crate) const fn panel_settings(config: &Config) -> PanelSettings {
         bottom_size: panels.bottom_size,
         problems: side(panels.problems),
         locations: side(panels.locations),
+        database: side(panels.database),
         preview: panels.preview_panel_selection,
     }
 }
@@ -3281,6 +3282,7 @@ impl App {
                 request @ (Request::DatabaseOpen { .. }
                 | Request::DatabaseConnect { .. }
                 | Request::DatabaseRun { .. }
+                | Request::DatabaseSchema { .. }
                 | Request::DatabaseSetCommit { .. }
                 | Request::DatabaseMore { .. }
                 | Request::DatabaseCancel { .. }
@@ -5151,6 +5153,7 @@ mod tests {
                 bottom_size: 8,
                 problems: PanelDock::Left,
                 locations: PanelDock::Right,
+                database: PanelDock::Bottom,
                 preview_panel_selection: false,
             },
             ..Config::defaults()
@@ -5163,6 +5166,7 @@ mod tests {
                 bottom_size: 8,
                 problems: DockSide::Left,
                 locations: DockSide::Right,
+                database: DockSide::Bottom,
                 preview: false,
             }
         );

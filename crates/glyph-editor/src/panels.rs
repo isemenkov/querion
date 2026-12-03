@@ -31,6 +31,7 @@ pub struct PanelSettings {
     pub bottom_size: u16,
     pub problems: DockSide,
     pub locations: DockSide,
+    pub database: DockSide,
     /// Whether moving the selection in a panel shows its place.
     pub preview: bool,
 }
@@ -43,6 +44,7 @@ impl Default for PanelSettings {
             bottom_size: DEFAULT_BOTTOM,
             problems: DockSide::Bottom,
             locations: DockSide::Bottom,
+            database: DockSide::Left,
             preview: true,
         }
     }
@@ -61,6 +63,7 @@ impl PanelSettings {
         match kind {
             PanelKind::Problems => self.problems,
             PanelKind::Locations => self.locations,
+            PanelKind::Database => self.database,
         }
     }
 }
@@ -274,6 +277,7 @@ impl Editor {
 
     /// Rebuilds the panels whose sources changed since the last call.
     pub fn settle_panels(&mut self) {
+        self.build_tree();
         if self.window.problems_built != self.diagnostics_serial
             && let Some(id) = self.panel_id(PanelKind::Problems)
         {
@@ -343,6 +347,7 @@ impl Editor {
         }
         if let Some(id) = dock.active {
             self.focus_panel(id);
+            self.settle_tree();
         } else {
             self.window.docks.get_mut(side).open = true;
             self.set_message(format!("no panels in the {} dock", side.name()));
@@ -360,6 +365,7 @@ impl Editor {
             return;
         }
         self.focus_panel(id);
+        self.settle_tree();
     }
 
     /// The dock `grow_dock` and `shrink_dock` change: the focused one,
@@ -458,7 +464,8 @@ impl Editor {
             }
             return Ok(());
         }
-        match self.window.pending.feed_panel(&self.keymap, press) {
+        let layer = (panel.kind == PanelKind::Database).then_some(crate::keymap::KeyLayer::Tree);
+        match self.window.pending.feed_panel(&self.keymap, press, layer) {
             Action::Run {
                 name,
                 char,
@@ -476,6 +483,7 @@ impl Editor {
                     },
                 );
                 self.window.pending.forget_ran();
+                self.settle_tree();
                 result
             }
             Action::Type(_) | Action::Wait | Action::Drop => Ok(()),
@@ -671,6 +679,7 @@ impl Editor {
         if count >= 2 {
             self.panel_open_selected()?;
         }
+        self.settle_tree();
         Ok(true)
     }
 

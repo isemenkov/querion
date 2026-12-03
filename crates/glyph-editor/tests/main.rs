@@ -10,6 +10,7 @@ mod dashboard;
 mod database;
 mod database_console;
 mod database_grid;
+mod database_tree;
 mod editor;
 mod experimental;
 mod explorer;

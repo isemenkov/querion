@@ -144,10 +144,16 @@ Modified: `crates/glyph-db-protocol/src/message.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `Panel` holds `PanelBody` | `PanelList` holds it, beside the folds, selection and filter | Selection by identity, scrolling and the filter live in `PanelList`; `Panel` keeps its id, kind and title |
+| Catalog reads take parameters | MySQL's `SHOW CREATE` statements carry the name quoted with backticks, doubled inside | `SHOW CREATE` takes no parameters; the quoted name cannot leave the identifier (tested with a name that is an injection attempt) |
+| `tables`, `views`, `routines` folders everywhere | SQLite has no `routines` folder; asking for its routines is the error `SQLite has no routines` | SQLite has none |
+| `crates/glyph-config/src/keymap.rs` modified | Unchanged | It reads any table name; the layer is known to `glyph-editor`'s keymap |
+| Problems and Locations tests unchanged | Tests that put Problems in the left dock now pin the Database panel to the bottom; the empty-dock test uses the right dock; three palette snapshots count 8 more commands | The left dock holds the Database panel by default |
+| `make ci` passes | Left to the `CI` workflow; locally the crates' tests, `make test-mysql` (MariaDB, MySQL 8.4) and `make lint` | Project rule: no local `make ci` unless asked |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Done 2026-12-03 in 0.12.26 (untagged).
 
 | Deferred | Why | Where it would go |
 |---|---|---|

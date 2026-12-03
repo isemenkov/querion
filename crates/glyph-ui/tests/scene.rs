@@ -2006,6 +2006,7 @@ fn left_problems() -> Case {
     let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 240.0));
     case.editor.set_panel_settings(glyph_editor::PanelSettings {
         problems: glyph_editor::DockSide::Left,
+        database: glyph_editor::DockSide::Bottom,
         ..glyph_editor::PanelSettings::default()
     });
     problems(&mut case);
@@ -2044,6 +2045,7 @@ fn long_labels_are_cut_and_positions_kept() {
     let mut case = Case::sized(CODE, Some("main.rs"), (420.0, 240.0));
     case.editor.set_panel_settings(glyph_editor::PanelSettings {
         problems: glyph_editor::DockSide::Left,
+        database: glyph_editor::DockSide::Bottom,
         left_size: 24,
         ..glyph_editor::PanelSettings::default()
     });
@@ -2057,6 +2059,7 @@ fn a_narrow_window_hides_the_docks() {
     let mut case = Case::sized(CODE, Some("main.rs"), (240.0, 200.0));
     case.editor.set_panel_settings(glyph_editor::PanelSettings {
         problems: glyph_editor::DockSide::Left,
+        database: glyph_editor::DockSide::Bottom,
         ..glyph_editor::PanelSettings::default()
     });
     let mut case = case.with_docks().keys("space [");
@@ -3738,4 +3741,63 @@ mod grid {
             .and_then(|grid| grid.column_at(line, at));
         assert_eq!((line, column), (2, Some(2)));
     }
+}
+
+#[test]
+fn the_database_panel_draws_the_schema_tree_with_icons() {
+    use glyph_db_protocol::{ColumnInfo, EntryKind, FromHelper, SchemaEntry};
+    let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 240.0));
+    let databases = glyph_config::Databases::parse(
+        "[connections.notes]\nengine = \"sqlite\"\npath = \"/data/notes.db\"\n",
+        std::path::Path::new("/c"),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    case.editor.set_databases(databases);
+    let mut case = case.with_docks().icons().keys("space q t l j l");
+    let run = case
+        .editor
+        .take_requests()
+        .iter()
+        .find_map(|request| match request {
+            glyph_editor::Request::DatabaseSchema { run, .. } => Some(*run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no read"));
+    case.editor.database_message(FromHelper::Schema {
+        run,
+        entries: vec![SchemaEntry {
+            name: "notes".to_owned(),
+            kind: EntryKind::Table {
+                detail: String::new(),
+            },
+        }],
+        more: 0,
+    });
+    let mut case = case.keys("j l j l");
+    let run = case
+        .editor
+        .take_requests()
+        .iter()
+        .find_map(|request| match request {
+            glyph_editor::Request::DatabaseSchema { run, .. } => Some(*run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no read"));
+    let column = |name: &str, type_name: &str, primary: bool| SchemaEntry {
+        name: name.to_owned(),
+        kind: EntryKind::Column(ColumnInfo {
+            type_name: type_name.to_owned(),
+            not_null: primary,
+            default: None,
+            generated: false,
+            primary,
+            foreign: false,
+        }),
+    };
+    case.editor.database_message(FromHelper::Schema {
+        run,
+        entries: vec![column("id", "INTEGER", true), column("body", "TEXT", false)],
+        more: 0,
+    });
+    assert_snapshot!(case.snapshot(true));
 }

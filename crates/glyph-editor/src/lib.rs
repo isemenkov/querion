@@ -11,6 +11,7 @@ pub mod dashboard;
 mod database;
 mod database_console;
 pub mod database_grid;
+mod database_tree;
 mod diagnostic;
 pub mod dock;
 mod document;
@@ -71,6 +72,7 @@ pub mod remote;
 mod request;
 mod route;
 mod rows;
+mod schema;
 mod search;
 mod select;
 mod server_messages;
@@ -154,7 +156,7 @@ pub use markup::{Markup, MarkupRow, Role, RoleSpan};
 pub use mode::Mode;
 pub use mouse::{ClickKind, Unit};
 pub use navigate::{GotoKind, Location};
-pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow};
+pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow, TreeIcon};
 pub use panels::{Focus, PanelSettings};
 pub use picker::{
     Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, GREP_PAUSE,

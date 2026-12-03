@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::Answer;
+use crate::schema::{SchemaEntry, SchemaRead};
 
 /// Rows a page holds at most.
 pub const PAGE_ROWS: usize = 200;
@@ -258,6 +259,13 @@ pub enum ToHelper {
     Has {
         item: KeyringItem,
     },
+    /// Read part of the schema as `run`; answered with `Schema`,
+    /// `Definition` or `Failed`.
+    Schema {
+        session: SessionId,
+        run: RunId,
+        read: SchemaRead,
+    },
 }
 
 /// What the helper tells Glyph. A run ends with one of `Done`,
@@ -364,6 +372,17 @@ pub enum FromHelper {
     Has {
         item: KeyringItem,
         kept: Option<bool>,
+    },
+    /// The entries a `Schema` read listed; `more` were left out.
+    Schema {
+        run: RunId,
+        entries: Vec<SchemaEntry>,
+        more: u64,
+    },
+    /// The definition a `Schema` read asked for.
+    Definition {
+        run: RunId,
+        sql: String,
     },
 }
 

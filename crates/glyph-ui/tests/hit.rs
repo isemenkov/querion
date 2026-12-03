@@ -403,6 +403,7 @@ fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
     let mut case = Case::sized("one\ntwo\n", Some("a.rs"), (640.0, 240.0));
     case.editor.set_panel_settings(PanelSettings {
         problems: DockSide::Left,
+        database: DockSide::Bottom,
         locations: DockSide::Left,
         ..PanelSettings::default()
     });

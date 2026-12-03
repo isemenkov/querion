@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, Cell, Column, Commit, Error, Framer, FromHelper, Of, RunId, SessionId, Sql, Target,
-    ToHelper, Transaction, decode, encode,
+    Access, Cell, Column, Commit, Error, Framer, FromHelper, Of, RunId, SchemaEntry, SchemaRead,
+    SessionId, Sql, Target, ToHelper, Transaction, decode, encode,
 };
 use rusqlite::Connection;
 
@@ -189,6 +189,55 @@ impl Helper {
 
     pub(crate) fn execute(&mut self, sql: &str) -> RunId {
         self.execute_in(SESSION, sql)
+    }
+
+    /// Sends a schema read of `session`; its run.
+    pub(crate) fn read_schema_in(&mut self, session: SessionId, read: SchemaRead) -> RunId {
+        self.runs += 1;
+        let run = RunId(self.runs);
+        self.send(&ToHelper::Schema { session, run, read });
+        run
+    }
+
+    /// The entries `read` lists and the count left out, notices skipped.
+    pub(crate) fn schema(&mut self, read: SchemaRead) -> (Vec<SchemaEntry>, u64) {
+        let run = self.read_schema_in(SESSION, read);
+        loop {
+            match self.next() {
+                FromHelper::Schema {
+                    run: of,
+                    entries,
+                    more,
+                } => {
+                    assert_eq!(of, run);
+                    return (entries, more);
+                }
+                FromHelper::Notice { .. } => {}
+                FromHelper::Failed { error, .. } => panic!("{}", error.message),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The names of the entries `read` lists.
+    pub(crate) fn names(&mut self, read: SchemaRead) -> Vec<String> {
+        self.schema(read).0.into_iter().map(|e| e.name).collect()
+    }
+
+    /// The definition `read` gives, or its error's message.
+    pub(crate) fn definition(&mut self, read: SchemaRead) -> Result<String, String> {
+        let run = self.read_schema_in(SESSION, read);
+        loop {
+            match self.next() {
+                FromHelper::Definition { run: of, sql } => {
+                    assert_eq!(of, run);
+                    return Ok(sql);
+                }
+                FromHelper::Failed { error, .. } => return Err(error.message),
+                FromHelper::Notice { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     pub(crate) fn next(&mut self) -> FromHelper {

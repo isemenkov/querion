@@ -463,6 +463,13 @@ pub enum Request {
         run: RunId,
         sql: Sql,
     },
+    /// Read part of the session's schema as `run`; answered with
+    /// `FromHelper::Schema`, `Definition` or `Failed`.
+    DatabaseSchema {
+        session: SessionId,
+        run: RunId,
+        read: glyph_db_protocol::SchemaRead,
+    },
     /// Read the run's next page.
     DatabaseMore {
         run: RunId,

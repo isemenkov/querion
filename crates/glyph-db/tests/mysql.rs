@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, Answer, Cell, Class, ClientCertificate, Commit, FilePath, FromHelper, Of, Origin,
-    PAGE_ROWS, RunId, Server, Target, TlsMode, ToHelper, Transaction,
+    Access, Answer, Cell, Class, ClientCertificate, ColumnInfo, Commit, Definable, EntryKind,
+    FilePath, FromHelper, KeyKind, Objects, Of, Origin, PAGE_ROWS, Part, Reference, RunId,
+    SchemaEntry, SchemaRead, Server, Target, TlsMode, ToHelper, Transaction,
 };
 
 use crate::common::{Helper, SESSION, TestDir, text};
@@ -489,8 +490,201 @@ fn a_closed_session_leaves_the_write_unwritten(my: &Mysql) {
     assert_eq!(count(my).as_deref(), Some("0"));
 }
 
+const ODD: &str = "Odd `N` %ü";
+const INJECTION: &str = "x'); DROP TABLE parent; --";
+
+/// The test's database with objects of odd names, the statements run one
+/// by one as `root`.
+fn schema_fixture(my: &Mysql) {
+    let db = &my.database;
+    for sql in [
+        format!("CREATE TABLE {db}.parent (id int PRIMARY KEY, code varchar(10)) ENGINE = InnoDB"),
+        format!(
+            "CREATE TABLE {db}.`Odd ``N`` %ü` (a int NOT NULL, b varchar(20) NOT NULL DEFAULT 'x', \
+             total int AS (a * 2) STORED, parent_id int, PRIMARY KEY (a, b), \
+             UNIQUE KEY odd_total (total), KEY odd_prefix (b(5)), \
+             CONSTRAINT odd_fk FOREIGN KEY (parent_id) REFERENCES {db}.parent (id)) ENGINE = InnoDB"
+        ),
+        format!("CREATE VIEW {db}.codes AS SELECT code FROM {db}.parent"),
+        format!("CREATE FUNCTION {db}.twice(x int) RETURNS int DETERMINISTIC RETURN x * 2"),
+        format!("CREATE PROCEDURE {db}.noop() BEGIN END"),
+        format!(
+            "CREATE TRIGGER {db}.stamp BEFORE INSERT ON {db}.parent \
+             FOR EACH ROW SET NEW.code = NEW.code"
+        ),
+        format!("CREATE TABLE {db}.`x'); DROP TABLE parent; --` (y int)"),
+    ] {
+        my.admin(&sql);
+    }
+}
+
+fn read_in(my: &Mysql, objects: Objects) -> SchemaRead {
+    SchemaRead::Objects {
+        schema: Some(my.database.clone()),
+        objects,
+        system: false,
+    }
+}
+
+fn parts_in(my: &Mysql, table: &str, part: Part) -> SchemaRead {
+    SchemaRead::Parts {
+        schema: Some(my.database.clone()),
+        table: table.to_owned(),
+        part,
+    }
+}
+
+fn the_schema_lists_objects_and_parts(my: &Mysql) {
+    schema_fixture(my);
+    let (_home, mut helper) = session(my);
+    let schemas = helper.names(SchemaRead::Schemas { system: false });
+    assert!(schemas.contains(&my.database), "{schemas:?}");
+    assert!(!schemas.iter().any(|name| name == "mysql"), "{schemas:?}");
+    assert_eq!(
+        helper.names(read_in(my, Objects::Tables)),
+        [ODD, "parent", INJECTION]
+    );
+    assert_eq!(helper.names(read_in(my, Objects::Views)), ["codes"]);
+    let routines: Vec<(String, bool, String)> = helper
+        .schema(read_in(my, Objects::Routines))
+        .0
+        .into_iter()
+        .map(|entry| match entry.kind {
+            EntryKind::Routine {
+                procedure,
+                arguments,
+                ..
+            } => (entry.name, procedure, arguments),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let names: Vec<(&str, bool)> = routines.iter().map(|(n, p, _)| (n.as_str(), *p)).collect();
+    assert_eq!(names, [("noop", true), ("twice", false)]);
+    assert!(routines[1].2.contains("x int"), "{routines:?}");
+    let columns = helper.schema(parts_in(my, ODD, Part::Columns)).0;
+    let info: Vec<(&str, &ColumnInfo)> = columns
+        .iter()
+        .map(|entry| match &entry.kind {
+            EntryKind::Column(info) => (entry.name.as_str(), info),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        info.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ["a", "b", "total", "parent_id"]
+    );
+    assert!(info[0].1.primary && info[0].1.not_null);
+    assert!(info[2].1.generated);
+    assert!(info[3].1.foreign);
+    let indexes = helper.names(parts_in(my, ODD, Part::Indexes));
+    for name in ["PRIMARY", "odd_prefix", "odd_total"] {
+        assert!(indexes.iter().any(|index| index == name), "{indexes:?}");
+    }
+    let keys = helper.schema(parts_in(my, ODD, Part::Keys)).0;
+    let foreign = keys
+        .iter()
+        .find(|key| key.name == "odd_fk")
+        .unwrap_or_else(|| panic!("{keys:?}"));
+    assert_eq!(
+        foreign.kind,
+        EntryKind::Key {
+            key: KeyKind::Foreign,
+            columns: "parent_id".to_owned(),
+            references: Some(Reference {
+                schema: Some(my.database.clone()),
+                table: "parent".to_owned(),
+                columns: "id".to_owned(),
+            }),
+        }
+    );
+    assert_eq!(
+        helper.schema(parts_in(my, "parent", Part::Triggers)).0,
+        [SchemaEntry {
+            name: "stamp".to_owned(),
+            kind: EntryKind::Trigger {
+                timing: "before insert".to_owned(),
+            },
+        }]
+    );
+    assert_eq!(helper.names(parts_in(my, INJECTION, Part::Columns)), ["y"]);
+}
+
+fn definitions_run_back(my: &Mysql) {
+    schema_fixture(my);
+    let (_home, mut helper) = session(my);
+    let objects = [
+        Definable::Table("parent".to_owned()),
+        Definable::Table(ODD.to_owned()),
+        Definable::Table(INJECTION.to_owned()),
+        Definable::View("codes".to_owned()),
+        Definable::Routine {
+            name: "twice".to_owned(),
+            id: "FUNCTION".to_owned(),
+        },
+        Definable::Routine {
+            name: "noop".to_owned(),
+            id: "PROCEDURE".to_owned(),
+        },
+        Definable::Trigger {
+            table: "parent".to_owned(),
+            name: "stamp".to_owned(),
+        },
+    ];
+    let read = |helper: &mut Helper| -> Vec<String> {
+        objects
+            .iter()
+            .map(|object| {
+                helper
+                    .definition(SchemaRead::Definition {
+                        schema: Some(my.database.clone()),
+                        object: object.clone(),
+                    })
+                    .unwrap_or_else(|err| panic!("{err}"))
+            })
+            .collect()
+    };
+    let before = read(&mut helper);
+    let index = helper.definition(SchemaRead::Definition {
+        schema: Some(my.database.clone()),
+        object: Definable::Index {
+            table: ODD.to_owned(),
+            name: "odd_prefix".to_owned(),
+        },
+    });
+    assert_eq!(
+        index.as_deref(),
+        Ok(format!(
+            "CREATE INDEX `odd_prefix` ON `{}`.`Odd ``N`` %ü` (`b`(5));\n",
+            my.database
+        )
+        .as_str())
+    );
+    let db = &my.database;
+    my.admin(&format!("DROP DATABASE {db}"));
+    my.admin(&format!("CREATE DATABASE {db}"));
+    for sql in &before {
+        let body = sql
+            .trim_start_matches("DELIMITER ;;\n")
+            .trim_end_matches("DELIMITER ;\n")
+            .trim_end()
+            .trim_end_matches(';');
+        my.admin(&format!("USE {db}; {body}"));
+    }
+    assert_eq!(read(&mut helper), before);
+}
+
 mod mariadb {
     use super::*;
+
+    #[test]
+    fn the_schema_lists_objects_and_parts() {
+        super::the_schema_lists_objects_and_parts(&Mysql::start());
+    }
+
+    #[test]
+    fn definitions_run_back() {
+        super::definitions_run_back(&Mysql::start());
+    }
 
     #[test]
     fn a_write_is_seen_once_committed() {
@@ -787,6 +981,18 @@ mod mariadb {
 /// Against the MySQL of `make test-mysql`.
 mod mysql84 {
     use super::*;
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn the_schema_lists_objects_and_parts() {
+        super::the_schema_lists_objects_and_parts(&Mysql::remote());
+    }
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn definitions_run_back() {
+        super::definitions_run_back(&Mysql::remote());
+    }
 
     #[test]
     #[ignore = "needs the MySQL of make test-mysql"]

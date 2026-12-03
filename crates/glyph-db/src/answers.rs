@@ -70,7 +70,7 @@ impl<'a> Answers<'a> {
             Mail::CloseRun(run) if run == self.run => {
                 self.closed("the result was closed", After::Next)
             }
-            mail @ (Mail::Execute { .. } | Mail::Commit(_)) => self.closed(
+            mail @ (Mail::Execute { .. } | Mail::Schema { .. } | Mail::Commit(_)) => self.closed(
                 "the result was closed by a later statement",
                 After::Take(mail),
             ),

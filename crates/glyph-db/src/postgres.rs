@@ -204,6 +204,11 @@ impl Session<'_> {
                     After::Take(mail) => next = Some(mail),
                     After::Close => return,
                 },
+                Event::Mail(Mail::Schema { run, read }) => {
+                    if !self.schema(run, &read) {
+                        return;
+                    }
+                }
                 Event::Mail(Mail::Commit(to)) => self.set_commit(to),
                 Event::Mail(_) | Event::Idle => {}
                 Event::Lost(reason) => self.lose(reason),
@@ -304,6 +309,51 @@ impl Session<'_> {
         })
     }
 
+    /// Connects a lost session again for `run`; false when the run ended
+    /// without, `Err` when the session closes.
+    fn reconnect(&mut self, run: RunId) -> Result<bool, ()> {
+        if self.live.is_some() {
+            return Ok(true);
+        }
+        let mailbox = self.mailbox;
+        mailbox.connecting();
+        let kept = self.password.clone();
+        let connect = |password: Option<&Password>| self.connect(password);
+        match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
+            Ok(opened) => {
+                if self.up(opened) {
+                    Ok(true)
+                } else {
+                    Err(())
+                }
+            }
+            Err(error) => {
+                let reason = error.message.clone();
+                let of = glyph_db_protocol::Of::Run(run);
+                mailbox.end(run, &FromHelper::Failed { of, error });
+                self.lose(reason);
+                Ok(false)
+            }
+        }
+    }
+
+    /// Reads part of the schema; false when the session closes.
+    fn schema(&mut self, run: RunId, read: &glyph_db_protocol::SchemaRead) -> bool {
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return true,
+            Err(()) => return false,
+        }
+        let Some(live) = &self.live else {
+            return true;
+        };
+        let found = self
+            .runtime
+            .block_on(crate::introspect::postgres::read(&live.client, read));
+        crate::introspect::answer(self.mailbox, run, found);
+        true
+    }
+
     /// Runs a statement and serves its pages until it ends.
     fn execute(&mut self, run: RunId, sql: &Sql) -> After {
         let mailbox = self.mailbox;
@@ -321,23 +371,10 @@ impl Session<'_> {
         if answers.timed(|| ()).is_none() {
             return tell(answers.cancelled());
         }
-        if self.live.is_none() {
-            mailbox.connecting();
-            let kept = self.password.clone();
-            let connect = |password: Option<&Password>| self.connect(password);
-            match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
-                Ok(opened) => {
-                    if !self.up(opened) {
-                        return After::Close;
-                    }
-                }
-                Err(error) => {
-                    let reason = error.message.clone();
-                    let after = tell(answers.failed(error));
-                    self.lose(reason);
-                    return after;
-                }
-            }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
         }
         let own = !read_only && self.own_transaction(&sql.0);
         let begin = if read_only {

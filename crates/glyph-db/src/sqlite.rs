@@ -68,6 +68,11 @@ pub(crate) fn serve(path: &Path, access: Access, mailbox: &Mailbox) {
                 }
                 mailbox.next()
             }
+            Mail::Schema { run, read } => {
+                let found = crate::introspect::sqlite::read(&connection, &read);
+                crate::introspect::answer(mailbox, run, found);
+                mailbox.next()
+            }
             Mail::More(_) | Mail::Cancel(_) | Mail::CloseRun(_) | Mail::Close => mailbox.next(),
         };
     }

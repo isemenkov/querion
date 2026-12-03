@@ -268,6 +268,7 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q w` | `database_commit` | Commit the open transaction of the focused console's database |
 | `space q u` | `database_rollback` | Roll back the open transaction of the focused console's database |
 | `space q m` | `database_commit_mode` | Switch the focused console's database between manual and auto commit |
+| `space q t` | `database_tree` | Show the Database panel: the connections' schemas as a tree |
 | `space q d` | `database_disconnect` | Close the database of the focused console or result, else the one opened last |
 | `space q k` | `database_forget_password` | Pick a database password in the keyring to delete |
 | `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
@@ -398,6 +399,26 @@ The command palette shows these keys after the others, marked
 | `R` | `git_log_reword` | Change the message of a commit of the current branch |
 
 `esc` stops a jump that is still loading the commit it goes to.
+
+## Schema tree (`[database-tree]`)
+
+Looked up before the `[panel]` keys while the Database panel is focused;
+the panel keys move, open and fold the tree. `a`, `e`, `D` and `B` act
+on the selected row's connection.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `o` | `database_tree_rows` | Show the selected table's or view's rows in a grid |
+| `c` | `database_tree_console` | Open the console of the selected row's connection |
+| `y` | `database_tree_copy_name` | Copy the selected object's name, quoted where needed |
+| `d` | `database_tree_ddl` | Show the statement that makes the selected object |
+| `r` | `database_tree_refresh` | Read the selected node's part of the schema again |
+| `s` | `database_tree_system` | Show or hide the system schemas and tables |
+| `A` | `database_tree_all` | Show every connection, or only this project's |
+| `a` | `database_add` | Add a connection |
+| `e` | `database_edit` | Edit the selected row's connection |
+| `D` | `database_remove` | Remove the selected row's connection |
+| `B` | `database_bind` | Bind the selected row's connection to this project, or unbind it |
 
 ## Result grid (`[database-grid]`)
 

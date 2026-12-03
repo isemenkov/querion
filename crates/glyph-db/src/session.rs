@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, AskId, Commit, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql, Target,
-    ToHelper, Transaction, encode,
+    Access, AskId, Commit, Error, FromHelper, KeyringItem, Of, RunId, SchemaRead, SessionId, Sql,
+    Target, ToHelper, Transaction, encode,
 };
 
 use crate::secret::Password;
@@ -33,7 +33,10 @@ impl Out {
     pub(crate) fn send(&self, message: &FromHelper) {
         let frame = encode(message).or_else(|err| {
             let of = match message {
-                FromHelper::Columns { run, .. } | FromHelper::Rows { run, .. } => Of::Run(*run),
+                FromHelper::Columns { run, .. }
+                | FromHelper::Rows { run, .. }
+                | FromHelper::Schema { run, .. }
+                | FromHelper::Definition { run, .. } => Of::Run(*run),
                 _ => return Err(err),
             };
             encode(&FromHelper::Failed {
@@ -55,6 +58,11 @@ pub(crate) enum Mail {
     Execute {
         run: RunId,
         sql: Sql,
+    },
+    /// Read part of the schema.
+    Schema {
+        run: RunId,
+        read: Box<SchemaRead>,
     },
     More(RunId),
     Cancel(RunId),
@@ -544,18 +552,11 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 access,
             } => self.open(session, target, access),
             ToHelper::Execute { session, run, sql } => {
-                let sent = self
-                    .open
-                    .get(&session)
-                    .is_some_and(|handle| handle.send(Mail::Execute { run, sql }));
-                if sent {
-                    self.runs.insert(run, session);
-                } else {
-                    self.out.send(&FromHelper::Failed {
-                        of: Of::Run(run),
-                        error: Error::new(CLOSED),
-                    });
-                }
+                self.start_run(session, run, Mail::Execute { run, sql });
+            }
+            ToHelper::Schema { session, run, read } => {
+                let read = Box::new(read);
+                self.start_run(session, run, Mail::Schema { run, read });
             }
             ToHelper::More { run } => self.tell(run, Mail::More(run)),
             ToHelper::Cancel { run } => {
@@ -620,6 +621,22 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                     out.send(&FromHelper::Has { item, kept });
                 });
             }
+        }
+    }
+
+    /// Sends a run's first mail; it fails when the session is not open.
+    fn start_run(&mut self, session: SessionId, run: RunId, mail: Mail) {
+        let sent = self
+            .open
+            .get(&session)
+            .is_some_and(|handle| handle.send(mail));
+        if sent {
+            self.runs.insert(run, session);
+        } else {
+            self.out.send(&FromHelper::Failed {
+                of: Of::Run(run),
+                error: Error::new(CLOSED),
+            });
         }
     }
 

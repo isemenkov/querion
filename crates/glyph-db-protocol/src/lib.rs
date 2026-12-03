@@ -5,6 +5,7 @@
 mod answer;
 mod framer;
 mod message;
+mod schema;
 
 pub use answer::Answer;
 pub use framer::{DecodeError, FrameError, Framer, MAX_FRAME, decode, encode, encode_wiped};
@@ -13,4 +14,8 @@ pub use message::{
     FilePath, FromHelper, KeyringItem, NAME_LIMIT, Of, Origin, PAGE_ROWS, PAGE_WEIGHT, ROW_WEIGHT,
     RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target, TlsMode, ToHelper, Transaction,
     fit_row, row_weight,
+};
+pub use schema::{
+    ColumnInfo, Definable, EntryKind, KeyKind, LEVEL_LIMIT, Objects, Part, Reference, SchemaEntry,
+    SchemaRead, limited,
 };

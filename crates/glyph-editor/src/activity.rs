@@ -403,7 +403,8 @@ impl Editor {
             }
         });
         let loading = self.loading.sync(&waits, now);
-        self.activities.tick(now) || loading
+        let closed = self.close_idle_tree_sessions(now);
+        self.activities.tick(now) || loading || closed
     }
 
     /// When `tick_activities` next has something to do; what it shows
@@ -414,6 +415,7 @@ impl Editor {
             .deadline(now)
             .into_iter()
             .chain(self.loading.deadline())
+            .chain(self.tree_deadline())
             .min()
     }
 

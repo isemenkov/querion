@@ -28,10 +28,12 @@ pub enum PanelKind {
     Problems,
     /// A kept list of places sent from a picker.
     Locations,
+    /// The connections' schemas as a tree.
+    Database,
 }
 
 impl PanelKind {
-    pub const ALL: [Self; 2] = [Self::Problems, Self::Locations];
+    pub const ALL: [Self; 3] = [Self::Problems, Self::Locations, Self::Database];
 
     /// The name in the session and the config.
     #[must_use]
@@ -39,6 +41,7 @@ impl PanelKind {
         match self {
             Self::Problems => "problems",
             Self::Locations => "locations",
+            Self::Database => "database",
         }
     }
 
@@ -52,6 +55,7 @@ impl PanelKind {
         match self {
             Self::Problems => "Problems",
             Self::Locations => "Locations",
+            Self::Database => "Database",
         }
     }
 
@@ -59,7 +63,12 @@ impl PanelKind {
         match self {
             Self::Problems => "No problems in open files",
             Self::Locations => "No locations",
+            Self::Database => "No connections; database_add adds one",
         }
+    }
+
+    const fn is_tree(self) -> bool {
+        matches!(self, Self::Database)
     }
 }
 
@@ -86,20 +95,76 @@ pub(crate) struct Entry {
     pub(crate) spot: Spot,
 }
 
+/// What a tree row is, for its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreeIcon {
+    Connection,
+    Schema,
+    Folder,
+    Table,
+    View,
+    Routine,
+    Column,
+    Index,
+    Key,
+    Trigger,
+}
+
+impl TreeIcon {
+    pub const ALL: [Self; 10] = [
+        Self::Connection,
+        Self::Schema,
+        Self::Folder,
+        Self::Table,
+        Self::View,
+        Self::Routine,
+        Self::Column,
+        Self::Index,
+        Self::Key,
+        Self::Trigger,
+    ];
+}
+
+/// A row of a tree, in depth-first order after its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Node {
+    /// Tells the node apart across rebuilds, and whether it is expanded.
+    pub(crate) key: String,
+    pub(crate) depth: u8,
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) right: String,
+    pub(crate) icon: Option<TreeIcon>,
+    /// It has children, loaded or not.
+    pub(crate) branch: bool,
+    /// A row that says something of its parent's children (loading, an
+    /// error, how many more): dimmed and never matched by the filter.
+    pub(crate) note: bool,
+}
+
 /// What a row stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum At {
     Group(usize),
     Entry(usize, usize),
+    Node(usize),
     Empty,
+}
+
+/// What the selection is kept on across a rebuild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Identity {
+    Group(String),
+    Entry(String, String),
+    Node(String),
 }
 
 /// One shown row as plain data for the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    /// 0 for a group, 1 for an item.
+    /// 0 for a group, 1 for an item; a tree row's depth.
     pub depth: u8,
-    /// A group's chevron: `Some(true)` expanded.
+    /// A group's or a tree branch's chevron: `Some(true)` expanded.
     pub chevron: Option<bool>,
     pub label: String,
     /// The label's chars the filter matched, as char indices.
@@ -108,6 +173,8 @@ pub struct Row {
     /// Drawn right-aligned and never cut.
     pub right: String,
     pub severity: Option<Severity>,
+    /// Drawn before the label of a tree row.
+    pub icon: Option<TreeIcon>,
     /// Drawn dimmed, as the row of an empty list.
     pub dim: bool,
     at: At,
@@ -131,18 +198,32 @@ pub(crate) enum FilterKey {
     Other,
 }
 
-/// The rows a panel shows: groups and the items of expanded groups,
-/// narrowed by a filter, with a selection kept in view.
+/// What a panel lists.
+#[derive(Debug, Clone)]
+enum PanelBody {
+    /// Groups of items, two levels.
+    List(Vec<Arc<Group>>),
+    /// Nodes at any depth.
+    Tree(Vec<Node>),
+}
+
+/// The rows a panel shows: groups and the items of expanded groups, or
+/// the nodes under expanded nodes, narrowed by a filter, with a
+/// selection kept in view.
 #[derive(Debug, Clone)]
 pub struct PanelList {
-    groups: Vec<Arc<Group>>,
-    /// Errors, warnings and items over every group.
+    body: PanelBody,
+    /// Errors, warnings and items over every group, or nodes.
     counts: (usize, usize, usize),
     collapsed: BTreeSet<String>,
+    /// The tree's nodes shown with their children.
+    expanded: BTreeSet<String>,
     filter: Option<Filter>,
     /// Per group, per entry, the label chars the filter matched; `None`
     /// for an entry it does not match. Empty without a filter.
     matched: Vec<Vec<Option<Vec<usize>>>>,
+    /// The same per tree node.
+    node_matched: Vec<Option<Vec<usize>>>,
     rows: Vec<At>,
     selected: usize,
     scroll: usize,
@@ -153,11 +234,17 @@ pub struct PanelList {
 impl PanelList {
     pub(crate) fn new(kind: PanelKind) -> Self {
         let mut list = Self {
-            groups: Vec::new(),
+            body: if kind.is_tree() {
+                PanelBody::Tree(Vec::new())
+            } else {
+                PanelBody::List(Vec::new())
+            },
             counts: (0, 0, 0),
             collapsed: BTreeSet::new(),
+            expanded: BTreeSet::new(),
             filter: None,
             matched: Vec::new(),
+            node_matched: Vec::new(),
             rows: Vec::new(),
             selected: 0,
             scroll: 0,
@@ -166,6 +253,27 @@ impl PanelList {
         };
         list.build_rows();
         list
+    }
+
+    fn groups(&self) -> &[Arc<Group>] {
+        match &self.body {
+            PanelBody::List(groups) => groups,
+            PanelBody::Tree(_) => &[],
+        }
+    }
+
+    fn nodes(&self) -> &[Node] {
+        match &self.body {
+            PanelBody::Tree(nodes) => nodes,
+            PanelBody::List(_) => &[],
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match &self.body {
+            PanelBody::List(groups) => groups.is_empty(),
+            PanelBody::Tree(nodes) => nodes.is_empty(),
+        }
     }
 
     /// Every row; `shown` builds only those in view.
@@ -191,50 +299,64 @@ impl PanelList {
     }
 
     fn row_at(&self, at: At) -> Row {
+        let plain = Row {
+            depth: 0,
+            chevron: None,
+            label: String::new(),
+            spans: Vec::new(),
+            detail: String::new(),
+            right: String::new(),
+            severity: None,
+            icon: None,
+            dim: false,
+            at,
+        };
         match at {
             At::Group(g) => {
-                let group = &self.groups[g];
+                let group = &self.groups()[g];
                 Row {
-                    depth: 0,
                     chevron: Some(!self.collapsed.contains(&group.key)),
                     label: group.label.clone(),
-                    spans: Vec::new(),
                     detail: group.detail.clone(),
                     right: group.right.clone(),
-                    severity: None,
-                    dim: false,
-                    at,
+                    ..plain
                 }
             }
             At::Entry(g, e) => {
-                let entry = &self.groups[g].entries[e];
+                let entry = &self.groups()[g].entries[e];
                 Row {
                     depth: 1,
-                    chevron: None,
                     label: entry.label.clone(),
                     spans: self.matches(g, e).map_or_default(<[usize]>::to_vec),
                     detail: entry.detail.clone(),
                     right: entry.right.clone(),
                     severity: entry.severity,
-                    dim: false,
-                    at,
+                    ..plain
+                }
+            }
+            At::Node(n) => {
+                let node = &self.nodes()[n];
+                Row {
+                    depth: node.depth,
+                    chevron: node.branch.then(|| self.expanded.contains(&node.key)),
+                    label: node.label.clone(),
+                    spans: self.node_matches(n).map_or_default(<[usize]>::to_vec),
+                    detail: node.detail.clone(),
+                    right: node.right.clone(),
+                    icon: node.icon,
+                    dim: node.note,
+                    ..plain
                 }
             }
             At::Empty => Row {
-                depth: 0,
-                chevron: None,
-                label: if self.groups.is_empty() {
+                label: if self.is_empty() {
                     self.empty
                 } else {
                     "No matches"
                 }
                 .to_owned(),
-                spans: Vec::new(),
-                detail: String::new(),
-                right: String::new(),
-                severity: None,
                 dim: true,
-                at,
+                ..plain
             },
         }
     }
@@ -290,17 +412,29 @@ impl PanelList {
     /// item, else on the nearest row.
     pub(crate) fn set_groups(&mut self, groups: Vec<Arc<Group>>) {
         let kept = self.identity();
-        self.groups = groups;
-        self.counts = self.groups.iter().flat_map(|group| &group.entries).fold(
-            (0, 0, 0),
-            |(e, w, n), entry| match entry.severity {
-                Some(Severity::Error) => (e + 1, w, n + 1),
-                Some(Severity::Warning) => (e, w + 1, n + 1),
-                _ => (e, w, n + 1),
-            },
-        );
-        let keys: BTreeSet<&String> = self.groups.iter().map(|group| &group.key).collect();
+        self.counts =
+            groups
+                .iter()
+                .flat_map(|group| &group.entries)
+                .fold((0, 0, 0), |(e, w, n), entry| match entry.severity {
+                    Some(Severity::Error) => (e + 1, w, n + 1),
+                    Some(Severity::Warning) => (e, w + 1, n + 1),
+                    _ => (e, w, n + 1),
+                });
+        let keys: BTreeSet<&String> = groups.iter().map(|group| &group.key).collect();
         self.collapsed.retain(|key| keys.contains(key));
+        self.body = PanelBody::List(groups);
+        self.rank();
+        self.build_rows();
+        self.restore(kept.as_ref());
+    }
+
+    /// Replaces the tree's nodes, keeping what is expanded and the
+    /// selection on the same node, else on the nearest row.
+    pub(crate) fn set_nodes(&mut self, nodes: Vec<Node>) {
+        let kept = self.identity();
+        self.counts = (0, 0, nodes.iter().filter(|node| !node.note).count());
+        self.body = PanelBody::Tree(nodes);
         self.rank();
         self.build_rows();
         self.restore(kept.as_ref());
@@ -318,25 +452,49 @@ impl PanelList {
     #[must_use]
     pub fn selected_spot(&self) -> Option<&Spot> {
         match *self.rows.get(self.selected)? {
-            At::Entry(g, e) => Some(&self.groups[g].entries[e].spot),
-            At::Group(_) | At::Empty => None,
+            At::Entry(g, e) => Some(&self.groups()[g].entries[e].spot),
+            At::Group(_) | At::Node(_) | At::Empty => None,
         }
     }
 
+    /// The selected tree node's key.
+    #[must_use]
+    pub fn selected_key(&self) -> Option<&str> {
+        match *self.rows.get(self.selected)? {
+            At::Node(n) => Some(&self.nodes()[n].key),
+            _ => None,
+        }
+    }
+
+    /// Whether the tree node `key` shows its children.
+    #[must_use]
+    pub fn is_expanded(&self, key: &str) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// The tree's expanded nodes.
+    pub(crate) const fn expanded(&self) -> &BTreeSet<String> {
+        &self.expanded
+    }
+
     pub(crate) fn selected_is_group(&self) -> bool {
-        matches!(self.rows.get(self.selected).copied(), Some(At::Group(_)))
+        match self.rows.get(self.selected).copied() {
+            Some(At::Group(_)) => true,
+            Some(At::Node(n)) => self.nodes()[n].branch,
+            _ => false,
+        }
     }
 
     /// The flat index, in group then entry order, of the selected item.
     pub(crate) fn selected_index(&self) -> Option<usize> {
         match *self.rows.get(self.selected)? {
             At::Entry(g, e) => Some(self.flat(g, e)),
-            At::Group(_) | At::Empty => None,
+            At::Group(_) | At::Node(_) | At::Empty => None,
         }
     }
 
     fn flat(&self, g: usize, e: usize) -> usize {
-        self.groups[..g]
+        self.groups()[..g]
             .iter()
             .map(|group| group.entries.len())
             .sum::<usize>()
@@ -348,7 +506,7 @@ impl PanelList {
     pub(crate) fn select_index(&mut self, n: usize) -> bool {
         let mut left = n;
         let mut at = None;
-        for (g, group) in self.groups.iter().enumerate() {
+        for (g, group) in self.groups().iter().enumerate() {
             if left < group.entries.len() {
                 at = Some((g, left));
                 break;
@@ -358,7 +516,7 @@ impl PanelList {
         let Some((g, e)) = at else {
             return false;
         };
-        let key = self.groups[g].key.clone();
+        let key = self.groups()[g].key.clone();
         self.collapsed.remove(&key);
         if self.matches(g, e).is_none() {
             self.filter = None;
@@ -410,41 +568,81 @@ impl PanelList {
         true
     }
 
-    /// Expands the selected group; false on an item.
+    /// Expands the selected group or tree branch; false on an item or a
+    /// leaf.
     pub(crate) fn expand(&mut self) -> bool {
-        let Some(At::Group(g)) = self.rows.get(self.selected).copied() else {
-            return false;
-        };
-        let key = self.groups[g].key.clone();
-        if self.collapsed.remove(&key) {
-            self.rebuild_keeping();
+        match self.rows.get(self.selected).copied() {
+            Some(At::Group(g)) => {
+                let key = self.groups()[g].key.clone();
+                if self.collapsed.remove(&key) {
+                    self.rebuild_keeping();
+                }
+                true
+            }
+            Some(At::Node(n)) if self.nodes()[n].branch => {
+                let key = self.nodes()[n].key.clone();
+                if self.expanded.insert(key) {
+                    self.rebuild_keeping();
+                }
+                true
+            }
+            _ => false,
         }
-        true
     }
 
     /// Collapses the selected group, or the selected item's group and
-    /// selects it.
+    /// selects it; in a tree the expanded branch, else its parent.
     pub(crate) fn collapse(&mut self) {
-        let Some(At::Group(g) | At::Entry(g, _)) = self.rows.get(self.selected).copied() else {
-            return;
-        };
-        let key = self.groups[g].key.clone();
-        self.collapsed.insert(key);
-        self.build_rows();
-        if let Some(row) = self.rows.iter().position(|&at| at == At::Group(g)) {
-            self.selected = row;
+        match self.rows.get(self.selected).copied() {
+            Some(At::Group(g) | At::Entry(g, _)) => {
+                let key = self.groups()[g].key.clone();
+                self.collapsed.insert(key);
+                self.build_rows();
+                if let Some(row) = self.rows.iter().position(|&at| at == At::Group(g)) {
+                    self.selected = row;
+                }
+                self.keep_in_view();
+            }
+            Some(At::Node(n)) => {
+                let node = &self.nodes()[n];
+                if node.branch && self.expanded.contains(&node.key) {
+                    let key = node.key.clone();
+                    self.expanded.remove(&key);
+                    self.rebuild_keeping();
+                    return;
+                }
+                let depth = node.depth;
+                let Some(parent) = (0..n).rev().find(|&p| self.nodes()[p].depth < depth) else {
+                    return;
+                };
+                let key = self.nodes()[parent].key.clone();
+                self.expanded.remove(&key);
+                self.build_rows();
+                if let Some(row) = self.rows.iter().position(|&at| at == At::Node(parent)) {
+                    self.selected = row;
+                }
+                self.keep_in_view();
+            }
+            Some(At::Empty) | None => {}
         }
-        self.keep_in_view();
     }
 
-    /// Expands a collapsed group or collapses an expanded one.
+    /// Expands a collapsed group or branch or collapses an expanded one.
     pub(crate) fn toggle(&mut self) {
-        let Some(At::Group(g)) = self.rows.get(self.selected).copied() else {
-            return;
-        };
-        let key = self.groups[g].key.clone();
-        if !self.collapsed.remove(&key) {
-            self.collapsed.insert(key);
+        match self.rows.get(self.selected).copied() {
+            Some(At::Group(g)) => {
+                let key = self.groups()[g].key.clone();
+                if !self.collapsed.remove(&key) {
+                    self.collapsed.insert(key);
+                }
+            }
+            Some(At::Node(n)) if self.nodes()[n].branch => {
+                let key = self.nodes()[n].key.clone();
+                if !self.expanded.remove(&key) {
+                    self.expanded.insert(key);
+                }
+            }
+            _ => return,
         }
         self.rebuild_keeping();
     }
@@ -535,30 +733,52 @@ impl PanelList {
         self.selected = self
             .rows
             .iter()
-            .position(|at| matches!(at, At::Entry(..)))
+            .position(|&at| match at {
+                At::Entry(..) => true,
+                At::Node(n) => !self.node_matched.is_empty() && self.node_matched[n].is_some(),
+                At::Group(_) | At::Empty => false,
+            })
             .unwrap_or(0);
         self.scroll = 0;
         self.keep_in_view();
     }
 
-    /// The matched chars of each entry under the filter.
+    /// The matched chars of each entry or node under the filter.
     fn rank(&mut self) {
         self.matched.clear();
+        self.node_matched.clear();
         let Some(query) = self.filter().filter(|query| !query.trim().is_empty()) else {
             return;
         };
         let mut at = Vec::new();
         let mut items = Vec::new();
-        for (g, group) in self.groups.iter().enumerate() {
-            for (e, entry) in group.entries.iter().enumerate() {
-                at.push((g, e));
-                items.push(Item::new(
-                    [
-                        Cell::matched(entry.label.as_str()),
-                        Cell::matched(group.label.as_str()),
-                    ],
-                    crate::picker::Target::Spot(entry.spot.clone()),
-                ));
+        let no_spot = || Spot {
+            at: crate::jump::Where::Open(crate::document::DocumentId(0)),
+            selection: glyph_core::Selection::point(0),
+        };
+        match &self.body {
+            PanelBody::List(groups) => {
+                for (g, group) in groups.iter().enumerate() {
+                    for (e, entry) in group.entries.iter().enumerate() {
+                        at.push((g, e));
+                        items.push(Item::new(
+                            [
+                                Cell::matched(entry.label.as_str()),
+                                Cell::matched(group.label.as_str()),
+                            ],
+                            crate::picker::Target::Spot(entry.spot.clone()),
+                        ));
+                    }
+                }
+            }
+            PanelBody::Tree(nodes) => {
+                for (n, node) in nodes.iter().enumerate().filter(|(_, node)| !node.note) {
+                    at.push((n, 0));
+                    items.push(Item::new(
+                        [Cell::matched(node.label.as_str())],
+                        crate::picker::Target::Spot(no_spot()),
+                    ));
+                }
             }
         }
         let mut all = Items::default();
@@ -566,22 +786,31 @@ impl PanelList {
         all.push(items);
         let kind = PickerKind::Locations { title: "" };
         let ranked = rank(&all, query, &kind, len);
-        self.matched = self
-            .groups
-            .iter()
-            .map(|group| vec![None; group.entries.len()])
-            .collect();
+        match &self.body {
+            PanelBody::List(groups) => {
+                self.matched = groups
+                    .iter()
+                    .map(|group| vec![None; group.entries.len()])
+                    .collect();
+            }
+            PanelBody::Tree(nodes) => self.node_matched = vec![None; nodes.len()],
+        }
+        let tree = matches!(self.body, PanelBody::Tree(_));
         for row in ranked.rows.iter() {
             let Some(&(g, e)) = at.get(row.item) else {
                 continue;
             };
-            self.matched[g][e] = Some(
-                row.indices
-                    .iter()
-                    .filter(|char| char.cell == 0)
-                    .map(|char| char.index)
-                    .collect(),
-            );
+            let chars = row
+                .indices
+                .iter()
+                .filter(|char| char.cell == 0)
+                .map(|char| char.index)
+                .collect();
+            if tree {
+                self.node_matched[g] = Some(chars);
+            } else {
+                self.matched[g][e] = Some(chars);
+            }
         }
     }
 
@@ -594,19 +823,57 @@ impl PanelList {
         self.matched.get(g)?.get(e)?.as_deref()
     }
 
+    /// As `matches`, of a tree node.
+    fn node_matches(&self, n: usize) -> Option<&[usize]> {
+        if self.node_matched.is_empty() {
+            return Some(&[]);
+        }
+        self.node_matched.get(n)?.as_deref()
+    }
+
     fn build_rows(&mut self) {
         let mut rows = Vec::with_capacity(self.rows.len());
-        for (g, group) in self.groups.iter().enumerate() {
-            let shown = (0..group.entries.len()).filter(|&e| self.matches(g, e).is_some());
-            let mut shown = shown.peekable();
-            if shown.peek().is_none() && !group.entries.is_empty() {
-                continue;
+        match &self.body {
+            PanelBody::List(groups) => {
+                for (g, group) in groups.iter().enumerate() {
+                    let shown = (0..group.entries.len()).filter(|&e| self.matches(g, e).is_some());
+                    let mut shown = shown.peekable();
+                    if shown.peek().is_none() && !group.entries.is_empty() {
+                        continue;
+                    }
+                    rows.push(At::Group(g));
+                    if self.collapsed.contains(&group.key) {
+                        continue;
+                    }
+                    rows.extend(shown.map(|e| At::Entry(g, e)));
+                }
             }
-            rows.push(At::Group(g));
-            if self.collapsed.contains(&group.key) {
-                continue;
+            PanelBody::Tree(nodes) if self.node_matched.is_empty() => {
+                let mut hidden_below: Option<u8> = None;
+                for (n, node) in nodes.iter().enumerate() {
+                    if hidden_below.is_some_and(|depth| node.depth > depth) {
+                        continue;
+                    }
+                    hidden_below = None;
+                    rows.push(At::Node(n));
+                    if node.branch && !self.expanded.contains(&node.key) {
+                        hidden_below = Some(node.depth);
+                    }
+                }
             }
-            rows.extend(shown.map(|e| At::Entry(g, e)));
+            PanelBody::Tree(nodes) => {
+                let deepest = nodes.iter().map(|node| usize::from(node.depth)).max();
+                let mut below = vec![false; deepest.map_or(0, |d| d + 2)];
+                let mut keep = vec![false; nodes.len()];
+                for (n, node) in nodes.iter().enumerate().rev() {
+                    let depth = usize::from(node.depth);
+                    let any = self.node_matched[n].is_some() || below[depth + 1];
+                    below[depth + 1] = false;
+                    keep[n] = any;
+                    below[depth] |= any;
+                }
+                rows.extend((0..nodes.len()).filter(|&n| keep[n]).map(At::Node));
+            }
         }
         if rows.is_empty() {
             rows.push(At::Empty);
@@ -614,30 +881,34 @@ impl PanelList {
         self.rows = rows;
     }
 
-    /// The selected row's group key and entry key.
-    fn identity(&self) -> Option<(String, Option<String>)> {
+    /// What the selected row is.
+    fn identity(&self) -> Option<Identity> {
         match *self.rows.get(self.selected)? {
-            At::Group(g) => Some((self.groups.get(g)?.key.clone(), None)),
+            At::Group(g) => Some(Identity::Group(self.groups().get(g)?.key.clone())),
             At::Entry(g, e) => {
-                let group = self.groups.get(g)?;
-                Some((group.key.clone(), Some(group.entries.get(e)?.key.clone())))
+                let group = self.groups().get(g)?;
+                Some(Identity::Entry(
+                    group.key.clone(),
+                    group.entries.get(e)?.key.clone(),
+                ))
             }
+            At::Node(n) => Some(Identity::Node(self.nodes().get(n)?.key.clone())),
             At::Empty => None,
         }
     }
 
-    fn position_of(&self, identity: &(String, Option<String>)) -> Option<usize> {
-        self.rows.iter().position(|&at| match at {
-            At::Group(g) => identity.1.is_none() && self.groups[g].key == identity.0,
-            At::Entry(g, e) => {
-                self.groups[g].key == identity.0
-                    && identity.1.as_deref() == Some(self.groups[g].entries[e].key.as_str())
+    fn position_of(&self, identity: &Identity) -> Option<usize> {
+        self.rows.iter().position(|&at| match (at, identity) {
+            (At::Group(g), Identity::Group(key)) => self.groups()[g].key == *key,
+            (At::Entry(g, e), Identity::Entry(group, entry)) => {
+                self.groups()[g].key == *group && self.groups()[g].entries[e].key == *entry
             }
-            At::Empty => false,
+            (At::Node(n), Identity::Node(key)) => self.nodes()[n].key == *key,
+            _ => false,
         })
     }
 
-    fn restore(&mut self, kept: Option<&(String, Option<String>)>) {
+    fn restore(&mut self, kept: Option<&Identity>) {
         let found = kept.and_then(|kept| self.position_of(kept));
         self.selected = found.unwrap_or(self.selected);
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
@@ -720,6 +991,7 @@ impl Panel {
                 0 => String::new(),
                 n => n.to_string(),
             },
+            PanelKind::Database => String::new(),
         }
     }
 }

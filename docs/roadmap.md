@@ -220,7 +220,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [184](plans/changes/184-result-grid.md) | Result grid: aligned cells, header row, pages as it scrolls, copy as TSV / CSV (S54) | done | 0.11.54 (untagged) |
 | [185](plans/changes/185-sql-language.md) | SQL language: `tree-sitter-sequel`, queries, `.sql` files (S55a) | done | 0.11.57 (untagged) |
 | [186](plans/changes/186-sql-console.md) | SQL console: run the statement under the cursor, results in grids, manual commit, questions before dangerous statements (S55b) | done | 0.12.0 (untagged) |
-| [187](plans/changes/187-schema-tree.md) | Schema tree panel, lazily read, rows and definitions, schema cache (S56) | planned | next patch (untagged) |
+| [187](plans/changes/187-schema-tree.md) | Schema tree panel, lazily read, rows and definitions, schema cache (S56) | done | 0.12.26 (untagged) |
 | [188](plans/changes/188-database-ssh-tunnel.md) | SSH tunnels for database connections (S57) | planned | next patch (untagged) |
 | [189](plans/changes/189-schema-completion.md) | Schema-aware completion in SQL consoles (S58) | planned | next patch (untagged) |
 | [190](plans/changes/190-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (S59) | planned | next patch (untagged) |

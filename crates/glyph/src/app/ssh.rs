@@ -101,6 +101,7 @@ fn route(request: &Request) -> Route {
         | Request::SshHosts { .. }
         | Request::DatabaseConnect { .. }
         | Request::DatabaseRun { .. }
+        | Request::DatabaseSchema { .. }
         | Request::DatabaseSetCommit { .. }
         | Request::DatabaseMore { .. }
         | Request::DatabaseCancel { .. }

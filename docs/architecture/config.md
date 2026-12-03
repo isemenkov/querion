@@ -112,6 +112,7 @@ Change [080](../plans/changes/080-panels.md); the docks and panels of
 | `bottom-size` | integer 3 to 100; the bottom dock's height in rows | `12` |
 | `problems` | `left`, `right`, `bottom`; the dock the Problems panel is in | `bottom` |
 | `locations` | `left`, `right`, `bottom`; the dock the Locations panel is in | `bottom` |
+| `database` | `left`, `right`, `bottom`; the dock the Database panel is in (change [187](../plans/changes/187-schema-tree.md)) | `left` |
 | `preview-panel-selection` | `true`, `false`; whether moving the selection in a panel shows its place in the last view | `true` |
 
 Errors read as other keys' (`config.toml:2: panels.left-size: must be
@@ -751,9 +752,11 @@ u = ""
   normal or select mode, any command, the digit and `"` checks of
   normal mode; keys it leaves unbound reach that mode's bindings.
   `database-grid` (change [184](../plans/changes/184-result-grid.md))
-  is the same for a result grid. An unknown table is `no mode named
-  <name>, use normal, select, insert, panel, git-log or
-  database-grid`. Per-language and other minor-mode layers come
+  is the same for a result grid. `database-tree` (change
+  [187](../plans/changes/187-schema-tree.md)) is looked up before
+  `[panel]` while the Database panel is focused. An unknown table is
+  `no mode named <name>, use normal, select, insert, panel, git-log,
+  database-grid or database-tree`. Per-language and other minor-mode layers come
   with the first feature that needs one.
 - `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`
   walks `toml::de::DeTable`, whose keys and values carry byte spans,

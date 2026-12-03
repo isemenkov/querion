@@ -120,11 +120,11 @@ fn a_toggle_opens_and_focuses_then_closes_and_returns() {
 #[test]
 fn an_empty_dock_is_never_shown() {
     let (mut editor, _) = editor();
-    keys(&mut editor, "space [");
-    assert_eq!(editor.message(), Some("no panels in the left dock"));
-    assert!(!editor.docks().get(DockSide::Left).is_shown());
+    keys(&mut editor, "space ]");
+    assert_eq!(editor.message(), Some("no panels in the right dock"));
+    assert!(!editor.docks().get(DockSide::Right).is_shown());
     assert!(matches!(editor.focused_on(), Focus::View(_)));
-    keys(&mut editor, "C-w h");
+    keys(&mut editor, "C-w l");
     assert!(matches!(editor.focused_on(), Focus::View(_)));
 }
 
@@ -184,6 +184,7 @@ fn side_docks_are_entered_from_the_edge_views() {
     editor.set_panel_settings(PanelSettings {
         problems: DockSide::Left,
         locations: DockSide::Right,
+        database: DockSide::Bottom,
         ..PanelSettings::default()
     });
     let left = editor.focused();

@@ -233,6 +233,7 @@ pub struct Panels {
     pub bottom_size: u16,
     pub problems: PanelDock,
     pub locations: PanelDock,
+    pub database: PanelDock,
     /// Whether moving the selection in a panel shows its place.
     pub preview_panel_selection: bool,
 }
@@ -245,6 +246,7 @@ impl Default for Panels {
             bottom_size: 12,
             problems: PanelDock::Bottom,
             locations: PanelDock::Bottom,
+            database: PanelDock::Left,
             preview_panel_selection: true,
         }
     }
@@ -259,6 +261,7 @@ pub struct UserPanels {
     pub bottom_size: Option<BottomDockSize>,
     pub problems: Option<PanelDock>,
     pub locations: Option<PanelDock>,
+    pub database: Option<PanelDock>,
     pub preview_panel_selection: Option<bool>,
 }
 
@@ -273,6 +276,7 @@ impl UserPanels {
                 .map_or(below.bottom_size, BottomDockSize::get),
             problems: self.problems.unwrap_or(below.problems),
             locations: self.locations.unwrap_or(below.locations),
+            database: self.database.unwrap_or(below.database),
             preview_panel_selection: self
                 .preview_panel_selection
                 .unwrap_or(below.preview_panel_selection),
@@ -1885,12 +1889,12 @@ mod tests {
             (32, 40, 12)
         );
         assert_eq!(
-            (panels.problems, panels.locations),
-            (PanelDock::Bottom, PanelDock::Bottom)
+            (panels.problems, panels.locations, panels.database),
+            (PanelDock::Bottom, PanelDock::Bottom, PanelDock::Left)
         );
         assert!(panels.preview_panel_selection);
         let user = parse(
-            "[panels]\nleft-size = 12\nright-size = 200\nbottom-size = 3\nproblems = \"left\"\nlocations = \"right\"\npreview-panel-selection = false\n",
+            "[panels]\nleft-size = 12\nright-size = 200\nbottom-size = 3\nproblems = \"left\"\nlocations = \"right\"\ndatabase = \"bottom\"\npreview-panel-selection = false\n",
         );
         assert_eq!(
             user.map(|user| user.apply(&Config::defaults()).panels),
@@ -1900,6 +1904,7 @@ mod tests {
                 bottom_size: 3,
                 problems: PanelDock::Left,
                 locations: PanelDock::Right,
+                database: PanelDock::Bottom,
                 preview_panel_selection: false,
             })
         );

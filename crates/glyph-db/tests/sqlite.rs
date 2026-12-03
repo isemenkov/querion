@@ -1,10 +1,12 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, BYTES_LIMIT, Cell, Class, Commit, FromHelper, Of, Origin, PAGE_ROWS, SessionId,
-    TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
+    Access, BYTES_LIMIT, Cell, Class, ColumnInfo, Commit, Definable, EntryKind, FromHelper,
+    KeyKind, LEVEL_LIMIT, Objects, Of, Origin, PAGE_ROWS, Part, Reference, SchemaEntry, SchemaRead,
+    SessionId, TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
 };
 use rusqlite::Connection;
 
@@ -587,4 +589,236 @@ fn a_read_only_file_stays_read_only() {
     );
     helper.set_commit(Commit::Auto);
     helper.quiet();
+}
+
+const ODD: &str = "Odd \"Name\" %ü";
+const INJECTION: &str = "x'); DROP TABLE plain; --";
+
+/// Tables, views, indexes and triggers with names that need quoting.
+const SCHEMA: &str = "CREATE TABLE plain(id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT 'none');\
+    CREATE TABLE \"Odd \"\"Name\"\" %ü\"(\
+        a INT, \"B c\" TEXT, total INT AS (a * 2) STORED, parent INT,\
+        PRIMARY KEY (a, \"B c\"), UNIQUE (total),\
+        FOREIGN KEY (parent) REFERENCES plain(id));\
+    CREATE INDEX odd_partial ON \"Odd \"\"Name\"\" %ü\"(a) WHERE a > 0;\
+    CREATE INDEX odd_expression ON \"Odd \"\"Name\"\" %ü\"(lower(\"B c\"), a);\
+    CREATE TABLE \"x'); DROP TABLE plain; --\"(y);\
+    CREATE VIEW labels AS SELECT label FROM plain;\
+    CREATE TRIGGER stamp BEFORE UPDATE ON plain BEGIN SELECT 1; END;";
+
+fn schema_helper() -> (TestDir, Helper) {
+    let dir = TestDir::new();
+    let path = dir.database("schema.db", SCHEMA);
+    let helper = Helper::on(&path);
+    (dir, helper)
+}
+
+fn objects(objects: Objects, system: bool) -> SchemaRead {
+    SchemaRead::Objects {
+        schema: None,
+        objects,
+        system,
+    }
+}
+
+fn parts(table: &str, part: Part) -> SchemaRead {
+    SchemaRead::Parts {
+        schema: None,
+        table: table.to_owned(),
+        part,
+    }
+}
+
+#[test]
+fn the_schema_lists_objects_with_odd_names() {
+    let (_dir, mut helper) = schema_helper();
+    assert_eq!(
+        helper.names(SchemaRead::Schemas { system: false }),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        helper.names(objects(Objects::Tables, false)),
+        [ODD, "plain", INJECTION]
+    );
+    assert_eq!(helper.names(objects(Objects::Views, false)), ["labels"]);
+    assert_eq!(
+        helper.names(objects(Objects::Routines, false)),
+        Vec::<String>::new()
+    );
+    let (columns, more) = helper.schema(parts(ODD, Part::Columns));
+    assert_eq!(more, 0);
+    let got: Vec<(String, ColumnInfo)> = columns
+        .into_iter()
+        .map(|entry| match entry.kind {
+            EntryKind::Column(info) => (entry.name, info),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(got[0].0, "a");
+    assert!(got[0].1.primary);
+    assert_eq!(got[2].0, "total");
+    assert!(got[2].1.generated);
+    assert_eq!(got[2].1.default.as_deref(), Some("a * 2"));
+    assert!(got[3].1.foreign);
+    let (plain, _) = helper.schema(parts("plain", Part::Columns));
+    assert_eq!(
+        plain[1].kind,
+        EntryKind::Column(ColumnInfo {
+            type_name: "TEXT".to_owned(),
+            not_null: true,
+            default: Some("'none'".to_owned()),
+            generated: false,
+            primary: false,
+            foreign: false,
+        })
+    );
+    assert_eq!(helper.names(parts(INJECTION, Part::Columns)), ["y"]);
+    assert_eq!(helper.names(parts("plain", Part::Columns)), ["id", "label"]);
+}
+
+#[test]
+fn indexes_keys_and_triggers_are_listed() {
+    let (_dir, mut helper) = schema_helper();
+    let (indexes, _) = helper.schema(parts(ODD, Part::Indexes));
+    let shown: Vec<(&str, &EntryKind)> =
+        indexes.iter().map(|e| (e.name.as_str(), &e.kind)).collect();
+    assert!(shown.contains(&(
+        "odd_expression",
+        &EntryKind::Index {
+            columns: "(expression), a".to_owned(),
+            unique: false,
+            primary: false,
+        }
+    )));
+    assert!(shown.iter().any(|(name, _)| *name == "odd_partial"));
+    let (keys, _) = helper.schema(parts(ODD, Part::Keys));
+    let kinds: Vec<KeyKind> = keys
+        .iter()
+        .map(|key| match &key.kind {
+            EntryKind::Key { key, .. } => *key,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, [KeyKind::Primary, KeyKind::Unique, KeyKind::Foreign]);
+    assert_eq!(
+        keys[0].kind,
+        EntryKind::Key {
+            key: KeyKind::Primary,
+            columns: "a, B c".to_owned(),
+            references: None,
+        }
+    );
+    assert_eq!(
+        keys[2].kind,
+        EntryKind::Key {
+            key: KeyKind::Foreign,
+            columns: "parent".to_owned(),
+            references: Some(Reference {
+                schema: None,
+                table: "plain".to_owned(),
+                columns: "id".to_owned(),
+            }),
+        }
+    );
+    let (triggers, _) = helper.schema(parts("plain", Part::Triggers));
+    assert_eq!(
+        triggers,
+        [SchemaEntry {
+            name: "stamp".to_owned(),
+            kind: EntryKind::Trigger {
+                timing: "before update".to_owned(),
+            },
+        }]
+    );
+}
+
+#[test]
+fn system_tables_show_when_asked() {
+    let dir = TestDir::new();
+    let path = dir.database("a.db", "CREATE TABLE t(x); ANALYZE;");
+    let mut helper = Helper::on(&path);
+    assert_eq!(helper.names(objects(Objects::Tables, false)), ["t"]);
+    let all = helper.names(objects(Objects::Tables, true));
+    assert!(all.iter().any(|name| name == "sqlite_stat1"), "{all:?}");
+    assert_eq!(all.last().map(String::as_str), Some("t"));
+}
+
+#[test]
+fn a_level_is_cut_at_its_limit() {
+    let dir = TestDir::new();
+    let mut tables = String::new();
+    for n in 0..LEVEL_LIMIT + 7 {
+        let _ = write!(tables, "CREATE TABLE t{n:05}(x);");
+    }
+    let path = dir.database("many.db", &format!("BEGIN;{tables}COMMIT;"));
+    let mut helper = Helper::on(&path);
+    let (entries, more) = helper.schema(objects(Objects::Tables, false));
+    assert_eq!((entries.len(), more), (LEVEL_LIMIT, 7));
+    assert_eq!(entries[0].name, "t00000");
+}
+
+#[test]
+fn definitions_run_back_into_an_empty_database() {
+    let (dir, mut helper) = schema_helper();
+    let mut objects = vec![
+        Definable::Table("plain".to_owned()),
+        Definable::Table(ODD.to_owned()),
+        Definable::Table(INJECTION.to_owned()),
+        Definable::View("labels".to_owned()),
+        Definable::Index {
+            table: ODD.to_owned(),
+            name: "odd_partial".to_owned(),
+        },
+        Definable::Index {
+            table: ODD.to_owned(),
+            name: "odd_expression".to_owned(),
+        },
+    ];
+    objects.push(Definable::Trigger {
+        table: "plain".to_owned(),
+        name: "stamp".to_owned(),
+    });
+    let copy = Connection::open(dir.path().join("copy.db")).unwrap_or_else(|err| panic!("{err}"));
+    for object in objects {
+        let sql = helper
+            .definition(SchemaRead::Definition {
+                schema: None,
+                object,
+            })
+            .unwrap_or_else(|err| panic!("{err}"));
+        copy.execute_batch(&sql)
+            .unwrap_or_else(|err| panic!("{sql}: {err}"));
+    }
+    let listed = |connection: &Connection| -> Vec<(String, Option<String>)> {
+        let mut statement = connection
+            .prepare("SELECT name, sql FROM sqlite_schema ORDER BY name")
+            .unwrap_or_else(|err| panic!("{err}"));
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .and_then(Iterator::collect)
+            .unwrap_or_else(|err| panic!("{err}"))
+    };
+    let original =
+        Connection::open(dir.path().join("schema.db")).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(listed(&copy), listed(&original));
+    let missing = helper.definition(SchemaRead::Definition {
+        schema: None,
+        object: Definable::Table("gone".to_owned()),
+    });
+    assert_eq!(missing, Err("gone is not in the database".to_owned()));
+    assert_eq!(helper.names(objects_read()), ["labels"]);
+}
+
+fn objects_read() -> SchemaRead {
+    objects(Objects::Views, false)
+}
+
+#[test]
+fn a_schema_read_of_a_closed_session_fails() {
+    let (_dir, mut helper) = empty();
+    let run = helper.read_schema_in(SessionId(9), SchemaRead::Schemas { system: false });
+    assert_eq!(
+        helper.failed(Of::Run(run)).message,
+        "the connection is closed"
+    );
 }

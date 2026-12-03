@@ -368,6 +368,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseConnect { connection, .. } => Shown::Label(connecting(&connection.name)),
         Request::DatabaseRun { .. } => label("running the statement"),
         Request::DatabaseMore { .. } => label("reading rows"),
+        Request::DatabaseSchema { .. } => label("reading the schema"),
         Request::DatabasePasswords
         | Request::DatabaseForget { .. }
         | Request::DatabaseStore { .. }

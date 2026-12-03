@@ -133,6 +133,17 @@ pub enum Link {
     Lost,
 }
 
+/// What a session is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    /// The user's: statements and consoles run in it.
+    User,
+    /// The schema tree's own, read-only.
+    Tree,
+    /// A table's rows the tree opened in a grid, closed with it.
+    Rows,
+}
+
 /// A connection to a database.
 #[derive(Debug, Clone)]
 pub(crate) struct Session {
@@ -149,6 +160,7 @@ pub(crate) struct Session {
     pub(crate) dialect: Dialect,
     /// Where its connection was when it opened.
     place: Option<Place>,
+    pub(crate) purpose: Purpose,
 }
 
 impl Session {
@@ -314,6 +326,7 @@ pub(crate) struct DatabaseState {
     env_reads: BTreeMap<u64, WindowId>,
     next_env: u64,
     pub(crate) console: ConsoleState,
+    pub(crate) tree: crate::database_tree::TreeState,
 }
 
 /// A change to `databases.toml` being written.
@@ -350,6 +363,7 @@ pub(crate) struct NewSession {
     pub(crate) owner: Option<DocumentId>,
     pub(crate) access: Access,
     pub(crate) dialect: Dialect,
+    pub(crate) purpose: Purpose,
 }
 
 impl DatabaseState {
@@ -364,9 +378,11 @@ impl DatabaseState {
     /// The open session of the connection named `name` that no document
     /// owns.
     fn of_connection(&self, name: &str) -> Option<&Session> {
-        self.sessions
-            .iter()
-            .find(|session| session.connection.as_deref() == Some(name) && session.owner.is_none())
+        self.sessions.iter().find(|session| {
+            session.connection.as_deref() == Some(name)
+                && session.owner.is_none()
+                && session.purpose == Purpose::User
+        })
     }
 
     /// A session number never used.
@@ -393,8 +409,17 @@ impl DatabaseState {
             transaction: Transaction::Idle,
             dialect: new.dialect,
             place,
+            purpose: new.purpose,
         });
         id
+    }
+
+    /// Removes run `id` unless it shows a result.
+    pub(crate) fn remove_run_without_document(&mut self, id: RunId) -> Option<Run> {
+        if self.runs.get(&id)?.document.is_some() {
+            return None;
+        }
+        self.runs.remove(&id)
     }
 
     pub(crate) fn run_of(&self, document: DocumentId) -> Option<RunId> {
@@ -456,7 +481,7 @@ impl DatabaseState {
             self.sessions
                 .iter()
                 .rev()
-                .find(|session| session.owner.is_none())
+                .find(|session| session.owner.is_none() && session.purpose == Purpose::User)
                 .map(|session| session.id)
         };
         owned
@@ -605,6 +630,7 @@ impl Editor {
             owner: None,
             access: Access::default(),
             dialect: Dialect::Sqlite,
+            purpose: Purpose::User,
         });
         self.requests.push(Request::DatabaseOpen { session, path });
     }
@@ -630,6 +656,8 @@ impl Editor {
         if listing {
             self.rebuild_picker();
         }
+        self.tree_connections_changed();
+        self.settle_tree();
     }
 
     /// `database_connect`: the picker of the connections.
@@ -1265,7 +1293,9 @@ impl Editor {
     /// statements run in when it is open.
     pub(crate) fn connect(&mut self, name: &str) {
         if let Some(at) = self.database.sessions.iter().position(|session| {
-            session.connection.as_deref() == Some(name) && session.owner.is_none()
+            session.connection.as_deref() == Some(name)
+                && session.owner.is_none()
+                && session.purpose == Purpose::User
         }) {
             let session = self.database.sessions.remove(at);
             let message = match session.link {
@@ -1289,13 +1319,25 @@ impl Editor {
         connection: &Connection,
         owner: Option<DocumentId>,
     ) -> SessionId {
+        self.open_session_for(connection, owner, Purpose::User, access_of(connection))
+    }
+
+    /// A session of `connection` for `purpose`, asked to open.
+    pub(crate) fn open_session_for(
+        &mut self,
+        connection: &Connection,
+        owner: Option<DocumentId>,
+        purpose: Purpose,
+        access: Access,
+    ) -> SessionId {
         let session = self.database.add_session(NewSession {
             name: connection.name.clone(),
             window: self.window.id,
             connection: Some(connection.name.clone()),
             owner,
-            access: access_of(connection),
+            access,
             dialect: dialect_of(connection),
+            purpose,
         });
         self.requests.push(Request::DatabaseConnect {
             session,
@@ -1510,7 +1552,14 @@ impl Editor {
                 .and_then(|id| self.database.runs.get(&id))
                 .map(|run| run.session)
         };
-        let last = || self.database.sessions.last().map(|session| session.id);
+        let last = || {
+            self.database
+                .sessions
+                .iter()
+                .rev()
+                .find(|session| session.purpose == Purpose::User)
+                .map(|session| session.id)
+        };
         let Some(id) = owned
             .or_else(of_result)
             .filter(|&id| self.database.session(id).is_some())
@@ -1539,6 +1588,7 @@ impl Editor {
     /// `database_restart`.
     fn restart_database(&mut self) {
         self.database.end_all("the database helper was stopped");
+        self.tree_reset();
         self.database_questions_end(None);
         self.database.passwords_for = None;
         self.requests.push(Request::DatabaseRestart);
@@ -1557,12 +1607,14 @@ impl Editor {
         self.database.runs.clear();
         self.database.listing = None;
         self.database.passwords_for = None;
+        self.tree_reset();
     }
 
     /// The helper ended: every connection and run ends with `message`.
     pub fn database_ended(&mut self, message: &str) {
         self.keyring_ended();
         self.database.end_all(message);
+        self.tree_reset();
         self.database_questions_end(None);
         self.database.passwords_for = None;
         self.set_message(message);
@@ -1576,20 +1628,24 @@ impl Editor {
         self.database.grids.remove(&document);
         if let Some(id) = self.database.run_of(document)
             && let Some(run) = self.database.runs.remove(&id)
-            && run.state.is_open()
         {
-            self.requests.push(Request::DatabaseCloseRun { run: id });
+            if run.state.is_open() {
+                self.requests.push(Request::DatabaseCloseRun { run: id });
+            }
+            self.close_rows_session(run.session);
         }
     }
 
     /// A message of the helper. What it says of a connection or run that
     /// is gone is dropped.
     pub fn database_message(&mut self, message: FromHelper) {
-        if self.test_message(&message) {
+        if self.test_message(&message) || self.tree_message(&message) {
             return;
         }
         match message {
-            FromHelper::Hello { .. } => {}
+            FromHelper::Hello { .. }
+            | FromHelper::Schema { .. }
+            | FromHelper::Definition { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
             FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
             FromHelper::State {
@@ -1613,6 +1669,7 @@ impl Editor {
                 error,
             } => {
                 let text = error_text(&error);
+                self.tree_session_ended(session, &text);
                 if let Some(open) = self.database.end_session(session, &text) {
                     self.database_questions_end(Some(session));
                     self.say_in(open.window, format!("cannot open {}: {text}", open.name));
@@ -1621,6 +1678,7 @@ impl Editor {
             }
             FromHelper::SessionClosed { session, reason } => {
                 let reason = one_line(&reason);
+                self.tree_session_ended(session, &reason);
                 if let Some(open) = self.database.end_session(session, &reason) {
                     self.database_questions_end(Some(session));
                     self.say_in(open.window, format!("{}: {reason}", open.name));
@@ -1799,7 +1857,9 @@ impl Editor {
         if run.document.is_some() {
             run.state = State::Closed(reason.to_owned());
         } else {
+            let session = run.session;
             self.database.runs.remove(&id);
+            self.close_rows_session(session);
         }
         self.say_in(window, reason.to_owned());
     }
@@ -1841,14 +1901,15 @@ impl Editor {
                 ),
             }
         };
-        self.console_continue(id);
-        if self
-            .database
-            .runs
-            .get(&id)
-            .is_some_and(|run| run.document.is_none())
+        if let Some(run) = self.database.runs.get(&id)
+            && run.kind == RunKind::Statement
         {
-            self.database.runs.remove(&id);
+            let (session, sql) = (run.session, run.sql.clone());
+            self.tree_statement_ran(session, &sql);
+        }
+        self.console_continue(id);
+        if let Some(run) = self.database.remove_run_without_document(id) {
+            self.close_rows_session(run.session);
         }
         self.say_in(window, text);
     }
@@ -2232,7 +2293,11 @@ fn database_connect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 #[allow(clippy::unnecessary_wraps)]
 fn database_bind(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().bind_picker();
+    let editor = ctx.editor_mut();
+    match editor.tree_selected_connection() {
+        Some(name) => editor.toggle_binding(&name),
+        None => editor.bind_picker(),
+    }
     Ok(())
 }
 
@@ -2244,13 +2309,21 @@ fn database_add(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 #[allow(clippy::unnecessary_wraps)]
 fn database_edit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().pick_connection(ConnectionPick::Edit);
+    let editor = ctx.editor_mut();
+    match editor.tree_selected_connection() {
+        Some(name) => editor.edit_connection(&name),
+        None => editor.pick_connection(ConnectionPick::Edit),
+    }
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn database_remove(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().pick_connection(ConnectionPick::Remove);
+    let editor = ctx.editor_mut();
+    match editor.tree_selected_connection() {
+        Some(name) => editor.ask_to_remove(&name),
+        None => editor.pick_connection(ConnectionPick::Remove),
+    }
     Ok(())
 }
 

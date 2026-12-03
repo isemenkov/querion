@@ -4,6 +4,7 @@
 //! installs no logger, as drivers log statements.
 
 mod answers;
+mod introspect;
 mod mysql;
 mod postgres;
 mod secret;
