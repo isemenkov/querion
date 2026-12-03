@@ -665,7 +665,7 @@ impl Edges {
                 } else if start > high {
                     ranges.push(lines.shift(start)..=lines.shift(end));
                 } else if start < low
-                    || /* ~ changed by cargo-mutants ~ */ end > high
+                    && end > high
                     && old_sig(start).indent.is_some_and(|indent| indent < floor)
                 {
                     ranges.push(start..=lines.shift(end));
@@ -1916,9 +1916,9 @@ mod tests {
         let lines: Vec<_> = edges
             .blocks(0..4)
             .into_iter()
-            .map(|block| block.lines)
+            .map(|block| (*block.lines.start(), *block.lines.end()))
             .collect();
-        assert_eq!(lines, [0..=2]);
+        assert_eq!(lines, [(0, 2)]);
     }
 
     /// Three functions, one of 700 lines from line 66 to 767, three more.
@@ -1929,12 +1929,12 @@ mod tests {
 
     impl Fixture {
         /// A new tree of the same text whose changes from the last are
-        /// the bytes of `lines`.
-        fn renew(&mut self, lines: &[RangeInclusive<usize>]) {
+        /// the bytes of `lines`, each a first and last line.
+        fn renew(&mut self, lines: &[(usize, usize)]) {
             let changed: Vec<Range<usize>> = lines
                 .iter()
-                .map(|lines| {
-                    self.text.line_to_byte(*lines.start())..self.text.line_to_byte(lines.end() + 1)
+                .map(|&(first, last)| {
+                    self.text.line_to_byte(first)..self.text.line_to_byte(last + 1)
                 })
                 .collect();
             let syntax = self.syntax.as_mut().unwrap_or_else(|| panic!("a tree"));
@@ -1958,16 +1958,16 @@ mod tests {
         };
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[400..=400]);
+        fixture.renew(&[(400, 400)]);
         assert_eq!(chunk_lines(&fixture), [0..64, 64..128, 768..832]);
         fixture.assert_fresh("line 400 changed");
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[700..=700]);
+        fixture.renew(&[(700, 700)]);
         assert_eq!(chunk_lines(&fixture), [0..64, 64..128, 384..448, 768..832]);
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[100..=400, 150..=450]);
+        fixture.renew(&[(100, 400), (150, 450)]);
         assert_eq!(
             chunk_lines(&fixture),
             [0..64, 768..832],
@@ -1975,7 +1975,7 @@ mod tests {
         );
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[130..=130, 700..=700]);
+        fixture.renew(&[(130, 130), (700, 700)]);
         assert_eq!(
             chunk_lines(&fixture),
             [0..64, 64..128, 384..448, 768..832],
@@ -1983,20 +1983,20 @@ mod tests {
         );
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[100..=611]);
+        fixture.renew(&[(100, 611)]);
         assert_eq!(
             chunk_lines(&fixture),
             [0..64, 768..832],
             "as many lines as are compared"
         );
-        fixture.renew(&[100..=612]);
+        fixture.renew(&[(100, 612)]);
         assert!(
             chunk_lines(&fixture).is_empty(),
             "more lines than are compared"
         );
         let mut fixture = Fixture::new(&long_between_short(), true);
         touched(&fixture);
-        fixture.renew(&[0..=0, 0..=0]);
+        fixture.renew(&[(0, 0), (0, 0)]);
         assert_eq!(chunk_lines(&fixture), [64..128, 384..448, 768..832]);
     }
 
@@ -2036,7 +2036,7 @@ mod tests {
             .into_iter()
             .filter(|lines| !lines.contains(&200) && lines.start != 201)
             .collect();
-        assert!(!away.is_empty());
+        assert_ne!(away, Vec::<Range<usize>>::new());
         fixture.edit(vec![Edit::delete(at, at + 4)]);
         assert_eq!(chunk_lines(&fixture), away, "back");
         fixture.assert_fresh("line 200 back");
