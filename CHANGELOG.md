@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.27] - 2026-12-03 (untagged)
+
+### Added
+
+- Schema-aware completion in consoles and documents bound to a
+  connection: tables, views and CTEs after `FROM`, `JOIN`, `INTO`,
+  `UPDATE` and `TABLE`; an alias's or table's columns after `name.`,
+  a schema's tables after `schema.`; in an expression the columns of
+  the statement's tables (aliases, subqueries, CTEs and outer queries
+  resolved), then functions, then keywords; after `JOIN … ON` the
+  foreign-key condition when exactly one key fits; the columns not yet
+  listed in `INSERT INTO t (`. Names are quoted and schema-qualified
+  where needed; columns show their type and comment. The schema is read
+  when a document is bound and again on refresh, after DDL and on
+  reconnecting.
+
 ## [0.12.26] - 2026-12-03 (untagged)
 
 ### Added

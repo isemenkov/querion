@@ -827,7 +827,7 @@ impl Editor {
     }
 
     /// The tree's session of `connection`, opened when there is none.
-    fn tree_session(&mut self, connection: &str, now: Instant) -> Option<SessionId> {
+    pub(crate) fn tree_session(&mut self, connection: &str, now: Instant) -> Option<SessionId> {
         let kept = self
             .database
             .tree
@@ -855,7 +855,7 @@ impl Editor {
         Some(id)
     }
 
-    fn next_run(&mut self) -> RunId {
+    pub(crate) fn next_run(&mut self) -> RunId {
         self.database.next_run += 1;
         RunId(self.database.next_run)
     }
@@ -975,6 +975,7 @@ impl Editor {
         }
         tree.sessions.retain(|_, (id, _)| *id != session);
         tree.changed();
+        self.completion_session_ended(session);
     }
 
     /// Every tree read and session is gone, with the helper or the
@@ -986,6 +987,7 @@ impl Editor {
         tree.sessions.clear();
         tree.cache.forget_all();
         tree.changed();
+        self.completion_reset();
     }
 
     /// The connections changed: what is cached of the gone ones goes.
@@ -1012,6 +1014,7 @@ impl Editor {
         if let Some(name) = open.connection_name().map(str::to_owned) {
             self.database.tree.cache.mark_stale(&name);
             self.tree_changed();
+            self.reload_completion(&name);
         }
     }
 
@@ -1024,6 +1027,7 @@ impl Editor {
             .reads
             .values()
             .map(Pending::session)
+            .chain(self.database.complete.busy())
             .collect();
         let idle: Vec<SessionId> = self
             .database
@@ -1076,6 +1080,7 @@ impl Editor {
         let Some(connection) = what.connection().map(str::to_owned) else {
             return;
         };
+        self.reload_completion(&connection);
         let scope = what.scope();
         let scope = match (&what, scope) {
             (What::Schema { schema, .. }, _) => {

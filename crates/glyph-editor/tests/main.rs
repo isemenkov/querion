@@ -57,6 +57,7 @@ mod recovery;
 mod registers;
 mod remote;
 mod rows;
+mod schema_completion;
 mod scroll;
 mod search;
 mod select;

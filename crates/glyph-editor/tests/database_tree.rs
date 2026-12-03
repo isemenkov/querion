@@ -341,13 +341,21 @@ fn ddl_from_a_console_reads_the_shown_levels_again() {
         0,
     );
     run_statement(&mut editor, "create schema audit");
-    let asked = reads(&editor.take_requests());
+    let requests = editor.take_requests();
+    let asked = reads(&requests);
     assert_eq!(
         asked
             .iter()
             .map(|(_, _, read)| read.clone())
             .collect::<Vec<_>>(),
-        [SchemaRead::Schemas { system: false }]
+        [SchemaRead::Names, SchemaRead::Schemas { system: false }],
+        "completion reads again too"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, Request::DatabaseCancel { .. })),
+        "its first read is cancelled"
     );
     assert_eq!(
         rows(&editor),

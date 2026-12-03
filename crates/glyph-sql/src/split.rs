@@ -90,7 +90,7 @@ pub fn statements_in(sql: &str, dialect: Dialect, range: Range<usize>) -> Vec<Ra
 }
 
 /// What tells the semicolon that ends a statement from those in it.
-enum Rules {
+pub(crate) enum Rules {
     Postgres(Postgres),
     Sqlite(Sqlite),
     /// The `mysql` client's: every delimiter ends one, which is why
@@ -99,7 +99,7 @@ enum Rules {
 }
 
 impl Rules {
-    fn new(dialect: Dialect) -> Self {
+    pub(crate) fn new(dialect: Dialect) -> Self {
         match dialect {
             Dialect::Postgres => Self::Postgres(Postgres::default()),
             Dialect::Sqlite => Self::Sqlite(Sqlite::Start),
@@ -108,7 +108,7 @@ impl Rules {
     }
 
     /// Takes a token that counts; true when it ends the statement.
-    fn ends(&mut self, kind: Kind, text: &str) -> bool {
+    pub(crate) fn ends(&mut self, kind: Kind, text: &str) -> bool {
         match self {
             Self::Postgres(rules) => rules.ends(kind, text),
             Self::Sqlite(rules) => rules.ends(kind, text),
@@ -120,7 +120,7 @@ impl Rules {
 /// psql's rules: not within parentheses, and not within the `BEGIN` and
 /// `END` of a function or procedure being created.
 #[derive(Default)]
-struct Postgres {
+pub(crate) struct Postgres {
     parens: usize,
     routine: Routine,
     blocks: usize,
@@ -175,7 +175,7 @@ impl Postgres {
 /// The rules of `sqlite3_complete`: a trigger being created ends at the
 /// semicolon after the `END` that follows a semicolon.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Sqlite {
+pub(crate) enum Sqlite {
     Start,
     Explain,
     Create,

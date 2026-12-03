@@ -1051,7 +1051,7 @@ and wrapping are tested without a window.
   asks. The answer's items are ranked against the text from the first
   item's edit start (else the word start) to the cursor with
   `nucleo-matcher` (fuzzy atoms), by source (path entries, the
-  server's, then words), folders before files among path entries, then
+  database's, the server's, then words), folders before files among path entries, then
   score, then sort text (an order computed once per
   answer; words keep the order they were picked in), then server
   order, preselected items first while the filter is empty; no match
@@ -1121,6 +1121,15 @@ and wrapping are tested without a window.
   change from another view closes it. The selected item's detail and
   documentation are asked with `completionItem/resolve` 100 ms after
   the selection settles when it has none and the server resolves.
+- **Database** (change [189](../plans/changes/189-schema-completion.md),
+  module `schema_complete`). In a document bound to a connection the
+  menu offers the schema's names after path entries and before the
+  server's items, from the cache at once, at most 200
+  ([database.md](database.md#schema-completion)); words repeating
+  them are left out. A word char under the auto rules and `.` there
+  open it as words do, with no request. A menu that finds nothing
+  while the schema is read opens when it comes; an open one takes the
+  new names.
 - **Late answers.** While a completion is asked or open, every
   transaction from its view that edits only inside its word (typing,
   `backspace`) is composed into a `ChangeSet` from the request's text

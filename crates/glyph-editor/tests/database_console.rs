@@ -4,7 +4,8 @@ use std::time::Instant;
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::{Rope, Selection};
 use glyph_db_protocol::{
-    Cell, Class, Column, Commit, Error, FromHelper, Of, RunId, SessionId, Sql, Transaction,
+    Cell, Class, Column, Commit, Error, FromHelper, Of, RunId, SchemaRead, SessionId, Sql,
+    Transaction,
 };
 use glyph_editor::{
     DocumentId, Editor, FileText, Invocation, KeyPress, Mode, Place, PromptKind, Request,
@@ -82,18 +83,36 @@ fn pick(editor: &mut Editor, name: &str) {
     key(editor, "ret");
 }
 
-/// The connections the requests open, with their sessions.
+/// The connections the requests open, with their sessions, without
+/// the one completion reads the schema in.
 fn connects(requests: &[Request]) -> Vec<(SessionId, String)> {
+    let completion: Vec<SessionId> = requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::DatabaseSchema {
+                session,
+                read: SchemaRead::Names,
+                ..
+            } => Some(*session),
+            _ => None,
+        })
+        .collect();
     requests
         .iter()
         .filter_map(|request| match request {
             Request::DatabaseConnect {
                 session,
                 connection,
-            } => Some((*session, connection.name.clone())),
+            } if !completion.contains(session) => Some((*session, connection.name.clone())),
             _ => None,
         })
         .collect()
+}
+
+/// The run of a console's `n`th statement, after completion's read of
+/// the schema.
+const fn statement_run(n: u64) -> RunId {
+    RunId(n + 1)
 }
 
 /// The console of `name` opened by `database_console` with `text`.
@@ -217,7 +236,7 @@ fn the_cursor_runs_its_statement() {
         editor.take_requests(),
         [Request::DatabaseRun {
             session: SESSION,
-            run: RunId(1),
+            run: statement_run(1),
             sql: Sql("select 2".to_owned()),
         }]
     );
@@ -229,21 +248,21 @@ fn run_all_goes_one_statement_at_a_time_and_stops_at_an_error() {
     run(&mut editor, "database_run_all");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(1), "select 1".to_owned())]
+        [(statement_run(1), "select 1".to_owned())]
     );
     run(&mut editor, "database_run");
     assert_eq!(
         editor.message(),
         Some("shop is running a statement; database_cancel stops it")
     );
-    rows(&mut editor, RunId(1), "1");
+    rows(&mut editor, statement_run(1), "1");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(2), "select 2".to_owned())],
+        [(statement_run(2), "select 2".to_owned())],
         "the next once the first page came"
     );
     editor.database_message(FromHelper::Failed {
-        of: Of::Run(RunId(2)),
+        of: Of::Run(statement_run(2)),
         error: Error::new("no").at("select 2", 7),
     });
     assert_eq!(ran(&editor.take_requests()), NO_RUNS, "stopped");
@@ -274,12 +293,12 @@ fn several_selections_run_in_order() {
     run(&mut editor, "database_run");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(1), "select 1".to_owned())]
+        [(statement_run(1), "select 1".to_owned())]
     );
-    editor.database_message(done(RunId(1), None));
+    editor.database_message(done(statement_run(1), None));
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(2), "update t set a = 1 where b".to_owned())],
+        [(statement_run(2), "update t set a = 1 where b".to_owned())],
         "the selection, then the statement under the cursor"
     );
 }
@@ -290,7 +309,7 @@ fn results_open_below_the_console_and_replace_the_last_run_s_unless_pinned() {
     let console_view = editor.focused();
     run(&mut editor, "database_run");
     editor.take_requests();
-    rows(&mut editor, RunId(1), "1");
+    rows(&mut editor, statement_run(1), "1");
     assert_eq!(editor.focused(), console_view, "focus stays");
     assert_eq!(editor.views().count(), 2);
     let below: Vec<DocumentId> = editor
@@ -304,12 +323,12 @@ fn results_open_below_the_console_and_replace_the_last_run_s_unless_pinned() {
     assert_eq!(editor.message(), Some("result pinned; later runs leave it"));
     run(&mut editor, "database_run");
     editor.take_requests();
-    rows(&mut editor, RunId(2), "2");
+    rows(&mut editor, statement_run(2), "2");
     assert_eq!(editor.views().count(), 2, "the same view below");
     assert_eq!(grids(&editor).len(), 2, "the pinned one stays");
     run(&mut editor, "database_run");
     editor.take_requests();
-    rows(&mut editor, RunId(3), "3");
+    rows(&mut editor, statement_run(3), "3");
     assert_eq!(grids(&editor).len(), 2, "the unpinned one went");
     assert!(editor.document(document).is_ok());
 }
@@ -322,7 +341,7 @@ fn an_error_is_marked_where_the_statement_was_and_an_edit_in_it_clears_it() {
     editor.take_requests();
     insert_at(&mut editor, 0, "-- a\n");
     editor.database_message(FromHelper::Failed {
-        of: Of::Run(RunId(1)),
+        of: Of::Run(statement_run(1)),
         error: Error {
             detail: Some("no column".to_owned()),
             hint: Some("look".to_owned()),
@@ -360,7 +379,7 @@ fn an_edit_in_a_running_statement_drops_its_mark() {
     editor.take_requests();
     insert_at(&mut editor, 7, "z");
     editor.database_message(FromHelper::Failed {
-        of: Of::Run(RunId(1)),
+        of: Of::Run(statement_run(1)),
         error: Error::new("no").at("select x", 7),
     });
     let doc = editor
@@ -386,7 +405,7 @@ fn a_dangerous_statement_asks_first() {
     key(&mut editor, "y");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(1), "delete from orders".to_owned())]
+        [(statement_run(1), "delete from orders".to_owned())]
     );
 }
 
@@ -406,7 +425,7 @@ fn the_statement_prompt_runs_in_the_console_s_session_and_asks_too() {
         editor.take_requests(),
         [Request::DatabaseRun {
             session: SESSION,
-            run: RunId(1),
+            run: statement_run(1),
             sql: Sql("drop table t".to_owned()),
         }]
     );
@@ -440,7 +459,7 @@ fn the_transaction_shows_and_ends_only_when_asked() {
     run(&mut editor, "database_run");
     editor.take_requests();
     state(&mut editor, Transaction::Open);
-    editor.database_message(done(RunId(1), Some(1)));
+    editor.database_message(done(statement_run(1), Some(1)));
     assert_eq!(editor.message(), Some("inserted 1 row in 3 ms"));
     assert_eq!(
         editor.database_status(document),
@@ -455,10 +474,10 @@ fn the_transaction_shows_and_ends_only_when_asked() {
     run(&mut editor, "database_commit");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(2), "COMMIT".to_owned())]
+        [(statement_run(2), "COMMIT".to_owned())]
     );
     state(&mut editor, Transaction::Idle);
-    editor.database_message(done(RunId(2), None));
+    editor.database_message(done(statement_run(2), None));
     assert_eq!(editor.message(), Some("shop: committed"));
     assert_eq!(
         editor.database_status(document),
@@ -494,10 +513,10 @@ fn a_failed_transaction_takes_only_a_rollback() {
     run(&mut editor, "database_rollback");
     assert_eq!(
         ran(&editor.take_requests()),
-        [(RunId(1), "ROLLBACK".to_owned())]
+        [(statement_run(1), "ROLLBACK".to_owned())]
     );
     state(&mut editor, Transaction::Idle);
-    editor.database_message(done(RunId(1), None));
+    editor.database_message(done(statement_run(1), None));
     assert_eq!(editor.message(), Some("shop: rolled back"));
 }
 
@@ -534,11 +553,11 @@ fn a_closed_console_closes_its_session_and_its_grids_keep_their_rows() {
     run(&mut editor, "database_run");
     editor.take_requests();
     editor.database_message(FromHelper::Columns {
-        run: RunId(1),
+        run: statement_run(1),
         columns: vec![Column::new("a", "", Class::Other, None)],
     });
     editor.database_message(FromHelper::Rows {
-        run: RunId(1),
+        run: statement_run(1),
         rows: vec![vec![Cell::text(b"1")]],
         more: true,
     });
@@ -612,14 +631,14 @@ fn two_consoles_of_one_connection_have_a_session_each() {
     pick(&mut editor, "shop");
     assert_eq!(
         connects(&editor.take_requests()),
-        [(SessionId(2), "shop".to_owned())]
+        [(SessionId(3), "shop".to_owned())]
     );
     run(&mut editor, "database_run");
     assert_eq!(
         editor.take_requests(),
         [Request::DatabaseRun {
-            session: SessionId(2),
-            run: RunId(1),
+            session: SessionId(3),
+            run: statement_run(1),
             sql: Sql("select 2".to_owned()),
         }]
     );
@@ -647,9 +666,13 @@ fn cancel_stops_the_console_s_run_and_drops_the_rest() {
     run(&mut editor, "database_cancel");
     assert_eq!(
         editor.take_requests(),
-        [Request::DatabaseCancel { run: RunId(1) }]
+        [Request::DatabaseCancel {
+            run: statement_run(1)
+        }]
     );
-    editor.database_message(FromHelper::Cancelled { run: RunId(1) });
+    editor.database_message(FromHelper::Cancelled {
+        run: statement_run(1),
+    });
     assert_eq!(editor.take_requests(), NONE, "the rest dropped");
 }
 

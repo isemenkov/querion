@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 
 /// Entries one schema read lists at most; the rest are only counted.
 pub const LEVEL_LIMIT: usize = 5000;
+/// Columns a catalog read gives at most.
+pub const CATALOG_COLUMNS: usize = 50_000;
+/// Functions a names read gives at most.
+pub const FUNCTION_LIMIT: usize = 5000;
 
 /// What a schema read asks for. Names are passed to the engine as
 /// parameters, except where a statement takes none (MySQL's `SHOW
@@ -27,6 +31,15 @@ pub enum SchemaRead {
     Definition {
         schema: Option<String>,
         object: Definable,
+    },
+    /// What completion needs of the session: answered with
+    /// `FromHelper::Names`.
+    Names,
+    /// The tables and views of `schema` with their columns and foreign
+    /// keys, only `table` with one; answered with `FromHelper::Catalog`.
+    Catalog {
+        schema: Option<String>,
+        table: Option<String>,
     },
 }
 
@@ -142,4 +155,91 @@ pub fn limited(mut entries: Vec<SchemaEntry>) -> (Vec<SchemaEntry>, u64) {
     let more = entries.len().saturating_sub(LEVEL_LIMIT) as u64;
     entries.truncate(LEVEL_LIMIT);
     (entries, more)
+}
+
+/// The names a session knows beside its tables: what completion offers
+/// in expressions and how it quotes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Names {
+    /// The schemas unqualified names are looked up in, in order: PostgreSQL's
+    /// `search_path`, MySQL's current database; empty on SQLite.
+    pub search_path: Vec<String>,
+    /// The schemas that are not the system's.
+    pub schemas: Vec<String>,
+    /// One per name, at most [`FUNCTION_LIMIT`].
+    pub functions: Vec<Function>,
+    pub keywords: Vec<Keyword>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Function {
+    pub name: String,
+    /// Empty when the engine does not say.
+    pub arguments: String,
+    pub result: String,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keyword {
+    pub word: String,
+    /// A name spelled as it must be quoted.
+    pub reserved: bool,
+}
+
+/// The tables of a schema as completion reads them, in one go.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalog {
+    pub tables: Vec<CatalogTable>,
+    /// Tables were left out past [`CATALOG_COLUMNS`] columns.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogTable {
+    pub name: String,
+    pub view: bool,
+    pub comment: Option<String>,
+    pub columns: Vec<CatalogColumn>,
+    pub foreign: Vec<ForeignKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogColumn {
+    pub name: String,
+    pub type_name: String,
+    pub primary: bool,
+    pub comment: Option<String>,
+}
+
+/// A table's columns that point to another's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeignKey {
+    pub columns: Vec<String>,
+    pub schema: Option<String>,
+    pub table: String,
+    /// Empty when the key points to the other table's primary key
+    /// without naming it, as SQLite allows.
+    pub references: Vec<String>,
+}
+
+/// `tables` in name order, each with columns, cut whole before
+/// [`CATALOG_COLUMNS`] columns.
+#[must_use]
+pub fn catalog(tables: Vec<CatalogTable>) -> Catalog {
+    let mut columns = 0;
+    let mut kept = Vec::with_capacity(tables.len());
+    let mut truncated = false;
+    for table in tables {
+        columns += table.columns.len();
+        if columns > CATALOG_COLUMNS {
+            truncated = true;
+            break;
+        }
+        kept.push(table);
+    }
+    Catalog {
+        tables: kept,
+        truncated,
+    }
 }

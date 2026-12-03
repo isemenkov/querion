@@ -16,6 +16,7 @@ pub use message::{
     fit_row, row_weight,
 };
 pub use schema::{
-    ColumnInfo, Definable, EntryKind, KeyKind, LEVEL_LIMIT, Objects, Part, Reference, SchemaEntry,
-    SchemaRead, limited,
+    CATALOG_COLUMNS, Catalog, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind,
+    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, LEVEL_LIMIT, Names, Objects, Part,
+    Reference, SchemaEntry, SchemaRead, catalog, limited,
 };

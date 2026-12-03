@@ -673,8 +673,80 @@ fn definitions_run_back(my: &Mysql) {
     assert_eq!(read(&mut helper), before);
 }
 
+fn completion_reads_every_table_with_its_columns_and_keys(my: &Mysql) {
+    schema_fixture(my);
+    let (_home, mut helper) = session(my);
+    let db = my.database.clone();
+    let catalog = helper.catalog(Some(&db), None);
+    assert!(!catalog.truncated);
+    let mut tables: Vec<String> = catalog
+        .tables
+        .iter()
+        .map(|table| {
+            let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+            format!("{}: {}", table.name, columns.join(", "))
+        })
+        .collect();
+    tables.sort();
+    assert_eq!(
+        tables,
+        [
+            format!("{ODD}: a, b, total, parent_id"),
+            "codes: code".to_owned(),
+            "parent: id, code".to_owned(),
+            format!("{INJECTION}: y"),
+        ]
+    );
+    let odd = catalog
+        .tables
+        .iter()
+        .find(|table| table.name == ODD)
+        .unwrap_or_else(|| panic!("no {ODD}"));
+    assert!(odd.columns[0].primary && odd.columns[1].primary && !odd.columns[2].primary);
+    assert_eq!(
+        odd.foreign,
+        [glyph_db_protocol::ForeignKey {
+            columns: vec!["parent_id".to_owned()],
+            schema: Some(db.clone()),
+            table: "parent".to_owned(),
+            references: vec!["id".to_owned()],
+        }]
+    );
+    assert!(catalog.tables.iter().any(|t| t.name == "codes" && t.view));
+    let one = helper.catalog(Some(&db), Some("parent"));
+    assert_eq!(one.tables.len(), 1);
+    let names = helper.completion_names();
+    assert_eq!(names.search_path, std::slice::from_ref(&db));
+    let functions: Vec<&str> = names.functions.iter().map(|f| f.name.as_str()).collect();
+    assert!(functions.contains(&"twice") && functions.contains(&"concat"));
+    let reserved = |word: &str| {
+        names
+            .keywords
+            .iter()
+            .any(|k| k.reserved && k.word.eq_ignore_ascii_case(word))
+    };
+    assert!(reserved("select"));
+    for table in &catalog.tables {
+        let quote =
+            |name: &str| glyph_sql::quote_name(name, glyph_sql::Dialect::Mysql, reserved(name));
+        let columns: Vec<String> = table.columns.iter().map(|c| quote(&c.name)).collect();
+        let sql = format!(
+            "SELECT {} FROM {}.{}",
+            columns.join(", "),
+            quote(&db),
+            quote(&table.name)
+        );
+        helper.select(&sql);
+    }
+}
+
 mod mariadb {
     use super::*;
+
+    #[test]
+    fn completion_reads_every_table_with_its_columns_and_keys() {
+        super::completion_reads_every_table_with_its_columns_and_keys(&Mysql::start());
+    }
 
     #[test]
     fn the_schema_lists_objects_and_parts() {
@@ -981,6 +1053,12 @@ mod mariadb {
 /// Against the MySQL of `make test-mysql`.
 mod mysql84 {
     use super::*;
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn completion_reads_every_table_with_its_columns_and_keys() {
+        super::completion_reads_every_table_with_its_columns_and_keys(&Mysql::remote());
+    }
 
     #[test]
     #[ignore = "needs the MySQL of make test-mysql"]

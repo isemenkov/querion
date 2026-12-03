@@ -327,6 +327,7 @@ pub(crate) struct DatabaseState {
     next_env: u64,
     pub(crate) console: ConsoleState,
     pub(crate) tree: crate::database_tree::TreeState,
+    pub(crate) complete: crate::schema_complete::CompleteState,
 }
 
 /// A change to `databases.toml` being written.
@@ -1639,13 +1640,21 @@ impl Editor {
     /// A message of the helper. What it says of a connection or run that
     /// is gone is dropped.
     pub fn database_message(&mut self, message: FromHelper) {
+        if let Some(message) = self.completion_message(message) {
+            self.helper_message(message);
+        }
+    }
+
+    fn helper_message(&mut self, message: FromHelper) {
         if self.test_message(&message) || self.tree_message(&message) {
             return;
         }
         match message {
             FromHelper::Hello { .. }
             | FromHelper::Schema { .. }
-            | FromHelper::Definition { .. } => {}
+            | FromHelper::Definition { .. }
+            | FromHelper::Names { .. }
+            | FromHelper::Catalog { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
             FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
             FromHelper::State {
@@ -1669,21 +1678,11 @@ impl Editor {
                 error,
             } => {
                 let text = error_text(&error);
-                self.tree_session_ended(session, &text);
-                if let Some(open) = self.database.end_session(session, &text) {
-                    self.database_questions_end(Some(session));
-                    self.say_in(open.window, format!("cannot open {}: {text}", open.name));
-                    self.open_offer();
-                }
+                self.session_ended(session, &text, |name| format!("cannot open {name}: {text}"));
             }
             FromHelper::SessionClosed { session, reason } => {
                 let reason = one_line(&reason);
-                self.tree_session_ended(session, &reason);
-                if let Some(open) = self.database.end_session(session, &reason) {
-                    self.database_questions_end(Some(session));
-                    self.say_in(open.window, format!("{}: {reason}", open.name));
-                    self.open_offer();
-                }
+                self.session_ended(session, &reason, |name| format!("{name}: {reason}"));
             }
             FromHelper::Columns { run, columns } => {
                 if let Some(run) = self.database.runs.get_mut(&run) {
@@ -1741,6 +1740,22 @@ impl Editor {
         }
     }
 
+    /// The session is gone for `reason`; `said` of its name is said in
+    /// its window.
+    fn session_ended(
+        &mut self,
+        session: SessionId,
+        reason: &str,
+        said: impl FnOnce(&str) -> String,
+    ) {
+        self.tree_session_ended(session, reason);
+        if let Some(open) = self.database.end_session(session, reason) {
+            self.database_questions_end(Some(session));
+            self.say_in(open.window, said(&open.name));
+            self.open_offer();
+        }
+    }
+
     fn session_opened(&mut self, session: SessionId, server: &str) {
         let text = |name: &str, link| match link {
             Link::Connecting { again: true } => format!("connected again to {name}"),
@@ -1748,6 +1763,14 @@ impl Editor {
         };
         if let Some(open) = self.database.session_mut(session) {
             open.transaction = Transaction::Idle;
+        }
+        let again = self.database.session(session).and_then(|open| {
+            (open.link == Link::Connecting { again: true })
+                .then(|| open.connection_name().map(str::to_owned))
+                .flatten()
+        });
+        if let Some(connection) = again {
+            self.reload_completion(&connection);
         }
         self.link_to(session, Link::Up, text);
     }

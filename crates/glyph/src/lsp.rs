@@ -4248,6 +4248,7 @@ fn completion_item(
     };
     CompletionItem {
         source: Source::Server,
+        tier: 0,
         label: item.label.clone(),
         kind: item.kind.and_then(|kind| u32::try_from(kind).ok()),
         label_detail: part(|details| details.detail.as_ref()),

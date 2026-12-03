@@ -1,7 +1,9 @@
 //! SQL text cut into tokens and statements by the rules of the engines'
-//! own clients. Text being typed, cut off or wrong is never an error:
-//! what is not closed runs to the end.
+//! own clients, and what a cursor in a statement is at. Text being
+//! typed, cut off or wrong is never an error: what is not closed runs to
+//! the end.
 
+mod context;
 mod danger;
 mod lexer;
 mod mysql;
@@ -9,6 +11,7 @@ mod postgres;
 mod split;
 mod transaction;
 
+pub use context::{Context, Output, Place, Relation, Source, context, quote_name, same_name};
 pub use danger::{Danger, danger};
 pub use lexer::{Dialect, Kind, Token, Tokens, tokens};
 pub use mysql::{MysqlAction, mysql_action, mysql_commits};

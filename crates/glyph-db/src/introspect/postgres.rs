@@ -1,8 +1,11 @@
 use std::fmt::Write as _;
 
+use std::collections::BTreeMap;
+
 use glyph_db_protocol::{
-    ColumnInfo, Definable, EntryKind, Error, KeyKind, Objects, Part, Reference, SchemaEntry,
-    SchemaRead,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
+    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    SchemaEntry, SchemaRead, catalog,
 };
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Row};
@@ -82,6 +85,47 @@ const TRIGGERS: &str = "SELECT t.tgname, \
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
     WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal ORDER BY t.tgname";
 
+const FUNCTIONS: &str = "SELECT DISTINCT ON (p.proname) p.proname::text, \
+    pg_catalog.pg_get_function_arguments(p.oid), pg_catalog.pg_get_function_result(p.oid), \
+    pg_catalog.obj_description(p.oid, 'pg_proc') \
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+    WHERE n.nspname = ANY (pg_catalog.current_schemas(true)) AND p.prokind IN ('f', 'a', 'w') \
+    AND p.proname !~ '^_' \
+    AND p.prorettype NOT IN ('internal'::regtype, 'cstring'::regtype, 'trigger'::regtype, \
+        'event_trigger'::regtype, 'language_handler'::regtype, 'fdw_handler'::regtype, \
+        'index_am_handler'::regtype, 'tsm_handler'::regtype, 'table_am_handler'::regtype) \
+    AND NOT (p.proargtypes::oid[] && ARRAY['internal'::regtype, 'cstring'::regtype]::oid[]) \
+    ORDER BY p.proname, n.nspname = 'pg_catalog', p.pronargs LIMIT $1";
+
+/// Each table and view of a schema with its columns, in order.
+const CATALOG: &str = "SELECT c.relname::text, c.relkind IN ('v', 'm'), \
+    pg_catalog.obj_description(c.oid, 'pg_class'), a.attname::text, \
+    pg_catalog.format_type(a.atttypid, a.atttypmod), \
+    coalesce(a.attnum = ANY (k.conkey), false), pg_catalog.col_description(c.oid, a.attnum) \
+    FROM pg_catalog.pg_class c \
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+    LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid = c.oid AND k.contype = 'p' \
+    WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'f', 'v', 'm') \
+    AND ($2::text IS NULL OR c.relname = $2) \
+    ORDER BY c.relname, a.attnum LIMIT $3";
+
+const FOREIGN_KEYS: &str = "SELECT c.relname::text, \
+    ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(n, o) \
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n \
+        ORDER BY u.o), \
+    fn.nspname::text, fc.relname::text, \
+    ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY u(n, o) \
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n \
+        ORDER BY u.o) \
+    FROM pg_catalog.pg_constraint k \
+    JOIN pg_catalog.pg_class c ON c.oid = k.conrelid \
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+    JOIN pg_catalog.pg_class fc ON fc.oid = k.confrelid \
+    JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace \
+    WHERE n.nspname = $1 AND k.contype = 'f' AND ($2::text IS NULL OR c.relname = $2) \
+    ORDER BY c.relname, k.conname";
+
 pub(crate) async fn read(client: &Client, read: &SchemaRead) -> Result<Found, Error> {
     Ok(match read {
         SchemaRead::Schemas { system } => Found::Entries(
@@ -113,7 +157,108 @@ pub(crate) async fn read(client: &Client, read: &SchemaRead) -> Result<Found, Er
         SchemaRead::Definition { schema, object } => {
             Found::Definition(definition(client, schema_of(schema.as_ref()), object).await?)
         }
+        SchemaRead::Names => Found::Names(names(client).await?),
+        SchemaRead::Catalog { schema, table } => {
+            Found::Catalog(catalog_of(client, schema_of(schema.as_ref()), table.as_deref()).await?)
+        }
     })
+}
+
+async fn names(client: &Client) -> Result<Names, Error> {
+    let search_path: Vec<String> = rows(
+        client,
+        "SELECT pg_catalog.current_schemas(false)::text[]",
+        &[],
+    )
+    .await?
+    .first()
+    .map_or_default(|row| row.get(0));
+    let schemas = rows(client, SCHEMAS, &[&false])
+        .await?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let limit = i64::try_from(FUNCTION_LIMIT).unwrap_or(i64::MAX);
+    let functions = rows(client, FUNCTIONS, &[&limit])
+        .await?
+        .iter()
+        .map(|row| Function {
+            name: row.get(0),
+            arguments: row.get(1),
+            result: row.get::<_, Option<String>>(2).unwrap_or_default(),
+            comment: row.get(3),
+        })
+        .collect();
+    let keywords = rows(
+        client,
+        "SELECT word, catcode::text FROM pg_catalog.pg_get_keywords()",
+        &[],
+    )
+    .await?
+    .iter()
+    .map(|row| Keyword {
+        word: row.get(0),
+        reserved: row.get::<_, String>(1) != "U",
+    })
+    .collect();
+    Ok(Names {
+        search_path,
+        schemas,
+        functions,
+        keywords,
+    })
+}
+
+async fn catalog_of(
+    client: &Client,
+    schema: &str,
+    table: Option<&str>,
+) -> Result<glyph_db_protocol::Catalog, Error> {
+    let limit = i64::try_from(CATALOG_COLUMNS + 1).unwrap_or(i64::MAX);
+    let mut tables: Vec<CatalogTable> = Vec::new();
+    for row in rows(client, CATALOG, &[&schema, &table, &limit]).await? {
+        let name: String = row.get(0);
+        if tables.last().is_none_or(|last| last.name != name) {
+            tables.push(CatalogTable {
+                name,
+                view: row.get(1),
+                comment: row.get(2),
+                columns: Vec::new(),
+                foreign: Vec::new(),
+            });
+        }
+        if let Some(last) = tables.last_mut() {
+            last.columns.push(CatalogColumn {
+                name: row.get(3),
+                type_name: row.get(4),
+                primary: row.get(5),
+                comment: row.get(6),
+            });
+        }
+    }
+    let full = tables.iter().map(|t| t.columns.len()).sum::<usize>() <= CATALOG_COLUMNS;
+    if !full {
+        tables.pop();
+    }
+    let at: BTreeMap<String, usize> = tables
+        .iter()
+        .enumerate()
+        .map(|(n, table)| (table.name.clone(), n))
+        .collect();
+    for row in rows(client, FOREIGN_KEYS, &[&schema, &table]).await? {
+        let Some(&n) = at.get(&row.get::<_, String>(0)) else {
+            continue;
+        };
+        tables[n].foreign.push(ForeignKey {
+            columns: row.get(1),
+            schema: row.get(2),
+            table: row.get(3),
+            references: row.get(4),
+        });
+    }
+    let mut found = catalog(tables);
+    found.truncated |= !full;
+    Ok(found)
 }
 
 fn schema_of(schema: Option<&String>) -> &str {

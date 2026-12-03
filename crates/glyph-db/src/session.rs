@@ -36,7 +36,9 @@ impl Out {
                 FromHelper::Columns { run, .. }
                 | FromHelper::Rows { run, .. }
                 | FromHelper::Schema { run, .. }
-                | FromHelper::Definition { run, .. } => Of::Run(*run),
+                | FromHelper::Definition { run, .. }
+                | FromHelper::Names { run, .. }
+                | FromHelper::Catalog { run, .. } => Of::Run(*run),
                 _ => return Err(err),
             };
             encode(&FromHelper::Failed {

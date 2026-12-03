@@ -454,6 +454,8 @@ impl Database {
             FromHelper::Done { run, .. }
             | FromHelper::Schema { run, .. }
             | FromHelper::Definition { run, .. }
+            | FromHelper::Names { run, .. }
+            | FromHelper::Catalog { run, .. }
             | FromHelper::Cancelled { run }
             | FromHelper::RunClosed { run, .. }
             | FromHelper::Failed {

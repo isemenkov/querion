@@ -723,3 +723,57 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
 | `database_tree_refresh` | `r` | Read the selected node's part again |
 | `database_tree_system` | `s` | Show or hide the system schemas and tables |
 | `database_tree_all` | `A` | Every connection, or this project's |
+
+## Schema completion
+
+Change [189](../plans/changes/189-schema-completion.md). In a console
+or a document bound to a connection the completion menu offers the
+schema's names (`completion::Source::Database`), after a path's entries
+and before a language server's items and words; a word equal to one of
+its labels is left out. A document bound to nothing is as before.
+
+- **Context** (`glyph_sql::context`, pure). The statement under the
+  cursor is found by the splitting rules above and read from its
+  tokens, not a tree, as it is nearly always unfinished. It gives the
+  place: a table after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`;
+  a member after `name.`; an expression, with the join just made when
+  the cursor follows its `ON`; the column list of `INSERT INTO t (`;
+  a keyword at a statement's start; nothing inside strings, comments,
+  numbers, parameters or quoted names. It gives the sources too: tables
+  with their aliases (`t a`, `t AS a`), subqueries and CTEs with their
+  plain output columns, `UPDATE` and `DELETE` targets, each with its
+  depth, so an inner query sees outer ones (correlated) and a CTE body
+  or a non-`LATERAL` `FROM` subquery does not. Names compare as the
+  engine reads them: PostgreSQL folds unquoted names to lower case,
+  MySQL and SQLite ignore case. `quote_name` quotes a keyword or a name
+  that is not plain.
+- **Reads.** Binding a document reads, in the schema tree's read-only
+  session, `SchemaRead::Names` (search path, schemas, at most 5 000
+  functions of the path, keywords: `pg_get_keywords()`, MySQL's
+  `KEYWORDS` table or a built-in list, SQLite's own list and
+  `pragma_function_list`), then one `SchemaRead::Catalog` per schema
+  of the path: its tables and views with their columns, types, primary
+  keys, comments and foreign keys, at most 50 000 columns, whole tables
+  cut (`truncated`). A table missing from a schema read only in part
+  is asked for once by name. Reconnecting, the tree's refresh and a
+  DDL statement forget what was read and read it again, cancelling
+  reads under way; closing the last document bound to a connection
+  cancels its reads.
+- **Items** (`schema_complete`). The cache (`Catalogs`, one per
+  connection, in the schema cache) keeps each schema's tables by
+  folded name and the items of its tables, the functions and the
+  keywords, built on the UI thread when an answer lands (1.3 ms for
+  50 000 columns). At menu open the place picks: after `FROM` the
+  path's tables unqualified, others and schemas qualified, the CTEs;
+  after `alias.` that source's columns, after `schema.` its tables; in
+  an expression the columns of the statement's sources, innermost
+  query first, a name in two sources of one depth or shadowed by a
+  nearer one qualified, then functions (a snippet `name($0)`), then
+  keywords, upper case unless the query is lower case; after `JOIN …
+  ON` one preselected condition when exactly one foreign key joins the
+  new table to an earlier one; in an `INSERT` list the columns not
+  listed. Kinds: class for tables, field for columns, function,
+  keyword; the detail is the type or the schema, the documentation the
+  comment. At most 200 items, re-picked as the word grows past what
+  was cut. Measured (`glyph-bench`, `popups`): with 50 000 columns a
+  menu after `FROM` 0.3 ms, an alias's columns 7 µs.

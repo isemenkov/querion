@@ -7,7 +7,8 @@
 //! The menu also offers the words of the open documents after the
 //! server's items, and alone for a document without a server. On a path
 //! before the cursor it offers that directory's entries first, read on a
-//! worker, and no words.
+//! worker, and no words. In a document bound to a database it offers the
+//! schema's names first, from the cache at once.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -35,6 +36,7 @@ use crate::mode::Mode;
 use crate::motion::{Class, class_of};
 use crate::path_complete::{self, PathToken};
 use crate::request::Request;
+use crate::schema_complete::{DATABASE_ITEMS, Pool};
 use crate::server_messages::ServerFailure;
 use crate::signature::SignatureHelp;
 use crate::sync;
@@ -50,7 +52,7 @@ pub(crate) const BUILTIN: [Command; 3] = [
     },
     Command {
         name: "completion",
-        doc: "Show completions at the cursor: a directory's entries after a path, the language server's, then words from open documents. Insert mode only.",
+        doc: "Show completions at the cursor: a directory's entries after a path, the database's names in a bound document, the language server's, then words from open documents. Insert mode only.",
         run: completion,
         scope: Scope::Text,
     },
@@ -244,6 +246,15 @@ struct Listing {
     entries: Vec<DirEntry>,
 }
 
+/// The database's items of a menu: what they were picked from, for the
+/// query they were picked for, and whether every match was kept.
+#[derive(Debug, Clone)]
+struct DatabasePick {
+    pool: Pool,
+    query: String,
+    full: bool,
+}
+
 /// The completion menu.
 #[derive(Debug, Clone)]
 pub struct Menu {
@@ -252,7 +263,8 @@ pub struct Menu {
     seq: u64,
     start: usize,
     since: ChangeSet,
-    /// The path items, then the server's, then the word items.
+    /// The path items, then the database's, then the server's, then the
+    /// word items.
     items: Vec<CompletionItem>,
     /// What each item's row shows.
     shown: Vec<Shown>,
@@ -273,6 +285,7 @@ pub struct Menu {
     doc: Option<Markup>,
     version: u64,
     path: Option<PathMenu>,
+    database: Option<DatabasePick>,
 }
 
 impl Menu {
@@ -306,6 +319,7 @@ impl Menu {
             doc: None,
             version: u64::MAX,
             path: None,
+            database: None,
         }
     }
 
@@ -413,13 +427,48 @@ impl Menu {
             .count()
     }
 
-    fn server_items(&self) -> &[CompletionItem] {
+    /// The database's and the server's items, which no word item
+    /// repeats.
+    fn taken_items(&self) -> &[CompletionItem] {
         let from = self.count(Source::Path);
-        &self.items[from..from + self.count(Source::Server)]
+        &self.items[from..from + self.count(Source::Database) + self.count(Source::Server)]
     }
 
     fn word_items(&self) -> &[CompletionItem] {
-        &self.items[self.count(Source::Path) + self.count(Source::Server)..]
+        let from =
+            self.count(Source::Path) + self.count(Source::Database) + self.count(Source::Server);
+        &self.items[from..]
+    }
+
+    /// `items` in place of the database's, picked for `query`; the word
+    /// items they repeat go.
+    fn set_database(&mut self, query: String, items: Vec<CompletionItem>, full: bool) {
+        let from = self.count(Source::Path);
+        let to = from + self.count(Source::Database);
+        let shown: Vec<Shown> = items
+            .iter()
+            .map(|item| Shown::new(item, self.style))
+            .collect();
+        self.shown.splice(from..to, shown);
+        self.items.splice(from..to, items);
+        let taken: HashSet<String> = taken_texts(self.taken_items())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let kept: Vec<bool> = self
+            .items
+            .iter()
+            .map(|item| item.source != Source::Words || !taken.contains(item.label.as_str()))
+            .collect();
+        let mut keep = kept.iter();
+        self.items.retain(|_| keep.next().copied().unwrap_or(true));
+        let mut keep = kept.iter();
+        self.shown.retain(|_| keep.next().copied().unwrap_or(true));
+        self.order = completion::sort_order(&self.items);
+        if let Some(pick) = &mut self.database {
+            pick.query = query;
+            pick.full = full;
+        }
     }
 
     /// The path and server items followed by `words`.
@@ -570,6 +619,9 @@ pub struct Popups {
     signature_ask: Option<SignatureAsk>,
     path_ask: Option<PathAsk>,
     listing: Option<Listing>,
+    /// Where a menu found nothing while the database's names were being
+    /// read: it opens when they come.
+    database_wait: Option<(ViewId, DocumentId, usize)>,
 }
 
 impl Popups {
@@ -626,6 +678,7 @@ impl Popups {
         self.drop_menu();
         self.asking = None;
         self.due = None;
+        self.database_wait = None;
     }
 
     fn drop_menu(&mut self) {
@@ -845,7 +898,7 @@ impl Editor {
         Some((doc.features.as_ref()?, doc.synced.as_ref()?.encoding))
     }
 
-    fn primary_cursor(&self) -> usize {
+    pub(crate) fn primary_cursor(&self) -> usize {
         let view = self.focused_view();
         cursor::cursor_position(
             self.focused_document().text().slice(..),
@@ -1127,13 +1180,17 @@ impl Editor {
             menu.path = Some(PathMenu { dir, hidden: held });
             menu
         } else {
-            let mut items = items;
-            let (words_query, words) = self.words_for(asking.start, &items, kept_words);
-            if items.is_empty() && words.is_empty() {
+            let (database, mut all) = match self.database_items(asking.start) {
+                Some((pick, picked, _)) => (Some(pick), picked),
+                None => (None, Vec::new()),
+            };
+            all.extend(items);
+            let (words_query, words) = self.words_for(asking.start, &all, kept_words);
+            if all.is_empty() && words.is_empty() {
                 self.window.popups.close_completion();
                 return true;
             }
-            items.extend(words);
+            all.extend(words);
             let style = self.menu_style(document);
             let mut menu = Menu::new(
                 asking.view,
@@ -1141,10 +1198,11 @@ impl Editor {
                 seq,
                 asking.start,
                 asking.since,
-                items,
+                all,
                 style,
             );
             menu.words_query = words_query;
+            menu.database = database;
             menu
         };
         menu.incomplete = incomplete;
@@ -1168,24 +1226,35 @@ impl Editor {
         true
     }
 
-    /// The menu of words alone at the primary cursor, ranked at once;
-    /// nothing with words off or none matching.
+    /// The menu of the database's names and the words at the primary
+    /// cursor, ranked at once; nothing with words off in a document bound
+    /// to no database, or none matching. Finding none while the names are
+    /// read, it waits for them.
     fn open_word_menu(&mut self) {
-        if !self.words_on() {
-            return;
-        }
         let pos = self.primary_cursor();
         let text = self.focused_document().text();
         let start = word_start(text.slice(..), pos);
         let len = text.len_chars();
-        let (words_query, items) = self.words_for(start, &[], None);
+        let database = self.database_items(start);
+        if !self.words_on() && database.is_none() {
+            return;
+        }
+        let (database, mut items, loading) = match database {
+            Some((pick, picked, loading)) => (Some(pick), picked, loading),
+            None => (None, Vec::new(), false),
+        };
+        let (words_query, words) = self.words_for(start, &items, None);
+        items.extend(words);
+        let document = self.focused_view().document();
         if items.is_empty() {
             self.window.popups.close_completion();
+            if loading {
+                self.window.popups.database_wait = Some((self.window.focused, document, start));
+            }
             return;
         }
         let seq = self.next_popup_seq();
         self.window.popups.close_completion();
-        let document = self.focused_view().document();
         let mut menu = Menu::new(
             self.window.focused,
             document,
@@ -1196,8 +1265,72 @@ impl Editor {
             self.menu_style(document),
         );
         menu.words_query = words_query;
+        menu.database = database;
         self.window.popups.menu = Some(menu);
         self.refilter_menu();
+    }
+
+    /// The database's items for the word from `start` to the primary
+    /// cursor, with what they were picked from and whether more may come;
+    /// `None` in a document bound to no database.
+    fn database_items(
+        &mut self,
+        start: usize,
+    ) -> Option<(DatabasePick, Vec<CompletionItem>, bool)> {
+        let (pool, loading) = self.database_pool()?;
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text().slice(..);
+        let query: String = text.slice(start.min(pos)..pos).chars().collect();
+        let (items, full) = pool.pick(&query, DATABASE_ITEMS);
+        Some((DatabasePick { pool, query, full }, items, loading))
+    }
+
+    /// An answer for completion of `connection` came: the menu on a
+    /// document bound to it takes the database's items again, or opens
+    /// where it waited for them.
+    pub(crate) fn database_answered(&mut self, connection: &str) {
+        if self.window.mode != Mode::Insert {
+            return;
+        }
+        let view = self.window.focused;
+        let document = self.focused_view().document();
+        if self.bound_connection(document).as_deref() != Some(connection) {
+            return;
+        }
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text().slice(..);
+        let fits = |start: usize| start <= pos && is_word(text, start, pos);
+        let waited = self
+            .window
+            .popups
+            .database_wait
+            .is_some_and(|(v, d, start)| v == view && d == document && fits(start));
+        let menu = self
+            .window
+            .popups
+            .menu
+            .as_ref()
+            .filter(|menu| menu.view == view && menu.document == document && menu.path.is_none())
+            .map(|menu| menu.start)
+            .filter(|&start| fits(start));
+        if let Some(start) = menu {
+            let Some((pick, items, _)) = self.database_items(start) else {
+                return;
+            };
+            let query = pick.query.clone();
+            let full = pick.full;
+            if let Some(menu) = &mut self.window.popups.menu {
+                menu.database = Some(pick);
+                menu.set_database(query, items, full);
+                menu.version = u64::MAX;
+            }
+            self.refilter_menu();
+            return;
+        }
+        if waited && self.window.popups.menu.is_none() {
+            self.window.popups.database_wait = None;
+            self.open_word_menu();
+        }
     }
 
     /// The menu of a choice tabstop's options at `start`, in their order.
@@ -1479,12 +1612,25 @@ impl Editor {
         let query: String = text.slice(from..pos).chars().collect();
         let word_start = menu.start.min(pos);
         let word: String = text.slice(word_start..pos).chars().collect();
+        let repick = menu
+            .database
+            .as_ref()
+            .filter(|pick| !word.starts_with(&pick.query) || (!pick.full && word != pick.query))
+            .map(|pick| pick.pool.pick(&word, DATABASE_ITEMS));
+        if let Some((items, full)) = repick
+            && let Some(menu) = &mut self.window.popups.menu
+        {
+            menu.set_database(word.clone(), items, full);
+        }
+        let Some(menu) = &self.window.popups.menu else {
+            return;
+        };
         let shrank = menu
             .words_query
             .as_ref()
             .is_some_and(|old| !word.starts_with(old.as_str()));
         if shrank {
-            let taken = taken_texts(menu.server_items());
+            let taken = taken_texts(menu.taken_items());
             let words = self.word_items(&word, &taken);
             if let Some(menu) = &mut self.window.popups.menu {
                 menu.set_words(word, words);
@@ -1550,7 +1696,7 @@ impl Editor {
         let languages = &self.languages;
         if let Some(menu) = &mut self.window.popups.menu {
             menu.doc = menu.item(menu.selected).and_then(|item| {
-                if item.source != Source::Server {
+                if !matches!(item.source, Source::Server | Source::Database) {
                     return None;
                 }
                 let mut markup = Markup::default();
@@ -1954,7 +2100,8 @@ impl Editor {
         let features = self.features(document).map(|(features, _)| features);
         let mut completion = features.and_then(|features| features.completion.clone());
         let signature = features.and_then(|features| features.signature.clone());
-        if completion.is_none() && self.words_on() {
+        let bound = self.bind_console(document);
+        if completion.is_none() && (self.words_on() || bound) {
             completion = Some(Vec::new());
         }
         let Some(c) = text.chars().last() else {
@@ -1990,6 +2137,9 @@ impl Editor {
                     self.window.popups.due =
                         Some((now + settings.delay, self.window.focused, document));
                 }
+            } else if bound && text == "." && settings.auto {
+                self.window.popups.due =
+                    Some((now + settings.delay, self.window.focused, document));
             } else if !word {
                 self.window.popups.due = None;
             }

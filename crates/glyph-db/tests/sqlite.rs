@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, BYTES_LIMIT, Cell, Class, ColumnInfo, Commit, Definable, EntryKind, FromHelper,
-    KeyKind, LEVEL_LIMIT, Objects, Of, Origin, PAGE_ROWS, Part, Reference, SchemaEntry, SchemaRead,
-    SessionId, TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
+    Access, BYTES_LIMIT, Catalog, Cell, Class, ColumnInfo, Commit, Definable, EntryKind,
+    ForeignKey, FromHelper, KeyKind, LEVEL_LIMIT, Objects, Of, Origin, PAGE_ROWS, Part, Reference,
+    SchemaEntry, SchemaRead, SessionId, TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
 };
 use rusqlite::Connection;
 
@@ -821,4 +821,85 @@ fn a_schema_read_of_a_closed_session_fails() {
         helper.failed(Of::Run(run)).message,
         "the connection is closed"
     );
+}
+
+/// Each table of `catalog` with its columns, as `table: a, b`.
+fn tables_of(catalog: &Catalog) -> Vec<String> {
+    catalog
+        .tables
+        .iter()
+        .map(|table| {
+            let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+            format!("{}: {}", table.name, columns.join(", "))
+        })
+        .collect()
+}
+
+#[test]
+fn completion_reads_every_table_with_its_columns_and_keys() {
+    let (_dir, mut helper) = schema_helper();
+    let catalog = helper.catalog(None, None);
+    assert!(!catalog.truncated);
+    assert_eq!(
+        tables_of(&catalog),
+        [
+            format!("{ODD}: a, B c, total, parent"),
+            "labels: label".to_owned(),
+            "plain: id, label".to_owned(),
+            format!("{INJECTION}: y"),
+        ]
+    );
+    let odd = &catalog.tables[0];
+    assert!(odd.columns[0].primary && odd.columns[1].primary && !odd.columns[2].primary);
+    assert_eq!(odd.columns[0].type_name, "INT");
+    assert_eq!(
+        odd.foreign,
+        [ForeignKey {
+            columns: vec!["parent".to_owned()],
+            schema: None,
+            table: "plain".to_owned(),
+            references: vec!["id".to_owned()],
+        }]
+    );
+    assert!(catalog.tables[1].view && !odd.view);
+    assert_eq!(
+        tables_of(&helper.catalog(None, Some("plain"))),
+        ["plain: id, label"]
+    );
+    assert_eq!(
+        tables_of(&helper.catalog(None, Some("gone"))),
+        Vec::<String>::new()
+    );
+    let names = helper.completion_names();
+    assert!(names.search_path.is_empty() && names.schemas.is_empty());
+    assert!(names.functions.iter().any(|f| f.name == "count"));
+    assert!(
+        names
+            .keywords
+            .iter()
+            .any(|k| k.word == "select" && k.reserved)
+    );
+    let keyword = |name: &str| {
+        names
+            .keywords
+            .iter()
+            .any(|k| k.reserved && k.word.eq_ignore_ascii_case(name))
+    };
+    for table in &catalog.tables {
+        let columns: Vec<String> = table
+            .columns
+            .iter()
+            .map(|c| glyph_sql::quote_name(&c.name, glyph_sql::Dialect::Sqlite, keyword(&c.name)))
+            .collect();
+        let sql = format!(
+            "SELECT {} FROM {}",
+            columns.join(", "),
+            glyph_sql::quote_name(
+                &table.name,
+                glyph_sql::Dialect::Sqlite,
+                keyword(&table.name)
+            )
+        );
+        helper.select(&sql);
+    }
 }

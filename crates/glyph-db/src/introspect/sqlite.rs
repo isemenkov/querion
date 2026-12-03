@@ -1,12 +1,46 @@
 use glyph_db_protocol::{
-    ColumnInfo, Definable, EntryKind, Error, KeyKind, Objects, Part, Reference, SchemaEntry,
-    SchemaRead,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
+    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    SchemaEntry, SchemaRead, catalog,
 };
 use rusqlite::{Connection, Params, Row, params};
 
 use super::{Found, trigger_timing};
 
 const SYSTEM: &str = "(?1 OR name NOT LIKE 'sqlite\\_%' ESCAPE '\\')";
+
+/// SQLite's keywords, as `sqlite3_keyword_name` lists them.
+const KEYWORDS: &str = "abort action add after all alter always analyze and as asc attach \
+    autoincrement before begin between by cascade case cast check collate column commit \
+    conflict constraint create cross current current_date current_time current_timestamp \
+    database default deferrable deferred delete desc detach distinct do drop each else end \
+    escape except exclude exclusive exists explain fail filter first following for foreign \
+    from full generated glob group groups having if ignore immediate in index indexed \
+    initially inner insert instead intersect into is isnull join key last left like limit \
+    match materialized natural no not nothing notnull null nulls of offset on or order others \
+    outer over partition plan pragma preceding primary query raise range recursive \
+    references regexp reindex release rename replace restrict returning right rollback row \
+    rows savepoint select set table temp temporary then ties to transaction trigger unbounded \
+    union unique update using vacuum values view virtual when where window with without";
+
+/// SQLite's core functions, for builds that do not list theirs.
+const FUNCTIONS: &str = "abs avg changes char coalesce concat concat_ws count date datetime \
+    format glob group_concat hex ifnull iif instr json json_array json_array_length \
+    json_each json_extract json_group_array json_group_object json_insert json_object \
+    json_patch json_remove json_replace json_set json_tree json_type json_valid julianday \
+    last_insert_rowid length like likelihood likely lower ltrim max min nullif octet_length \
+    printf quote random randomblob replace round rtrim sign soundex sqlite_version \
+    string_agg strftime substr substring sum time timediff total total_changes trim typeof \
+    unhex unicode unixepoch unlikely upper zeroblob";
+
+const CATALOG: &str = "SELECT m.name, m.type = 'view', p.name, p.type, p.pk \
+    FROM sqlite_schema m JOIN pragma_table_xinfo(m.name) p \
+    WHERE m.type IN ('table', 'view') AND p.hidden <> 1 AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+    AND (?1 IS NULL OR m.name = ?1) ORDER BY m.name, p.cid LIMIT ?2";
+
+const FOREIGN_KEYS: &str = "SELECT m.name, f.id, f.\"from\", f.\"table\", f.\"to\" \
+    FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f \
+    WHERE m.type = 'table' AND (?1 IS NULL OR m.name = ?1) ORDER BY m.name, f.id, f.seq";
 
 pub(crate) fn read(connection: &Connection, read: &SchemaRead) -> Result<Found, Error> {
     let found = match read {
@@ -21,7 +55,117 @@ pub(crate) fn read(connection: &Connection, read: &SchemaRead) -> Result<Found, 
             Part::Triggers => triggers(connection, table)?,
         }),
         SchemaRead::Definition { object, .. } => Found::Definition(definition(connection, object)?),
+        SchemaRead::Names => Found::Names(names(connection)),
+        SchemaRead::Catalog { table, .. } => {
+            Found::Catalog(catalog_of(connection, table.as_deref())?)
+        }
     };
+    Ok(found)
+}
+
+fn names(connection: &Connection) -> Names {
+    let listed = all(
+        connection,
+        "SELECT DISTINCT name FROM pragma_function_list ORDER BY name",
+        [],
+        |row| row.get::<_, String>(0),
+    );
+    let mut names: Vec<String> =
+        listed.unwrap_or_else(|_| FUNCTIONS.split_whitespace().map(str::to_owned).collect());
+    names.retain(|name| !name.starts_with("sqlite_") || name == "sqlite_version");
+    names.truncate(FUNCTION_LIMIT);
+    Names {
+        search_path: Vec::new(),
+        schemas: Vec::new(),
+        functions: names
+            .into_iter()
+            .map(|name| Function {
+                name,
+                arguments: String::new(),
+                result: String::new(),
+                comment: None,
+            })
+            .collect(),
+        keywords: KEYWORDS
+            .split_whitespace()
+            .map(|word| Keyword {
+                word: word.to_owned(),
+                reserved: true,
+            })
+            .collect(),
+    }
+}
+
+fn catalog_of(
+    connection: &Connection,
+    table: Option<&str>,
+) -> Result<glyph_db_protocol::Catalog, Error> {
+    let limit = i64::try_from(CATALOG_COLUMNS + 1).unwrap_or(i64::MAX);
+    let found = all(connection, CATALOG, params![table, limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, bool>(1)?,
+            CatalogColumn {
+                name: row.get(2)?,
+                type_name: row.get(3)?,
+                primary: row.get::<_, i64>(4)? > 0,
+                comment: None,
+            },
+        ))
+    })?;
+    let mut tables: Vec<CatalogTable> = Vec::new();
+    for (name, view, column) in found {
+        if tables.last().is_none_or(|last| last.name != name) {
+            tables.push(CatalogTable {
+                name,
+                view,
+                comment: None,
+                columns: Vec::new(),
+                foreign: Vec::new(),
+            });
+        }
+        if let Some(last) = tables.last_mut() {
+            last.columns.push(column);
+        }
+    }
+    let full = tables.iter().map(|t| t.columns.len()).sum::<usize>() <= CATALOG_COLUMNS;
+    if !full {
+        tables.pop();
+    }
+    let keys = all(connection, FOREIGN_KEYS, params![table], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    let mut last: Option<(String, i64)> = None;
+    for (name, id, from, to_table, to) in keys {
+        let Some(at) = tables.iter().position(|t| t.name == name) else {
+            continue;
+        };
+        let foreign = &mut tables[at].foreign;
+        let key = (name, id);
+        if last.as_ref() != Some(&key) || foreign.is_empty() {
+            foreign.push(ForeignKey {
+                columns: Vec::new(),
+                schema: None,
+                table: to_table,
+                references: Vec::new(),
+            });
+        }
+        if let Some(foreign) = foreign.last_mut() {
+            foreign.columns.push(from);
+            if let Some(to) = to {
+                foreign.references.push(to);
+            }
+        }
+        last = Some(key);
+    }
+    let mut found = catalog(tables);
+    found.truncated |= !full;
     Ok(found)
 }
 

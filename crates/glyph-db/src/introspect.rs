@@ -5,7 +5,7 @@ pub(crate) mod mysql;
 pub(crate) mod postgres;
 pub(crate) mod sqlite;
 
-use glyph_db_protocol::{Error, FromHelper, Of, RunId, SchemaEntry, limited};
+use glyph_db_protocol::{Catalog, Error, FromHelper, Names, Of, RunId, SchemaEntry, limited};
 
 use crate::session::Mailbox;
 
@@ -13,6 +13,8 @@ use crate::session::Mailbox;
 pub(crate) enum Found {
     Entries(Vec<SchemaEntry>),
     Definition(String),
+    Names(Names),
+    Catalog(Catalog),
 }
 
 /// Ends `run` with what the read found or why it failed.
@@ -23,6 +25,8 @@ pub(crate) fn answer(mailbox: &Mailbox, run: RunId, found: Result<Found, Error>)
             FromHelper::Schema { run, entries, more }
         }
         Ok(Found::Definition(sql)) => FromHelper::Definition { run, sql },
+        Ok(Found::Names(names)) => FromHelper::Names { run, names },
+        Ok(Found::Catalog(catalog)) => FromHelper::Catalog { run, catalog },
         Err(error) => FromHelper::Failed {
             of: Of::Run(run),
             error,

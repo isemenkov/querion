@@ -81,7 +81,7 @@ Created: `crates/glyph-sql/src/context.rs` (place, tables, aliases),
 Modified: `crates/glyph-editor/src/` (`completion.rs`, `popup.rs`,
 `schema.rs`, `database.rs`), `crates/glyph-db/src/introspect/`,
 `crates/glyph-db-protocol/src/message.rs`, `crates/glyph/src/database.rs`,
-`crates/glyph-bench/benches/typing.rs`, `docs/architecture/`
+`crates/glyph-bench/benches/popups.rs`, `docs/architecture/`
 (`database.md`, `editing-model.md`), `docs/roadmap.md`, `CHANGELOG.md`.
 
 ## Phase A — Context
@@ -129,10 +129,17 @@ Modified: `crates/glyph-editor/src/` (`completion.rs`, `popup.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Indexes built on a worker | Built on the UI thread when an answer lands | Maintainer: "make the best". Measured 1.3 ms for 50 000 columns, once per read; no second copy of the cache or a round trip to a worker |
+| Functions and keywords with the names read | A `Names` read first (search path, schemas, functions, keywords), then one `Catalog` read per schema | The catalog reads need the search path |
+| Missing count of a cut read | `Catalog::truncated`, a flag | Only whether a missing table may exist matters |
+| — | Nothing offered inside a quoted name | Its text is not a name yet; quoting is done by the item |
+| — | A missing table is asked for only when its schema was read in part | A whole read already says it does not exist; DDL reads again |
+| Bench in `benches/typing.rs` | `benches/popups.rs` | The completion benches live there |
+| `make ci` | Narrow checks in the container and `make lint`; the full check is the `CI` workflow | Project rule: no local `make ci` unless asked |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Done 2026-12-03 in 0.12.27 (untagged).
 
 | Deferred | Why | Where it would go |
 |---|---|---|

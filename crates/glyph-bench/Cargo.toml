@@ -20,6 +20,7 @@ glyph-db-protocol.workspace = true
 glyph-editor.workspace = true
 glyph-git.workspace = true
 glyph-render.workspace = true
+glyph-sql.workspace = true
 glyph-syntax.workspace = true
 glyph-ui.workspace = true
 nucleo-matcher.workspace = true

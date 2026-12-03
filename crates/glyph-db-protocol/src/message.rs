@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::Answer;
-use crate::schema::{SchemaEntry, SchemaRead};
+use crate::schema::{Catalog, Names, SchemaEntry, SchemaRead};
 
 /// Rows a page holds at most.
 pub const PAGE_ROWS: usize = 200;
@@ -260,7 +260,7 @@ pub enum ToHelper {
         item: KeyringItem,
     },
     /// Read part of the schema as `run`; answered with `Schema`,
-    /// `Definition` or `Failed`.
+    /// `Definition`, `Names`, `Catalog` or `Failed`.
     Schema {
         session: SessionId,
         run: RunId,
@@ -383,6 +383,16 @@ pub enum FromHelper {
     Definition {
         run: RunId,
         sql: String,
+    },
+    /// What a `Names` read found.
+    Names {
+        run: RunId,
+        names: Names,
+    },
+    /// What a `Catalog` read found.
+    Catalog {
+        run: RunId,
+        catalog: Catalog,
     },
 }
 

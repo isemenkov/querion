@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, Cell, Column, Commit, Error, Framer, FromHelper, Of, RunId, SchemaEntry, SchemaRead,
-    SessionId, Sql, Target, ToHelper, Transaction, decode, encode,
+    Access, Catalog, Cell, Column, Commit, Error, Framer, FromHelper, Names, Of, RunId,
+    SchemaEntry, SchemaRead, SessionId, Sql, Target, ToHelper, Transaction, decode, encode,
 };
 use rusqlite::Connection;
 
@@ -211,6 +211,42 @@ impl Helper {
                 } => {
                     assert_eq!(of, run);
                     return (entries, more);
+                }
+                FromHelper::Notice { .. } => {}
+                FromHelper::Failed { error, .. } => panic!("{}", error.message),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// What a `Names` read finds, notices skipped.
+    pub(crate) fn completion_names(&mut self) -> Names {
+        let run = self.read_schema_in(SESSION, SchemaRead::Names);
+        loop {
+            match self.next() {
+                FromHelper::Names { run: of, names } => {
+                    assert_eq!(of, run);
+                    return names;
+                }
+                FromHelper::Notice { .. } => {}
+                FromHelper::Failed { error, .. } => panic!("{}", error.message),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// What a `Catalog` read of `schema`, or of its `table`, finds.
+    pub(crate) fn catalog(&mut self, schema: Option<&str>, table: Option<&str>) -> Catalog {
+        let read = SchemaRead::Catalog {
+            schema: schema.map(str::to_owned),
+            table: table.map(str::to_owned),
+        };
+        let run = self.read_schema_in(SESSION, read);
+        loop {
+            match self.next() {
+                FromHelper::Catalog { run: of, catalog } => {
+                    assert_eq!(of, run);
+                    return catalog;
                 }
                 FromHelper::Notice { .. } => {}
                 FromHelper::Failed { error, .. } => panic!("{}", error.message),

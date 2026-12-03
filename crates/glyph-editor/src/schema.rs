@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use glyph_db_protocol::{Objects, Part, SchemaEntry, SchemaRead};
 use glyph_sql::{Dialect, Kind, Token, tokens};
 
+use crate::schema_complete::Catalogs;
+
 /// What one schema read lists.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Level {
@@ -73,10 +75,11 @@ struct Known {
     stale: bool,
 }
 
-/// The levels read per connection.
+/// The levels read per connection, and what completion read.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SchemaCache {
     connections: BTreeMap<String, Known>,
+    completions: BTreeMap<String, Catalogs>,
 }
 
 impl SchemaCache {
@@ -113,10 +116,28 @@ impl SchemaCache {
     /// Forgets the connections `keep` refuses.
     pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.connections.retain(|name, _| keep(name));
+        self.completions.retain(|name, _| keep(name));
     }
 
     pub(crate) fn forget_all(&mut self) {
         self.connections.clear();
+        self.completions.clear();
+    }
+
+    pub(crate) fn completion(&self, connection: &str) -> Option<&Catalogs> {
+        self.completions.get(connection)
+    }
+
+    pub(crate) fn completion_mut(&mut self, connection: &str) -> Option<&mut Catalogs> {
+        self.completions.get_mut(connection)
+    }
+
+    pub(crate) fn set_completion(&mut self, connection: &str, catalogs: Catalogs) {
+        self.completions.insert(connection.to_owned(), catalogs);
+    }
+
+    pub(crate) fn forget_completion(&mut self, connection: &str) -> bool {
+        self.completions.remove(connection).is_some()
     }
 
     pub(crate) fn mark_stale(&mut self, connection: &str) {

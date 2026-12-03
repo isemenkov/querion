@@ -1030,3 +1030,76 @@ fn definitions_run_back_into_an_empty_schema() {
     }
     assert_eq!(read(&mut helper, &objects), before);
 }
+
+fn tables_of(catalog: &glyph_db_protocol::Catalog) -> Vec<String> {
+    catalog
+        .tables
+        .iter()
+        .map(|table| {
+            let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+            format!("{}: {}", table.name, columns.join(", "))
+        })
+        .collect()
+}
+
+#[test]
+fn completion_reads_every_table_with_its_columns_and_keys() {
+    let (_postgres, _home, mut helper) = schema_session();
+    let public = helper.catalog(Some("public"), None);
+    assert!(!public.truncated);
+    assert_eq!(
+        tables_of(&public),
+        [
+            "codes: code",
+            "counts: n",
+            "events: at, kind",
+            "events_2026: at, kind",
+            "parent: id, code",
+            "x'); DROP TABLE public.parent; --: y",
+        ]
+    );
+    assert!(public.tables[0].view && public.tables[1].view && !public.tables[4].view);
+    assert!(public.tables[4].columns[0].primary);
+    assert_eq!(public.tables[4].columns[0].type_name, "integer");
+    let odd = helper.catalog(Some(ODD_SCHEMA), None);
+    assert_eq!(tables_of(&odd), ["Child Table: a, b, total, n, parent_id"]);
+    assert_eq!(
+        odd.tables[0].foreign,
+        [glyph_db_protocol::ForeignKey {
+            columns: vec!["parent_id".to_owned()],
+            schema: Some("public".to_owned()),
+            table: "parent".to_owned(),
+            references: vec!["id".to_owned()],
+        }]
+    );
+    assert_eq!(
+        tables_of(&helper.catalog(Some("public"), Some("parent"))),
+        ["parent: id, code"]
+    );
+    let names = helper.completion_names();
+    assert_eq!(names.search_path, ["public"]);
+    assert!(names.schemas.iter().any(|s| s == ODD_SCHEMA));
+    let functions: Vec<&str> = names.functions.iter().map(|f| f.name.as_str()).collect();
+    assert!(functions.contains(&"twice") && functions.contains(&"count"));
+    assert!(!functions.contains(&"stamp"), "stamp");
+    assert!(!functions.contains(&"int4in"), "int4in");
+    let twice = names.functions.iter().find(|f| f.name == "twice");
+    assert_eq!(twice.map(|f| f.result.as_str()), Some("integer"));
+    let reserved = |word: &str| names.keywords.iter().any(|k| k.word == word && k.reserved);
+    assert!(reserved("select") && reserved("user") && !reserved("name"));
+    for (schema, catalog) in [("public", &public), (ODD_SCHEMA, &odd)] {
+        for table in &catalog.tables {
+            let quote = |name: &str| {
+                glyph_sql::quote_name(name, glyph_sql::Dialect::Postgres, reserved(name))
+            };
+            let columns: Vec<String> = table.columns.iter().map(|c| quote(&c.name)).collect();
+            let sql = format!(
+                "SELECT {} FROM {}.{}",
+                columns.join(", "),
+                quote(schema),
+                quote(&table.name)
+            );
+            helper.select(&sql);
+        }
+    }
+}

@@ -1,8 +1,9 @@
 use std::fmt::Write as _;
 
 use glyph_db_protocol::{
-    ColumnInfo, Definable, EntryKind, Error, KeyKind, Objects, Part, Reference, SchemaEntry,
-    SchemaRead,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
+    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    SchemaEntry, SchemaRead, catalog,
 };
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row, Value};
@@ -65,7 +66,93 @@ const TRIGGERS: &str = "SELECT TRIGGER_NAME, \
     FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? \
     ORDER BY TRIGGER_NAME";
 
+const ROUTINE_FUNCTIONS: &str = "SELECT r.ROUTINE_NAME, \
+    COALESCE((SELECT GROUP_CONCAT(CONCAT_WS(' ', p.PARAMETER_NAME, p.DTD_IDENTIFIER) \
+        ORDER BY p.ORDINAL_POSITION SEPARATOR ', ') \
+        FROM information_schema.PARAMETERS p WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA \
+        AND p.SPECIFIC_NAME = r.SPECIFIC_NAME AND p.ORDINAL_POSITION > 0), ''), \
+    r.DTD_IDENTIFIER, r.ROUTINE_COMMENT \
+    FROM information_schema.ROUTINES r \
+    WHERE r.ROUTINE_SCHEMA = DATABASE() AND r.ROUTINE_TYPE = 'FUNCTION' \
+    ORDER BY r.ROUTINE_NAME";
+
+/// Each table and view of a schema with its columns, in order.
+const CATALOG: &str = "SELECT t.TABLE_NAME, t.TABLE_TYPE = 'VIEW', t.TABLE_COMMENT, \
+    c.COLUMN_NAME, c.COLUMN_TYPE, c.COLUMN_KEY = 'PRI', c.COLUMN_COMMENT \
+    FROM information_schema.TABLES t \
+    JOIN information_schema.COLUMNS c \
+        ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME \
+    WHERE t.TABLE_SCHEMA = ? AND (? IS NULL OR t.TABLE_NAME = ?) \
+    ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION LIMIT ?";
+
+const FOREIGN_KEYS: &str = "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, \
+    REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
+    FROM information_schema.KEY_COLUMN_USAGE \
+    WHERE TABLE_SCHEMA = ? AND (? IS NULL OR TABLE_NAME = ?) \
+    AND REFERENCED_TABLE_NAME IS NOT NULL \
+    ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
+
+/// MySQL's functions, which no catalog lists.
+const BUILTIN_FUNCTIONS: &str = "abs acos adddate addtime aes_decrypt aes_encrypt any_value \
+    ascii asin atan atan2 avg benchmark bin bit_and bit_count bit_length bit_or bit_xor cast \
+    ceil ceiling char char_length character_length charset coalesce collation compress concat \
+    concat_ws connection_id conv convert convert_tz cos cot count crc32 cume_dist curdate \
+    current_date current_role current_time current_timestamp current_user curtime database \
+    date date_add date_format date_sub datediff day dayname dayofmonth dayofweek dayofyear \
+    default degrees dense_rank elt exp export_set extract field find_in_set first_value floor \
+    format format_bytes found_rows from_base64 from_days from_unixtime get_format get_lock \
+    greatest group_concat hex hour if ifnull inet6_aton inet6_ntoa inet_aton inet_ntoa insert \
+    instr is_free_lock is_ipv4 is_ipv6 is_used_lock is_uuid isnull json_array json_arrayagg \
+    json_contains json_contains_path json_depth json_extract json_insert json_keys \
+    json_length json_merge_patch json_merge_preserve json_object json_objectagg \
+    json_overlaps json_pretty json_quote json_remove json_replace json_schema_valid \
+    json_search json_set json_storage_size json_table json_type json_unquote json_valid \
+    json_value lag last_day last_insert_id last_value lcase lead least left length ln \
+    load_file localtime localtimestamp locate log log10 log2 lower lpad ltrim make_set \
+    makedate maketime max md5 member microsecond mid min minute mod month monthname now \
+    nth_value ntile nullif oct octet_length ord percent_rank period_add period_diff pi \
+    position pow power quarter quote radians rand random_bytes rank regexp_instr regexp_like \
+    regexp_replace regexp_substr release_all_locks release_lock repeat replace reverse right \
+    round row_count row_number rpad rtrim schema sec_to_time second session_user sha1 sha2 \
+    sign sin sleep soundex space sqrt std stddev stddev_pop stddev_samp str_to_date strcmp \
+    subdate substr substring substring_index subtime sum sysdate system_user tan time \
+    time_format time_to_sec timediff timestamp timestampadd timestampdiff to_base64 to_days \
+    to_seconds trim truncate ucase uncompress uncompressed_length unhex unix_timestamp upper \
+    user utc_date utc_time utc_timestamp uuid uuid_short uuid_to_bin bin_to_uuid values \
+    var_pop var_samp variance version week weekday weekofyear weight_string year yearweek";
+
+/// MySQL 8.4's reserved words, for servers without `KEYWORDS`.
+const RESERVED: &str = "accessible add all alter analyze and as asc asensitive before between \
+    bigint binary blob both by call cascade case change char character check collate column \
+    condition constraint continue convert create cross cube cume_dist current_date \
+    current_time current_timestamp current_user cursor database databases day_hour \
+    day_microsecond day_minute day_second dec decimal declare default delayed delete \
+    dense_rank desc describe deterministic distinct distinctrow div double drop dual each \
+    else elseif empty enclosed escaped except exists exit explain false fetch first_value \
+    float float4 float8 for force foreign from fulltext function generated get grant group \
+    grouping groups having high_priority hour_microsecond hour_minute hour_second if ignore \
+    in index infile inner inout insensitive insert int int1 int2 int3 int4 int8 integer \
+    intersect interval into io_after_gtids io_before_gtids is iterate join json_table key \
+    keys kill lag last_value lateral lead leading leave left like limit linear lines load \
+    localtime localtimestamp lock long longblob longtext loop low_priority \
+    master_bind master_ssl_verify_server_cert match maxvalue mediumblob mediumint \
+    mediumtext middleint minute_microsecond minute_second mod modifies natural not \
+    no_write_to_binlog nth_value ntile null numeric of on optimize optimizer_costs option \
+    optionally or order out outer outfile over partition percent_rank precision primary \
+    procedure purge range rank read reads read_write real recursive references regexp \
+    release rename repeat replace require resignal restrict return revoke right rlike row \
+    rows row_number schema schemas second_microsecond select sensitive separator set show \
+    signal smallint spatial specific sql sqlexception sqlstate sqlwarning sql_big_result \
+    sql_calc_found_rows sql_small_result ssl starting stored straight_join system table \
+    terminated then tinyblob tinyint tinytext to trailing trigger true undo union unique \
+    unlock unsigned update usage use using utc_date utc_time utc_timestamp values varbinary \
+    varchar varcharacter varying virtual when where while window with write xor year_month \
+    zerofill";
+
 pub(crate) async fn read(conn: &mut Conn, read: &SchemaRead) -> Result<Found, Error> {
+    if matches!(read, SchemaRead::Names) {
+        return Ok(Found::Names(names(conn).await?));
+    }
     if let SchemaRead::Schemas { system } = read {
         let rows = rows(conn, SCHEMAS, vec![Value::from(*system)]).await?;
         return Ok(Found::Entries(
@@ -80,14 +167,18 @@ pub(crate) async fn read(conn: &mut Conn, read: &SchemaRead) -> Result<Found, Er
     let schema = match read {
         SchemaRead::Objects { schema, .. }
         | SchemaRead::Parts { schema, .. }
-        | SchemaRead::Definition { schema, .. } => schema.clone(),
-        SchemaRead::Schemas { .. } => None,
+        | SchemaRead::Definition { schema, .. }
+        | SchemaRead::Catalog { schema, .. } => schema.clone(),
+        SchemaRead::Schemas { .. } | SchemaRead::Names => None,
     };
     let Some(schema) = schema else {
         return Err(Error::new("no database is named"));
     };
     Ok(match read {
-        SchemaRead::Schemas { .. } => Found::Entries(Vec::new()),
+        SchemaRead::Schemas { .. } | SchemaRead::Names => Found::Entries(Vec::new()),
+        SchemaRead::Catalog { table, .. } => {
+            Found::Catalog(catalog_of(conn, &schema, table.as_deref()).await?)
+        }
         SchemaRead::Objects { objects, .. } => {
             Found::Entries(objects_of(conn, &schema, *objects).await?)
         }
@@ -104,6 +195,128 @@ pub(crate) async fn read(conn: &mut Conn, read: &SchemaRead) -> Result<Found, Er
             Found::Definition(definition(conn, &schema, object).await?)
         }
     })
+}
+
+async fn names(conn: &mut Conn) -> Result<Names, Error> {
+    let search_path = rows(conn, "SELECT DATABASE()", Vec::new())
+        .await?
+        .first()
+        .and_then(|row| value(row, 0))
+        .into_iter()
+        .collect();
+    let schemas = rows(conn, SCHEMAS, vec![Value::from(false)])
+        .await?
+        .iter()
+        .map(|row| text(row, 0))
+        .collect();
+    let mut functions: Vec<Function> = rows(conn, ROUTINE_FUNCTIONS, Vec::new())
+        .await?
+        .iter()
+        .map(|row| Function {
+            name: text(row, 0),
+            arguments: text(row, 1),
+            result: text(row, 2),
+            comment: value(row, 3).filter(|comment| !comment.is_empty()),
+        })
+        .collect();
+    functions.extend(BUILTIN_FUNCTIONS.split_whitespace().map(|name| Function {
+        name: name.to_owned(),
+        arguments: String::new(),
+        result: String::new(),
+        comment: None,
+    }));
+    functions.sort_by(|a, b| a.name.cmp(&b.name));
+    functions.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    functions.truncate(FUNCTION_LIMIT);
+    let listed = rows(
+        conn,
+        "SELECT WORD, RESERVED FROM information_schema.KEYWORDS",
+        Vec::new(),
+    )
+    .await;
+    let keywords = match listed {
+        Ok(listed) => listed
+            .iter()
+            .map(|row| Keyword {
+                word: text(row, 0).to_ascii_lowercase(),
+                reserved: truth(row, 1),
+            })
+            .collect(),
+        Err(_) => RESERVED
+            .split_whitespace()
+            .map(|word| Keyword {
+                word: word.to_owned(),
+                reserved: true,
+            })
+            .collect(),
+    };
+    Ok(Names {
+        search_path,
+        schemas,
+        functions,
+        keywords,
+    })
+}
+
+async fn catalog_of(
+    conn: &mut Conn,
+    schema: &str,
+    table: Option<&str>,
+) -> Result<glyph_db_protocol::Catalog, Error> {
+    let table = table.map_or(Value::NULL, Value::from);
+    let limit = Value::from(u64::try_from(CATALOG_COLUMNS + 1).unwrap_or(u64::MAX));
+    let params = vec![Value::from(schema), table.clone(), table.clone(), limit];
+    let mut tables: Vec<CatalogTable> = Vec::new();
+    for row in rows(conn, CATALOG, params).await? {
+        let name = text(&row, 0);
+        if tables.last().is_none_or(|last| last.name != name) {
+            let view = truth(&row, 1);
+            tables.push(CatalogTable {
+                name,
+                view,
+                comment: value(&row, 2).filter(|comment| !comment.is_empty() && !view),
+                columns: Vec::new(),
+                foreign: Vec::new(),
+            });
+        }
+        if let Some(last) = tables.last_mut() {
+            last.columns.push(CatalogColumn {
+                name: text(&row, 3),
+                type_name: text(&row, 4),
+                primary: truth(&row, 5),
+                comment: value(&row, 6).filter(|comment| !comment.is_empty()),
+            });
+        }
+    }
+    let full = tables.iter().map(|t| t.columns.len()).sum::<usize>() <= CATALOG_COLUMNS;
+    if !full {
+        tables.pop();
+    }
+    let params = vec![Value::from(schema), table.clone(), table];
+    let mut last: Option<(String, String)> = None;
+    for row in rows(conn, FOREIGN_KEYS, params).await? {
+        let key = (text(&row, 0), text(&row, 1));
+        let Some(at) = tables.iter().position(|t| t.name == key.0) else {
+            continue;
+        };
+        let foreign = &mut tables[at].foreign;
+        if last.as_ref() != Some(&key) || foreign.is_empty() {
+            foreign.push(ForeignKey {
+                columns: Vec::new(),
+                schema: value(&row, 3),
+                table: text(&row, 4),
+                references: Vec::new(),
+            });
+        }
+        if let Some(key) = foreign.last_mut() {
+            key.columns.push(text(&row, 2));
+            key.references.push(text(&row, 5));
+        }
+        last = Some(key);
+    }
+    let mut found = catalog(tables);
+    found.truncated |= !full;
+    Ok(found)
 }
 
 fn error(err: &mysql_async::Error) -> Error {

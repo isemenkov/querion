@@ -73,6 +73,7 @@ mod request;
 mod route;
 mod rows;
 mod schema;
+pub mod schema_complete;
 mod search;
 mod select;
 mod server_messages;

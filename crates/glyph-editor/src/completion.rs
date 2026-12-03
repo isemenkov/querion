@@ -1,6 +1,7 @@
-//! Completion items from a directory's entries, a language server and
-//! the words of the open documents: ranking against the typed word,
-//! snippet text made plain, and the edits accepting one makes.
+//! Completion items from a directory's entries, a database's schema, a
+//! language server and the words of the open documents: ranking against
+//! the typed word, snippet text made plain, and the edits accepting one
+//! makes.
 
 use std::cmp::Reverse;
 
@@ -26,6 +27,8 @@ pub struct TextEdit {
 pub enum Source {
     /// An entry of the directory a path before the cursor names.
     Path,
+    /// A name of the schema of the database a document is bound to.
+    Database,
     #[default]
     Server,
     Words,
@@ -41,6 +44,9 @@ pub const TEXT_KIND: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompletionItem {
     pub source: Source,
+    /// Its rank among its source's items before the score: a
+    /// database's columns before its functions and keywords.
+    pub tier: u8,
     pub label: String,
     /// The `CompletionItemKind` number.
     pub kind: Option<u32>,
@@ -169,7 +175,9 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
             .cmp(&y.source)
             .then_with(|| match x.source {
                 Source::Server => x.sort().cmp(y.sort()),
-                Source::Path | Source::Words | Source::Choice => std::cmp::Ordering::Equal,
+                Source::Path | Source::Database | Source::Words | Source::Choice => {
+                    std::cmp::Ordering::Equal
+                }
             })
             .then(a.cmp(&b))
     });
@@ -180,9 +188,13 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
     order
 }
 
-/// The items matching `query` as indices, best first: by source, folders
-/// before files among path items, then by score, then by `order` (from
-/// `sort_order`); with an empty query the preselected first.
+/// What an item ranks by, in order, with its index last.
+type Ranked = (Source, u8, bool, bool, Reverse<u32>, u32, usize);
+
+/// The items matching `query` as indices, best first: by source, then
+/// tier, folders before files among path items, then by score, then by
+/// `order` (from `sort_order`); with an empty query the preselected
+/// first.
 #[must_use]
 pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> {
     let mut matcher = Matcher::new(Config::DEFAULT);
@@ -194,7 +206,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
     );
     let mut buf = Vec::new();
     let empty = query.is_empty();
-    let mut scored: Vec<(Source, bool, bool, Reverse<u32>, u32, usize)> = items
+    let mut scored: Vec<Ranked> = items
         .iter()
         .enumerate()
         .filter_map(|(n, item)| {
@@ -206,6 +218,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
             let place = order.get(n).copied().unwrap_or(u32::MAX);
             Some((
                 item.source,
+                item.tier,
                 item.source == Source::Path && !path_complete::is_folder(item),
                 !(empty && item.preselect),
                 Reverse(score),
@@ -215,7 +228,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
         })
         .collect();
     scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, _, _, n)| n).collect()
+    scored.into_iter().map(|(_, _, _, _, _, _, n)| n).collect()
 }
 
 /// The chars of `label` the query matches, sorted.
@@ -264,7 +277,7 @@ pub fn matched_all<'a>(labels: impl IntoIterator<Item = &'a str>, query: &str) -
         .collect()
 }
 
-fn haystack<'a>(label: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
+pub(crate) fn haystack<'a>(label: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
     if label.is_ascii() {
         return Utf32Str::Ascii(label.as_bytes());
     }

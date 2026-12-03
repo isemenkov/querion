@@ -423,6 +423,9 @@ impl Editor {
     pub(crate) fn console_opened(&mut self, document: DocumentId) {
         if self.bind_console(document) {
             self.console_session(document);
+            if let Some(name) = self.bound_connection(document) {
+                self.load_completion(&name);
+            }
         }
     }
 
@@ -441,6 +444,7 @@ impl Editor {
                 .insert(document, Binding::new(connection));
             self.show_document(document).ok();
             self.console_session(document);
+            self.load_completion(name);
             return;
         }
         let Some(dir) = self.database.console.consoles.clone() else {
@@ -497,6 +501,7 @@ impl Editor {
             .bindings
             .insert(document, Binding::new(connection));
         self.console_session(document);
+        self.load_completion(name);
         let label = self.document_label(document);
         self.set_message(format!("{label} runs in {name}"));
     }
@@ -958,6 +963,7 @@ impl Editor {
             self.database_questions_end(Some(session));
             self.requests.push(Request::DatabaseClose { session });
         }
+        self.completion_document_closed(&binding.connection.name);
     }
 
     /// Asks `uncommitted changes on <name>; roll back? y/n` when one of
