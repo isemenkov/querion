@@ -1033,6 +1033,9 @@ impl Editor {
         let input = form.input(field);
         let prompt = Prompt::with_input(PromptKind::FormField(field), Form::label(field), input);
         self.open_prompt(prompt);
+        if field == ConnectionField::Ssh {
+            self.read_ssh_hosts();
+        }
     }
 
     /// The value typed for `field`; the form comes back.

@@ -436,6 +436,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::DatabaseClose { .. }
         | Request::DatabaseRestart
         | Request::DatabaseAnswer { .. }
+        | Request::DatabaseSshAnswer { .. }
         | Request::DatabaseKeep { .. }
         | Request::SetSelection { .. }
         | Request::CopyLocation { .. }

@@ -88,7 +88,7 @@ fn account(server: &Server) -> Account {
         port: server.port,
         user: server.user.clone(),
         database: server.database.clone().unwrap_or_default(),
-        ssh: None,
+        ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
         keyring: server.keyring,
     }
 }
@@ -210,6 +210,7 @@ impl Session<'_> {
                     }
                 }
                 Event::Mail(Mail::Commit(to)) => self.set_commit(to),
+                Event::Mail(Mail::Lose(reason)) if self.live.is_some() => self.lose(reason),
                 Event::Mail(_) | Event::Idle => {}
                 Event::Lost(reason) => self.lose(reason),
                 Event::Closed => return,

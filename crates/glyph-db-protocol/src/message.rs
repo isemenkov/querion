@@ -106,6 +106,18 @@ pub struct Server {
     pub client: Option<ClientCertificate>,
     /// Whether the keyring is looked in and offered.
     pub keyring: bool,
+    /// The ssh tunnel `host` and `port` are reached through.
+    pub tunnel: Option<Tunnel>,
+}
+
+/// A forward Glyph holds open to a server through ssh.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tunnel {
+    /// The ssh host, as the connection names it.
+    pub ssh: String,
+    /// The socket that leads to the server's `host` and `port`.
+    #[serde(with = "path_bytes")]
+    pub socket: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -223,6 +235,12 @@ pub enum ToHelper {
     },
     CloseSession {
         session: SessionId,
+    },
+    /// The session's connection is gone with its ssh tunnel: it is closed
+    /// and `Lost` says `reason`; the next statement connects anew.
+    Lose {
+        session: SessionId,
+        reason: String,
     },
     /// How the session's transactions end from now on; refused with a
     /// notice while one is open. `State` answers.

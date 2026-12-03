@@ -684,6 +684,12 @@ host = "db.example.com"   # or socket = "/run/mysqld/mysqld.sock"
 port = 3306
 user = "orders"
 
+[connections.behind]
+engine = "postgres"
+ssh = "deploy@bastion"    # host, user@host or ssh://[user@]host[:port]
+host = "10.0.0.5"         # seen from the ssh host; 127.0.0.1 when left out
+user = "app"
+
 [connections.local]
 engine = "sqlite"
 path = "~/data/local.db"
@@ -698,6 +704,12 @@ path = "~/data/local.db"
   socket is given as socket`; `sqlite` needs `path` and takes no server
   key. Paths start at `/` or `~/`. Values are not empty and have no
   control characters.
+- `ssh` (change [188](../plans/changes/188-database-ssh-tunnel.md)):
+  the ssh host `host` and `port` are seen from, as `host`, `user@host`
+  or `ssh://[user@]host[:port]` without a path, the host maybe an alias
+  of `~/.ssh/config`; `host` may then be left out for `127.0.0.1`. Not
+  for `sqlite`, nor with a socket. How the tunnel works is in
+  [database.md](database.md#ssh-tunnels).
 - `tls` defaults to `verify`, `prefer` for loopback hosts. A security
   setting that would be ignored is an error: `ca` without `tls =
   "verify"`, a client certificate with `tls = "off"` or without its

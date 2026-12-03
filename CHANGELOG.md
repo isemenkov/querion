@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.28] - 2026-12-03 (untagged)
+
+### Added
+
+- Database connections through ssh: `ssh = "host"` (or `user@host`,
+  `ssh://[user@]host[:port]`) in `databases.toml` and the connection
+  form reaches `host` and `port` as seen from that machine, `127.0.0.1`
+  when `host` is left out. Glyph opens a private OpenSSH master per ssh
+  host and a forward from a Unix socket per server, shared by every
+  session and closed 30 s after the last one; the user's `LocalForward`,
+  `RemoteCommand` and `ControlMaster` are left out. ssh's questions
+  come in the minibuffer and are not kept. TLS names are checked against
+  `host`; MySQL goes through a port of this machine only Glyph's own
+  helper may use, as its driver has no TLS over a socket. When ssh ends
+  the sessions are lost, and the next statement opens the tunnel and
+  the session again. `tab` completes the form's `ssh` host, and in a
+  remote Glyph `.env` sets it to the project's target.
+
 ## [0.12.27] - 2026-12-03 (untagged)
 
 ### Added

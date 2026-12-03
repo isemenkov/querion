@@ -78,6 +78,7 @@ fn each_engine_has_its_fields() {
             "engine|postgres",
             "host|db",
             "port|5433",
+            "ssh|none, this machine",
             "user|me",
             "database|the user's name",
             "tls|verify",
@@ -98,6 +99,7 @@ fn each_engine_has_its_fields() {
             "host",
             "socket|/run/mysqld.sock",
             "port",
+            "ssh|none, this machine",
             "user|shop",
             "database|the user's name",
             "tls|verify; prefer for this machine",
@@ -124,6 +126,38 @@ fn each_engine_has_its_fields() {
 }
 
 #[test]
+fn an_ssh_host_lets_the_host_default_to_its_loopback() {
+    let databases = databases();
+    let mut form = form("api");
+    form.set(ConnectionField::Host, "");
+    assert!(form.check(&databases).is_err());
+    form.set(ConnectionField::Ssh, " deploy@bastion ");
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(
+        (server.host.as_str(), server.ssh.as_deref()),
+        ("127.0.0.1", Some("deploy@bastion"))
+    );
+    assert_eq!(rows(&form, &databases)[2], "host|127.0.0.1");
+    form.set(ConnectionField::Ssh, "ssh://bastion/srv");
+    let problems = form.check(&databases).err().unwrap_or_default();
+    assert_eq!(problems[0].field, ConnectionField::Ssh);
+    let mut socket = self::form("shop");
+    socket.set(ConnectionField::Ssh, "bastion");
+    assert_eq!(
+        socket.check(&databases).err(),
+        Some(vec![Problem {
+            field: ConnectionField::Ssh,
+            text: "not used with socket".to_owned(),
+        }])
+    );
+}
+
+#[test]
 fn defaults_are_dim_and_problems_are_errors() {
     let databases = databases();
     let mut form = form("api");
@@ -136,7 +170,7 @@ fn defaults_are_dim_and_problems_are_errors() {
         (port[1].text.as_ref(), port[2].text.as_ref(), port[2].style),
         ("70000", "70000 is not a port", CellStyle::Error)
     );
-    assert_eq!(items[5].cells[1].style, CellStyle::Dim);
+    assert_eq!(items[6].cells[1].style, CellStyle::Dim);
     form.set(ConnectionField::Port, "x1");
     assert_eq!(
         form.check(&databases).err(),

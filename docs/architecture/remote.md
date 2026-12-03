@@ -89,6 +89,13 @@ still waiting and closes the open one. Answers are never kept, so a
 reconnect asks again unless the agent or a key without a passphrase
 covers it.
 
+Database tunnels (change [188](../plans/changes/188-database-ssh-tunnel.md),
+[database.md](database.md#ssh-tunnels)) share `ask_through`,
+`read_stderr` and `ssh_failure` with this client, but run a master of
+their own: this connection has no `ControlMaster` to forward through.
+In a remote Glyph a connection's tunnel starts from this machine, as in
+a local one; its `ssh` is the connection's own.
+
 ## Backend
 
 `crates/glyph/src/remote.rs`: `Backend::Local` or `Backend::Remote`,

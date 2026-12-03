@@ -109,6 +109,7 @@ fn route(request: &Request) -> Route {
         | Request::DatabaseClose { .. }
         | Request::DatabaseRestart
         | Request::DatabaseAnswer { .. }
+        | Request::DatabaseSshAnswer { .. }
         | Request::DatabaseKeep { .. }
         | Request::DatabasePasswords
         | Request::DatabaseForget { .. }

@@ -13,7 +13,7 @@ pub use message::{
     Access, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit, ERROR_LIMIT, Error,
     FilePath, FromHelper, KeyringItem, NAME_LIMIT, Of, Origin, PAGE_ROWS, PAGE_WEIGHT, ROW_WEIGHT,
     RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target, TlsMode, ToHelper, Transaction,
-    fit_row, row_weight,
+    Tunnel, fit_row, row_weight,
 };
 pub use schema::{
     CATALOG_COLUMNS, Catalog, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind,

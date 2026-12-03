@@ -3290,6 +3290,7 @@ impl App {
                 | Request::DatabaseClose { .. }
                 | Request::DatabaseRestart
                 | Request::DatabaseAnswer { .. }
+                | Request::DatabaseSshAnswer { .. }
                 | Request::DatabaseKeep { .. }
                 | Request::DatabasePasswords
                 | Request::DatabaseForget { .. }

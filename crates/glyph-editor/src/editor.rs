@@ -3303,7 +3303,10 @@ impl Editor {
         };
         let kind = prompt.kind().clone();
         let search = matches!(kind, PromptKind::Search(_));
-        let ssh = kind == PromptKind::SshTarget;
+        let ssh = matches!(
+            kind,
+            PromptKind::SshTarget | PromptKind::FormField(crate::database::ConnectionField::Ssh)
+        );
         let database_file = kind == PromptKind::DatabaseFile;
         let statement = matches!(kind, PromptKind::Statement(_));
         let history: &VecDeque<String> = match &own_history {
@@ -3339,12 +3342,12 @@ impl Editor {
             KeyCode::Char('e') if ctrl => prompt.end(),
             KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab if unlisted => {}
-            KeyCode::Up if plain => prompt.browse(history, true),
-            KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if ssh && (plain || key.mods == Modifiers::SHIFT) => {
                 self.complete_ssh_host(!plain);
             }
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab if unlisted => {}
+            KeyCode::Up if plain => prompt.browse(history, true),
+            KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if database_file && (plain || key.mods == Modifiers::SHIFT) => {
                 self.complete_database_file(!plain);
             }

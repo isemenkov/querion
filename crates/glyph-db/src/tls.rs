@@ -213,6 +213,7 @@ mod tests {
             ca: ca.then(|| FilePath("/ca".into())),
             client: None,
             keyring: false,
+            tunnel: None,
         }
     }
 

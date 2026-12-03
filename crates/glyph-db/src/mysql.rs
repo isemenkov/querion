@@ -5,6 +5,7 @@
 //! time: the server waits while they are not read.
 
 use std::future::{Future, ready};
+use std::net::Ipv4Addr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::bridge::Bridge;
 use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Idle, Mail, Mailbox, Notices};
 use crate::sqlite::OPEN;
@@ -105,7 +107,7 @@ fn account(server: &Server) -> Account {
         port: server.port,
         user: server.user.clone(),
         database: server.database.clone().unwrap_or_default(),
-        ssh: None,
+        ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
         keyring: server.keyring,
     }
 }
@@ -114,6 +116,8 @@ fn account(server: &Server) -> Account {
 struct Live {
     conn: Conn,
     kill: Kill,
+    /// The port the connection and its kills go through to an ssh tunnel.
+    _bridge: Option<Bridge>,
     mariadb: bool,
     /// A `KILL QUERY` was sent since the last statement, and may still
     /// stand for the next one.
@@ -306,6 +310,7 @@ impl Session<'_> {
                     }
                 }
                 Mail::Commit(to) => self.set_commit(to),
+                Mail::Lose(reason) if self.live.is_some() => self.lose(reason),
                 _ => {}
             }
         }
@@ -1095,31 +1100,29 @@ async fn connect_now(
     notices: &Notices,
     access: Access,
 ) -> Result<(Live, String), Refused> {
-    let mode = tls::mode(server, account.is_loopback());
-    let pass = password
-        .map(|password| String::from_utf8(password.bytes().to_vec()))
-        .transpose()
-        .map_err(|_| {
-            Refused::Other(Error::new(
-                "the password is not UTF-8, which the MySQL driver needs",
-            ))
-        })?;
-    let host = server.host.trim_start_matches('[').trim_end_matches(']');
-    let mut builder = OptsBuilder::default()
-        .user(Some(server.user.as_str()))
-        .pass(pass)
-        .db_name(server.database.as_deref())
-        .prefer_socket(false)
-        .stmt_cache_size(0_usize)
-        .tcp_nodelay(true)
-        .tcp_keepalive(Some(KEEPALIVE))
-        .enable_cleartext_plugin(false)
-        .connect_attribute("program_name", "glyph");
-    builder = if host.starts_with('/') {
-        builder.socket(Some(host))
-    } else {
-        builder.ip_or_hostname(host).tcp_port(server.port)
+    let through = |refused: Refused| match (&server.tunnel, refused) {
+        (Some(tunnel), Refused::Other(error)) if error.code.is_none() => {
+            Refused::Other(Error::new(format!(
+                "cannot connect to {}, port {} through {}: {}",
+                server.host, server.port, tunnel.ssh, error.message
+            )))
+        }
+        (_, refused) => refused,
     };
+    connect_with(server, account, password, notices, access)
+        .await
+        .map_err(through)
+}
+
+async fn connect_with(
+    server: &Server,
+    account: &Account,
+    password: Option<&Password>,
+    notices: &Notices,
+    access: Access,
+) -> Result<(Live, String), Refused> {
+    let mode = tls::mode(server, account.is_loopback());
+    let (builder, bridge) = options(server, password)?;
     let ssl = match mode {
         TlsMode::Off => None,
         _ => Some(ssl_opts(server, mode).map_err(Refused::Other)?),
@@ -1182,14 +1185,62 @@ async fn connect_now(
             id: conn.id(),
         },
         conn,
+        _bridge: bridge,
         mariadb,
         killed: false,
     };
     Ok((live, format!("{engine} {number}{encrypted}")))
 }
 
+/// The options of a connection without TLS, and the port it goes
+/// through to an ssh tunnel.
+fn options(
+    server: &Server,
+    password: Option<&Password>,
+) -> Result<(OptsBuilder, Option<Bridge>), Refused> {
+    let pass = password
+        .map(|password| String::from_utf8(password.bytes().to_vec()))
+        .transpose()
+        .map_err(|_| {
+            Refused::Other(Error::new(
+                "the password is not UTF-8, which the MySQL driver needs",
+            ))
+        })?;
+    let host = server.host.trim_start_matches('[').trim_end_matches(']');
+    let builder = OptsBuilder::default()
+        .user(Some(server.user.as_str()))
+        .pass(pass)
+        .db_name(server.database.as_deref())
+        .prefer_socket(false)
+        .stmt_cache_size(0_usize)
+        .tcp_nodelay(true)
+        .tcp_keepalive(Some(KEEPALIVE))
+        .enable_cleartext_plugin(false)
+        .connect_attribute("program_name", "glyph");
+    let bridge = server
+        .tunnel
+        .as_ref()
+        .map(|tunnel| Bridge::open(tunnel.socket.clone()))
+        .transpose()
+        .map_err(|err| Refused::Other(Error::new(format!("no port for the ssh tunnel: {err}"))))?;
+    let builder = match &bridge {
+        Some(bridge) => builder
+            .ip_or_hostname(Ipv4Addr::LOCALHOST.to_string())
+            .tcp_port(bridge.port()),
+        None if host.starts_with('/') => builder.socket(Some(host)),
+        None => builder.ip_or_hostname(host).tcp_port(server.port),
+    };
+    Ok((builder, bridge))
+}
+
+/// Through a tunnel the driver connects to 127.0.0.1, and the server's
+/// name is still checked against `host`.
 fn ssl_opts(server: &Server, mode: TlsMode) -> Result<SslOpts, Error> {
     let mut ssl = SslOpts::default();
+    if server.tunnel.is_some() {
+        let host = server.host.trim_start_matches('[').trim_end_matches(']');
+        ssl = ssl.with_danger_tls_hostname_override(Some(host.to_owned()));
+    }
     if mode == TlsMode::Verify {
         let (_, roots) = tls::roots(server.ca.as_ref())?;
         let roots = roots.into_iter().map(|cert| cert.to_vec().into()).collect();

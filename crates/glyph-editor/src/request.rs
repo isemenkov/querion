@@ -491,6 +491,12 @@ pub enum Request {
         ask: AskId,
         answer: Option<Answer>,
     },
+    /// The answer to question `ask` of a database's ssh tunnel; `None`
+    /// refuses it.
+    DatabaseSshAnswer {
+        ask: u64,
+        answer: Option<Answer>,
+    },
     /// Whether to keep the password the helper's question `ask` is about.
     DatabaseKeep {
         ask: AskId,

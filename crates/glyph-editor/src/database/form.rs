@@ -19,6 +19,8 @@ pub enum ConnectionField {
     /// MySQL's socket file, in place of the host.
     Socket,
     Port,
+    /// The ssh host the host and port are seen from.
+    Ssh,
     User,
     Database,
     Tls,
@@ -43,6 +45,7 @@ impl ConnectionField {
             Self::Host => "host",
             Self::Socket => "socket",
             Self::Port => "port",
+            Self::Ssh => "ssh",
             Self::User => "user",
             Self::Database => "database",
             Self::Tls => "tls",
@@ -75,13 +78,14 @@ impl ConnectionField {
     }
 }
 
-const ALL: [ConnectionField; 16] = [
+const ALL: [ConnectionField; 17] = [
     ConnectionField::Name,
     ConnectionField::Engine,
     ConnectionField::Path,
     ConnectionField::Host,
     ConnectionField::Socket,
     ConnectionField::Port,
+    ConnectionField::Ssh,
     ConnectionField::User,
     ConnectionField::Database,
     ConnectionField::Tls,
@@ -145,6 +149,7 @@ struct Values {
     host: String,
     socket: String,
     port: String,
+    ssh: String,
     user: String,
     database: String,
     tls: Option<TlsMode>,
@@ -170,6 +175,7 @@ impl Values {
             host: String::new(),
             socket: String::new(),
             port: String::new(),
+            ssh: String::new(),
             user: String::new(),
             database: String::new(),
             tls: None,
@@ -200,6 +206,7 @@ impl Values {
                         values.port = server.port.to_string();
                     }
                 }
+                values.ssh = server.ssh.clone().unwrap_or_default();
                 values.user.clone_from(&server.user);
                 values.database = server.database.clone().unwrap_or_default();
                 values.tls = server.tls;
@@ -221,6 +228,7 @@ impl Values {
             ConnectionField::Host => &self.host,
             ConnectionField::Socket => &self.socket,
             ConnectionField::Port => &self.port,
+            ConnectionField::Ssh => &self.ssh,
             ConnectionField::User => &self.user,
             ConnectionField::Database => &self.database,
             ConnectionField::Ca => &self.ca,
@@ -242,6 +250,7 @@ impl Values {
             ConnectionField::Host => &mut self.host,
             ConnectionField::Socket => &mut self.socket,
             ConnectionField::Port => &mut self.port,
+            ConnectionField::Ssh => &mut self.ssh,
             ConnectionField::User => &mut self.user,
             ConnectionField::Database => &mut self.database,
             ConnectionField::Ca => &mut self.ca,
@@ -286,6 +295,7 @@ impl Form {
             host: String::new(),
             socket: String::new(),
             port: String::new(),
+            ssh: String::new(),
             user: String::new(),
             database: String::new(),
             tls: None,
@@ -362,8 +372,8 @@ impl Form {
     }
 
     /// Takes the values `fill` has: the engine, and for a server its
-    /// whole place and account, those it does not name emptied. A
-    /// SQLite file not absolute is taken in `root`.
+    /// whole place and account, those it does not name emptied, the ssh
+    /// host kept. A SQLite file not absolute is taken in `root`.
     pub(crate) fn fill(&mut self, fill: &Fill, root: Option<&str>) {
         let values = &mut self.values;
         if let Some(engine) = fill.engine {
@@ -400,6 +410,12 @@ impl Form {
         self.field = ConnectionField::Host;
     }
 
+    /// Reaches the server through `ssh`, the target of a remote Glyph's
+    /// project, whose `.env` names hosts as seen from there.
+    pub(crate) fn set_ssh(&mut self, ssh: &str) {
+        ssh.clone_into(&mut self.values.ssh);
+    }
+
     /// Whether a value differs from what the form was opened with.
     pub(crate) fn is_changed(&self) -> bool {
         self.values != self.initial
@@ -419,8 +435,8 @@ impl Form {
         let mut fields = vec![F::Name, F::Engine];
         match self.values.engine {
             FormEngine::Sqlite => fields.push(F::Path),
-            FormEngine::Postgres => fields.extend([F::Host, F::Port]),
-            FormEngine::Mysql => fields.extend([F::Host, F::Socket, F::Port]),
+            FormEngine::Postgres => fields.extend([F::Host, F::Port, F::Ssh]),
+            FormEngine::Mysql => fields.extend([F::Host, F::Socket, F::Port, F::Ssh]),
         }
         if self.values.engine != FormEngine::Sqlite {
             fields.extend([
@@ -525,6 +541,7 @@ impl Form {
                 if values.engine == FormEngine::Mysql {
                     text("socket", &values.socket);
                 }
+                text("ssh", &values.ssh);
                 text("user", &values.user);
                 text("database", &values.database);
                 text("tls", values.tls.map_or("", TlsMode::name));
@@ -667,6 +684,8 @@ impl Form {
                         return dim(&port.to_string());
                     }
                     ConnectionField::Socket if values.engine == FormEngine::Mysql => "none",
+                    ConnectionField::Host if !values.ssh.is_empty() => glyph_config::SSH_HOST,
+                    ConnectionField::Ssh => "none, this machine",
                     ConnectionField::Database => "the user's name",
                     ConnectionField::Ca => "the system's",
                     ConnectionField::ClientCert | ConnectionField::ClientKey => "none",

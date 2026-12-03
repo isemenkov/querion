@@ -124,6 +124,8 @@ enum Asker {
     Ssh { ask: u64 },
     /// The database helper, for a session.
     Database { session: SessionId, ask: AskId },
+    /// The ssh of a database's tunnel, in its connect attempt.
+    DatabaseSsh { attempt: u64, ask: u64 },
 }
 
 #[derive(Debug, Clone)]
@@ -234,6 +236,24 @@ impl Editor {
     /// `Request::RemoteAnswer` with `ask`, opened as `git_sync_ask`'s.
     pub fn ssh_ask(&mut self, ask: u64, prompt: String) {
         self.ask(Question::of_git(Asker::Ssh { ask }, prompt));
+    }
+
+    /// The ssh of a database's tunnel asks `prompt` in connect attempt
+    /// `attempt`; `Request::DatabaseSshAnswer` answers, opened as
+    /// `git_sync_ask`'s.
+    pub fn database_ssh_ask(&mut self, attempt: u64, ask: u64, prompt: String) {
+        self.ask(Question::of_git(
+            Asker::DatabaseSsh { attempt, ask },
+            prompt,
+        ));
+    }
+
+    /// Connect attempt `attempt` of a database's tunnel ended: its
+    /// questions are dropped, the open one's prompt closed.
+    pub fn database_ssh_questions_end(&mut self, attempt: u64) {
+        self.drop_questions(
+            |asker| matches!(asker, Asker::DatabaseSsh { attempt: of, .. } if of == attempt),
+        );
     }
 
     /// The database helper asks for the password of `session`; the answer
@@ -413,6 +433,10 @@ impl Editor {
         };
         match question.asker {
             Asker::Ssh { ask } => self.requests.push(Request::RemoteAnswer {
+                ask,
+                answer: answer.filter(|_| !stop),
+            }),
+            Asker::DatabaseSsh { ask, .. } => self.requests.push(Request::DatabaseSshAnswer {
                 ask,
                 answer: answer.filter(|_| !stop),
             }),

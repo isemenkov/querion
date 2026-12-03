@@ -283,7 +283,12 @@ field.
   host in view. A SQLite file not absolute is taken in the project's
   root, Laravel's `database/database.sqlite` when `DB_DATABASE` is
   empty. A filled server takes the URL's or file's whole place and
-  account, a socket dropping the TLS settings.
+  account, a socket dropping the TLS settings; `ssh` is kept. In a
+  remote Glyph `.env` sets `ssh` to the project's target, as its hosts
+  are seen from there.
+- **ssh** row: `tab` completes the host as `ssh_connect` does
+  ([remote.md](remote.md#host-completion)); empty is `none, this
+  machine`, and `host` then defaults to `127.0.0.1` of the ssh host.
 - **Identity**: the keyring attributes. A password is never moved when
   an edit changes them: the next connect asks. Saving such an edit asks
   `forget the old password of <name>? y/n` when no other connection has
@@ -454,6 +459,59 @@ client's PEM files `tls.rs` reads and checks; its built-in roots
 
 A client certificate and key are PEM files; the key, as libpq wants,
 has no access for group or others, unless root owns it.
+
+## SSH tunnels
+
+Change [188](../plans/changes/188-database-ssh-tunnel.md). A server
+connection with `ssh` ([config.md](config.md#databasestoml)) is reached
+through the system's OpenSSH; `host` and `port` are seen from the ssh
+host, `127.0.0.1` when `host` is not given. Glyph runs ssh
+(`crates/glyph/src/database/tunnel.rs`), the helper is given the
+forward's socket in `Server::tunnel`.
+
+- **Master**: one per ssh target, private: `ssh -M -S <ctl> -N -T -a
+  -x` with `ControlPersist=no`, `ClearAllForwardings=yes`,
+  `RemoteCommand=none`, `PermitLocalCommand=no`,
+  `ForkAfterAuthentication=no`, `ConnectTimeout=15` and keep-alives
+  every 15 s, in a process group of its own, stdin closed. The user's
+  `ssh_config` is read (aliases, `ProxyJump`, keys), but its
+  `LocalForward` lines are not opened, its `RemoteCommand` is not run
+  and its `ControlMaster` takes nothing. It is ready once `<ctl>` exists
+  and `ssh -F none -S <ctl> -O check` says so; ending before that is
+  `cannot connect to <ssh host>: <ssh's last line>`.
+- **Forward**: `ssh -F none -S <ctl> -O forward -L
+  <socket>:<host>:<port>`, mode `0600` (`StreamLocalBindMask=0177`),
+  one per server on the master. A port that refuses shows as the
+  session's error, `cannot connect to <host>, port <port> through <ssh>:
+  …`, as the forward itself stands.
+- **Files**: `db-<pid>-<n>.ctl` and `.sock` in the askpass sockets' dir
+  (`$XDG_RUNTIME_DIR/glyph`, `0700`), removed when the master ends; a
+  path longer than a socket takes (107 bytes, the control socket's 17
+  more while ssh makes it) is refused. Files of Glyphs that ended are
+  removed at the first tunnel.
+- **Sharing**: every session of a forward uses it, consoles, schema tree
+  and cancel alike, so one passphrase serves them; `ssh -O exit` closes
+  the master 30 s after its last session. Quitting Glyph kills it.
+- **Questions**: ssh asks through Glyph's askpass (076), a socket per
+  attempt, in the shared queue of the minibuffer (`DatabaseSshAnswer`);
+  answers are not kept, and are dropped with the attempt.
+- **Loss**: when the master ends, its sessions are told
+  (`ToHelper::Lose`) and say `Lost` with `the ssh connection to <host>
+  ended: <ssh's last line>`. A statement of a session whose forward is
+  down is held while the tunnel opens again, then sent, and the helper
+  connects anew; a tunnel that cannot open fails that statement alone.
+- **TLS** as for a direct connection, its name checked against `host`,
+  not the socket: `prefer` by default for a loopback `host`, `verify`
+  for another. PostgreSQL's driver runs over the socket. MySQL's driver
+  has no TLS over a Unix socket (`mysql_async` 0.37 skips it and sends
+  `caching_sha2_password` in clear there), so the helper opens a port of
+  `127.0.0.1` per connection (`crates/glyph-db/src/bridge.rs`) that
+  pipes to the socket and takes only connections of its own process
+  (the peer's socket, found in `/proc/net/tcp`, open in
+  `/proc/self/fd`); the driver connects there with
+  `tls_hostname_override` set to `host`. `KILL QUERY` goes the same way.
+- **Remote Glyph**: connections run from this machine as in a local
+  Glyph; `ssh` is the connection's, not the project's.
 
 ## SQL text
 

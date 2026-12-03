@@ -204,7 +204,18 @@ impl Editor {
             }
             let fill = read.and_then(|text| parse_env(text.as_str()));
             let message = match fill {
-                Ok(fill) => editor.fill_form(&fill, ".env"),
+                Ok(fill) => {
+                    let mut message = editor.fill_form(&fill, ".env");
+                    let target = editor.current_project_at().target;
+                    if let (Some(target), Some(form)) = (target, &mut editor.window.form)
+                        && form.is_server()
+                    {
+                        form.set_ssh(&target);
+                        message.push_str("; reached through ");
+                        message.push_str(&target);
+                    }
+                    message
+                }
                 Err(why) => format!(".env not taken: {why}"),
             };
             editor.refresh_form();

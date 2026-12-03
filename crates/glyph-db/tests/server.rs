@@ -208,6 +208,7 @@ impl Postgres {
             ca: None,
             client: None,
             keyring: false,
+            tunnel: None,
         }
     }
 
@@ -619,6 +620,7 @@ impl Mysql {
             ca: None,
             client: None,
             keyring: false,
+            tunnel: None,
         }
     }
 

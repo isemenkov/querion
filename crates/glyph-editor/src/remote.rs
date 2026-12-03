@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use glyph_remote::Target;
 
+use crate::database::ConnectionField;
 use crate::editor::Editor;
 use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
@@ -151,6 +152,11 @@ impl Editor {
         let mut prompt = Prompt::new(PromptKind::SshTarget, "connect to: ");
         prompt.insert(SCHEME);
         self.open_prompt(prompt);
+        self.read_ssh_hosts();
+    }
+
+    /// Asks for the config's hosts, for `tab` in the prompt just opened.
+    pub(crate) fn read_ssh_hosts(&mut self) {
         self.ssh_hosts.seq += 1;
         self.ssh_hosts.hosts.clear();
         self.requests.push(Request::SshHosts {
@@ -158,23 +164,37 @@ impl Editor {
         });
     }
 
-    /// The config's hosts read for the read `seq`: kept while the target
-    /// prompt that asked is open, dropped when a newer one asked or it
-    /// closed.
+    /// Whether the prompt open is one whose host `tab` completes: the
+    /// target prompt or the connection form's `ssh`.
+    fn ssh_host_prompt(&self) -> bool {
+        self.window.prompt.as_ref().is_some_and(|prompt| {
+            matches!(
+                prompt.kind(),
+                PromptKind::SshTarget | PromptKind::FormField(ConnectionField::Ssh)
+            )
+        })
+    }
+
+    /// The config's hosts read for the read `seq`: kept while the prompt
+    /// that asked is open, dropped when a newer one asked or it closed.
     pub fn set_ssh_hosts(&mut self, seq: u64, hosts: Vec<String>) {
-        if seq == self.ssh_hosts.seq && self.ssh_prompt_history().is_some() {
+        if seq == self.ssh_hosts.seq && self.ssh_host_prompt() {
             self.ssh_hosts.hosts = hosts;
         }
     }
 
-    /// `tab` (`S-tab` when `back`) in the target prompt: the host
-    /// completed, nothing past it.
+    /// `tab` (`S-tab` when `back`) in the target prompt or the form's
+    /// `ssh`: the host completed, nothing past it.
     pub(crate) fn complete_ssh_host(&mut self, back: bool) {
         let hosts = self.ssh_host_candidates();
-        if let Some(prompt) = &mut self.window.prompt
-            && let Some(at) = host_start(prompt.input())
-        {
-            prompt.complete_after(at, hosts.iter().map(String::as_str), back);
+        if let Some(prompt) = &mut self.window.prompt {
+            let at = match prompt.kind() {
+                PromptKind::SshTarget => host_start(prompt.input()),
+                _ => field_host_start(prompt.input()),
+            };
+            if let Some(at) = at {
+                prompt.complete_after(at, hosts.iter().map(String::as_str), back);
+            }
         }
     }
 
@@ -263,6 +283,18 @@ impl Editor {
 /// Where the host starts in the target prompt's `input`: after `ssh://`
 /// or the user's `@`; `None` once a `/`, `:` or `]` is typed after the
 /// host, as only the host is completed.
+/// Where the host starts in the form's `ssh`: as in the target prompt
+/// when it starts with `ssh://`, else after the user's `@`.
+fn field_host_start(input: &str) -> Option<usize> {
+    if input.starts_with(SCHEME) {
+        return host_start(input);
+    }
+    if input.contains(['/', ':', ']']) {
+        return None;
+    }
+    Some(input.rfind('@').map_or(0, |at| at + 1))
+}
+
 fn host_start(input: &str) -> Option<usize> {
     let rest = input.strip_prefix(SCHEME)?;
     if rest.contains(['/', ':', ']']) {

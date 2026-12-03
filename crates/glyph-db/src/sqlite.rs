@@ -73,7 +73,9 @@ pub(crate) fn serve(path: &Path, access: Access, mailbox: &Mailbox) {
                 crate::introspect::answer(mailbox, run, found);
                 mailbox.next()
             }
-            Mail::More(_) | Mail::Cancel(_) | Mail::CloseRun(_) | Mail::Close => mailbox.next(),
+            Mail::More(_) | Mail::Cancel(_) | Mail::CloseRun(_) | Mail::Lose(_) | Mail::Close => {
+                mailbox.next()
+            }
         };
     }
 }

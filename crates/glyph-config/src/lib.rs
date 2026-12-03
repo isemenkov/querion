@@ -20,7 +20,7 @@ pub use config::{
 pub use databases::{
     Belongs, ClientCertificate, CommitMode, Connection, DatabaseEdit, Databases, EditError, Engine,
     EntryPlace, Fill, FillEngine, Here, KeyProblem, KeyValue, PROJECTS_MAX, Place, ProjectEntry,
-    Server, TlsMode, parse_env, parse_url,
+    SSH_HOST, Server, TlsMode, parse_env, parse_url, ssh_target,
 };
 pub use error::{ConfigError, Location};
 pub use experimental::{

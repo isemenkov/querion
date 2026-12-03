@@ -148,10 +148,26 @@ what both share), `docs/architecture/` (`database.md`, `remote.md`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| MySQL over the forward's socket with `with_danger_tls_hostname_override` (sources of truth) | The helper opens a port of `127.0.0.1` per MySQL connection that pipes to the socket and takes only connections of its own process (`crates/glyph-db/src/bridge.rs`: the peer's socket found in `/proc/net/tcp`, open in `/proc/self/fd`); the driver connects there over TCP with the override | `mysql_async` 0.37.1 runs no TLS on a Unix socket: `make_secure` returns early for `Endpoint::Socket` (`io/tls/rustls_io.rs`) while `CLIENT_SSL` is still requested, so the handshake breaks. Found at the start of implementation; the maintainer asked for the best option. A fork of the driver was the other way |
+| MySQL with `tls = "off"` (or `prefer` without TLS) and a non-loopback `host` refused | Not refused: it connects as a direct connection with that `tls` does | Over the bridge the driver is on TCP, so `caching_sha2_password` is sent encrypted by the server's RSA key, never in clear, the reason of the rule |
+| `prefer` for MySQL tries TLS, then plain when the rule allows | Tries TLS, then plain, as a direct connection | Follows from the row above; the code was there since 183 |
+| Test: MySQL `off` with a non-loopback host refused on a fake server | Bridge tests: bytes both ways, another process gets nothing, `/proc/net/tcp` addresses read | Follows from the rows above |
+| Loss: ssh ending closes the sessions as lost | `ToHelper::Lose { session, reason }`: the helper drops the connection and says `Lost` | An idle MySQL session would not notice the closed socket until its next statement failed, which would then not be connected again |
+| Files as listed | Also created `crates/glyph-db/src/bridge.rs`, `crates/glyph-db/tests/tunnel.rs`; also modified `crates/glyph-config/src/databases/edit.rs`, `glyph-db/src/{answers,session,sqlite}.rs`, `glyph-editor/src/` (`database/form.rs`, `database/passwords.rs`, `git_sync.rs`, `remote.rs`, `editor.rs`, `request.rs`), `glyph/src/app.rs`, `app/ssh.rs`, `activity.rs` | The form, the question queue, `Lose` and request routing live there |
+| `-O forward` with `StreamLocalBindMask=0177` | Also `StreamLocalBindUnlink=yes` | A socket left at the same path, kept across a reconnect, would make the bind fail |
+| Tests with PostgreSQL and MariaDB through Glyph's tunnel | Engines through a real `ssh -N -L` and `sshd` in the helper's tests (`crates/glyph-db/tests/tunnel.rs`); Glyph's tunnel against `sshd` with a greeting server (`tunnel_tests.rs`) | The helper's process tests have the database servers, Glyph's tests the tunnel; together they cover the path without a server harness in the `glyph` crate |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Approved 2026-12-03 ("implement"). Done 2026-12-03
+in 0.12.28 (untagged): `ssh` in `databases.toml` and the form (`tab`
+completes the host, a remote Glyph's `.env` sets it); a private OpenSSH
+master per ssh host with a `0600` socket forward per server, shared and
+closed 30 s after the last session; ssh's questions in the minibuffer;
+`ToHelper::Lose` on its end and a held statement reopening it; TLS
+checked against `host`, MySQL through the helper's own-process bridge
+(see Deviations). Tests pass in the dev container (`sshd` added to the
+image); the full check is left to `CI`.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

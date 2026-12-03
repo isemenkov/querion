@@ -125,6 +125,9 @@ fn keys(connection: &Connection) -> Keys {
             if !socket && server.port != default_port {
                 keys.push(("port", Written::Number(server.port)));
             }
+            if let Some(ssh) = &server.ssh {
+                keys.push(("ssh", text(ssh)));
+            }
             keys.push(("user", text(&server.user)));
             if let Some(database) = &server.database {
                 keys.push(("database", text(database)));
@@ -655,6 +658,7 @@ mod tests {
                 ca: None,
                 client: None,
                 keyring: false,
+                ssh: None,
             }),
             read_only: false,
             commit: CommitMode::Manual,
@@ -775,6 +779,24 @@ mod tests {
         );
         let quoted = edit(None, &DatabaseEdit::Add(sqlite("a.b", "/x")));
         assert!(quoted.starts_with("[connections.\"a.b\"]\n"), "{quoted}");
+    }
+
+    #[test]
+    fn an_ssh_host_is_written_after_the_port() {
+        let tunnelled = with_server(server("t", Engine::Postgres, "127.0.0.1"), |s| {
+            s.port = 6432;
+            s.ssh = Some("deploy@bastion".to_owned());
+        });
+        let text = edit(None, &DatabaseEdit::Add(tunnelled.clone()));
+        assert_eq!(
+            text,
+            "[connections.t]\nengine = \"postgres\"\nhost = \"127.0.0.1\"\nport = 6432\nssh = \"deploy@bastion\"\nuser = \"me\"\n"
+        );
+        assert_eq!(parsed(&text, "t"), tunnelled);
+        let direct = with_server(tunnelled.clone(), |s| s.ssh = None);
+        let removed = edit(Some(&text), &change("t", direct.clone()));
+        assert_eq!(parsed(&removed, "t"), direct);
+        assert!(!removed.contains("ssh"), "{removed}");
     }
 
     #[test]
@@ -1057,6 +1079,7 @@ mod tests {
                             ca: None,
                             client: None,
                             keyring,
+                            ssh: None,
                         }),
                     };
                     let projects = projects.map(|entries| {

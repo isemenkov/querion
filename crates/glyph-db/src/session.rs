@@ -71,6 +71,8 @@ pub(crate) enum Mail {
     CloseRun(RunId),
     /// How transactions end from now on.
     Commit(Commit),
+    /// The connection went with its ssh tunnel, for this reason.
+    Lose(String),
     Close,
 }
 
@@ -580,6 +582,11 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             ToHelper::SetCommit { session, commit } => {
                 if let Some(handle) = self.open.get(&session) {
                     handle.send(Mail::Commit(commit));
+                }
+            }
+            ToHelper::Lose { session, reason } => {
+                if let Some(handle) = self.open.get(&session) {
+                    handle.send(Mail::Lose(reason));
                 }
             }
             ToHelper::Answer { ask, answer } => {

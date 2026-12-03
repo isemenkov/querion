@@ -74,6 +74,10 @@ impl<'a> Answers<'a> {
                 "the result was closed by a later statement",
                 After::Take(mail),
             ),
+            Mail::Lose(reason) => {
+                let closed = format!("the result was closed: {reason}");
+                self.closed(&closed, After::Take(Mail::Lose(reason)))
+            }
             _ => return None,
         };
         Some(Wait::Ended(ended))

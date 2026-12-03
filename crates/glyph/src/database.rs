@@ -5,6 +5,7 @@
 
 pub(crate) mod edit;
 pub(crate) mod env;
+pub(crate) mod tunnel;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
@@ -12,13 +13,13 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use glyph_config::{CommitMode, Connection, Engine, Place};
 use glyph_db_protocol::{
     Access, Answer, ClientCertificate, Commit, Error, FilePath, Framer, FromHelper, KeyringItem,
-    Of, RunId, Server, SessionId, Target, TlsMode, ToHelper, decode, encode_wiped,
+    Of, RunId, Server, SessionId, Target, TlsMode, ToHelper, Tunnel, decode, encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -27,6 +28,7 @@ use smol::future::{self, FutureExt};
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::activity::{Guard, Loader};
+use crate::database::tunnel::{Deliver, Effect, Route, TunnelDone, Tunnels};
 use crate::git::kill;
 use crate::lsp::Groups;
 use crate::paths;
@@ -97,9 +99,43 @@ fn target(connection: &Connection, home: Option<&OsStr>) -> Result<Target, Strin
                     })
                     .transpose()?,
                 keyring: server.keyring,
+                tunnel: None,
             })
         }
     })
+}
+
+/// `server` reached through the forward at `socket` on `ssh`.
+fn through(server: Server, ssh: &str, socket: PathBuf) -> Server {
+    Server {
+        tunnel: Some(Tunnel {
+            ssh: ssh.to_owned(),
+            socket,
+        }),
+        ..server
+    }
+}
+
+/// The ssh host and server `connection` is reached through, if any.
+fn route(connection: &Connection) -> Option<(Route, String)> {
+    let Place::Server(server) = &connection.place else {
+        return None;
+    };
+    let ssh = server.ssh.clone()?;
+    let route = Route {
+        ssh: server.ssh_target()?,
+        host: server.host.clone(),
+        port: server.port,
+    };
+    Some((route, ssh))
+}
+
+fn deliver<T>(workers: &Workers<T>) -> Deliver
+where
+    T: From<DatabaseDone> + Send + 'static,
+{
+    let spawner = workers.spawner();
+    Arc::new(move |done| spawner.deliver(T::from(DatabaseDone::Tunnel(done))))
 }
 
 /// What sessions of `connection` may do; a file opened by path is
@@ -141,6 +177,7 @@ pub(crate) enum DatabaseDone {
         generation: u64,
         ended: Ended,
     },
+    Tunnel(TunnelDone),
 }
 
 /// The helper and what shows of its work.
@@ -162,11 +199,13 @@ pub(crate) struct Database {
     runs: BTreeMap<RunId, SessionId>,
     /// What waits for the keyring.
     keyring: VecDeque<Guard>,
+    tunnels: Tunnels,
 }
 
 impl Database {
     pub(crate) fn new(groups: Groups) -> Self {
         Self {
+            tunnels: Tunnels::new(groups.clone()),
             groups,
             loader: Loader::default(),
             program: None,
@@ -183,6 +222,7 @@ impl Database {
 
     /// Shows what runs in `loader`.
     pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.tunnels.set_loader(loader.clone());
         self.loader = loader;
     }
 
@@ -222,52 +262,40 @@ impl Database {
             Request::DatabaseConnect {
                 session,
                 connection,
-            } => {
-                let target = match target(&connection, home) {
-                    Ok(target) => target,
-                    Err(message) => {
-                        editor.database_message(FromHelper::Failed {
-                            of: Of::Session(session),
-                            error: Error::new(message),
-                        });
-                        return;
-                    }
-                };
-                if self.commands.is_none() && !self.start(editor, workers) {
-                    return;
-                }
-                self.opening.extend(shown.map(|guard| (session, guard)));
-                let access = access(&connection);
-                self.send(ToHelper::Open {
-                    session,
-                    target,
-                    access,
-                });
-            }
+            } => self.connect(editor, workers, session, &connection, home, shown),
             Request::DatabaseSetCommit { session, commit } => {
                 self.send(ToHelper::SetCommit { session, commit });
             }
             Request::DatabaseRun { session, run, sql } => {
                 self.runs.insert(run, session);
                 self.show_run(run, shown);
-                self.send(ToHelper::Execute { session, run, sql });
+                self.pass(session, ToHelper::Execute { session, run, sql });
             }
             Request::DatabaseSchema { session, run, read } => {
                 self.runs.insert(run, session);
                 self.show_run(run, shown);
-                self.send(ToHelper::Schema { session, run, read });
+                self.pass(session, ToHelper::Schema { session, run, read });
             }
             Request::DatabaseMore { run } => {
                 self.show_run(run, shown);
                 self.send(ToHelper::More { run });
             }
-            Request::DatabaseCancel { run } => self.send(ToHelper::Cancel { run }),
+            Request::DatabaseCancel { run } => {
+                if self.tunnels.drop_run(run) {
+                    self.forget_run(run);
+                    editor.database_message(FromHelper::Cancelled { run });
+                } else {
+                    self.send(ToHelper::Cancel { run });
+                }
+            }
             Request::DatabaseCloseRun { run } => {
                 self.forget_run(run);
+                self.tunnels.drop_run(run);
                 self.send(ToHelper::CloseRun { run });
             }
             Request::DatabaseClose { session } => {
                 self.forget_session(session);
+                self.tunnels.release(session);
                 self.send(ToHelper::CloseSession { session });
             }
             Request::DatabaseRestart => {
@@ -275,6 +303,7 @@ impl Database {
                 self.commands = None;
                 self.losses.clear();
             }
+            Request::DatabaseSshAnswer { ask, answer } => self.tunnels.answer(ask, answer),
             Request::DatabaseAnswer { ask, answer } => self.send(ToHelper::Answer {
                 ask,
                 answer: answer.map(|answer| Answer::new(answer.into_bytes())),
@@ -294,6 +323,62 @@ impl Database {
                 self.ask_keyring(editor, workers, ToHelper::Has { item }, shown);
             }
             _ => {}
+        }
+    }
+
+    /// Opens `session` of `connection`, through its tunnel when it has
+    /// one.
+    fn connect<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        session: SessionId,
+        connection: &Connection,
+        home: Option<&OsStr>,
+        shown: Option<Guard>,
+    ) where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        let route = route(connection);
+        let target = target(connection, home).and_then(|target| {
+            let Some((route, ssh)) = &route else {
+                return Ok(target);
+            };
+            let socket = self.tunnels.socket(route)?;
+            Ok(match target {
+                Target::Postgres(server) => Target::Postgres(through(server, ssh, socket)),
+                Target::Mysql(server) => Target::Mysql(through(server, ssh, socket)),
+                sqlite @ Target::Sqlite { .. } => sqlite,
+            })
+        });
+        let target = match target {
+            Ok(target) => target,
+            Err(message) => {
+                editor.database_message(FromHelper::Failed {
+                    of: Of::Session(session),
+                    error: Error::new(message),
+                });
+                return;
+            }
+        };
+        if self.commands.is_none() && !self.start(editor, workers) {
+            return;
+        }
+        self.tunnels.deliver_with(|| deliver(workers));
+        self.opening.extend(shown.map(|guard| (session, guard)));
+        let access = access(connection);
+        let open = ToHelper::Open {
+            session,
+            target,
+            access,
+        };
+        match route {
+            Some((route, _)) => {
+                if let Some(open) = self.tunnels.open(session, &route, open) {
+                    self.send(open);
+                }
+            }
+            None => self.send(open),
         }
     }
 
@@ -359,10 +444,40 @@ impl Database {
     }
 
     fn forget_all(&mut self) {
+        self.tunnels.release_all();
         self.opening.clear();
         self.runs.clear();
         self.reading.clear();
         self.keyring.clear();
+    }
+
+    /// Sends a message of `session`, held while its tunnel opens.
+    fn pass(&mut self, session: SessionId, message: ToHelper) {
+        if let Some(message) = self.tunnels.pass(session, message) {
+            self.send(message);
+        }
+    }
+
+    /// Carries out what a tunnel event leads to.
+    fn tunnel(&mut self, editor: &mut Editor, done: TunnelDone) {
+        for effect in self.tunnels.done(done) {
+            match effect {
+                Effect::Send(message) => self.send(message),
+                Effect::Say(message) => {
+                    if self.commands.is_some() {
+                        self.shown_by(&message);
+                        editor.database_message(message);
+                    }
+                }
+                Effect::Lose { session, reason } => self.send(ToHelper::Lose { session, reason }),
+                Effect::Ask {
+                    attempt,
+                    ask,
+                    prompt,
+                } => editor.database_ssh_ask(attempt, ask, prompt),
+                Effect::QuestionsEnd(attempt) => editor.database_ssh_questions_end(attempt),
+            }
+        }
     }
 
     /// Sends to the running helper; without one nothing it could answer
@@ -432,6 +547,7 @@ impl Database {
                     self.ended(editor, ended, now);
                 }
             }
+            DatabaseDone::Tunnel(done) => self.tunnel(editor, done),
         }
     }
 
@@ -449,7 +565,10 @@ impl Database {
                 of: Of::Session(session),
                 ..
             }
-            | FromHelper::SessionClosed { session, .. } => self.forget_session(*session),
+            | FromHelper::SessionClosed { session, .. } => {
+                self.forget_session(*session);
+                self.tunnels.release(*session);
+            }
             FromHelper::Rows { run, .. } => drop(self.reading.remove(run)),
             FromHelper::Done { run, .. }
             | FromHelper::Schema { run, .. }
@@ -504,9 +623,10 @@ impl Database {
         }
     }
 
-    /// Closes the helper's stdin, which ends it.
+    /// Closes the helper's stdin, which ends it, and the ssh tunnels.
     pub(crate) fn shutdown(&mut self) {
         self.forget_all();
+        self.tunnels.shutdown();
         self.commands = None;
     }
 
@@ -527,7 +647,7 @@ struct Task<T> {
 
 enum Step {
     Frame(Option<Result<Vec<u8>, String>>),
-    Command(Option<ToHelper>),
+    Command(Option<Box<ToHelper>>),
 }
 
 /// How the talk with the helper ended.
@@ -634,7 +754,7 @@ impl<T: From<DatabaseDone> + Send + 'static> Task<T> {
         }
         loop {
             let frame = async { Step::Frame(frames.recv().await.ok()) };
-            let command = async { Step::Command(self.commands.recv().await.ok()) };
+            let command = async { Step::Command(self.commands.recv().await.ok().map(Box::new)) };
             match frame.or(command).await {
                 Step::Frame(None) => return Ok(Talked::Over),
                 Step::Frame(Some(frame)) => {
@@ -642,10 +762,10 @@ impl<T: From<DatabaseDone> + Send + 'static> Task<T> {
                     self.deliver(message);
                 }
                 Step::Command(None) => return Ok(Talked::Closed),
-                Step::Command(Some(command)) => match encode_wiped(&command) {
+                Step::Command(Some(command)) => match encode_wiped(&*command) {
                     Ok(frame) => write(&mut stdin, &frame).await?,
                     Err(_) => {
-                        if let ToHelper::Execute { run, .. } = command {
+                        if let ToHelper::Execute { run, .. } = *command {
                             self.deliver(FromHelper::Failed {
                                 of: Of::Run(run),
                                 error: Error::new("the statement is too large"),

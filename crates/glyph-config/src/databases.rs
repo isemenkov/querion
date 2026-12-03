@@ -24,6 +24,8 @@ const NAME_MAX: usize = 64;
 const POSTGRES_PORT: u16 = 5432;
 const MYSQL_PORT: u16 = 3306;
 const NO_TLS: &str = "a socket has no TLS";
+/// Where `host` is on the ssh host when not given.
+pub const SSH_HOST: &str = "127.0.0.1";
 
 /// A `[connections.<name>]` of `databases.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +95,38 @@ pub struct Server {
     pub client: Option<ClientCertificate>,
     /// Whether passwords are looked for in the keyring and offered to it.
     pub keyring: bool,
+    /// The ssh host `host` and `port` are seen from, as written: `host`,
+    /// `user@host` or `ssh://[user@]host[:port]`.
+    pub ssh: Option<String>,
+}
+
+impl Server {
+    /// The ssh target the server is reached through.
+    #[must_use]
+    pub fn ssh_target(&self) -> Option<glyph_remote::Target> {
+        self.ssh.as_deref().and_then(|text| ssh_target(text).ok())
+    }
+}
+
+/// The target of an `ssh` value: `host`, `user@host` or
+/// `ssh://[user@]host[:port]`, without a path.
+///
+/// # Errors
+///
+/// Why it is not one.
+pub fn ssh_target(text: &str) -> Result<glyph_remote::Target, String> {
+    const SCHEME: &str = "ssh://";
+    let full = if text.starts_with(SCHEME) {
+        text.to_owned()
+    } else {
+        format!("{SCHEME}{text}")
+    };
+    if full[SCHEME.len()..].contains('/') {
+        return Err(format!(
+            "{text:?} has a path; use host, user@host or ssh://[user@]host[:port]"
+        ));
+    }
+    glyph_remote::Target::parse(full.as_bytes()).map_err(|err| format!("{text:?}: {err}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +219,7 @@ struct Entry {
     client_cert: Option<Spanned<String>>,
     client_key: Option<Spanned<String>>,
     keyring: Option<Spanned<bool>>,
+    ssh: Option<Spanned<String>>,
     #[serde(default)]
     read_only: bool,
     commit: Option<Spanned<String>>,
@@ -195,6 +230,8 @@ struct Entry {
 struct Check {
     /// Where the connection's name is.
     at: usize,
+    /// Where its `ssh` is.
+    ssh_at: Option<usize>,
     problems: Vec<Problem>,
 }
 
@@ -245,6 +282,7 @@ impl Check {
     ) -> Result<Connection, (String, Vec<Problem>)> {
         let mut check = Self {
             at,
+            ssh_at: None,
             problems: Vec::new(),
         };
         let read_only = entry.read_only;
@@ -394,6 +432,7 @@ impl Check {
         }
         self.not_for("port", entry.port.as_ref(), ENGINE);
         self.not_for("keyring", entry.keyring.as_ref(), ENGINE);
+        self.not_for("ssh", entry.ssh.as_ref(), ENGINE);
         self.needs("path", entry.path.as_ref());
         Place::Sqlite {
             path: self.file("path", entry.path).unwrap_or_default(),
@@ -409,6 +448,9 @@ impl Check {
         }
         if let Some(socket) = entry.socket.take() {
             let at = socket.span().start;
+            if let Some(ssh) = &entry.ssh {
+                self.key_error("ssh", ssh.span().start, "not used with socket");
+            }
             if entry.host.is_some() {
                 self.key_error("socket", at, "not used with host");
             } else if !socket.get_ref().starts_with('/') {
@@ -422,11 +464,25 @@ impl Check {
         self.server(entry, Engine::Mysql, MYSQL_PORT)
     }
 
-    fn server(&mut self, entry: Entry, engine: Engine, default_port: u16) -> Server {
+    fn server(&mut self, mut entry: Entry, engine: Engine, default_port: u16) -> Server {
         self.not_for("path", entry.path.as_ref(), engine.name());
-        self.needs("host", entry.host.as_ref());
+        let ssh_given = entry.ssh.is_some();
+        let ssh = self.ssh(entry.ssh.take());
+        if !ssh_given {
+            self.needs("host", entry.host.as_ref());
+        }
         self.needs("user", entry.user.as_ref());
-        let host = self.text("host", entry.host).unwrap_or_default();
+        let host = match entry.host {
+            None if ssh_given => SSH_HOST.to_owned(),
+            host => self.text("host", host).unwrap_or_default(),
+        };
+        if ssh.is_some()
+            && host.starts_with('/')
+            && engine == Engine::Postgres
+            && let Some(at) = self.ssh_at
+        {
+            self.key_error("ssh", at, "not used with a socket");
+        }
         let port = entry.port.map_or(default_port, |port| {
             let number = u16::try_from(*port.get_ref()).unwrap_or(0);
             if number == 0 {
@@ -505,6 +561,20 @@ impl Check {
                 .zip(key)
                 .map(|(cert, key)| ClientCertificate { cert, key }),
             keyring: entry.keyring.is_some_and(Spanned::into_inner),
+            ssh,
+        }
+    }
+
+    fn ssh(&mut self, value: Option<Spanned<String>>) -> Option<String> {
+        let at = value.as_ref()?.span().start;
+        self.ssh_at = Some(at);
+        let text = self.text("ssh", value)?;
+        match ssh_target(&text) {
+            Ok(_) => Some(text),
+            Err(why) => {
+                self.key_error("ssh", at, &why);
+                None
+            }
         }
     }
 }
@@ -745,6 +815,7 @@ mod tests {
                             key: "/certs/me.key".to_owned(),
                         }),
                         keyring: true,
+                        ssh: None,
                     }),
                     read_only: true,
                     commit: CommitMode::Auto,
@@ -791,6 +862,7 @@ mod tests {
                 ca: None,
                 client: None,
                 keyring: false,
+                ssh: None,
             }
         );
         assert!(parse("").is_empty());
@@ -934,6 +1006,67 @@ mod tests {
         assert_eq!(
             errors("[connections.a]\nengine = \"sqlite\"\npath = \"a.db\"\n"),
             [":3: connections.a.path: not a path from / or ~/"]
+        );
+    }
+
+    #[test]
+    fn ssh_takes_a_host_and_the_host_defaults_to_its_loopback() {
+        let databases = parse(
+            "[connections.a]\nengine = \"postgres\"\nssh = \"bastion\"\nuser = \"me\"\n\
+             [connections.b]\nengine = \"mysql\"\nssh = \"ssh://deploy@bastion:2222\"\n\
+             host = \"db.internal\"\nuser = \"me\"\n\
+             [connections.c]\nengine = \"postgres\"\nssh = \"deploy@bastion\"\nhost = \"db\"\nuser = \"me\"\n",
+        );
+        let server = |name| match databases.get(name).map(|c| &c.place) {
+            Some(Place::Server(server)) => server.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(server("a").host, SSH_HOST);
+        assert_eq!(server("a").ssh.as_deref(), Some("bastion"));
+        let b = server("b")
+            .ssh_target()
+            .unwrap_or_else(|| panic!("no target"));
+        assert_eq!(
+            (b.user.as_deref(), b.host.as_str(), b.port),
+            (Some("deploy"), "bastion", Some(2222))
+        );
+        assert_eq!(server("b").host, "db.internal");
+        let c = server("c")
+            .ssh_target()
+            .unwrap_or_else(|| panic!("no target"));
+        assert_eq!(
+            (c.user.as_deref(), c.host.as_str()),
+            (Some("deploy"), "bastion")
+        );
+    }
+
+    #[test]
+    fn ssh_is_refused_with_a_path_a_socket_or_sqlite() {
+        assert_eq!(
+            errors(&postgres("ssh = \"ssh://h/srv\"")),
+            [
+                ":5: connections.a.ssh: \"ssh://h/srv\" has a path; use host, user@host or ssh://[user@]host[:port]"
+            ]
+        );
+        assert_eq!(
+            errors(&postgres("ssh = \"h:x\"")),
+            [":5: connections.a.ssh: \"h:x\": \"x\" is not a port"]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"postgres\"\nhost = \"/run/postgresql\"\nuser = \"me\"\nssh = \"h\"\n"
+            ),
+            [":5: connections.a.ssh: not used with a socket"]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"mysql\"\nsocket = \"/run/m.sock\"\nuser = \"me\"\nssh = \"h\"\n"
+            ),
+            [":5: connections.a.ssh: not used with socket"]
+        );
+        assert_eq!(
+            errors("[connections.a]\nengine = \"sqlite\"\npath = \"/a.db\"\nssh = \"h\"\n"),
+            [":4: connections.a.ssh: not for engine \"sqlite\""]
         );
     }
 

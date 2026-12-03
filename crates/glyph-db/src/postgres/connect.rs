@@ -239,6 +239,33 @@ async fn connect_now(
     notices: &Notices,
     read_only: bool,
 ) -> Result<(Live, String), Refused> {
+    let through = |refused: Refused| match (&server.tunnel, refused) {
+        (Some(tunnel), Refused::Other(error)) if error.code.is_none() => {
+            let message = error.message;
+            let prefix = format!("cannot connect to {}, port {}", server.host, server.port);
+            let rest = message
+                .strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_prefix(": "))
+                .unwrap_or(&message);
+            Refused::Other(Error::new(format!(
+                "{prefix} through {}: {rest}",
+                tunnel.ssh
+            )))
+        }
+        (_, refused) => refused,
+    };
+    connect_with(server, account, password, notices, read_only)
+        .await
+        .map_err(through)
+}
+
+async fn connect_with(
+    server: &Server,
+    account: &Account,
+    password: Option<&Password>,
+    notices: &Notices,
+    read_only: bool,
+) -> Result<(Live, String), Refused> {
     let mode = tls::mode(server, account.is_loopback());
     let host = server.host.trim_start_matches('[').trim_end_matches(']');
     let tls = match mode {
@@ -262,7 +289,19 @@ async fn connect_now(
     if let Some(password) = password {
         config.password(password.bytes());
     }
-    let (socket, address) = open_any(host, server.port).await.map_err(Refused::Other)?;
+    let (socket, address) = match &server.tunnel {
+        Some(tunnel) => {
+            let address = Address::Unix(tunnel.socket.clone());
+            let socket = open(&address).await.map_err(|err| {
+                Refused::Other(Error::new(format!(
+                    "cannot connect to {host}, port {}: {err}",
+                    server.port
+                )))
+            })?;
+            (socket, address)
+        }
+        None => open_any(host, server.port).await.map_err(Refused::Other)?,
+    };
     let state = State::default();
     let encrypted = Arc::new(AtomicBool::new(false));
     let notices_left = Arc::new(AtomicUsize::new(NOTICES));

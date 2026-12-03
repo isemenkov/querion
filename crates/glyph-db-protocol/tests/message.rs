@@ -7,7 +7,7 @@ use glyph_db_protocol::{
     Access, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
     ERROR_LIMIT, Error, FilePath, FromHelper, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin,
     PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target,
-    TlsMode, ToHelper, Transaction, decode, encode, encode_wiped, fit_row, row_weight,
+    TlsMode, ToHelper, Transaction, Tunnel, decode, encode, encode_wiped, fit_row, row_weight,
 };
 use proptest::prelude::*;
 use zeroize::Zeroizing;
@@ -85,6 +85,7 @@ fn every_message_round_trips() {
                 ca: None,
                 client: None,
                 keyring: false,
+                tunnel: None,
             }),
             access: Access::default(),
         },
@@ -100,9 +101,13 @@ fn every_message_round_trips() {
                 ca: Some(FilePath(odd.clone())),
                 client: Some(ClientCertificate {
                     cert: FilePath("/a".into()),
-                    key: FilePath(odd),
+                    key: FilePath(odd.clone()),
                 }),
                 keyring: true,
+                tunnel: Some(Tunnel {
+                    ssh: "deploy@bastion".to_owned(),
+                    socket: odd,
+                }),
             }),
             access: Access::default(),
         },
@@ -115,6 +120,10 @@ fn every_message_round_trips() {
         ToHelper::Cancel { run },
         ToHelper::CloseRun { run },
         ToHelper::CloseSession { session },
+        ToHelper::Lose {
+            session,
+            reason: "the ssh connection to bastion ended".to_owned(),
+        },
         ToHelper::SetCommit {
             session,
             commit: Commit::Auto,

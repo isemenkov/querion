@@ -20,6 +20,7 @@ RUN apt-get update \
       fonts-noto-color-emoji \
       fonts-noto-core \
       openssh-client \
+      openssh-server \
       openssh-sftp-server \
       openssl \
       postgresql-common \
@@ -30,7 +31,9 @@ RUN apt-get update \
       libc6-dbg \
  && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
  && apt-get install -y --no-install-recommends postgresql mariadb-server mariadb-client \
- && rm -rf /var/lib/apt/lists/* /var/lib/mysql/*
+ && rm -rf /var/lib/apt/lists/* /var/lib/mysql/* \
+ && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub \
+ && install -d -m 755 /run/sshd
 
 RUN rustup component add clippy rustfmt rust-analyzer rust-src
 

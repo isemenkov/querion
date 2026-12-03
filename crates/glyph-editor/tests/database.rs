@@ -1467,6 +1467,7 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
             "engine  postgres",
             "host  missing",
             "port  5432",
+            "ssh  none, this machine",
             "user  missing",
             "database  the user's name",
             "tls  verify; prefer for this machine",
@@ -2006,6 +2007,56 @@ fn a_url_is_asked_in_secret_and_fills_the_form() {
         Some(
             "URL not taken: the URL's scheme is not taken; postgres, mysql, mariadb and sqlite are"
         )
+    );
+}
+
+#[test]
+fn a_remote_glyph_s_env_reaches_its_hosts_through_the_project_s_target() {
+    let mut editor = new_server();
+    let target =
+        Target::parse(b"ssh://deploy@box:2222/srv/shop").unwrap_or_else(|err| panic!("{err}"));
+    editor.set_remote(Some(&target));
+    key(&mut editor, "A-v");
+    let id = requests_of(&mut editor, |request| match request {
+        Request::DatabaseEnv { id, .. } => Some(id),
+        _ => None,
+    });
+    editor.database_env_read(
+        id[0],
+        Ok(Answer::new(
+            "DB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_USERNAME=app\n".to_owned(),
+        )),
+    );
+    assert_eq!(
+        editor.message(),
+        Some("filled from .env; reached through ssh://deploy@box:2222")
+    );
+    let rows = form_rows(&editor);
+    assert!(
+        rows.contains(&"ssh  ssh://deploy@box:2222".to_owned()),
+        "{rows:?}"
+    );
+    assert!(rows.contains(&"host  127.0.0.1".to_owned()), "{rows:?}");
+}
+
+#[test]
+fn tab_in_the_form_s_ssh_completes_the_host_after_the_user() {
+    let mut editor = new_server();
+    select_field(&mut editor, "ssh");
+    let _ = editor.take_requests();
+    key(&mut editor, "ret");
+    let seq = requests_of(&mut editor, |request| match request {
+        Request::SshHosts { seq } => Some(seq),
+        _ => None,
+    });
+    editor.set_ssh_hosts(seq[0], vec!["bastion".to_owned(), "db1".to_owned()]);
+    type_text(&mut editor, "deploy@ba");
+    key(&mut editor, "tab");
+    key(&mut editor, "ret");
+    assert!(
+        form_rows(&editor).contains(&"ssh  deploy@bastion".to_owned()),
+        "{:?}",
+        form_rows(&editor)
     );
 }
 
