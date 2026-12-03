@@ -254,7 +254,8 @@ no swap, and the script refuses to run without a cgroup memory limit
 unless given `--no-memory-limit`. Each worker builds in the `target/`
 of its own copy under `/tmp` (`CARGO_TARGET_DIR` unset; a shared one
 makes parallel workers test each other's builds) and tests under the
-nextest `mutants` profile (fail-fast, 20 s per test: `period = "10s"`,
+nextest `mutants` profile (stops at the first failure and terminates
+the tests still running, `terminate = "immediate"`; 20 s per test: `period = "10s"`,
 `terminate-after = 2`) with CPUs / jobs test threads. A test over the
 limit fails the baseline (the tests without mutations), so no mutant is
 tested; `docker/ci.sh` therefore runs `ci/slow-tests.sh` on the JUnit
@@ -272,6 +273,35 @@ and is stopped with SIGINT (keeping `mutants.out/`) when `/tmp` falls
 under 1 GiB free. Afterwards it prints how many processes the memory
 limit killed and explains exit codes 2 (missed), 3 (timeout) and 4
 (baseline failed).
+
+Each test process also runs under its own data limit (`RLIMIT_DATA`,
+2 GiB), so a mutant that loops while allocating aborts with "memory
+allocation of N bytes failed" (a failure, so the mutant is caught)
+instead of filling the container, where the kernel may kill another
+worker's `rustc`, linker or test and leave that worker's mutant
+untested. The script sets `CARGO_TARGET_<host triple>_RUNNER` to
+`docker/test-limit.sh`, which runs each test binary (not `rustc` or
+build scripts) under `prlimit --data`, or `ulimit -d` without
+`prlimit`; it refuses to run when that runner is already set.
+`RLIMIT_DATA` counts the heap and private writable mappings but not
+reserved address space such as glibc's 64 MiB thread arenas, which a
+low `RLIMIT_AS` would count against healthy threaded tests. The limit
+is the largest peak RSS of a test process without mutations, times 2,
+rounded up to whole GiB, at least 2 GiB: 568 MiB on 2026-12-03
+(`glyph-editor`
+`labels::a_document_without_whole_file_features_still_labels`).
+`MUTANTS_TEST_MEM=<GiB>` overrides it. To measure again, run the pure
+crates' tests (`cargo nextest run --profile mutants -p <crate> …`) in
+the dev container with the runner set and
+`GLYPH_TEST_DATA=measure:<file>`: the runner then sets no limit and
+appends each test's peak RSS in KiB (`ru_maxrss` of `wait4`, from
+`python3`) and command line to the file. cargo-mutants has no
+baseline-only run, and a measuring mutation run would count the
+mutants' tests too. After a run the script counts the tests that
+aborted on the limit. Without the immediate termination a mutant that
+one test fails at once would still wait for a test leaking slowly in
+parallel, which reaches the limit only after cargo-mutants' 20 s
+timeout and turns the caught mutant into a timeout.
 
 Missed mutants are listed in `mutants.out/missed.txt`. Each one is
 either killed by a test that checks the behaviour it breaks, removed by

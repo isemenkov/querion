@@ -16,6 +16,9 @@ reserve=$((2048 * mib))
 floor=$((1024 * mib))
 max_jobs=8
 cpus_per_job=4
+# Largest peak RSS of a test process without mutations (568 MiB, 2026-12-03),
+# times 2, rounded up to whole GiB: MUTANTS_TEST_MEM overrides it.
+test_memory_gib=2
 cgroup=/sys/fs/cgroup
 
 gib() {
@@ -104,6 +107,22 @@ if [ "$lists" = false ]; then
     fi
 fi
 
+host=$(rustc -vV | awk '/^host:/ { print $2 }')
+runner_var=CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$host")_RUNNER
+if [ -n "${!runner_var:-}" ]; then
+    echo "$runner_var is already set; mutants runs each test under its own runner to limit its memory" >&2
+    exit 1
+fi
+test_memory=${MUTANTS_TEST_MEM:-$test_memory_gib}
+case "$test_memory" in
+    '' | *[!0-9]* | 0)
+        echo "MUTANTS_TEST_MEM must be a whole number of GiB, not $test_memory" >&2
+        exit 2
+        ;;
+esac
+test_data=$((test_memory * 1024 * mib))
+echo "data memory limit per test process: $test_memory GiB"
+
 threads=$((cpus / jobs > 1 ? cpus / jobs : 1))
 echo "$(gib "$free") free in $tmp; jobs: $jobs, test threads per job: $threads"
 
@@ -117,6 +136,7 @@ echo "\$ ${command[*]}"
 # Parallel workers sharing one target dir test each other's builds: each
 # copy of the tree needs its own.
 env -u CARGO_TARGET_DIR NEXTEST_PROFILE=mutants NEXTEST_TEST_THREADS="$threads" \
+    "$runner_var=$(cd "$(dirname "$0")" && pwd)/test-limit.sh" GLYPH_TEST_DATA="$test_data" \
     "${command[@]}" &
 pid=$!
 
@@ -149,6 +169,17 @@ fi
 kills=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null || true)
 if [ -n "$kills" ] && [ "$kills" -gt 0 ]; then
     echo "the memory limit killed $kills processes; their mutants show as caught or unviable"
+fi
+# A test that nextest already stopped for its time may still abort on the
+# limit while it is terminated; its mutant counts as a timeout.
+aborts=0
+for log in mutants.out/log/*.log; do
+    if [ -e "$log" ] && grep -q "memory allocation of .* failed" "$log" && ! grep -q "TIMEOUT" "$log"; then
+        aborts=$((aborts + 1))
+    fi
+done
+if [ "$aborts" -gt 0 ]; then
+    echo "$aborts tests ran out of their $test_memory GiB; their mutants count as caught"
 fi
 if [ "$low_disk" = true ]; then
     echo "stopped: less than $(gib "$floor") free for the mutants' copies; mutants.out/ keeps the mutants tested so far" >&2

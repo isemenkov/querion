@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.23] - 2026-12-03 (untagged)
+
+### Changed
+
+- Mutation runs limit the data memory of each test process to 2 GiB
+  (`MUTANTS_TEST_MEM` to change it). A mutant that loops while
+  allocating now fails on its own once it holds 2 GiB instead of
+  filling the container until the kernel kills a process, possibly
+  another worker's build or test.
+- Mutation runs terminate the tests still running once one test fails,
+  so a caught mutant no longer waits for a slow or leaking test and
+  can't turn into a timeout.
+
 ## [0.12.22] - 2026-12-03 (untagged)
 
 ### Changed

@@ -130,7 +130,8 @@ flaky tests first.
 `docker/mutants.sh`: `glyph-core`, `glyph-editor`, `glyph-config`,
 `glyph-db-protocol`, `glyph-lsp`, `glyph-remote`, `glyph-sql`,
 `glyph-syntax`) with memory capped at 90% of the host's
-(`MUTANTS_MEM_PERCENT`). How to read its output: [testing](architecture/testing.md#mutation-testing).
+(`MUTANTS_MEM_PERCENT`), and each test process's data memory at
+2 GiB (`MUTANTS_TEST_MEM`). How to read its output: [testing](architecture/testing.md#mutation-testing).
 
 Mutation runs take hours. Every run, a due one included, starts only
 after the maintainer approves it: name the run (changed crates, diff,

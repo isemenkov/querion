@@ -115,10 +115,10 @@ uninstall-files:
 pkg: ## Arch package of HEAD built and checked in the Arch container, to target/pkg/
 	docker compose run --rm arch docker/arch/pkg.sh
 
-mutants: ## Mutation run over the pure crates (ARGS="--changed-since last": those changed since the last run), memory capped at MUTANTS_MEM_PERCENT (90)% of the host's: ARGS="..."
+mutants: ## Mutation run over the pure crates (ARGS="--changed-since last": those changed since the last run), memory capped at MUTANTS_MEM_PERCENT (90)% of the host's and each test's data at MUTANTS_TEST_MEM (2) GiB: ARGS="..."
 	@kib=$$(awk -v p=$(MUTANTS_MEM_PERCENT) '/^MemTotal:/ { printf "%d", $$2 * p / 100 }' /proc/meminfo); \
 	echo "memory limit $$(awk -v k=$$kib 'BEGIN { printf "%.1f", k / 1048576 }') GiB ($(MUTANTS_MEM_PERCENT)% of the host's), no swap"; \
-	MUTANTS_MEM=$${kib}k docker compose run --rm mutants docker/mutants.sh $(ARGS)
+	MUTANTS_MEM=$${kib}k docker compose run --rm -e MUTANTS_TEST_MEM mutants docker/mutants.sh $(ARGS)
 
 run: ## Run the editor on the host Wayland session: ARGS="<file>"
 	$(GUI) sh -c 'cargo build -p glyph-db && exec cargo run -p glyph -- "$$@"' sh $(ARGS)
