@@ -366,6 +366,24 @@ fn the_grid_breadcrumbs_name_the_connection_and_the_statement() {
 }
 
 #[test]
+fn the_grid_breadcrumbs_say_read_only_and_their_statement_opens_nothing() {
+    let (mut editor, _) = people();
+    let view = editor.focused();
+    let crumbs = editor.breadcrumbs(view);
+    assert_eq!(crumbs.map(|c| c.read_only), Some(true));
+    assert_eq!(
+        editor.click_breadcrumb(
+            view,
+            glyph_editor::BreadcrumbPart::Symbol(0),
+            Instant::now()
+        ),
+        Ok(true)
+    );
+    assert!(editor.picker().is_none());
+    assert_eq!(editor.message(), None);
+}
+
+#[test]
 fn cell_keys_select_whole_cells() {
     let (mut editor, _) = people();
     key(&mut editor, "tab");

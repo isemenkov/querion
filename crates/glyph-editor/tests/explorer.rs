@@ -513,6 +513,11 @@ fn previews_show_a_file_and_list_a_directory() {
         editor.picker_preview().map(|pane| pane.body),
         Some(PreviewBody::Loading)
     ));
+    let start = Instant::now();
+    editor.tick_activities(start);
+    assert!(!editor.preview_loading());
+    editor.tick_activities(start + glyph_editor::LOADER_DELAY);
+    assert!(editor.preview_loading());
     let listing = PreviewFile::Listing("main.rs\n".to_owned());
     assert!(editor.preview_result(*id, *generation, path.clone(), listing));
     let pane = editor

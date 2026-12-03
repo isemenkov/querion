@@ -313,6 +313,25 @@ fn the_server_answers_and_an_empty_or_failed_answer_asks_the_tree() {
 }
 
 #[test]
+fn a_server_answer_to_the_trees_ask_is_dropped() {
+    let (mut editor, _) = editor(at("f: u8"));
+    let request = ask(&mut editor);
+    assert!(matches!(request, Request::SyntaxSymbols { .. }));
+    assert!(!editor.document_symbols_result(seq_of(&request), Ok(server_nodes())));
+    assert_eq!(chain(&editor), Vec::<String>::new());
+    assert!(answer_tree(&mut editor, request));
+    assert_eq!(chain(&editor), ["a", "S", "f"]);
+}
+
+#[test]
+fn the_setting_reads_back() {
+    let (mut editor, _) = editor(0);
+    assert!(editor.breadcrumbs_on());
+    editor.set_breadcrumbs(false);
+    assert!(!editor.breadcrumbs_on());
+}
+
+#[test]
 fn a_server_answer_replaces_the_trees() {
     let (mut editor, doc) = editor(at("fn new"));
     served(&mut editor, doc, true);

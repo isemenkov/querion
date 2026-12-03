@@ -339,6 +339,10 @@ fn servers_without_rules_get_kind_colors() {
         Rules::RustAnalyzer
     );
     assert_eq!(Rules::for_server("gopls"), Rules::Gopls);
+    assert_eq!(
+        Rules::for_server("lua-language-server"),
+        Rules::LuaLanguageServer
+    );
     assert_eq!(Rules::for_server("intelephense.exe"), Rules::Intelephense);
 }
 
@@ -374,6 +378,23 @@ fn an_unreadable_detail_a_long_line_or_a_parse_error_falls_back_to_kind_colors()
     let mut wrong_grammar = Shown::new(&method("fn(&mut self, T)"), on(Rules::RustAnalyzer));
     wrong_grammar.highlight(Some(Grammar::Json));
     assert!(kind_only(&wrong_grammar));
+    let var = |label: &str, detail: String| CompletionItem {
+        source: Source::Server,
+        kind: Some(6),
+        detail: Some(detail),
+        ..item(label)
+    };
+    let array = |digits: usize| var("x", format!("[u8; {}]", "9".repeat(digits)));
+    let digits = completion_style::CODE_LIMIT - "let x: [u8; ];".len();
+    let mut fits = Shown::new(&array(digits), on(Rules::RustAnalyzer));
+    fits.highlight(Some(Grammar::Rust));
+    assert!(look(&fits).3.contains(&("u8".to_owned(), "type.builtin")));
+    let mut over = Shown::new(&array(digits + 1), on(Rules::RustAnalyzer));
+    over.highlight(Some(Grammar::Rust));
+    assert_eq!(look(&over).3, colors(&[("x", "variable")]));
+    let mut not_a_name = Shown::new(&var("1x", "int".to_owned()), on(Rules::Gopls));
+    not_a_name.highlight(Some(Grammar::Go));
+    assert_eq!(look(&not_a_name).0, "1x");
     let mut no_grammar = Shown::new(&method("fn(&mut self, T)"), on(Rules::RustAnalyzer));
     no_grammar.highlight(None);
     assert!(!no_grammar.pending());

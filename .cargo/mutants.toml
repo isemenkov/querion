@@ -126,4 +126,42 @@ exclude_re = [
     'replace match guard (moved\.at == at|at == 0) with false in Inner::get$',
     'layers\.rs:268:25: replace <= with > in Inner::replay$',
     'layers\.rs:\d+:29: replace > with (<|>=) in Inner::replay$',
+    # An identity change moves no symbol, and without symbols there is nothing to move.
+    'breadcrumbs\.rs:\d+:36: replace \|\| with && in SymbolCache::edited$',
+    # A new server forgets the request out, and an answer for an older text asks again, so marking the version asked while one is out changes nothing.
+    'breadcrumbs\.rs:\d+:25: replace && with \|\| in Editor::queue_breadcrumb_symbols$',
+    # Without a tree, asking the tree asks nothing.
+    'replace match guard tree with true in Editor::breadcrumbs_server_result$',
+    # Every version raise follows an edit, which moves or drops the scanned lines; dropped or stale-marked ones are only scanned again.
+    'replace match guard at == version with (true|false) in ColorState::edited$',
+    'colors\.rs:\d+:50: replace \+ with \* in ColorState::edited$',
+    # Server colors come only from an answer to an ask, so a document never asked has none to forget.
+    'colors\.rs:\d+:50: delete ! in Editor::queue_document_colors$',
+    # One value joined with nothing is itself.
+    'commands\.rs:\d+:45: replace > with >= in paste_register$',
+    # Mapping chunks or rebuilding them gives the same edges; these only move the point where one replaces the other, or build a chunk more.
+    'code_block\.rs:\d+:42: replace \* with /$',
+    'code_block\.rs:\d+:26: replace > with (==|>=) in Edges::edited$',
+    'code_block\.rs:\d+:20: replace < with <= in Edges::ranges$',
+    # A chunk starting at the line holds it, so it is found before one is built.
+    'code_block\.rs:\d+:36: replace > with >= in Edges::chunk$',
+    # An identity change maps nothing, and with nothing kept there is nothing to map.
+    'code_block\.rs:\d+:34: replace \|\| with && in Edges::edited$',
+    # The line signatures are spliced with every edit, so they always have the text's lines; the mutant only drops them to be measured again.
+    'code_block\.rs:\d+:44: replace != with == in Edges::edit_by_indent$',
+    # Past the last line is blank either way. A block from `low`, or one ending at `high`, whose start is shallower than every line between keeps them through the edit.
+    'code_block\.rs:\d+:(27|33): replace < with <= in Edges::map_by_indent$',
+    'code_block\.rs:\d+:28: replace > with >= in Edges::map_by_indent$',
+    # A range ending in the edit, or one split by a line at its start's indent, is kept only by chunks past the edit or above it, whose lines see the same ends.
+    'code_block\.rs:\d+:21: replace && with \|\| in Edges::map_by_indent$',
+    'code_block\.rs:\d+:74: replace < with <= in Edges::map_by_indent$',
+    # The shifted indent's lowest bit is zero; only an indent past 2^31 cells reaches the fallback.
+    'replace \| with \^ in Sig::packed$',
+    'replace - with \+ in Sig::packed$',
+    # Blocks end after a non-space byte, so their last byte and their end are on one line.
+    'code_block\.rs:\d+:95: replace - with / in scan$',
+    # Both scans give blocks of two or more lines, and edits move ends only past their starts.
+    'replace match guard lines\.start\(\) == lines\.end\(\) with false in drawn_end$',
+    # The line past the text reads as blank.
+    'code_block\.rs:\d+:16: replace < with <= in indent_blocks$',
 ]

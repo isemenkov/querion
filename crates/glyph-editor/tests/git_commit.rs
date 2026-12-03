@@ -222,6 +222,17 @@ fn an_open_message_is_named_to_the_job_and_kept() {
 }
 
 #[test]
+fn the_message_breadcrumbs_name_the_job_without_its_path() {
+    let mut editor = editor();
+    opened(&mut editor, "git_commit");
+    let crumbs = editor
+        .breadcrumbs(editor.focused())
+        .unwrap_or_else(|| panic!("no breadcrumbs"));
+    assert_eq!(crumbs.file, "commit");
+    assert_eq!((crumbs.dirs.len(), crumbs.icon), (0, None));
+}
+
+#[test]
 fn the_message_takes_the_git_commit_language_when_configured() {
     let mut editor = editor();
     let user = Languages::parse(

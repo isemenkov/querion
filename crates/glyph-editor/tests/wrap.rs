@@ -91,6 +91,16 @@ fn line_moves_walk_rows_and_keep_their_x() {
 }
 
 #[test]
+fn line_moves_find_the_row_of_a_cursor_past_the_first_line() {
+    let mut editor = editor_with("abcdefghi\naaaa bbbb cccc dddd eeee\n", 10, 10);
+    place(&mut editor, 12);
+    run(&mut editor, "move_line_down", 1);
+    assert_eq!(cursor(&editor), 22);
+    run(&mut editor, "move_line_up", 1);
+    assert_eq!(cursor(&editor), 12);
+}
+
+#[test]
 fn a_short_row_keeps_the_wanted_x_for_the_next() {
     let mut editor = editor_with("aaaaaaaa x\nb\naaaaaaaaaa\n", 10, 10);
     place(&mut editor, 7);

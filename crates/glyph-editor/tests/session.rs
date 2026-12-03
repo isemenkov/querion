@@ -237,6 +237,33 @@ fn views_wait_on_an_empty_scratch_and_keep_the_saved_layout() {
 }
 
 #[test]
+fn a_waiting_view_says_after_the_delay_which_file_it_waits_for() {
+    let ws = workspace(
+        split(
+            glyph_editor::SavedAxis::Vertical,
+            vec![
+                SavedLayout::View(view(A, &Selection::point(3))),
+                SavedLayout::View(view(B, &Selection::point(1))),
+            ],
+        ),
+        0,
+    );
+    let (mut editor, _) = restore(ws);
+    let leaves = editor.layout().leaves();
+    let start = std::time::Instant::now();
+    editor.tick_activities(start);
+    assert!(!editor.view_loading(leaves[0]));
+    assert!(editor.tick_activities(start + glyph_editor::LOADER_DELAY));
+    assert!(editor.view_loading(leaves[0]) && editor.view_loading(leaves[1]));
+    assert_eq!(editor.waiting_name(leaves[0]).as_deref(), Some("a.txt"));
+    assert_eq!(editor.waiting_name(leaves[1]).as_deref(), Some("b.txt"));
+    answer(&mut editor, A, "a\n");
+    assert!(editor.tick_activities(start + glyph_editor::LOADER_DELAY * 2));
+    assert!(!editor.view_loading(leaves[0]) && editor.view_loading(leaves[1]));
+    assert_eq!(editor.waiting_name(leaves[0]), None);
+}
+
+#[test]
 fn a_shorter_file_clamps_and_fits_the_selection() {
     let ws = workspace(
         SavedLayout::View(SavedView {

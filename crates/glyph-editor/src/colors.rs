@@ -733,6 +733,14 @@ mod tests {
         assert_eq!(found("rgb(nope)", &ALL), []);
         let long = format!("rgb(255,{}0,0)", " ".repeat(FUNCTION_LIMIT));
         assert_eq!(found(&long, &ALL), []);
+        let fits = format!("rgb(255,{}0,0)", " ".repeat(FUNCTION_LIMIT - 12));
+        assert_eq!(fits.len(), FUNCTION_LIMIT);
+        assert_eq!(one(&fits), Some([0xff, 0, 0, 0xff]));
+        let late = format!("{}rgb(255, 0, 0)", "x ".repeat(FUNCTION_LIMIT));
+        assert_eq!(
+            found(&late, &ALL),
+            [(2 * FUNCTION_LIMIT, [0xff, 0, 0, 0xff])]
+        );
         assert_eq!(found("rgb(255, 0, 0)", &[ColorFormat::Hex]), []);
     }
 

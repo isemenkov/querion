@@ -429,7 +429,7 @@ pub(crate) fn detect_line_ending(text: RopeSlice<'_>) -> LineEnding {
     }
 }
 
-const fn fits_whole_file(len_bytes: usize) -> bool {
+pub(crate) const fn fits_whole_file(len_bytes: usize) -> bool {
     len_bytes <= WHOLE_FILE_LIMIT
 }
 

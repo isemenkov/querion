@@ -665,7 +665,7 @@ impl Edges {
                 } else if start > high {
                     ranges.push(lines.shift(start)..=lines.shift(end));
                 } else if start < low
-                    && end > high
+                    || /* ~ changed by cargo-mutants ~ */ end > high
                     && old_sig(start).indent.is_some_and(|indent| indent < floor)
                 {
                     ranges.push(start..=lines.shift(end));
@@ -1797,5 +1797,266 @@ mod tests {
         check(&mut sigs, 0..=0, vec![5]);
         assert!(!sigs.splice(0..=sigs.len(), &[]));
         assert!(sigs.leaves.len() <= 2);
+    }
+
+    #[test]
+    fn a_splice_merges_a_small_leaf_with_a_neighbour() {
+        let filled = |len: usize| {
+            let mut sigs = Sigs::new(len);
+            for line in 0..len {
+                sigs.set(line, u32::try_from(line).unwrap_or(0));
+            }
+            sigs
+        };
+        let all = |sigs: &Sigs| -> Vec<u32> {
+            (0..sigs.len()).filter_map(|line| sigs.get(line)).collect()
+        };
+        let mut sigs = filled(1500);
+        assert!(sigs.splice(0..=1023, &[7; 10]));
+        let mut want = vec![7; 10];
+        want.extend(1024..1500);
+        assert_eq!(all(&sigs), want);
+        assert_eq!(sigs.leaves.len(), 1, "merged with the next leaf");
+        let mut sigs = filled(1500);
+        assert!(sigs.splice(1024..=1499, &[7; 10]));
+        let mut want: Vec<u32> = (0..1024).collect();
+        want.extend([7; 10]);
+        assert_eq!(all(&sigs), want, "merged with the leaf before");
+        let mut sigs = filled(1536);
+        assert!(sigs.splice(0..=1023, &[7; 512]));
+        assert_eq!(sigs.leaves.len(), 2, "half a leaf stays its own");
+        let mut sigs = filled(1500);
+        assert!(sigs.splice(5..=6, &[1]));
+        let mut want: Vec<u32> = (0..1500).collect();
+        want.splice(5..=6, [1]);
+        assert_eq!(all(&sigs), want);
+    }
+
+    #[test]
+    fn a_chunk_is_built_once() {
+        let fixture = Fixture::new(&functions(14), true);
+        fixture.touch(0..64);
+        assert_eq!(fixture.edges.borrow().built, 1);
+        fixture.touch(0..64);
+        assert_eq!(fixture.edges.borrow().built, 1);
+        fixture.touch(64..65);
+        assert_eq!(fixture.edges.borrow().built, 2);
+    }
+
+    #[test]
+    fn turning_blocks_off_or_a_new_tab_width_drops_the_edges() {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str(&"a\n    b\n".repeat(50)), None);
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        let holds = |editor: &Editor| {
+            if let Some(edges) = editor.block_edges(&editor.views[&view]) {
+                edges.at(10);
+            }
+            editor.documents[&doc].block_edges.borrow().holds()
+        };
+        assert!(holds(&editor));
+        editor.set_code_blocks(false);
+        assert!(!editor.documents[&doc].block_edges.borrow().holds());
+        editor.set_code_blocks(true);
+        assert!(holds(&editor));
+        editor.set_tab_width(4);
+        assert!(editor.documents[&doc].block_edges.borrow().holds());
+        editor.set_tab_width(8);
+        assert!(!editor.documents[&doc].block_edges.borrow().holds());
+    }
+
+    fn chunk_lines(fixture: &Fixture) -> Vec<Range<usize>> {
+        let mut lines: Vec<Range<usize>> = fixture
+            .edges
+            .borrow()
+            .chunks
+            .iter()
+            .map(|chunk| chunk.lines.clone())
+            .collect();
+        lines.sort_unstable_by_key(|lines| lines.start);
+        lines
+    }
+
+    #[test]
+    fn kept_chunks_move_with_added_lines_and_new_ones_fill_the_gaps() {
+        let mut fixture = Fixture::new(&functions(14), true);
+        fixture.touch(0..192);
+        let at = fixture.text.line_to_char(64);
+        fixture.edit(vec![Edit::insert(at, "    a();\n    b();\n    c();\n")]);
+        assert_eq!(chunk_lines(&fixture), [0..64, 131..195]);
+        fixture.touch(129..130);
+        assert_eq!(chunk_lines(&fixture), [0..64, 128..131, 131..195]);
+        fixture.assert_fresh("three lines at line 64");
+    }
+
+    #[test]
+    fn same_start_blocks_nest() {
+        let text = Rope::from_str("");
+        let blocks = levels(vec![0..=4, 0..=2], &mut Reader::plain(text.slice(..), 4));
+        let depths: Vec<_> = blocks.iter().map(|block| block.depth).collect();
+        assert_eq!(depths, [1, 2]);
+    }
+
+    #[test]
+    fn a_grammar_without_blocks_gets_them_by_indentation() {
+        let text = Rope::from_str("a\n    b\n    c\nd\n");
+        let mut syntax = Syntax::new(Grammar::MarkdownInline);
+        syntax.set_tree(
+            glyph_syntax::parse(Grammar::MarkdownInline, &text, None)
+                .unwrap_or_else(|| panic!("a tree")),
+        );
+        let cache = RefCell::default();
+        let edges = BlockEdges {
+            edges: &cache,
+            syntax: Some(&syntax),
+            text: &text,
+            tab_width: 4,
+            version: 0,
+        };
+        let lines: Vec<_> = edges
+            .blocks(0..4)
+            .into_iter()
+            .map(|block| block.lines)
+            .collect();
+        assert_eq!(lines, [0..=2]);
+    }
+
+    /// Three functions, one of 700 lines from line 66 to 767, three more.
+    fn long_between_short() -> String {
+        let long = format!("fn long() {{\n{}}}\n", "    call(1, 2);\n".repeat(700));
+        [functions(3), long, functions(3)].concat()
+    }
+
+    impl Fixture {
+        /// A new tree of the same text whose changes from the last are
+        /// the bytes of `lines`.
+        fn renew(&mut self, lines: &[RangeInclusive<usize>]) {
+            let changed: Vec<Range<usize>> = lines
+                .iter()
+                .map(|lines| {
+                    self.text.line_to_byte(*lines.start())..self.text.line_to_byte(lines.end() + 1)
+                })
+                .collect();
+            let syntax = self.syntax.as_mut().unwrap_or_else(|| panic!("a tree"));
+            let old = syntax.tree().map(Tree::id);
+            syntax.set_tree(
+                glyph_syntax::parse(Grammar::Rust, &self.text, None)
+                    .unwrap_or_else(|| panic!("a tree")),
+            );
+            self.edges
+                .get_mut()
+                .reparsed(syntax, &self.text, 4, self.version, old, Some(&changed));
+        }
+    }
+
+    #[test]
+    fn a_new_tree_drops_only_the_chunks_its_changes_meet() {
+        let touched = |fixture: &Fixture| {
+            for start in [0, 64, 384, 768] {
+                fixture.touch(start..start + 64);
+            }
+        };
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[400..=400]);
+        assert_eq!(chunk_lines(&fixture), [0..64, 64..128, 768..832]);
+        fixture.assert_fresh("line 400 changed");
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[700..=700]);
+        assert_eq!(chunk_lines(&fixture), [0..64, 64..128, 384..448, 768..832]);
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[100..=400, 150..=450]);
+        assert_eq!(
+            chunk_lines(&fixture),
+            [0..64, 768..832],
+            "overlapping changes"
+        );
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[130..=130, 700..=700]);
+        assert_eq!(
+            chunk_lines(&fixture),
+            [0..64, 64..128, 384..448, 768..832],
+            "changes far apart"
+        );
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[100..=611]);
+        assert_eq!(
+            chunk_lines(&fixture),
+            [0..64, 768..832],
+            "as many lines as are compared"
+        );
+        fixture.renew(&[100..=612]);
+        assert!(
+            chunk_lines(&fixture).is_empty(),
+            "more lines than are compared"
+        );
+        let mut fixture = Fixture::new(&long_between_short(), true);
+        touched(&fixture);
+        fixture.renew(&[0..=0, 0..=0]);
+        assert_eq!(chunk_lines(&fixture), [64..128, 384..448, 768..832]);
+    }
+
+    #[test]
+    fn a_new_tree_after_one_the_edges_never_saw_drops_every_chunk() {
+        let mut fixture = Fixture::new(&functions(14), true);
+        fixture.touch(0..300);
+        let (kept, built) = (fixture.kept(), fixture.edges.borrow().built);
+        fixture.reparse();
+        assert_eq!(fixture.kept(), kept, "the same text");
+        fixture.touch(0..300);
+        assert_eq!(fixture.edges.borrow().built, built);
+        let syntax = fixture.syntax.as_ref().unwrap_or_else(|| panic!("a tree"));
+        for (version, tree) in [
+            (fixture.version, Some(u64::MAX)),
+            (fixture.version + 5, syntax.tree().map(Tree::id)),
+        ] {
+            fixture.touch(0..300);
+            fixture
+                .edges
+                .borrow_mut()
+                .reparsed(syntax, &fixture.text, 4, version, tree, Some(&[]));
+            assert_eq!(fixture.kept(), 0, "version {version}, tree {tree:?}");
+        }
+    }
+
+    #[test]
+    fn an_indent_change_on_lines_never_read_keeps_the_chunks_around_it() {
+        let source = format!("a:\n{}c\n", "    b\n".repeat(300));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(0..64);
+        let at = fixture.text.line_to_char(200);
+        fixture.edit(vec![Edit::insert(at, "    ")]);
+        assert_eq!(fixture.kept(), 1, "deeper");
+        fixture.assert_fresh("line 200 deeper");
+        let away: Vec<Range<usize>> = chunk_lines(&fixture)
+            .into_iter()
+            .filter(|lines| !lines.contains(&200) && lines.start != 201)
+            .collect();
+        assert!(!away.is_empty());
+        fixture.edit(vec![Edit::delete(at, at + 4)]);
+        assert_eq!(chunk_lines(&fixture), away, "back");
+        fixture.assert_fresh("line 200 back");
+    }
+
+    #[test]
+    fn an_indent_change_keeps_chunks_of_blocks_around_and_beside_it() {
+        let source = format!(
+            "{}a:\n{}{}",
+            "x:\n    y\n".repeat(30),
+            "    b\n".repeat(300),
+            "z:\n    w\n".repeat(30)
+        );
+        let mut fixture = Fixture::new(&source, false);
+        for start in [0, 256, 384] {
+            fixture.touch(start..start + 64);
+        }
+        let at = fixture.text.line_to_char(200);
+        fixture.edit(vec![Edit::insert(at, "    ")]);
+        assert_eq!(chunk_lines(&fixture), [0..64, 256..320, 384..448]);
+        fixture.assert_fresh("line 200 deeper");
     }
 }

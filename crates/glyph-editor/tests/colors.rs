@@ -246,3 +246,92 @@ fn edits_rescan_the_lines_they_touch_and_move_the_others() {
         [(2, RED), (12, [0, 0xff, 0, 0xff]), (20, BLUE)]
     );
 }
+
+#[test]
+fn the_setting_reads_back() {
+    let mut editor = file_editor(Mode::Normal, "#[a|]#", "/w/a.rs");
+    assert!(editor.color_preview());
+    editor.set_color_preview(false);
+    assert!(!editor.color_preview());
+}
+
+#[test]
+fn a_new_language_rescans_by_its_formats() {
+    let mut editor = file_editor(Mode::Normal, "#[a|]# red", "/w/a.css");
+    assert_eq!(swatches(&mut editor), [(2, RED)]);
+    let user = glyph_config::Languages::parse(
+        "[[language]]\nname = \"css\"\ngrammar = \"css\"\nfile-types = [\"css\"]\ncolor-formats = [\"hex\"]\n",
+        std::path::Path::new("languages.toml"),
+        &["css"],
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_languages(glyph_config::Languages::builtin().merged(&user));
+    assert_eq!(swatches(&mut editor), []);
+}
+
+#[test]
+fn an_empty_last_line_shows_the_swatch_at_its_start_and_keeps_it_while_typed_on() {
+    let (mut editor, doc) = served("a #ff0000\n", true);
+    let seq = asked(&mut editor)[0];
+    editor.document_colors_result(doc, seq, vec![(10, Color::rgb(0, 0, 0xff))]);
+    assert_eq!(swatches(&mut editor), [(2, RED), (10, BLUE)]);
+    assert_eq!(
+        editor.set_selection(editor.focused(), Selection::point(10)),
+        Ok(())
+    );
+    editor.set_mode(Mode::Insert);
+    assert_eq!(swatches(&mut editor), [(2, RED), (10, BLUE)]);
+}
+
+/// A second view of the focused document, both `rows` high, the second
+/// scrolled to `top`.
+fn two_views(editor: &mut Editor, rows: usize, top: usize) {
+    let first = editor.focused();
+    let second = editor
+        .split_view(glyph_editor::Axis::Vertical)
+        .unwrap_or_else(|err| panic!("{err}"));
+    for view in [first, second] {
+        editor
+            .set_view_size(view, rows, 80)
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    editor
+        .scroll_view_to(second, top)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor.focus(first).unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[test]
+fn views_far_apart_scan_only_their_own_lines_and_close_ones_once() {
+    let mut text = "#[#ff0000|]#\n".to_owned();
+    for line in 1..400 {
+        text.push_str(if line == 150 || line == 300 {
+            "#0000ff\n"
+        } else {
+            "x\n"
+        });
+    }
+    let mut editor = file_editor(Mode::Normal, &text, "/w/a.rs");
+    two_views(&mut editor, 10, 300);
+    let far = editor.focused_document().text().line_to_char(300);
+    assert_eq!(swatches(&mut editor), [(0, RED), (far, BLUE)]);
+    let mut editor = file_editor(Mode::Normal, &text, "/w/a.rs");
+    two_views(&mut editor, 10, 0);
+    assert_eq!(swatches(&mut editor), [(0, RED)]);
+}
+
+#[test]
+fn every_edit_restarts_the_wait_for_the_server() {
+    let (mut editor, _) = served("a", true);
+    assert_eq!(asked(&mut editor).len(), 1);
+    editor.set_mode(Mode::Insert);
+    let before = Instant::now();
+    keys(&mut editor, "x");
+    asked(&mut editor);
+    let first = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
+    assert!(first >= before + Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(1));
+    keys(&mut editor, "y");
+    asked(&mut editor);
+    assert!(editor.deadline().is_some_and(|due| due > first));
+}

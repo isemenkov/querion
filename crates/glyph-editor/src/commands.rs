@@ -11,7 +11,7 @@ use glyph_core::{
 use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::diagnostic;
-use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
+use crate::document::{LineEnding, fits_whole_file};
 use crate::editor::{Editor, PasteInto};
 use crate::error::EditorError;
 use crate::format;
@@ -1160,7 +1160,7 @@ fn paste_values(
     for text in texts {
         let value = convert_line_endings(text, ending);
         total = total.saturating_add(value.len().saturating_mul(count));
-        if total > WHOLE_FILE_LIMIT {
+        if !fits_whole_file(total) {
             return Err(EditorError::PasteTooLarge);
         }
         values.push(value.repeat(count));

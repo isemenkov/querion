@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.22] - 2026-12-01 (untagged)
+
+### Changed
+
+- The mutants the 2026-11-30 mutation run missed in the editor are
+  covered where a test can show them: new tests for kept code block
+  edges (chunks kept or dropped through edits and new trees, line
+  signatures, turning blocks off and a new tab width), color swatches
+  (function length, server colors at the text's end, views far apart,
+  a new language, the server's debounce), the loader of restored views
+  and previews, breadcrumbs of commit messages and result grids, row
+  moves on wrapped lines and completion styles; the paste size check
+  uses the whole-file limit's own check. The equivalent ones are
+  excluded from mutation runs with their reasons.
+
 ## [0.12.21] - 2026-12-01 (untagged)
 
 ### Changed

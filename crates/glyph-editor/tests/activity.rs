@@ -204,6 +204,7 @@ fn a_question_comes_first_then_a_silent_host_without_a_delay() {
         ("box is not answering", Some(7), true)
     );
     assert_eq!(loader.others, 0, "younger than the delay");
+    assert_eq!(activities.silent(), Some(("box is not answering", 7)));
     activities.set_question(Some("box asks a question".to_owned()));
     activities.tick(start + ms(400));
     let loader = activities.loader().unwrap_or_else(|| panic!("no loader"));
@@ -214,6 +215,7 @@ fn a_question_comes_first_then_a_silent_host_without_a_delay() {
     assert_eq!(loader.others, 1);
     activities.set_question(None);
     activities.set_silent(None);
+    assert_eq!(activities.silent(), None);
     activities.end(A);
     assert!(activities.tick(start + ms(401)), "neither is held");
     assert_eq!(activities.loader(), None);
@@ -252,6 +254,10 @@ fn a_list_says_it_loads_after_the_delay_from_the_first_look() {
     assert!(!editor.tick_activities(start + ms(200)));
     assert!(editor.tick_activities(start + LOADER_DELAY));
     assert!(editor.list_loading() && editor.is_animated());
+    assert!(
+        !editor.tick_activities(start + LOADER_DELAY + ms(50)),
+        "still loading"
+    );
     assert_eq!(editor.activity_deadline(start + LOADER_DELAY), None);
     editor.picker_items(picker, Vec::new(), true);
     editor.close_picker();
