@@ -437,6 +437,11 @@ fn every_message_of_passwords_round_trips() {
         },
         ToHelper::Passwords,
         ToHelper::Forget { item: item() },
+        ToHelper::Store {
+            item: item(),
+            password: answer(b"p\xff"),
+        },
+        ToHelper::Has { item: item() },
     ] {
         round_trip(&message);
     }
@@ -456,6 +461,22 @@ fn every_message_of_passwords_round_trips() {
         FromHelper::Forgotten { item: item() },
         FromHelper::KeyringFailed {
             error: Error::new("no"),
+        },
+        FromHelper::Stored {
+            item: item(),
+            error: None,
+        },
+        FromHelper::Stored {
+            item: item(),
+            error: Some("no keyring is running".to_owned()),
+        },
+        FromHelper::Has {
+            item: item(),
+            kept: Some(true),
+        },
+        FromHelper::Has {
+            item: item(),
+            kept: None,
         },
     ] {
         round_trip(&message);
@@ -477,6 +498,11 @@ fn an_answer_is_hexadecimal_and_hidden_in_debug() {
         format!("{message:?}"),
         "Answer { ask: AskId(1), answer: Some(Answer(..)) }"
     );
+    let store = ToHelper::Store {
+        item: KeyringItem::default(),
+        password: answer(b"hunter2"),
+    };
+    assert!(!format!("{store:?}").contains("hunter2"));
     assert_eq!(*answer(b"x").into_bytes(), b"x");
 }
 

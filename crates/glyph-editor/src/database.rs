@@ -1,11 +1,14 @@
 //! Databases: the connections the helper process holds, the statements
 //! run in them and their results, shown as grids.
 
+mod form;
+mod passwords;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use glyph_config::{CommitMode, Connection, Databases, Engine, Place};
+use glyph_config::{Belongs, CommitMode, Connection, DatabaseEdit, Databases, Engine, Here, Place};
 use glyph_core::{Rope, Selection};
 use glyph_db_protocol::{
     Access, Cell, Column, Commit, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql,
@@ -23,17 +26,21 @@ use crate::error::EditorError;
 use crate::explorer::{DirEntry, EntryKind};
 use crate::input::KeyPress;
 use crate::mode::Mode;
-use crate::picker::{self, CellStyle, Item, PickerKind, Target};
+use crate::picker::{self, ActionId, CellStyle, ConnectionPick, Item, PickerKind, Target};
 use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
 use crate::view::ViewId;
 use crate::window::WindowId;
 
+pub use form::ConnectionField;
+pub(crate) use form::Form;
+use passwords::{FormTest, KeyringWaits};
+
 /// The picker history list the files opened go to.
 const FILE_HISTORY: &str = "database";
 const NOT_OPEN: &str = "no database is open; database_open opens one";
 
-pub(crate) const BUILTIN: [Command; 9] = [
+pub(crate) const BUILTIN: [Command; 13] = [
     Command {
         name: "database_open",
         doc: "Open a SQLite file.",
@@ -44,6 +51,30 @@ pub(crate) const BUILTIN: [Command; 9] = [
         name: "database_connect",
         doc: "Pick a connection of databases.toml to open.",
         run: database_connect,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_bind",
+        doc: "Pick a connection to bind to this project, or unbind from it.",
+        run: database_bind,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_add",
+        doc: "Add a connection to databases.toml, bound to this project, in a form.",
+        run: database_add,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_edit",
+        doc: "Pick a connection to change in a form.",
+        run: database_edit,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_remove",
+        doc: "Pick a connection to remove from databases.toml or from this project.",
+        run: database_remove,
         scope: Scope::Global,
     },
     Command {
@@ -116,6 +147,8 @@ pub(crate) struct Session {
     pub(crate) access: Access,
     pub(crate) transaction: Transaction,
     pub(crate) dialect: Dialect,
+    /// Where its connection was when it opened.
+    place: Option<Place>,
 }
 
 impl Session {
@@ -271,7 +304,42 @@ pub(crate) struct DatabaseState {
     listing: Option<Listing>,
     /// The window `database_forget_password` was run in, until answered.
     passwords_for: Option<WindowId>,
+    /// The changes to `databases.toml` being written, by id.
+    edits: BTreeMap<u64, PendingEdit>,
+    next_edit: u64,
+    /// The sessions testing a form's values.
+    tests: BTreeMap<SessionId, FormTest>,
+    keyring: KeyringWaits,
+    /// The windows `.env` is read for, by id.
+    env_reads: BTreeMap<u64, WindowId>,
+    next_env: u64,
     pub(crate) console: ConsoleState,
+}
+
+/// A change to `databases.toml` being written.
+#[derive(Debug, Clone)]
+struct PendingEdit {
+    /// Where it was asked for, to say how it went.
+    window: WindowId,
+    after: AfterEdit,
+}
+
+/// What follows a change once written.
+#[derive(Debug, Clone)]
+enum AfterEdit {
+    Nothing,
+    /// The form saved closes; `forget` asks whether to forget the old
+    /// password of the connection named, kept for an identity it has no
+    /// more.
+    CloseForm {
+        forget: Option<(String, KeyringItem)>,
+    },
+    /// The sessions of the connection removed close, and its password
+    /// goes unless another connection has the same identity.
+    Removed {
+        name: String,
+        password: Option<KeyringItem>,
+    },
 }
 
 /// What a new session is.
@@ -301,9 +369,19 @@ impl DatabaseState {
             .find(|session| session.connection.as_deref() == Some(name) && session.owner.is_none())
     }
 
-    pub(crate) fn add_session(&mut self, new: NewSession) -> SessionId {
+    /// A session number never used.
+    pub(crate) fn new_session_id(&mut self) -> SessionId {
         self.next_session += 1;
-        let id = SessionId(self.next_session);
+        SessionId(self.next_session)
+    }
+
+    pub(crate) fn add_session(&mut self, new: NewSession) -> SessionId {
+        let id = self.new_session_id();
+        let place = new
+            .connection
+            .as_deref()
+            .and_then(|name| self.connections.get(name))
+            .map(|connection| connection.place.clone());
         self.sessions.push(Session {
             id,
             name: new.name,
@@ -314,6 +392,7 @@ impl DatabaseState {
             access: new.access,
             transaction: Transaction::Idle,
             dialect: new.dialect,
+            place,
         });
         id
     }
@@ -409,6 +488,55 @@ fn place_of(connection: &Connection) -> String {
     }
 }
 
+/// The projects a connection belongs to, as written.
+fn projects_of(connection: &Connection) -> String {
+    match connection.projects.as_deref() {
+        None => "every project".to_owned(),
+        Some([]) => "no project".to_owned(),
+        Some(entries) => entries
+            .iter()
+            .map(|entry| entry.written.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// The keyring item a connection's password is kept in; `None` for a
+/// file.
+fn identity(connection: &Connection) -> Option<KeyringItem> {
+    let Place::Server(server) = &connection.place else {
+        return None;
+    };
+    Some(KeyringItem {
+        label: format!("Glyph: {}", connection.name),
+        engine: server.engine.name().to_owned(),
+        host: server.host.clone(),
+        port: server.port.to_string(),
+        user: server.user.clone(),
+        ssh: String::new(),
+    })
+}
+
+/// Whether two items are of one account, whatever their labels.
+fn same_account(a: &KeyringItem, b: &KeyringItem) -> bool {
+    (&a.engine, &a.host, &a.port, &a.user, &a.ssh) == (&b.engine, &b.host, &b.port, &b.user, &b.ssh)
+}
+
+/// The message of a form not saved for its first problem.
+fn not_saved(problems: &[form::Problem]) -> String {
+    match problems.first() {
+        Some(problem) => format!("{}: {}; not saved", problem.field.key(), problem.text),
+        None => "not saved".to_owned(),
+    }
+}
+
+/// Whether `press` is the plain key `c`.
+fn pressed(press: &KeyPress, c: char) -> bool {
+    std::iter::once(press.key)
+        .chain(press.fallback)
+        .any(|key| key.code == glyph_config::KeyCode::Char(c) && key.mods.is_empty())
+}
+
 /// The connection a password is kept for, as its label says.
 fn connection(item: &KeyringItem) -> &str {
     item.label.strip_prefix("Glyph: ").unwrap_or(&item.label)
@@ -487,9 +615,21 @@ impl Editor {
         &self.database.connections
     }
 
-    /// Sessions open keep the connection they were opened with.
+    /// Sessions open keep the connection they were opened with; an open
+    /// picker of the connections lists them again.
     pub fn set_databases(&mut self, databases: Databases) {
         self.database.connections = databases;
+        let listing = self.window.picker.as_ref().is_some_and(|picker| {
+            matches!(
+                picker.kind(),
+                PickerKind::Connections { .. }
+                    | PickerKind::Bind
+                    | PickerKind::ConnectionForm { .. }
+            )
+        });
+        if listing {
+            self.rebuild_picker();
+        }
     }
 
     /// `database_connect`: the picker of the connections.
@@ -499,32 +639,609 @@ impl Editor {
 
     /// The picker of the connections, for what `picking` does with one.
     pub(crate) fn connections_picker(&mut self, picking: crate::database_console::Picking) {
+        self.database.console.picking = Some((self.window.id, picking));
+        self.pick_connection(ConnectionPick::Open);
+    }
+
+    /// The picker of the connections, for `pick`.
+    fn pick_connection(&mut self, pick: ConnectionPick) {
+        let rows = self.connection_rows(false);
+        self.open_picker(PickerKind::Connections { all: false, pick }, rows, false);
+    }
+
+    /// The connections picker's rows; with none to list, the one that
+    /// adds a connection.
+    pub(crate) fn connection_rows(&self, all: bool) -> picker::Items {
+        let rows = self.connection_items(all);
+        if !rows.is_empty() {
+            return rows;
+        }
+        std::iter::once(Item::new(
+            [picker::Cell::matched("Add a connection")],
+            Target::NewConnection,
+        ))
+        .collect()
+    }
+
+    /// How `connection` stands to this Glyph's project.
+    pub(crate) fn belongs(&self, connection: &Connection) -> Belongs {
+        self.with_here(|here| connection.belongs(here))
+    }
+
+    /// `f` of this Glyph's project, `None` without one.
+    fn with_here<T>(&self, f: impl FnOnce(Option<&Here<'_>>) -> T) -> T {
+        let at = self.current_project_at();
+        let home = match &self.remote {
+            Some(remote) => remote.home.as_deref(),
+            None => self.home.as_deref(),
+        };
+        let here = Here {
+            authority: at.target.as_deref(),
+            root: &at.root,
+            home,
+        };
+        let project = self.project_name().is_some();
+        f(project.then_some(&here))
+    }
+
+    /// `database_bind`: every connection, to bind to this project or
+    /// unbind.
+    fn bind_picker(&mut self) {
         if self.database.connections.is_empty() {
             self.set_message("databases.toml has no connections; database_config opens it");
             return;
         }
-        let rows: picker::Items = self
+        let rows = self.connection_items(true);
+        self.open_picker(PickerKind::Bind, rows, false);
+    }
+
+    /// Binds connection `name` to this project, or unbinds it from the
+    /// entries that cover the project; a shared one is asked about first.
+    pub(crate) fn toggle_binding(&mut self, name: &str) {
+        if self.project_name().is_none() {
+            self.set_message("no project here");
+            return;
+        }
+        let Some(connection) = self.database.connections.get(name) else {
+            self.set_message(format!("databases.toml has no connection {name}"));
+            return;
+        };
+        match self.belongs(connection) {
+            Belongs::Shared => {
+                let label = format!("{name} is in every project; only in this one? y/n");
+                self.open_prompt(Prompt::new(PromptKind::BindOnly(name.to_owned()), label));
+            }
+            Belongs::Project => self.unbind_here(name),
+            Belongs::Other => self.bind_here(name),
+        }
+    }
+
+    /// The entries of `connection` that cover this project, and the
+    /// others.
+    fn entries_here(&self, connection: &Connection) -> (Vec<String>, Vec<String>) {
+        self.with_here(|here| {
+            connection
+                .projects
+                .iter()
+                .flatten()
+                .map(|entry| {
+                    (
+                        here.is_some_and(|here| entry.covers(here)),
+                        entry.written.clone(),
+                    )
+                })
+                .fold(
+                    (Vec::new(), Vec::new()),
+                    |(mut here, mut others), (covers, written)| {
+                        if covers {
+                            here.push(written);
+                        } else {
+                            others.push(written);
+                        }
+                        (here, others)
+                    },
+                )
+        })
+    }
+
+    /// Takes the entries that cover this project from connection `name`.
+    fn unbind_here(&mut self, name: &str) {
+        let Some(connection) = self.database.connections.get(name) else {
+            return;
+        };
+        let (entries, _) = self.entries_here(connection);
+        let done = format!("{name} unbound from {}", entries.join(", "));
+        self.edit_databases(
+            DatabaseEdit::Unbind {
+                name: name.to_owned(),
+                entries,
+            },
+            done,
+        );
+    }
+
+    /// Adds this project to the projects of connection `name`.
+    pub(crate) fn bind_here(&mut self, name: &str) {
+        let at = self.current_project_at();
+        if at.root.to_str().is_none() {
+            self.set_message("this project's path is not UTF-8; databases.toml cannot name it");
+            return;
+        }
+        let entry = self.project_label(&at);
+        let done = format!("{name} bound to {entry}");
+        self.edit_databases(
+            DatabaseEdit::Bind {
+                name: name.to_owned(),
+                entry,
+            },
+            done,
+        );
+    }
+
+    /// Changes `databases.toml`; `done` is said once it is written.
+    fn edit_databases(&mut self, edit: DatabaseEdit, done: String) {
+        self.edit_databases_then(edit, done, AfterEdit::Nothing);
+    }
+
+    fn edit_databases_then(&mut self, edit: DatabaseEdit, done: String, after: AfterEdit) {
+        self.database.next_edit += 1;
+        let id = self.database.next_edit;
+        self.database.edits.insert(
+            id,
+            PendingEdit {
+                window: self.window.id,
+                after,
+            },
+        );
+        self.requests.push(Request::DatabaseEdit { id, edit, done });
+    }
+
+    /// Change `id` to `databases.toml` was written and the file read as
+    /// `databases`, or not, as `message` says.
+    pub fn database_edited(&mut self, id: u64, databases: Option<Databases>, message: String) {
+        let pending = self.database.edits.remove(&id);
+        let written = databases.is_some();
+        if let Some(databases) = databases {
+            self.set_databases(databases);
+        }
+        let Some(PendingEdit { window, after }) = pending else {
+            self.set_message(message);
+            return;
+        };
+        match after {
+            AfterEdit::CloseForm { forget } => {
+                self.in_window(window, |editor| {
+                    let Some(form) = &mut editor.window.form else {
+                        return;
+                    };
+                    if !form.saving {
+                        return;
+                    }
+                    if !written {
+                        form.saving = false;
+                        return;
+                    }
+                    editor.end_form_test();
+                    editor.window.form = None;
+                    let open = editor.window.picker.as_ref().is_some_and(|picker| {
+                        matches!(picker.kind(), PickerKind::ConnectionForm { .. })
+                    });
+                    if open {
+                        editor.close_picker();
+                    }
+                    if let Some((name, item)) = forget {
+                        let label = format!("forget the old password of {name}? y/n");
+                        editor.open_prompt(Prompt::new(PromptKind::ForgetPassword(item), label));
+                    }
+                });
+            }
+            AfterEdit::Removed { name, password } if written => {
+                self.close_sessions_of(&name);
+                let shared = password.as_ref().is_some_and(|password| {
+                    self.database
+                        .connections
+                        .iter()
+                        .filter_map(identity)
+                        .any(|other| same_account(&other, password))
+                });
+                if let Some(password) = password.filter(|_| !shared) {
+                    self.forget_password(password);
+                }
+            }
+            AfterEdit::Nothing | AfterEdit::Removed { .. } => {}
+        }
+        self.say_in(window, message);
+    }
+
+    /// Closes every session of connection `name`, rolling back what it
+    /// did not commit.
+    fn close_sessions_of(&mut self, name: &str) {
+        let ids: Vec<SessionId> = self
+            .database
+            .sessions
+            .iter()
+            .filter(|session| session.connection.as_deref() == Some(name))
+            .map(|session| session.id)
+            .collect();
+        for id in ids {
+            self.database
+                .end_session(id, &format!("{name} was removed"));
+            self.database_questions_end(Some(id));
+            self.requests.push(Request::DatabaseClose { session: id });
+        }
+    }
+
+    /// A connection chosen in a connections picker, for its pick.
+    pub(crate) fn connection_chosen(&mut self, kind: &PickerKind, name: &str) {
+        self.close_picker();
+        match kind {
+            PickerKind::Connections {
+                pick: ConnectionPick::Edit,
+                ..
+            } => self.edit_connection(name),
+            PickerKind::Connections {
+                pick: ConnectionPick::Remove,
+                ..
+            } => self.ask_to_remove(name),
+            _ => self.connection_picked(name),
+        }
+    }
+
+    /// `ret` on the row that adds a connection or on a form's field.
+    pub(crate) fn form_target(&mut self, target: &Target) {
+        match *target {
+            Target::NewConnection => {
+                self.close_picker();
+                self.add_connection();
+            }
+            Target::FormField(field) => self.change_field(field),
+            _ => {}
+        }
+    }
+
+    /// The connections picker's and the form's actions that act on no
+    /// row; whether `id` was one.
+    pub(crate) fn connections_action(&mut self, id: ActionId, kind: &PickerKind) -> bool {
+        match (id, kind) {
+            (ActionId::AllConnections, PickerKind::Connections { all, pick }) => {
+                let kind = PickerKind::Connections {
+                    all: !*all,
+                    pick: *pick,
+                };
+                if let Some(picker) = &mut self.window.picker {
+                    picker.set_kind(kind);
+                }
+                self.rebuild_picker();
+            }
+            (ActionId::AddConnection, _) => {
+                self.close_picker();
+                self.add_connection();
+            }
+            (ActionId::SaveConnection, _) => self.save_form(),
+            (ActionId::GivePassword, _) => self.ask_form_password(),
+            (ActionId::TestConnection, _) => self.test_form(),
+            (ActionId::FillFromUrl, _) => self.ask_form_url(),
+            (ActionId::FillFromEnv, _) => self.fill_form_from_env(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `database_add`, `A-n`: the form of a new connection, bound to
+    /// this project and named after it.
+    pub(crate) fn add_connection(&mut self) {
+        if self.window.mode == Mode::Insert {
+            return;
+        }
+        let at = self.current_project_at();
+        let project = self.project_name();
+        let projects = project.is_some().then(|| vec![self.project_label(&at)]);
+        let name = form::free_name(
+            project.as_deref().unwrap_or("db"),
+            &self.database.connections,
+        );
+        self.window.form = Some(Form::new(name, projects));
+        self.show_form();
+    }
+
+    /// The form of connection `name`.
+    pub(crate) fn edit_connection(&mut self, name: &str) {
+        if self.window.mode == Mode::Insert {
+            return;
+        }
+        let Some(connection) = self.database.connections.get(name) else {
+            self.set_message(format!("databases.toml has no connection {name}"));
+            return;
+        };
+        self.window.form = Some(Form::of(connection));
+        self.show_form();
+        self.ask_kept();
+    }
+
+    /// Opens the picker of the form again, at the field it was left on.
+    pub(crate) fn show_form(&mut self) {
+        let Some(form) = &self.window.form else {
+            return;
+        };
+        let kind = PickerKind::ConnectionForm {
+            title: form.title(),
+        };
+        let field = form.field;
+        let rows = self.form_items();
+        if self.open_picker(kind, rows, false).is_some()
+            && let Some(picker) = &mut self.window.picker
+        {
+            picker.restore(Some(Target::FormField(field)), Vec::new());
+        }
+    }
+
+    /// The form's rows, each field's problem with it.
+    pub(crate) fn form_items(&self) -> picker::Items {
+        let Some(form) = &self.window.form else {
+            return picker::Items::default();
+        };
+        let problems = form
+            .check(&self.database.connections)
+            .err()
+            .unwrap_or_default();
+        form.items(&problems)
+    }
+
+    /// `ret` on a field: a choice steps, any other asks for its value.
+    pub(crate) fn change_field(&mut self, field: ConnectionField) {
+        let Some(form) = &mut self.window.form else {
+            return;
+        };
+        if form.saving {
+            let message = format!("{} is being saved", form.name());
+            self.set_message(message);
+            return;
+        }
+        if form.step(field) {
+            return;
+        }
+        form.field = field;
+        let input = form.input(field);
+        let prompt = Prompt::with_input(PromptKind::FormField(field), Form::label(field), input);
+        self.open_prompt(prompt);
+    }
+
+    /// The value typed for `field`; the form comes back.
+    pub(crate) fn accept_field(&mut self, field: ConnectionField, line: &str) {
+        if let Some(form) = &mut self.window.form {
+            form.set(field, line);
+        }
+        self.show_form();
+    }
+
+    /// `esc` on the form: a changed one asks first.
+    pub(crate) fn leave_form(&mut self) {
+        let changed = self
+            .window
+            .form
+            .as_ref()
+            .is_some_and(|form| form.is_changed() && !form.saving);
+        if changed {
+            self.take_picker();
+            self.open_prompt(Prompt::new(PromptKind::DiscardForm, "discard changes? y/n"));
+            return;
+        }
+        self.end_form_test();
+        self.window.form = None;
+        self.close_picker();
+    }
+
+    /// `A-s` on the form: written into `databases.toml` when every value
+    /// is good; the form closes once it is. A password given goes to the
+    /// keyring first, asked about when the form does not keep it there.
+    pub(crate) fn save_form(&mut self) {
+        let Some(form) = &self.window.form else {
+            return;
+        };
+        if form.saving {
+            self.set_message(format!("{} is being saved", form.name()));
+            return;
+        }
+        let connection = match form.check(&self.database.connections) {
+            Ok(connection) => connection,
+            Err(problems) => {
+                self.set_message(not_saved(&problems));
+                return;
+            }
+        };
+        if let Some(original) = form.original()
+            && !form.is_changed()
+        {
+            let message = format!("{original} is unchanged");
+            self.end_form_test();
+            self.window.form = None;
+            self.close_picker();
+            self.set_message(message);
+            return;
+        }
+        if form.is_server()
+            && let Some(password) = form.password().cloned()
+        {
+            if !form.keyring() {
+                let label = format!(
+                    "keep the password of {} in the keyring? y/n",
+                    connection.name
+                );
+                self.take_picker();
+                self.open_prompt(Prompt::new(PromptKind::KeepFormPassword, label));
+                return;
+            }
+            if let Some(item) = identity(&connection) {
+                self.store_then_save(item, password);
+                return;
+            }
+        }
+        self.write_form(true);
+    }
+
+    /// Writes the form's connection into `databases.toml`; `stored` is
+    /// false when the keyring did not keep its password.
+    pub(crate) fn write_form(&mut self, stored: bool) {
+        let Some(form) = &self.window.form else {
+            return;
+        };
+        let connection = match form.check(&self.database.connections) {
+            Ok(connection) => connection,
+            Err(problems) => {
+                self.set_message(not_saved(&problems));
+                return;
+            }
+        };
+        let name = connection.name.clone();
+        let forget = self.old_identity(form, &connection);
+        let (edit, mut done) = match form.original() {
+            None => (DatabaseEdit::Add(connection), format!("{name} added")),
+            Some(original) => (
+                DatabaseEdit::Change {
+                    name: original.to_owned(),
+                    connection,
+                },
+                format!("{name} saved"),
+            ),
+        };
+        if !stored {
+            done.push_str("; the keyring is not available, its password will be asked");
+        }
+        if let Some(form) = &mut self.window.form {
+            form.saving = true;
+        }
+        self.edit_databases_then(edit, done, AfterEdit::CloseForm { forget });
+    }
+
+    /// The keyring item of the connection the form changes, when its
+    /// identity changes and no other connection has it: its password is
+    /// not moved, only offered to be forgotten.
+    fn old_identity(&self, form: &Form, connection: &Connection) -> Option<(String, KeyringItem)> {
+        let original = form.original()?;
+        let old = self
+            .database
+            .connections
+            .get(original)
+            .filter(|old| matches!(&old.place, Place::Server(server) if server.keyring))
+            .and_then(identity)?;
+        let same = identity(connection).is_some_and(|new| same_account(&new, &old));
+        let shared = self
             .database
             .connections
             .iter()
-            .map(|connection| {
+            .filter(|other| other.name != original)
+            .filter_map(identity)
+            .any(|other| same_account(&other, &old));
+        (!same && !shared && form.kept != Some(false)).then(|| (connection.name.clone(), old))
+    }
+
+    /// A key in a question about a connection, a password or the form.
+    pub(crate) fn connection_prompt_key(&mut self, kind: &PromptKind, press: &KeyPress) {
+        if let PromptKind::FormSecret(which) = kind {
+            self.form_secret_key(*which, press);
+            return;
+        }
+        self.window.prompt = None;
+        let yes = crate::editor::yes_key(press);
+        match kind {
+            PromptKind::KeepFormPassword => self.answer_keep_form_password(press),
+            PromptKind::ForgetPassword(item) if yes => self.forget_password(item.clone()),
+            PromptKind::BindOnly(name) if yes => self.bind_here(name),
+            PromptKind::DiscardForm if yes => {
+                self.end_form_test();
+                self.window.form = None;
+            }
+            PromptKind::DiscardForm => self.show_form(),
+            PromptKind::RemoveConnection { name, here } => self.answer_remove(name, *here, press),
+            _ => {}
+        }
+    }
+
+    /// Asks whether to remove connection `name`: from this project or
+    /// everywhere when other projects have it too.
+    pub(crate) fn ask_to_remove(&mut self, name: &str) {
+        let Some(connection) = self.database.connections.get(name) else {
+            self.set_message(format!("databases.toml has no connection {name}"));
+            return;
+        };
+        let here = self.belongs(connection) == Belongs::Project
+            && !self.entries_here(connection).1.is_empty();
+        let label = if here {
+            format!("remove {name} from this project or everywhere? p/e")
+        } else {
+            format!("remove {name}? y/n")
+        };
+        let kind = PromptKind::RemoveConnection {
+            name: name.to_owned(),
+            here,
+        };
+        self.open_prompt(Prompt::new(kind, label));
+    }
+
+    /// The answer to the remove question.
+    pub(crate) fn answer_remove(&mut self, name: &str, here: bool, press: &KeyPress) {
+        if here && pressed(press, 'p') {
+            self.unbind_here(name);
+        } else if (here && pressed(press, 'e')) || (!here && pressed(press, 'y')) {
+            self.remove_connection(name);
+        }
+    }
+
+    /// Removes connection `name` from `databases.toml`; once written its
+    /// sessions close and its password goes.
+    fn remove_connection(&mut self, name: &str) {
+        let password = self
+            .database
+            .connections
+            .get(name)
+            .filter(
+                |connection| matches!(&connection.place, Place::Server(server) if server.keyring),
+            )
+            .and_then(identity);
+        self.edit_databases_then(
+            DatabaseEdit::Remove {
+                name: name.to_owned(),
+            },
+            format!("{name} removed"),
+            AfterEdit::Removed {
+                name: name.to_owned(),
+                password,
+            },
+        );
+    }
+
+    /// The rows of the connections picker: the project's connections, then
+    /// the shared ones, each in file order; with `all` the others after
+    /// them, every row with the projects it belongs to.
+    pub(crate) fn connection_items(&self, all: bool) -> picker::Items {
+        let mut listed: Vec<(Belongs, &Connection)> = self
+            .database
+            .connections
+            .iter()
+            .map(|connection| (self.belongs(connection), connection))
+            .filter(|(belongs, _)| all || *belongs != Belongs::Other)
+            .collect();
+        listed.sort_by_key(|(belongs, _)| *belongs);
+        listed
+            .into_iter()
+            .map(|(_, connection)| {
                 let state = self
                     .database
                     .of_connection(&connection.name)
                     .map_or("", |session| link_name(session.link));
-                Item::new(
-                    [
-                        picker::Cell::matched(connection.name.clone()),
-                        picker::Cell::new(connection.place.engine(), CellStyle::Dim, true),
-                        picker::Cell::new(one_line(&place_of(connection)), CellStyle::Dim, true),
-                        picker::Cell::new(state, CellStyle::Dim, false),
-                    ],
-                    Target::Connection(connection.name.clone()),
-                )
+                let mut cells = vec![
+                    picker::Cell::matched(connection.name.clone()),
+                    picker::Cell::new(connection.place.engine(), CellStyle::Dim, true),
+                    picker::Cell::new(one_line(&place_of(connection)), CellStyle::Dim, true),
+                    picker::Cell::new(state, CellStyle::Dim, false),
+                ];
+                if all {
+                    let projects = projects_of(connection);
+                    cells.push(picker::Cell::new(one_line(&projects), CellStyle::Dim, true));
+                }
+                Item::new(cells, Target::Connection(connection.name.clone()))
             })
-            .collect();
-        self.database.console.picking = Some((self.window.id, picking));
-        self.open_picker(PickerKind::Connections, rows, false);
+            .collect()
     }
 
     /// A connection chosen in the picker, for what it was opened for.
@@ -605,7 +1322,18 @@ impl Editor {
         let Some(session) = session.and_then(|id| self.database.session(id)) else {
             return binding.map(|binding| (binding.connection.name.clone(), false));
         };
-        let name = &session.name;
+        let changed = session.place.is_some()
+            && session
+                .connection
+                .as_deref()
+                .and_then(|name| self.database.connections.get(name))
+                .map(|connection| &connection.place)
+                != session.place.as_ref();
+        let name = &if changed {
+            format!("{} (changed)", session.name)
+        } else {
+            session.name.clone()
+        };
         Some(match session.link {
             Link::Connecting { .. } => (format!("connecting to {name}…"), false),
             Link::Lost => (format!("{name} disconnected"), true),
@@ -819,6 +1547,7 @@ impl Editor {
 
     /// Every connection closes as the project is left.
     pub(crate) fn leave_databases(&mut self) {
+        self.window.form = None;
         for session in self.database.end_all("the project was left") {
             self.requests.push(Request::DatabaseClose {
                 session: session.id,
@@ -832,6 +1561,7 @@ impl Editor {
 
     /// The helper ended: every connection and run ends with `message`.
     pub fn database_ended(&mut self, message: &str) {
+        self.keyring_ended();
         self.database.end_all(message);
         self.database_questions_end(None);
         self.database.passwords_for = None;
@@ -855,6 +1585,9 @@ impl Editor {
     /// A message of the helper. What it says of a connection or run that
     /// is gone is dropped.
     pub fn database_message(&mut self, message: FromHelper) {
+        if self.test_message(&message) {
+            return;
+        }
         match message {
             FromHelper::Hello { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
@@ -945,6 +1678,8 @@ impl Editor {
                 self.database.passwords_for = None;
                 self.set_message(error_text(&error));
             }
+            FromHelper::Stored { item, error } => self.stored(&item, error.is_none()),
+            FromHelper::Has { item, kept } => self.kept_answered(&item, kept),
         }
     }
 
@@ -1492,6 +2227,30 @@ fn database_open(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn database_connect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().connect_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_bind(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().bind_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_add(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().add_connection();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_edit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().pick_connection(ConnectionPick::Edit);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_remove(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().pick_connection(ConnectionPick::Remove);
     Ok(())
 }
 

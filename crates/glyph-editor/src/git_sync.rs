@@ -97,6 +97,11 @@ impl Answer {
         self.0.as_bytes()
     }
 
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The bytes, moved and not copied.
     #[must_use]
     pub fn into_bytes(mut self) -> Zeroizing<Vec<u8>> {
@@ -411,7 +416,8 @@ impl Editor {
                 ask,
                 answer: answer.filter(|_| !stop),
             }),
-            Asker::Database { ask, .. } => {
+            Asker::Database { ask, session } => {
+                self.test_answered(session, answer.as_ref());
                 self.requests.push(Request::DatabaseAnswer { ask, answer });
             }
             Asker::Sync { job, ask } => {

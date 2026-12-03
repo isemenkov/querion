@@ -169,6 +169,10 @@ impl Service for FakeKeyring {
         Ok(())
     }
 
+    fn has(&self, item: &KeyringItem) -> Result<bool, Failure> {
+        Ok(self.call()?.items.contains_key(item))
+    }
+
     fn list(&self) -> Result<Vec<KeyringItem>, Failure> {
         Ok(self.call()?.items.keys().cloned().collect())
     }
@@ -635,6 +639,65 @@ fn kept_passwords_are_listed_and_forgotten() {
     (helper.take)(ToHelper::Forget { item: item.clone() });
     assert_eq!(helper.next(), FromHelper::Forgotten { item });
     assert_eq!(keyring.kept(), [""; 0]);
+}
+
+#[test]
+fn a_password_given_is_stored_and_had_without_its_text() {
+    let dir = TestDir::new();
+    let keyring = FakeKeyring::default();
+    let mut helper = Helper::new(account(), dir.files(), &Server::default(), &keyring);
+    helper.asked(PROMPT);
+    let item = account().item();
+    (helper.take)(ToHelper::Has { item: item.clone() });
+    assert_eq!(
+        helper.next(),
+        FromHelper::Has {
+            item: item.clone(),
+            kept: Some(false),
+        }
+    );
+    (helper.take)(ToHelper::Store {
+        item: item.clone(),
+        password: Answer::new(Zeroizing::new(RIGHT.as_bytes().to_vec())),
+    });
+    assert_eq!(
+        helper.next(),
+        FromHelper::Stored {
+            item: item.clone(),
+            error: None,
+        }
+    );
+    assert_eq!(keyring.kept(), [RIGHT]);
+    (helper.take)(ToHelper::Has { item: item.clone() });
+    assert_eq!(
+        helper.next(),
+        FromHelper::Has {
+            item,
+            kept: Some(true),
+        }
+    );
+}
+
+#[test]
+fn a_store_without_a_keyring_says_why() {
+    let dir = TestDir::new();
+    let keyring = FakeKeyring::failing(Failure::NoService);
+    let mut helper = Helper::new(account(), dir.files(), &Server::default(), &keyring);
+    helper.asked(PROMPT);
+    let item = account().item();
+    (helper.take)(ToHelper::Store {
+        item: item.clone(),
+        password: Answer::new(Zeroizing::new(b"p".to_vec())),
+    });
+    assert_eq!(
+        helper.next(),
+        FromHelper::Stored {
+            item: item.clone(),
+            error: Some("no keyring is running".to_owned()),
+        }
+    );
+    (helper.take)(ToHelper::Has { item: item.clone() });
+    assert_eq!(helper.next(), FromHelper::Has { item, kept: None });
 }
 
 #[test]

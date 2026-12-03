@@ -40,6 +40,9 @@ impl std::fmt::Display for Failure {
 pub(crate) trait Service: Send {
     fn find(&self, item: &KeyringItem) -> Result<Option<Password>, Failure>;
     fn keep(&self, item: &KeyringItem, password: &Password) -> Result<(), Failure>;
+    /// Whether a password is kept for the item's account; nothing is
+    /// unlocked for it.
+    fn has(&self, item: &KeyringItem) -> Result<bool, Failure>;
     fn list(&self) -> Result<Vec<KeyringItem>, Failure>;
     fn forget(&self, item: &KeyringItem) -> Result<(), Failure>;
 }
@@ -122,6 +125,10 @@ impl Service for NoThread {
     }
 
     fn keep(&self, _: &KeyringItem, _: &Password) -> Result<(), Failure> {
+        Err(Self::failure())
+    }
+
+    fn has(&self, _: &KeyringItem) -> Result<bool, Failure> {
         Err(Self::failure())
     }
 
@@ -214,6 +221,11 @@ impl Service for Desktop {
             CONTENT_TYPE,
         )?;
         Ok(())
+    }
+
+    fn has(&self, item: &KeyringItem) -> Result<bool, Failure> {
+        let service = connect()?;
+        Ok(!found(&service, attributes(item))?.is_empty())
     }
 
     fn list(&self) -> Result<Vec<KeyringItem>, Failure> {

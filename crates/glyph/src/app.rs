@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_config::{
-    Breadcrumbs, Color, Colors, Config, Languages, LineNumbers, PanelDock, TabBar, Threshold,
+    Breadcrumbs, Color, Colors, Config, Databases, Languages, LineNumbers, PanelDock, TabBar,
+    Threshold,
 };
 use glyph_editor::{
     ChangesBase, CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode,
@@ -671,7 +672,8 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::SshTarget
         | PromptKind::DatabaseFile
         | PromptKind::Statement(_)
-        | PromptKind::Answer => true,
+        | PromptKind::Answer
+        | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
         | PromptKind::FileQuestion
@@ -679,8 +681,13 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::GitDetach { .. }
         | PromptKind::GitReword { .. }
         | PromptKind::Secret
+        | PromptKind::FormSecret(_)
         | PromptKind::KeepPassword
+        | PromptKind::KeepFormPassword
         | PromptKind::ForgetPassword(_)
+        | PromptKind::BindOnly(_)
+        | PromptKind::DiscardForm
+        | PromptKind::RemoveConnection { .. }
         | PromptKind::DatabaseQuestion
         | PromptKind::DatabaseRollback(_) => false,
     }
@@ -750,8 +757,20 @@ enum Outcome {
     Database(DatabaseDone),
     /// The path of `databases.toml`, or why it cannot be made.
     DatabasesMade(Result<PathBuf, String>),
+    /// Change `id` written into `databases.toml` and the file read again
+    /// with the problems found, or why not; `done` is said once applied.
+    DatabasesEdited {
+        id: u64,
+        read: Result<(Databases, Vec<String>), String>,
+        done: String,
+    },
     /// A console file made, or why not.
     ConsoleMade(Result<PathBuf, String>),
+    /// A project's `.env` read for the connection form `id`, or why not.
+    EnvRead {
+        id: u64,
+        read: Result<glyph_editor::Answer, String>,
+    },
     SessionWritten(Result<(), String>),
     Logo(glyph_editor::WindowId, Result<Image, String>),
     /// The logo resized to a width and height in physical pixels.
@@ -917,7 +936,9 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::Lsp(_)
         | Outcome::Database(_)
         | Outcome::DatabasesMade(_)
+        | Outcome::DatabasesEdited { .. }
         | Outcome::ConsoleMade(_)
+        | Outcome::EnvRead { .. }
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
@@ -1456,6 +1477,16 @@ impl App {
                 self.requests();
                 self.redraw_soon();
             }
+            Outcome::DatabasesEdited { id, read, done } => {
+                self.databases_edited(id, read, done);
+                self.requests();
+                self.redraw_soon();
+            }
+            Outcome::EnvRead { id, read } => {
+                self.editor.database_env_read(id, read);
+                self.requests();
+                self.redraw_soon();
+            }
             Outcome::SessionWritten(result) => {
                 if let Some(message) = self.saver.finish(result) {
                     self.editor.set_message(message);
@@ -1837,6 +1868,78 @@ impl App {
         );
         if let Err(message) = started {
             self.editor.set_message(message);
+        }
+    }
+
+    /// Reads the project's `.env` at `path` on a worker, through the
+    /// project's backend, for the connection form.
+    fn read_env(&mut self, id: u64, path: PathBuf) {
+        let backend = self.backend.clone();
+        let started = self.workers.blocking(
+            move || Outcome::EnvRead {
+                id,
+                read: crate::database::env::read(&backend, &path),
+            },
+            move |message| Outcome::EnvRead {
+                id,
+                read: Err(message),
+            },
+        );
+        if let Err(message) = started {
+            self.editor.database_env_read(id, Err(message));
+        }
+    }
+
+    /// Writes `edit` into `databases.toml` on a worker, then reads the file
+    /// as a reload does. Refused while this Glyph has unsaved changes to it.
+    fn edit_databases(&mut self, id: u64, edit: glyph_config::DatabaseEdit, done: String) {
+        let Some(dir) = self.config.dir.clone() else {
+            self.editor
+                .database_edited(id, None, "no config dir".to_owned());
+            return;
+        };
+        let path = dir.join(config_files::DATABASES_FILE);
+        if !self.backend.is_remote() && crate::database::edit::unsaved(&self.editor, &path) {
+            self.editor
+                .database_edited(id, None, "databases.toml has unsaved changes".to_owned());
+            return;
+        }
+        let previous = self.editor.databases().clone();
+        let started = self.workers.blocking(
+            move || {
+                let read = crate::database::edit::write(&path, &edit).map(|()| {
+                    let mut problems = Vec::new();
+                    let databases = config_files::load_databases(&dir, &previous, &mut problems);
+                    (databases, problems)
+                });
+                Outcome::DatabasesEdited { id, read, done }
+            },
+            move |message| Outcome::DatabasesEdited {
+                id,
+                read: Err(message),
+                done: String::new(),
+            },
+        );
+        if let Err(message) = started {
+            self.editor.database_edited(id, None, message);
+        }
+    }
+
+    fn databases_edited(
+        &mut self,
+        id: u64,
+        read: Result<(Databases, Vec<String>), String>,
+        done: String,
+    ) {
+        match read {
+            Ok((databases, problems)) => {
+                for problem in &problems {
+                    warn!("{problem}");
+                }
+                let message = problems.into_iter().next().unwrap_or(done);
+                self.editor.database_edited(id, Some(databases), message);
+            }
+            Err(message) => self.editor.database_edited(id, None, message),
         }
     }
 
@@ -3104,7 +3207,9 @@ impl App {
                     None => self.editor.set_message("no log file, logging to stderr"),
                 },
                 Request::DatabaseConfig => self.make_databases(),
+                Request::DatabaseEdit { id, edit, done } => self.edit_databases(id, edit, done),
                 Request::DatabaseConsole { path } => self.make_console(path),
+                Request::DatabaseEnv { id, path } => self.read_env(id, path),
                 Request::SetSelection { target, text } => match self.clipboard.set(target, text) {
                     Ok(()) => self.editor.set_selection_owned(target, true),
                     Err(error) => {
@@ -3174,6 +3279,7 @@ impl App {
                     self.git_log.request(&self.workers, request);
                 }
                 request @ (Request::DatabaseOpen { .. }
+                | Request::DatabaseConnect { .. }
                 | Request::DatabaseRun { .. }
                 | Request::DatabaseSetCommit { .. }
                 | Request::DatabaseMore { .. }
@@ -3184,7 +3290,9 @@ impl App {
                 | Request::DatabaseAnswer { .. }
                 | Request::DatabaseKeep { .. }
                 | Request::DatabasePasswords
-                | Request::DatabaseForget { .. }) => {
+                | Request::DatabaseForget { .. }
+                | Request::DatabaseStore { .. }
+                | Request::DatabaseHas { .. }) => {
                     let home = env::var_os("HOME");
                     self.database.request(
                         &mut self.editor,
@@ -4851,6 +4959,7 @@ mod tests {
             PromptKind::FileQuestion,
             PromptKind::GitAbort,
             PromptKind::Secret,
+            PromptKind::FormSecret(glyph_editor::FormSecret::Url),
             PromptKind::KeepPassword,
             PromptKind::ForgetPassword(glyph_db_protocol::KeyringItem::default()),
         ] {

@@ -662,6 +662,50 @@ fn the_keyring_s_passwords_start_the_helper_and_show() {
 }
 
 #[test]
+fn a_password_stored_goes_to_the_helper_wiped_and_in_hex() {
+    let mut f = Fixture::new();
+    let (loader, recorder) = Recorder::new();
+    f.database.set_loader(loader);
+    let item = KeyringItem {
+        label: "Glyph: shop".to_owned(),
+        ..KeyringItem::default()
+    };
+    f.helper(
+        &[
+            hello(),
+            FromHelper::Has {
+                item: item.clone(),
+                kept: Some(false),
+            },
+            FromHelper::Stored {
+                item: item.clone(),
+                error: None,
+            },
+        ],
+        WAIT,
+    );
+    f.request(Request::DatabaseHas { item: item.clone() });
+    f.request(Request::DatabaseStore {
+        item,
+        password: glyph_editor::Answer::new("hunter2".to_owned()),
+    });
+    f.until("the keyring's answers", |f| {
+        f.file("received").contains("Store") && recorder.running().is_empty()
+    });
+    let received = f.file("received");
+    assert!(received.contains(r#"{"Has":{"item":"#), "{received}");
+    assert!(
+        received.contains(r#""password":"68756e74657232""#),
+        "{received}"
+    );
+    assert!(!received.contains("hunter2"));
+    assert_eq!(
+        recorder.said(),
+        ["asking the keyring", "asking the keyring"]
+    );
+}
+
+#[test]
 fn connections_become_targets_with_their_files_under_home() {
     let parsed = glyph_config::Databases::parse(
         "[connections.shop]\n\

@@ -18,7 +18,9 @@ pub use config::{
     TabBar, Threshold, TriggerLen, UserColors, UserConfig, UserDiagnostics, UserPanels,
 };
 pub use databases::{
-    ClientCertificate, CommitMode, Connection, Databases, Engine, Place, Server, TlsMode,
+    Belongs, ClientCertificate, CommitMode, Connection, DatabaseEdit, Databases, EditError, Engine,
+    EntryPlace, Fill, FillEngine, Here, KeyProblem, KeyValue, PROJECTS_MAX, Place, ProjectEntry,
+    Server, TlsMode, parse_env, parse_url,
 };
 pub use error::{ConfigError, Location};
 pub use experimental::{

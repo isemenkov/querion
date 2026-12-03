@@ -247,6 +247,17 @@ pub enum ToHelper {
     Forget {
         item: KeyringItem,
     },
+    /// Keep `password` in the keyring as `item`, replacing one kept for
+    /// its account; answered with `Stored`.
+    Store {
+        item: KeyringItem,
+        password: Answer,
+    },
+    /// Whether the keyring has a password for `item`'s account, asked
+    /// without unlocking it; answered with `Has`.
+    Has {
+        item: KeyringItem,
+    },
 }
 
 /// What the helper tells Glyph. A run ends with one of `Done`,
@@ -342,6 +353,17 @@ pub enum FromHelper {
     /// Listing or forgetting passwords failed.
     KeyringFailed {
         error: Error,
+    },
+    /// The answer to `Store`: `error` says why it was not kept.
+    Stored {
+        item: KeyringItem,
+        error: Option<String>,
+    },
+    /// The answer to `Has`; `kept` is `None` when the keyring did not
+    /// answer.
+    Has {
+        item: KeyringItem,
+        kept: Option<bool>,
     },
 }
 

@@ -1,6 +1,6 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_prev;
-use glyph_editor::{Editor, PromptKind};
+use glyph_editor::Editor;
 use glyph_render::{ColorSpan, Face, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
@@ -39,7 +39,7 @@ impl Minibuffer {
     #[must_use]
     pub fn text(editor: &Editor, icons: bool) -> (String, Option<usize>) {
         match editor.prompt() {
-            Some(prompt) if *prompt.kind() == PromptKind::Secret => {
+            Some(prompt) if prompt.kind().is_secret() => {
                 let text = format!("{} {}", Icon::Secret.show(icons), prompt.label());
                 let caret = text.chars().count();
                 (text, Some(caret))

@@ -2651,6 +2651,9 @@ do nothing.
 | Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze, `A-J` / `A-K` file (grep keys, not actions) |
 | Go to line | go to | — | — |
 | Prefixes | switch to the prefix's picker | — | — |
+| Connections | connect, open the console, attach, edit or remove, as picked | — | `A-o` all / the project's, `A-b` bind, `A-n` add, `A-e` edit, `A-d` remove (change [196](../plans/changes/196-project-connections.md)) |
+| Bind | bind / unbind | — | — |
+| Connection form | change the field | — | `A-s` save, `A-t` test, `A-k` password, `A-u` URL, `A-v` `.env` ([database.md](database.md#the-connection-form)) |
 
   With several rows `ret` opens the selected one when marked (else the
   first marked) in the focused view and the others as tabs

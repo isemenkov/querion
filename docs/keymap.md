@@ -253,6 +253,10 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q f` | `database_open` | Open a SQLite file |
 | `space q c` | `database_connect` | Pick a connection of `databases.toml` to open |
 | `space q ,` | `database_config` | Open `databases.toml`, made with a commented example when missing |
+| `space q b` | `database_bind` | Pick a connection to bind to this project, or unbind from it |
+| `space q N` | `database_add` | Add a connection to `databases.toml`, bound to this project, in a form |
+| `space q C` | `database_edit` | Pick a connection to change in a form |
+| `space q D` | `database_remove` | Pick a connection to remove from `databases.toml` or from this project |
 | `space q q` | `database_console` | Pick a connection and open its console, connected |
 | `space q a` | `database_attach` | Pick a connection for the focused document's statements to run in |
 | `space q r` | `database_run` | Run the selected statements, else the statement under the cursor |
@@ -538,6 +542,9 @@ marked *many* applies to all of them):
 | Commit files (log `d`) | `ret` open (a folder: fold); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all; `A-J` / `A-K` next / previous file |
 | Branches (`space g b`, log `p`, `P`) | `ret` switch / go to / show |
 | Remotes (`space g P` without upstream) | `ret` push |
+| Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-o` every connection or the project's again, `A-b` bind / unbind, `A-n` add, `A-e` edit, `A-d` remove |
+| Bind (`space q b`) | `ret` bind to this project or unbind |
+| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from the project's `.env`; `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
 
 ### Explorer

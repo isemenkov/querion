@@ -2722,7 +2722,8 @@ impl Editor {
             | PromptKind::Branch
             | PromptKind::SshTarget
             | PromptKind::DatabaseFile
-            | PromptKind::Statement(_) => self.line_key(press, now),
+            | PromptKind::Statement(_)
+            | PromptKind::FormField(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
                 self.recover_key(press);
@@ -2757,11 +2758,13 @@ impl Editor {
                 self.keep_password_key(press);
                 Ok(())
             }
-            PromptKind::ForgetPassword(item) => {
-                self.window.prompt = None;
-                if yes_key(press) {
-                    self.forget_password(item.clone());
-                }
+            PromptKind::FormSecret(_)
+            | PromptKind::KeepFormPassword
+            | PromptKind::BindOnly(_)
+            | PromptKind::DiscardForm
+            | PromptKind::RemoveConnection { .. }
+            | PromptKind::ForgetPassword(_) => {
+                self.connection_prompt_key(kind, press);
                 Ok(())
             }
             PromptKind::DatabaseQuestion => {
@@ -3310,7 +3313,10 @@ impl Editor {
         };
         let unlisted = matches!(
             kind,
-            PromptKind::SurroundTag(_) | PromptKind::Rename | PromptKind::Branch
+            PromptKind::SurroundTag(_)
+                | PromptKind::Rename
+                | PromptKind::Branch
+                | PromptKind::FormField(_)
         );
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
@@ -3350,6 +3356,9 @@ impl Editor {
         }
         if self.window.prompt.is_none() {
             self.end_preview();
+            if let PromptKind::FormField(_) = kind {
+                self.show_form();
+            }
         }
         Some(Ok(()))
     }
@@ -3367,6 +3376,8 @@ impl Editor {
             PromptKind::SshTarget => self.accept_ssh_target(line),
             PromptKind::DatabaseFile => self.accept_database_file(line),
             PromptKind::Statement(session) => self.accept_statement(*session, line),
+            PromptKind::FormField(field) => self.accept_field(*field, line),
+            PromptKind::FormSecret(_) => {}
             PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
             PromptKind::Search(kind) => {
                 prompt::remember(&mut self.search_history, line);
@@ -3383,6 +3394,10 @@ impl Editor {
             | PromptKind::Secret
             | PromptKind::KeepPassword
             | PromptKind::ForgetPassword(_)
+            | PromptKind::BindOnly(_)
+            | PromptKind::KeepFormPassword
+            | PromptKind::DiscardForm
+            | PromptKind::RemoveConnection { .. }
             | PromptKind::DatabaseQuestion
             | PromptKind::DatabaseRollback(_) => {
                 prompt::remember(&mut self.history, line);
@@ -3588,6 +3603,8 @@ impl Editor {
                     | PromptKind::Statement(_)
                     | PromptKind::Answer
                     | PromptKind::Secret
+                    | PromptKind::FormField(_)
+                    | PromptKind::FormSecret(_)
             );
             let typed = line && printable(Some(text)).is_some();
             if typed {
@@ -4507,7 +4524,7 @@ fn scrolled_top(
 }
 
 /// Whether `press` is a plain `y`.
-fn yes_key(press: &KeyPress) -> bool {
+pub(crate) fn yes_key(press: &KeyPress) -> bool {
     std::iter::once(press.key)
         .chain(press.fallback)
         .any(|key| key.code == KeyCode::Char('y') && key.mods.is_empty())

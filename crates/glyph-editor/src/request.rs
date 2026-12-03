@@ -440,6 +440,13 @@ pub enum Request {
     },
     /// Open `databases.toml`, made with a commented example when missing.
     DatabaseConfig,
+    /// Change `databases.toml` and apply it; `done` is the message once
+    /// written. Answered with `Editor::database_edited` and `id`.
+    DatabaseEdit {
+        id: u64,
+        edit: glyph_config::DatabaseEdit,
+        done: String,
+    },
     /// Open the console file at `path`, made (its directory `0700`, the
     /// file `0600`) when missing.
     DatabaseConsole {
@@ -487,6 +494,23 @@ pub enum Request {
     /// Delete a database's password from the keyring.
     DatabaseForget {
         item: KeyringItem,
+    },
+    /// Keep a password given in the connection form in the keyring;
+    /// answered with `FromHelper::Stored`.
+    DatabaseStore {
+        item: KeyringItem,
+        password: Answer,
+    },
+    /// Whether the keyring has a password for `item`'s account;
+    /// answered with `FromHelper::Has`.
+    DatabaseHas {
+        item: KeyringItem,
+    },
+    /// Read the project's `.env` at `path`, through the project's
+    /// backend; the text goes to `Editor::database_env_read` with `id`.
+    DatabaseEnv {
+        id: u64,
+        path: PathBuf,
     },
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {

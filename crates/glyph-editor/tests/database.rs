@@ -1011,7 +1011,13 @@ fn connected() -> Editor {
 
 fn picked_rows(editor: &Editor) -> Vec<String> {
     let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
-    assert_eq!(*picker.kind(), PickerKind::Connections);
+    assert_eq!(
+        *picker.kind(),
+        PickerKind::Connections {
+            all: false,
+            pick: glyph_editor::picker::ConnectionPick::Open
+        }
+    );
     picker
         .items()
         .iter()
@@ -1020,14 +1026,15 @@ fn picked_rows(editor: &Editor) -> Vec<String> {
 }
 
 #[test]
-fn without_connections_the_config_is_named() {
+fn without_connections_the_picker_offers_to_add_one() {
     let mut editor = editor();
     run(&mut editor, "database_connect");
-    assert!(editor.picker().is_none());
-    assert_eq!(
-        editor.message(),
-        Some("databases.toml has no connections; database_config opens it")
-    );
+    assert_eq!(picked_rows(&editor), ["Add a connection"]);
+    key(&mut editor, "ret");
+    assert!(matches!(
+        editor.picker().map(glyph_editor::Picker::kind),
+        Some(PickerKind::ConnectionForm { title }) if title == "New connection"
+    ));
     run(&mut editor, "database_config");
     assert_eq!(editor.take_requests(), [Request::DatabaseConfig]);
 }
@@ -1121,4 +1128,1028 @@ fn a_lost_session_shows_and_connects_on_its_next_statement() {
         Some("shop")
     );
     assert_eq!(editor.database_status(before), None);
+}
+
+const BOUND: &str = "[connections.shared]\n\
+     engine = \"sqlite\"\n\
+     path = \"/s.db\"\n\
+     [connections.blog]\n\
+     engine = \"sqlite\"\n\
+     path = \"/b.db\"\n\
+     projects = [\"/blog\"]\n\
+     [connections.nobody]\n\
+     engine = \"sqlite\"\n\
+     path = \"/n.db\"\n\
+     projects = []\n\
+     [connections.shop]\n\
+     engine = \"sqlite\"\n\
+     path = \"/w.db\"\n\
+     projects = [\"/blog\", \"~/w2\", \"/w\"]\n";
+
+fn bound(root: &str) -> Editor {
+    let mut editor = editor();
+    editor.set_directories(PathBuf::from(root), PathBuf::from(root));
+    let mut databases = glyph_config::Databases::parse(BOUND, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    databases.resolve(Some(std::path::Path::new("/home/u")), &|_| None);
+    editor.set_databases(databases);
+    editor
+}
+
+fn names(editor: &Editor) -> Vec<String> {
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    picker
+        .items()
+        .iter()
+        .map(|item| item.cells[0].text.to_string())
+        .collect()
+}
+
+#[test]
+fn the_project_s_connections_come_first_then_the_shared_ones() {
+    let mut editor = bound("/w/api");
+    run(&mut editor, "database_connect");
+    assert_eq!(names(&editor), ["shop", "shared"]);
+    let mut editor = bound("/home/u/w2");
+    run(&mut editor, "database_connect");
+    assert_eq!(names(&editor), ["shop", "shared"]);
+    let mut editor = bound("/blog");
+    run(&mut editor, "database_connect");
+    assert_eq!(names(&editor), ["blog", "shop", "shared"]);
+    let mut editor = bound("/w2");
+    run(&mut editor, "database_connect");
+    assert_eq!(names(&editor), ["shared"]);
+}
+
+#[test]
+fn without_a_project_only_shared_connections_are_listed() {
+    let mut editor = bound("/home/u");
+    run(&mut editor, "database_connect");
+    assert_eq!(names(&editor), ["shared"]);
+}
+
+#[test]
+fn alt_o_shows_every_connection_with_its_projects() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_connect");
+    key(&mut editor, "A-o");
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(
+        *picker.kind(),
+        PickerKind::Connections {
+            all: true,
+            pick: glyph_editor::picker::ConnectionPick::Open
+        }
+    );
+    assert_eq!(
+        picker.hints(),
+        "ret connect  A-o project  A-b bind  A-n add  A-e edit  A-d remove"
+    );
+    let projects: Vec<(String, String)> = picker
+        .items()
+        .iter()
+        .map(|item| {
+            let cells = &item.cells;
+            (cells[0].text.to_string(), cells[4].text.to_string())
+        })
+        .collect();
+    assert_eq!(
+        projects,
+        [
+            ("shop".to_owned(), "/blog, ~/w2, /w".to_owned()),
+            ("shared".to_owned(), "every project".to_owned()),
+            ("blog".to_owned(), "/blog".to_owned()),
+            ("nobody".to_owned(), "no project".to_owned()),
+        ]
+    );
+    key(&mut editor, "A-o");
+    assert_eq!(names(&editor), ["shop", "shared"]);
+    key(&mut editor, "A-o");
+    key(&mut editor, "down");
+    key(&mut editor, "down");
+    key(&mut editor, "ret");
+    assert!(editor.picker().is_none());
+    let opened = editor.take_requests();
+    assert!(
+        opened.iter().any(|request| matches!(
+            request,
+            Request::DatabaseConnect { connection, .. } if connection.name == "blog"
+        )),
+        "{opened:?}"
+    );
+}
+
+fn edits(editor: &mut Editor) -> Vec<(glyph_config::DatabaseEdit, String)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::DatabaseEdit { edit, done, .. } => Some((edit, done)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn select(editor: &mut Editor, name: &str) {
+    let at = names(editor)
+        .iter()
+        .position(|row| row == name)
+        .unwrap_or_else(|| panic!("no row {name}"));
+    for _ in 0..at {
+        key(editor, "down");
+    }
+}
+
+#[test]
+fn database_bind_lists_every_connection_to_bind_or_unbind() {
+    let mut editor = bound("/w/api");
+    run(&mut editor, "database_bind");
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(*picker.kind(), PickerKind::Bind);
+    assert_eq!(picker.hints(), "ret bind/unbind");
+    assert_eq!(names(&editor), ["shop", "shared", "blog", "nobody"]);
+    key(&mut editor, "ret");
+    assert!(editor.picker().is_some());
+    assert_eq!(
+        edits(&mut editor),
+        [(
+            glyph_config::DatabaseEdit::Unbind {
+                name: "shop".to_owned(),
+                entries: vec!["/w".to_owned()],
+            },
+            "shop unbound from /w".to_owned()
+        )]
+    );
+    select(&mut editor, "blog");
+    key(&mut editor, "ret");
+    assert_eq!(
+        edits(&mut editor),
+        [(
+            glyph_config::DatabaseEdit::Bind {
+                name: "blog".to_owned(),
+                entry: "/w/api".to_owned(),
+            },
+            "blog bound to /w/api".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_project_under_the_home_is_bound_from_tilde() {
+    let mut editor = bound("/home/u/blog");
+    run(&mut editor, "database_bind");
+    select(&mut editor, "blog");
+    key(&mut editor, "ret");
+    let edits = edits(&mut editor);
+    assert!(
+        matches!(
+            edits.as_slice(),
+            [(glyph_config::DatabaseEdit::Bind { entry, .. }, _)] if entry == "~/blog"
+        ),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn a_shared_connection_is_bound_to_this_project_alone_on_yes() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_bind");
+    select(&mut editor, "shared");
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.prompt().map(|prompt| prompt.kind().clone()),
+        Some(PromptKind::BindOnly("shared".to_owned()))
+    );
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("shared is in every project; only in this one? y/n")
+    );
+    key(&mut editor, "n");
+    assert_eq!(edits(&mut editor), []);
+    run(&mut editor, "database_bind");
+    select(&mut editor, "shared");
+    key(&mut editor, "ret");
+    key(&mut editor, "y");
+    assert_eq!(
+        edits(&mut editor),
+        [(
+            glyph_config::DatabaseEdit::Bind {
+                name: "shared".to_owned(),
+                entry: "/w".to_owned(),
+            },
+            "shared bound to /w".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn binding_without_a_project_says_so() {
+    let mut editor = bound("/home/u");
+    run(&mut editor, "database_bind");
+    select(&mut editor, "blog");
+    key(&mut editor, "ret");
+    assert_eq!(edits(&mut editor), []);
+    assert_eq!(editor.message(), Some("no project here"));
+}
+
+#[test]
+fn alt_b_binds_from_the_connections_picker_and_new_connections_are_listed() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_connect");
+    assert_eq!(
+        editor.picker().map(glyph_editor::Picker::hints),
+        Some("ret connect  A-o all  A-b bind  A-n add  A-e edit  A-d remove".to_owned())
+    );
+    key(&mut editor, "A-b");
+    assert!(editor.picker().is_some());
+    assert!(matches!(
+        edits(&mut editor).as_slice(),
+        [(glyph_config::DatabaseEdit::Unbind { name, .. }, _)] if name == "shop"
+    ));
+    let unbound = BOUND.replace(
+        "projects = [\"/blog\", \"~/w2\", \"/w\"]",
+        "projects = [\"/blog\", \"~/w2\"]",
+    );
+    let databases = glyph_config::Databases::parse(&unbound, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_databases(databases);
+    assert_eq!(names(&editor), ["shared"]);
+}
+
+fn form_rows(editor: &Editor) -> Vec<String> {
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert!(
+        matches!(picker.kind(), PickerKind::ConnectionForm { .. }),
+        "{:?}",
+        picker.kind()
+    );
+    picker
+        .items()
+        .iter()
+        .map(glyph_editor::Item::label)
+        .collect()
+}
+
+fn selected_field(editor: &Editor) -> Option<String> {
+    editor
+        .picker()
+        .and_then(glyph_editor::Picker::selected_item)
+        .map(|item| item.cells[0].text.to_string())
+}
+
+fn select_field(editor: &mut Editor, field: &str) {
+    let at = form_rows(editor)
+        .iter()
+        .position(|row| row.split("  ").next() == Some(field))
+        .unwrap_or_else(|| panic!("no field {field}"));
+    let now = editor
+        .picker()
+        .and_then(|picker| {
+            picker
+                .items()
+                .iter()
+                .position(|item| Some(item) == picker.selected_item())
+        })
+        .unwrap_or(0);
+    for _ in now..at {
+        key(editor, "down");
+    }
+    for _ in at..now {
+        key(editor, "up");
+    }
+}
+
+fn type_field(editor: &mut Editor, field: &str, value: &str) {
+    select_field(editor, field);
+    key(editor, "ret");
+    assert!(
+        matches!(
+            editor.prompt().map(glyph_editor::Prompt::kind),
+            Some(PromptKind::FormField(_))
+        ),
+        "{:?}",
+        editor.prompt()
+    );
+    key(editor, "C-u");
+    type_text(editor, value);
+    key(editor, "ret");
+}
+
+fn edit_ids(editor: &mut Editor) -> Vec<(u64, glyph_config::DatabaseEdit, String)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::DatabaseEdit { id, edit, done } => Some((id, edit, done)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_connection_is_named_and_bound_after_the_project() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_add");
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::ConnectionForm {
+            title: "New connection".to_owned()
+        })
+    );
+    assert_eq!(
+        editor.picker().map(glyph_editor::Picker::hints),
+        Some("ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env".to_owned())
+    );
+    assert_eq!(
+        form_rows(&editor),
+        [
+            "name  w",
+            "engine  postgres",
+            "host  missing",
+            "port  5432",
+            "user  missing",
+            "database  the user's name",
+            "tls  verify; prefer for this machine",
+            "ca  the system's",
+            "client-cert  none",
+            "client-key  none",
+            "password  ask",
+            "read-only  no",
+            "commit  manual",
+            "projects  /w",
+        ]
+    );
+    assert_eq!(selected_field(&editor).as_deref(), Some("host"));
+    key(&mut editor, "A-s");
+    assert_eq!(editor.message(), Some("host: missing; not saved"));
+    assert_eq!(edit_ids(&mut editor), []);
+    type_field(&mut editor, "host", "db.example.com");
+    assert_eq!(selected_field(&editor).as_deref(), Some("host"));
+    type_field(&mut editor, "user", "shop_ro");
+    key(&mut editor, "A-s");
+    let edits = edit_ids(&mut editor);
+    let [(id, glyph_config::DatabaseEdit::Add(connection), done)] = edits.as_slice() else {
+        panic!("{edits:?}");
+    };
+    assert_eq!(done, "w added");
+    assert_eq!(connection.name, "w");
+    assert_eq!(
+        connection.projects.as_ref().map(|entries| entries
+            .iter()
+            .map(|e| e.written.clone())
+            .collect::<Vec<_>>()),
+        Some(vec!["/w".to_owned()])
+    );
+    assert!(editor.picker().is_some(), "open until written");
+    editor.database_edited(*id, Some(glyph_config::Databases::default()), done.clone());
+    assert!(editor.picker().is_none());
+    assert_eq!(editor.message(), Some("w added"));
+}
+
+#[test]
+fn without_a_project_a_new_connection_is_shared() {
+    let mut editor = bound("/home/u");
+    run(&mut editor, "database_add");
+    let rows = form_rows(&editor);
+    assert_eq!(rows[0], "name  db");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("projects  every project")
+    );
+}
+
+#[test]
+fn a_cancelled_value_and_a_choice_come_back_to_their_field() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_add");
+    select_field(&mut editor, "port");
+    key(&mut editor, "ret");
+    type_text(&mut editor, "99");
+    key(&mut editor, "esc");
+    assert_eq!(selected_field(&editor).as_deref(), Some("port"));
+    assert!(form_rows(&editor).contains(&"port  5432".to_owned()));
+    select_field(&mut editor, "engine");
+    key(&mut editor, "ret");
+    assert_eq!(selected_field(&editor).as_deref(), Some("engine"));
+    assert!(form_rows(&editor).contains(&"socket  none".to_owned()));
+    key(&mut editor, "ret");
+    assert_eq!(form_rows(&editor)[2], "path  missing");
+}
+
+#[test]
+fn esc_on_a_changed_form_asks_before_dropping_it() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_add");
+    key(&mut editor, "esc");
+    assert!(editor.picker().is_none() && editor.prompt().is_none());
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "host", "db");
+    key(&mut editor, "esc");
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("discard changes? y/n")
+    );
+    key(&mut editor, "n");
+    assert!(form_rows(&editor).contains(&"host  db".to_owned()));
+    key(&mut editor, "esc");
+    key(&mut editor, "y");
+    assert!(editor.picker().is_none() && editor.prompt().is_none());
+}
+
+#[test]
+fn an_edit_changes_the_connection_and_a_bad_value_refuses_saving() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_edit");
+    assert_eq!(
+        editor.picker().map(glyph_editor::Picker::hints),
+        Some("ret edit  A-o all  A-b bind  A-n add  A-e edit  A-d remove".to_owned())
+    );
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::ConnectionForm {
+            title: "Connection shop".to_owned()
+        })
+    );
+    key(&mut editor, "A-s");
+    assert_eq!(editor.message(), Some("shop is unchanged"));
+    assert!(editor.picker().is_none());
+    assert_eq!(edit_ids(&mut editor), []);
+    run(&mut editor, "database_edit");
+    key(&mut editor, "A-e");
+    type_field(&mut editor, "name", "blog");
+    assert!(form_rows(&editor).contains(&"name  blog  blog is taken".to_owned()));
+    key(&mut editor, "A-s");
+    assert_eq!(editor.message(), Some("name: blog is taken; not saved"));
+    type_field(&mut editor, "name", "store");
+    type_field(&mut editor, "path", "/store.db");
+    key(&mut editor, "A-s");
+    let edits = edit_ids(&mut editor);
+    let [(id, glyph_config::DatabaseEdit::Change { name, connection }, done)] = edits.as_slice()
+    else {
+        panic!("{edits:?}");
+    };
+    assert_eq!((name.as_str(), connection.name.as_str()), ("shop", "store"));
+    assert_eq!(done, "store saved");
+    key(&mut editor, "A-s");
+    assert_eq!(editor.message(), Some("store is being saved"));
+    editor.database_edited(
+        *id,
+        None,
+        "databases.toml has errors; fix them first".to_owned(),
+    );
+    assert!(form_rows(&editor).contains(&"name  store".to_owned()));
+    assert_eq!(
+        editor.message(),
+        Some("databases.toml has errors; fix them first")
+    );
+    key(&mut editor, "A-s");
+    assert_eq!(edit_ids(&mut editor).len(), 1);
+}
+
+#[test]
+fn alt_n_and_alt_e_open_the_form_from_the_connections_picker() {
+    let mut editor = bound("/w");
+    run(&mut editor, "database_connect");
+    select(&mut editor, "shared");
+    key(&mut editor, "A-e");
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::ConnectionForm {
+            title: "Connection shared".to_owned()
+        })
+    );
+    key(&mut editor, "esc");
+    run(&mut editor, "database_connect");
+    key(&mut editor, "A-n");
+    assert_eq!(form_rows(&editor)[0], "name  w");
+}
+
+const SERVERS: &str = "[connections.a]\n\
+     engine = \"postgres\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     keyring = true\n\
+     projects = [\"/w\", \"/x\"]\n\
+     [connections.b]\n\
+     engine = \"postgres\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     [connections.c]\n\
+     engine = \"mysql\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     keyring = true\n\
+     projects = [\"/w\"]\n";
+
+fn servers(source: &str) -> glyph_config::Databases {
+    let mut databases = glyph_config::Databases::parse(source, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    databases.resolve(None, &|_| None);
+    databases
+}
+
+#[test]
+fn removing_asks_for_this_project_or_everywhere_when_others_have_it() {
+    let mut editor = editor();
+    editor.set_databases(servers(SERVERS));
+    run(&mut editor, "database_remove");
+    assert_eq!(names(&editor), ["a", "c", "b"]);
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("remove a from this project or everywhere? p/e")
+    );
+    key(&mut editor, "p");
+    assert!(matches!(
+        edit_ids(&mut editor).as_slice(),
+        [(_, glyph_config::DatabaseEdit::Unbind { name, entries }, _)]
+            if name == "a" && *entries == ["/w".to_owned()]
+    ));
+    run(&mut editor, "database_remove");
+    select(&mut editor, "c");
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("remove c? y/n")
+    );
+    key(&mut editor, "n");
+    assert_eq!(edit_ids(&mut editor), []);
+}
+
+#[test]
+fn removing_everywhere_closes_its_sessions_and_forgets_a_password_of_its_own() {
+    let mut editor = editor();
+    editor.set_databases(servers(SERVERS));
+    run(&mut editor, "database_connect");
+    select(&mut editor, "c");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    run(&mut editor, "database_connect");
+    key(&mut editor, "A-d");
+    key(&mut editor, "e");
+    let edits = edit_ids(&mut editor);
+    let [(id, glyph_config::DatabaseEdit::Remove { name }, done)] = edits.as_slice() else {
+        panic!("{edits:?}");
+    };
+    assert_eq!((name.as_str(), done.as_str()), ("a", "a removed"));
+    let without_a = SERVERS.replacen(
+        "[connections.a]\nengine = \"postgres\"\nhost = \"db\"\nuser = \"me\"\nkeyring = true\nprojects = [\"/w\", \"/x\"]\n",
+        "",
+        1,
+    );
+    editor.database_edited(*id, Some(servers(&without_a)), done.clone());
+    assert_eq!(editor.take_requests(), [], "b has the same account");
+    assert_eq!(editor.message(), Some("a removed"));
+    run(&mut editor, "database_remove");
+    select(&mut editor, "c");
+    key(&mut editor, "ret");
+    key(&mut editor, "y");
+    let edits = edit_ids(&mut editor);
+    let [(id, _, done)] = edits.as_slice() else {
+        panic!("{edits:?}");
+    };
+    editor.database_edited(*id, Some(servers("")), done.clone());
+    let requests = editor.take_requests();
+    assert_eq!(
+        requests,
+        [
+            Request::DatabaseClose { session: SESSION },
+            Request::DatabaseForget {
+                item: KeyringItem {
+                    label: "Glyph: c".to_owned(),
+                    engine: "mysql".to_owned(),
+                    host: "db".to_owned(),
+                    port: "3306".to_owned(),
+                    user: "me".to_owned(),
+                    ssh: String::new(),
+                },
+            },
+        ]
+    );
+}
+
+fn requests_of<T>(editor: &mut Editor, pick: impl Fn(Request) -> Option<T>) -> Vec<T> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(pick)
+        .collect()
+}
+
+fn item_of(name: &str, engine: &str, host: &str, port: &str) -> KeyringItem {
+    KeyringItem {
+        label: format!("Glyph: {name}"),
+        engine: engine.to_owned(),
+        host: host.to_owned(),
+        port: port.to_owned(),
+        user: "me".to_owned(),
+        ssh: String::new(),
+    }
+}
+
+/// The form of a new connection `w` of project `/w`, its host and user
+/// typed.
+fn new_server() -> Editor {
+    let mut editor = editor();
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "host", "db");
+    type_field(&mut editor, "user", "me");
+    editor.take_requests();
+    editor
+}
+
+fn give_password(editor: &mut Editor, password: &str) {
+    key(editor, "A-k");
+    assert_eq!(
+        kind(editor),
+        Some(PromptKind::FormSecret(glyph_editor::FormSecret::Password))
+    );
+    type_text(editor, password);
+    key(editor, "ret");
+}
+
+#[test]
+fn a_password_given_is_drawn_as_given_and_kept_nowhere() {
+    let mut editor = new_server();
+    let before = editor.history_state();
+    give_password(&mut editor, "hunter2");
+    assert!(form_rows(&editor).contains(&"password  ask; given".to_owned()));
+    assert_eq!(selected_field(&editor).as_deref(), Some("password"));
+    assert_eq!(editor.history_state(), before);
+    assert!(!format!("{:?}", editor.take_requests()).contains("hunter2"));
+    key(&mut editor, "A-k");
+    key(&mut editor, "esc");
+    assert!(form_rows(&editor).contains(&"password  ask; given".to_owned()));
+    key(&mut editor, "A-k");
+    key(&mut editor, "ret");
+    assert!(form_rows(&editor).contains(&"password  ask".to_owned()));
+}
+
+#[test]
+fn saving_a_password_asks_to_keep_it_and_stores_it_before_writing() {
+    let mut editor = new_server();
+    give_password(&mut editor, "hunter2");
+    key(&mut editor, "A-s");
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("keep the password of w in the keyring? y/n")
+    );
+    key(&mut editor, "y");
+    let item = item_of("w", "postgres", "db", "5432");
+    let asked = requests_of(&mut editor, |request| match request {
+        Request::DatabaseStore { item, password } => Some((item, password)),
+        _ => None,
+    });
+    let [(to_keep, password)] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((to_keep, password.as_str()), (&item, "hunter2"));
+    key(&mut editor, "A-s");
+    assert_eq!(editor.message(), Some("w is being saved"));
+    editor.database_message(FromHelper::Stored {
+        item: item.clone(),
+        error: None,
+    });
+    let edits = edit_ids(&mut editor);
+    let [(_, glyph_config::DatabaseEdit::Add(connection), done)] = edits.as_slice() else {
+        panic!("{edits:?}");
+    };
+    assert_eq!(done, "w added");
+    assert!(matches!(&connection.place, glyph_config::Place::Server(server) if server.keyring));
+    assert!(!format!("{connection:?}{edits:?}").contains("hunter2"));
+}
+
+#[test]
+fn no_keyring_saves_without_the_password_and_says_so() {
+    let mut editor = new_server();
+    give_password(&mut editor, "pw");
+    select_field(&mut editor, "password");
+    key(&mut editor, "ret");
+    assert!(form_rows(&editor).contains(&"password  keep in the keyring; given".to_owned()));
+    key(&mut editor, "A-s");
+    assert_eq!(editor.prompt(), None, "kept already: no question");
+    editor.take_requests();
+    editor.database_message(FromHelper::Stored {
+        item: item_of("w", "postgres", "db", "5432"),
+        error: Some("no keyring is running".to_owned()),
+    });
+    let edits = edit_ids(&mut editor);
+    let [(_, glyph_config::DatabaseEdit::Add(connection), done)] = edits.as_slice() else {
+        panic!("{edits:?}");
+    };
+    assert_eq!(
+        done,
+        "w added; the keyring is not available, its password will be asked"
+    );
+    assert!(matches!(&connection.place, glyph_config::Place::Server(server) if !server.keyring));
+}
+
+#[test]
+fn no_to_keeping_saves_without_the_password() {
+    let mut editor = new_server();
+    give_password(&mut editor, "pw");
+    key(&mut editor, "A-s");
+    key(&mut editor, "n");
+    let requests = editor.take_requests();
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::DatabaseStore { .. }))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, Request::DatabaseEdit { .. }))
+    );
+    let mut editor = new_server();
+    give_password(&mut editor, "pw");
+    key(&mut editor, "A-s");
+    key(&mut editor, "esc");
+    assert!(form_rows(&editor).contains(&"password  ask; given".to_owned()));
+    assert_eq!(edit_ids(&mut editor), []);
+}
+
+fn test_session(editor: &mut Editor) -> (SessionId, glyph_config::Connection) {
+    let opened = requests_of(editor, |request| match request {
+        Request::DatabaseConnect {
+            session,
+            connection,
+        } => Some((session, connection)),
+        _ => None,
+    });
+    let [(session, connection)] = opened.as_slice() else {
+        panic!("{opened:?}");
+    };
+    (*session, connection.clone())
+}
+
+#[test]
+fn a_test_offers_the_password_given_and_says_the_server() {
+    let mut editor = new_server();
+    give_password(&mut editor, "pw");
+    key(&mut editor, "A-t");
+    assert_eq!(editor.message(), Some("testing w…"));
+    let (session, connection) = test_session(&mut editor);
+    assert!(connection.read_only, "a test changes nothing");
+    editor.database_message(secret(session, ASK));
+    assert_eq!(editor.take_requests(), [answered("pw")]);
+    assert!(editor.prompt().is_none());
+    editor.database_message(keep(session, ASK));
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseKeep {
+            ask: ASK,
+            keep: false
+        }]
+    );
+    editor.database_message(FromHelper::Opened {
+        session,
+        server: "PostgreSQL 17.2, TLS".to_owned(),
+    });
+    assert_eq!(editor.message(), Some("connected: PostgreSQL 17.2, TLS"));
+    assert_eq!(editor.take_requests(), [Request::DatabaseClose { session }]);
+    assert!(form_rows(&editor).contains(&"password  ask; given".to_owned()));
+}
+
+#[test]
+fn a_password_typed_for_a_test_stays_in_the_form() {
+    let mut editor = new_server();
+    key(&mut editor, "A-t");
+    let (session, _) = test_session(&mut editor);
+    editor.database_message(secret(session, ASK));
+    assert_eq!(
+        kind(&editor),
+        Some(PromptKind::Secret),
+        "the form steps aside"
+    );
+    type_text(&mut editor, "typed");
+    key(&mut editor, "ret");
+    assert_eq!(editor.take_requests(), [answered("typed")]);
+    assert!(form_rows(&editor).contains(&"password  ask".to_owned()));
+    editor.database_message(FromHelper::Opened {
+        session,
+        server: "PostgreSQL 17.2".to_owned(),
+    });
+    assert!(form_rows(&editor).contains(&"password  ask; given".to_owned()));
+}
+
+#[test]
+fn a_failed_test_says_the_error_and_keeps_no_password() {
+    let mut editor = new_server();
+    key(&mut editor, "A-t");
+    let (session, _) = test_session(&mut editor);
+    editor.database_message(secret(session, ASK));
+    type_text(&mut editor, "wrong");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    editor.database_message(FromHelper::Failed {
+        of: Of::Session(session),
+        error: Error::new("password authentication failed"),
+    });
+    assert_eq!(
+        editor.message(),
+        Some("cannot connect: password authentication failed")
+    );
+    assert!(form_rows(&editor).contains(&"password  ask".to_owned()));
+    assert_eq!(editor.take_requests(), [Request::DatabaseClose { session }]);
+}
+
+#[test]
+fn a_bad_value_is_not_tested() {
+    let mut editor = editor();
+    run(&mut editor, "database_add");
+    key(&mut editor, "A-t");
+    assert_eq!(editor.message(), Some("host: missing; not tested"));
+    assert_eq!(editor.take_requests(), []);
+}
+
+#[test]
+fn a_url_is_asked_in_secret_and_fills_the_form() {
+    let mut editor = new_server();
+    let before = editor.history_state();
+    key(&mut editor, "A-u");
+    assert_eq!(
+        kind(&editor),
+        Some(PromptKind::FormSecret(glyph_editor::FormSecret::Url))
+    );
+    type_text(
+        &mut editor,
+        "mysql://app:s3cr%23t@db.example.com:3307/shop?sslmode=verify-ca&charset=utf8",
+    );
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.message(),
+        Some(
+            "filled from URL, password given; verify-ca is taken as verify, which checks the name too; not taken: charset"
+        )
+    );
+    let rows = form_rows(&editor);
+    for row in [
+        "engine  mysql",
+        "host  db.example.com",
+        "port  3307",
+        "user  app",
+        "database  shop",
+        "tls  verify",
+        "password  ask; given",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row} in {rows:?}");
+    }
+    assert!(!format!("{rows:?}{:?}", editor.take_requests()).contains("s3cr"));
+    assert_eq!(editor.history_state(), before);
+    key(&mut editor, "A-u");
+    type_text(&mut editor, "ftp://x");
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.message(),
+        Some(
+            "URL not taken: the URL's scheme is not taken; postgres, mysql, mariadb and sqlite are"
+        )
+    );
+}
+
+#[test]
+fn alt_v_reads_the_project_s_env_and_fills_the_form() {
+    let mut editor = new_server();
+    key(&mut editor, "A-v");
+    let reads = requests_of(&mut editor, |request| match request {
+        Request::DatabaseEnv { id, path } => Some((id, path)),
+        _ => None,
+    });
+    let [(id, path)] = reads.as_slice() else {
+        panic!("{reads:?}");
+    };
+    assert_eq!(path, &PathBuf::from("/w/.env"));
+    editor.database_env_read(
+        *id,
+        Ok(Answer::new(
+            "DB_CONNECTION=sqlite\nDB_DATABASE=database/app.sqlite\n".to_owned(),
+        )),
+    );
+    assert_eq!(editor.message(), Some("filled from .env"));
+    assert!(form_rows(&editor).contains(&"path  /w/database/app.sqlite".to_owned()));
+    assert!(
+        editor
+            .take_requests()
+            .iter()
+            .all(|request| !matches!(request, Request::DatabaseConnect { .. })),
+        "reading .env connects nowhere"
+    );
+    key(&mut editor, "A-v");
+    let id = requests_of(&mut editor, |request| match request {
+        Request::DatabaseEnv { id, .. } => Some(id),
+        _ => None,
+    });
+    editor.database_env_read(id[0], Err("the project has no .env".to_owned()));
+    assert_eq!(
+        editor.message(),
+        Some(".env not taken: the project has no .env")
+    );
+}
+
+#[test]
+fn without_a_project_alt_v_says_so() {
+    let mut editor = editor();
+    editor.set_directories(PathBuf::from("/home/u"), PathBuf::from("/home/u"));
+    run(&mut editor, "database_add");
+    key(&mut editor, "A-v");
+    assert_eq!(editor.message(), Some("no project here"));
+}
+
+const KEPT: &str = "[connections.a]\n\
+     engine = \"postgres\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     keyring = true\n";
+
+#[test]
+fn the_form_asks_the_keyring_whether_it_has_the_password() {
+    let mut editor = editor();
+    editor.set_databases(servers(KEPT));
+    run(&mut editor, "database_edit");
+    key(&mut editor, "ret");
+    let item = item_of("a", "postgres", "db", "5432");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseHas { item: item.clone() }]
+    );
+    assert!(form_rows(&editor).contains(&"password  keep in the keyring".to_owned()));
+    editor.database_message(FromHelper::Has {
+        item,
+        kept: Some(true),
+    });
+    assert!(form_rows(&editor).contains(&"password  keep in the keyring; one is kept".to_owned()));
+}
+
+#[test]
+fn a_changed_host_offers_to_forget_the_old_password_and_moves_none() {
+    let mut editor = editor();
+    editor.set_databases(servers(KEPT));
+    run(&mut editor, "database_connect");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    run(&mut editor, "database_edit");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    type_field(&mut editor, "host", "db2");
+    key(&mut editor, "A-s");
+    let requests = editor.take_requests();
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::DatabaseStore { .. })),
+        "{requests:?}"
+    );
+    let [Request::DatabaseEdit { id, done, .. }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    editor.database_edited(
+        *id,
+        Some(servers(&KEPT.replace("\"db\"", "\"db2\""))),
+        done.clone(),
+    );
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("forget the old password of a? y/n")
+    );
+    key(&mut editor, "y");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseForget {
+            item: item_of("a", "postgres", "db", "5432"),
+        }]
+    );
+}
+
+#[test]
+fn an_open_session_of_a_changed_connection_is_marked() {
+    let mut editor = editor();
+    editor.set_databases(servers(KEPT));
+    run(&mut editor, "database_connect");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    editor.database_message(FromHelper::Opened {
+        session: SESSION,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    let document = statement_document(&mut editor);
+    assert_eq!(
+        editor.database_status(document).map(|(text, _)| text),
+        Some("a".to_owned())
+    );
+    editor.set_databases(servers(&KEPT.replace("\"db\"", "\"db2\"")));
+    assert_eq!(
+        editor.database_status(document).map(|(text, _)| text),
+        Some("a (changed)".to_owned())
+    );
+}
+
+/// The result document of a statement run in the session opened last.
+fn statement_document(editor: &mut Editor) -> DocumentId {
+    statement(editor, "select 1");
+    editor.database_message(columns(RUN));
+    editor.database_message(rows(RUN, &["1"], false));
+    editor.database_message(done(RUN, None));
+    editor.focused_view().document()
 }

@@ -675,6 +675,7 @@ client-key = "~/certs/me.key"
 read-only = true
 commit = "manual"         # or "auto"
 keyring = false
+projects = ["~/code/shop", "ssh://deploy@example.com/srv/shop"]
 
 [connections.orders]
 engine = "mysql"          # MySQL or MariaDB
@@ -712,6 +713,16 @@ path = "~/data/local.db"
   or `database_rollback`; `auto` commits each statement by itself.
   `database_commit_mode` switches a session; another value is the error
   `"x" is not a mode, use manual or auto`.
+- `projects` (change
+  [196](../plans/changes/196-project-connections.md)): the projects the
+  connection belongs to, each an absolute or `~/` directory or an
+  `ssh://` target with a path, covering the projects at or below it.
+  Without the key a connection is every project's; `[]` is none's.
+  Anything else, or more than 64 entries, is an error naming line and
+  key. What binding does is in [database.md](database.md#projects).
+- Glyph writes the file itself from the connection form, `database_bind`
+  and `database_remove`, keeping comments and the rest of the file as
+  they are ([database.md](database.md#changing-databasestoml)).
 - Unknown keys are errors; the file is rejected whole on any error.
 
 ## `keymap.toml`

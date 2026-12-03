@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -464,13 +465,21 @@ pub(crate) fn load_databases(
         Ok(Some(source)) => Databases::parse(&source, &path).map_err(lines),
         Err(problem) => Err(vec![problem]),
     };
-    parsed.unwrap_or_else(|errors| {
-        reject(&path, "connections", errors, problems);
-        previous.clone()
-    })
+    match parsed {
+        Ok(mut databases) => {
+            let home = env::var_os("HOME").map(PathBuf::from);
+            databases.resolve(home.as_deref(), &|dir| fs::canonicalize(dir).ok());
+            databases
+        }
+        Err(errors) => {
+            reject(&path, "connections", errors, problems);
+            previous.clone()
+        }
+    }
 }
 
-const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect and :database_console.
+const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect and :database_console,
+# added and changed with :database_add and :database_edit.
 # Passwords are not kept here: they come from ~/.pgpass or ~/.my.cnf, from
 # the keyring with keyring = true, or are asked for.
 #
@@ -487,6 +496,7 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # read-only = true              # read-write when left out
 # commit = "manual"              # or "auto": each statement commits
 # keyring = false
+# projects = ["~/code/shop"]     # every project when left out, none with []
 #
 # [connections.orders]
 # engine = "mysql"               # MySQL or MariaDB

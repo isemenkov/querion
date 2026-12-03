@@ -12,12 +12,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glyph-remote.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 unicode-segmentation.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

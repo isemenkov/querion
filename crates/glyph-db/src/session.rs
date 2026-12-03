@@ -602,6 +602,24 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                     });
                 });
             }
+            ToHelper::Store { item, password } => {
+                let password = Password::from(password);
+                let out = self.out.clone();
+                self.keyring.run(move |service| {
+                    let error = service
+                        .keep(&item, &password)
+                        .err()
+                        .map(|failure| failure.to_string());
+                    out.send(&FromHelper::Stored { item, error });
+                });
+            }
+            ToHelper::Has { item } => {
+                let out = self.out.clone();
+                self.keyring.run(move |service| {
+                    let kept = service.has(&item).ok();
+                    out.send(&FromHelper::Has { item, kept });
+                });
+            }
         }
     }
 

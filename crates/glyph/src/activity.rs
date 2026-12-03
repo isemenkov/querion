@@ -368,7 +368,11 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseConnect { connection, .. } => Shown::Label(connecting(&connection.name)),
         Request::DatabaseRun { .. } => label("running the statement"),
         Request::DatabaseMore { .. } => label("reading rows"),
-        Request::DatabasePasswords | Request::DatabaseForget { .. } => label("asking the keyring"),
+        Request::DatabasePasswords
+        | Request::DatabaseForget { .. }
+        | Request::DatabaseStore { .. }
+        | Request::DatabaseHas { .. } => label("asking the keyring"),
+        Request::DatabaseEnv { .. } => label("reading .env"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
         Request::Paste { .. }
@@ -423,6 +427,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::ProfileReport
         | Request::SshHosts { .. }
         | Request::DatabaseConfig
+        | Request::DatabaseEdit { .. }
         | Request::DatabaseConsole { .. }
         | Request::DatabaseSetCommit { .. }
         | Request::DatabaseCancel { .. }

@@ -37,6 +37,7 @@ wayland-client.workspace = true
 wayland-protocols.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

@@ -270,10 +270,59 @@ Modified: `crates/glyph-config/src/databases.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Lands after 183, before 184 | Lands after 186 | 184 and 186 landed first; 186's connection picker (`database_console`, `database_attach`) is the same picker, so it gains the project order and `A-o` |
+| Form fields as listed | Also `commit` (manual / auto) and MySQL's `socket`, written when the host is a path | `commit` came with 186 and `socket` with 183; a form without them could not show or keep those connections. Maintainer: "make the best" (2026-12-03) |
+| `Store`, `Has` and `Forget` messages | `Store` and `Has` added; 181's `Forget` reused | `Forget { item }` already deletes one item; the form builds the item from the connection's identity. Maintainer: "make the best" (2026-12-03) |
+| `bind.rs` pure in `glyph-config` | `glyph-config` depends on `glyph-remote` | An `ssh://` entry is parsed by the `Target` of 177 so its authority compares as a remote Glyph's does; `glyph-remote` is pure and has no dependencies |
+| `database_bind` in phase A | In phase B | Binding writes `databases.toml`, which phase B makes possible |
+| Delivered in one go | Phase by phase, reviewed between | Maintainer, 2026-12-03 |
+| The reload of 117 applies an edit here | The worker reads the file again as the reload does and the editor takes it with the edit's message; other Glyphs reload through the watcher | A reload of its own would replace the message (`a bound to ~/w`) with `reloaded connections` |
+| Edits keep the rest of the file | Also checked: the text written is parsed back and must hold exactly the wanted connections, else `cannot change <name> in databases.toml as it is written; the file is unchanged` | A layout `toml_edit` cannot change in place never ends in a file with a wrong connection |
+| `ret` in `database_bind` unbinds the current project | It takes out every entry that covers the project, a parent directory's too, and names them in the message | An entry cannot be taken out for one project below it; an exclusion list would be a new key |
+| Remove everywhere deletes its keyring item unless shared | Only for a connection with `keyring = true` | Without it no password was offered to the keyring, and asking the service would unlock it for an item that is not there |
+| `Store`, `Has` answered as the plan leaves open | `Stored { item, error }` and `Has { item, kept: Option<bool> }` | The form needs to know which save the keyring answered and why it did not keep the password; `None` is the unavailable answer |
+| A test opens a session and reads the version | It opens a read-only session with `Open`; the form's password answers the helper's first question, the offer to keep it is declined, the server string of `Opened` is the version | No new message: the order of 181's sources stays, and saving alone decides about the keyring |
+| Result of a test in the form | In the message line | The form's rows are its fields; the message line is where the picker's other outcomes show |
+| Saving with a password | The password is given to the keyring first and the file written once it answered | So a keyring that did not keep it leaves `keyring` as before in the file, as the plan says |
+| `keep the password …? y/n`: `y` or `n` | Another key goes back to the form, nothing saved | `esc` should not save |
+| URL schemes as listed | Also `mysql2` (Rails) and `sqlite3` | Real `DATABASE_URL`s of the frameworks the tests name use them |
+| `.env`: `DATABASE_URL`, else Laravel's values | Also Laravel's `DB_URL` before `DB_CONNECTION`; a `${NAME}` not in the file stays as written | Laravel 11 renamed `DATABASE_URL` to `DB_URL`; leaving it written shows it was not followed |
+| Filling keeps values | A server takes the URL's or file's whole place and account (host, socket, port, user, database, password); a socket drops `tls`, `ca` and the client certificate unless the URL names `tls` | Values of the old server with a new one would connect to a mix; TLS keys on a socket are errors |
+| Password row | Also `; one is kept` / `; none is kept` from `Has`; the forget question is skipped when the keyring said it has none | That is what `Has` is for |
+| `(changed)` when an identity attribute changes | When any of the connection's place changes, or it is renamed | A session keeps all of its old place, not just the identity |
+| Files created as listed | Also `crates/glyph-editor/src/database/passwords.rs` (test, keyring, URL, `.env` of the form) and `crates/glyph/src/database/env.rs` (the `.env` read); `glyph-config` and `glyph` use the workspace's `zeroize` | `database.rs` holds 2 000 lines already; the password stays in wiped buffers in the pure readers too |
+| Nothing about connecting changes | `Request::DatabaseConnect` is now carried out by the app: it fell into the language servers' requests since change 182, so no connection of `databases.toml` opened | Found writing `A-t`, which depends on it; the maintainer is told |
+| Tests as listed | Covered: the request and `Debug` level of the marker test (no request, row, history or `Debug` holds a given password or URL), `.env` opening no session (no `DatabaseConnect`), the old password never stored for a new identity (no `Store` on an edit); not added: the marker searched in the log, session and recovery files of a running app, and a fake server asserting the host | The form's password lives in `Answer`, whose `Debug` is hidden, and reaches no request but `DatabaseStore`; the app-level searches need a real window |
+| Palette snapshots unchanged | Three `glyph-ui` snapshots count 274 commands | The four commands of phases B and C |
 
 ## Status
 
-Planned 2026-11-24. Not approved for implementation yet.
+Planned 2026-11-24. Approved 2026-12-03 ("implement"), phase by phase.
+Phase A done 2026-12-03 apart from `database_bind` (moved to phase B):
+`projects` parsed, resolved and matched; `database_connect`,
+`database_console` and `database_attach` list the project's connections
+first, `A-o` shows all.
+Phase B done 2026-12-03: `Databases::edit` adds, changes, renames,
+removes, binds and unbinds over the text with `toml_edit`; the worker
+reads with a stamp, saves as a document is, reads and edits once more on
+a change in between, refuses a file with errors or unsaved changes and
+makes a new file `0600`; `database_bind` (`space q b`) and `A-b` in the
+connection pickers bind and unbind.
+Phase C done 2026-12-03 apart from the password row (phase D): the form
+is a picker kind whose state the window keeps while a prompt of it is
+up; its values are checked by the rules of `databases.toml`
+(`Databases::check`); `database_add` (`space q N`), `database_edit`
+(`space q C`), `database_remove` (`space q D`) and `A-n`, `A-e`, `A-d`
+in the connection pickers add, change and remove; an empty connection
+picker holds `Add a connection`.
+Phase D done 2026-12-03: the password row (`ask` / `keep in the
+keyring`, `A-k`), `Store` and `Has` in the helper, `A-t` tests, a
+password given goes to the keyring before the file is written, an
+identity change offers to forget the old password and marks open
+sessions `(changed)`; `A-u` reads a URL in a secret prompt, `A-v` the
+project's `.env`; docs, changelog, version 0.12.24 (untagged). The
+full check is left to the `CI` workflow; KeePassXC is to be checked by
+hand on the maintainer's machine.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

@@ -24,11 +24,11 @@ by the helper.
 
 - To the helper: `Hello`, `Open`, `Execute`, `More`, `Cancel`,
   `CloseRun`, `CloseSession`, `SetCommit`, `Answer`, `Kept`,
-  `Passwords`, `Forget`.
+  `Passwords`, `Forget`, `Store`, `Has`.
 - From the helper: `Hello`, `Opened`, `Columns`, `Rows`, `Done`,
   `Cancelled`, `RunClosed`, `Notice`, `State`, `Failed`,
   `SessionClosed`, `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`,
-  `Forgotten`, `KeyringFailed`. A run ends with one of `Done`, `Cancelled`, `Failed`
+  `Forgotten`, `KeyringFailed`, `Stored`, `Has`. A run ends with one of `Done`, `Cancelled`, `Failed`
   and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
@@ -130,6 +130,22 @@ password that was accepted is offered (`keep the password of <name> in
 the keyring? y/n`); the session works meanwhile. An item of the same
 attributes is changed in place.
 
+The connection form (change
+[196](../plans/changes/196-project-connections.md),
+[below](#the-connection-form)) uses two more messages. `Store { item,
+password }` keeps a password given in the form, answered by `Stored`
+with the error, if any. `Has { item }` answers whether an item of the
+account is there, `None` when the keyring did not answer; it searches
+the attributes and unlocks nothing, so it never asks the desktop, and
+never carries the password. `Forget` removes an item, as for
+`database_forget_password`.
+
+The Secret Service has no access per program: any program of the same
+desktop session may read an unlocked item. With KeePassXC, its Secret
+Service integration is turned on in its settings and a group of its
+own is exposed to it, which keeps Glyph's passwords apart from the
+rest; the desktop's own keyring (GNOME Keyring, KWallet) needs nothing.
+
 ### What is wiped
 
 Buffers of the protocol, the helper and the prompt that held a password
@@ -168,6 +184,122 @@ names are one person's. It reloads with the other files; a bad file
 keeps the connections in use. Sessions open keep the connection they
 were opened with. Glyph turns a connection into the helper's `Target`
 (`crates/glyph/src/database.rs`), `~/` paths under `$HOME`.
+
+### Projects
+
+Change [196](../plans/changes/196-project-connections.md). `projects`
+binds a connection to projects ([config.md](config.md#databasestoml));
+without the key it is shared by every project, `[]` belongs to none.
+An entry covers the project at or below it, compared by whole path
+components, as written and as canonicalized at load (`Databases::resolve`,
+`glyph-config/src/databases/bind.rs`); an `ssh://` entry compares by the
+authority of [177](../plans/changes/177-recent-remote-projects.md) and
+the path, so a remote Glyph's project matches without a connection. A
+directory that is gone matches nothing and stays. The current project
+is `Editor::current_project_at()`; with none (Glyph on the home
+directory) only shared connections are the project's.
+
+Binding orders and filters, it permits nothing: the connections pickers
+(`database_connect`, `database_console`, `database_attach`,
+`database_edit`, `database_remove`) list the project's connections,
+then the shared ones, each in file order; `A-o` shows all, every row
+with its projects. Nothing connects when a project opens.
+
+### Changing `databases.toml`
+
+`Databases::edit` (`glyph-config/src/databases/edit.rs`, pure) adds,
+changes, renames, removes, binds and unbinds over the file's text with
+`toml_edit`: comments, order and formatting of the rest stay, keys at
+their default are not written, a new connection is a table at the end,
+a removed one takes the comment lines right above it along, a rename
+keeps its place. The text written is parsed back and must hold exactly
+the wanted connections, else `cannot change <name> in databases.toml
+as it is written; the file is unchanged`.
+
+The worker (`crates/glyph/src/database/edit.rs`) reads the file with
+its stamp and saves as a document is saved (temp file, rename, links
+kept). Changed in between: read and edited once more; a second change
+is an error. A new file is made `0600`. A file with errors is never
+touched (`databases.toml has errors; fix them first`), nor one with
+unsaved changes in this Glyph (`databases.toml has unsaved changes`).
+The worker reads the file again as a reload does and the editor takes
+it with the edit's message; other Glyphs reload through their watcher.
+
+### The connection form
+
+`database_add`, `database_edit`, `A-n` / `A-e` in a connections
+picker: one more picker kind (`ConnectionForm`), one row per field of
+the engine with its value, a default dim, a bad value's message in the
+row (`Form::check`, the rules of `databases.toml`). Its state is the
+window's (`Window::form`) while one of its prompts is up, as a prompt
+closes the picker; accepting and `esc` both bring it back at the same
+field.
+
+- `ret` asks for a value in the minibuffer, or steps a choice (engine,
+  tls, password, read-only, commit). Switching the engine keeps the
+  values the new one has.
+- A new connection is bound to the project (shared without one) and
+  named after its directory, `<directory>-2`, … when taken.
+- `A-s` saves (refused while a value is bad); `esc` on a changed form
+  asks `discard changes? y/n`.
+- **Password row**: `ask` or `keep in the keyring` (`keyring`), with
+  `; given` when the form holds a password, else for a connection in
+  the keyring `; one is kept` / `; none is kept` as `Has` answered.
+  `A-k` asks for one in a secret prompt. A password typed, taken from
+  a URL or `.env`, or accepted by a test is kept in the form as an
+  `Answer` (wiped, `Debug` hidden) and sent to the helper once, by
+  `Store` on save: on `ask`, saving asks `keep the password of <name>
+  in the keyring? y/n` (`y` keeps it, `n` saves without it, another
+  key goes back). The file is written once the keyring answered; when
+  it did not keep it, the connection is saved with `keyring` as before
+  and the message says `<name> saved; the keyring is not available,
+  its password will be asked`. The password never reaches
+  `databases.toml`, history, registers, the session file, recovery or
+  the log.
+- **Test** (`A-t`): a session of the form's values, read-only, opened
+  and closed once it says `connected: <server>` or `cannot connect:
+  <error>`. The form's password answers the helper's first question;
+  one typed in it, the form put aside meanwhile, stays in the form once
+  accepted. The helper's offer to keep it is declined: saving decides.
+- **URL** (`A-u`, `glyph-config/src/databases/url.rs`): asked in a
+  secret prompt, so it is not drawn or kept. `postgres`, `postgresql`,
+  `mysql`, `mariadb`, `mysql2` and `sqlite`; the user information ends
+  at the last `@`, so a password keeps unescaped `#`, `/` and `@`;
+  percent-decoding, IPv6 hosts, the first of several hosts (said),
+  `sslmode` / `ssl-mode` as `tls` (`verify-ca` taken as `verify`, said),
+  libpq's `host`, `port`, `user`, `password` and `dbname` parameters,
+  a socket path as PostgreSQL's host or MySQL's `socket`. Other
+  parameters are named as not taken. Errors never quote the URL.
+- **`.env`** (`A-v`, `glyph-config/src/databases/dotenv.rs`): the
+  project's root `.env`, read on that key alone through the project's
+  backend (so in a remote Glyph too), a regular file of at most
+  256 KiB (`crates/glyph/src/database/env.rs`). `DATABASE_URL`, else
+  Laravel's `DB_URL`, else `DB_CONNECTION` with `DB_HOST`, `DB_PORT`,
+  `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; read as
+  `vlucas/phpdotenv` does (quotes, escapes, `export`, comments,
+  `${NAME}` of names before it in the same file); the process
+  environment and commands never are, `$(…)` stays text. It only fills
+  the form: nothing connects until `A-t` or a later connect, with the
+  host in view. A SQLite file not absolute is taken in the project's
+  root, Laravel's `database/database.sqlite` when `DB_DATABASE` is
+  empty. A filled server takes the URL's or file's whole place and
+  account, a socket dropping the TLS settings.
+- **Identity**: the keyring attributes. A password is never moved when
+  an edit changes them: the next connect asks. Saving such an edit asks
+  `forget the old password of <name>? y/n` when no other connection has
+  the old identity and the keyring did not say it has none. Open
+  sessions keep their server until closed; the status line marks them
+  `<name> (changed)`.
+
+`database_remove` asks `remove <name> from this project or everywhere?
+p/e` when other projects have the connection too, else `remove <name>?
+y/n`. Everywhere closes its sessions and, for a connection with
+`keyring = true`, deletes its item unless another connection has the
+same identity. Its console file is kept. `database_bind` lists every
+connection: `ret` binds the project, or takes out every entry that
+covers it (a parent directory's too, named in the message); a shared
+connection asks `<name> is in every project; only in this one? y/n`;
+without a project, `no project here`.
 
 ## PostgreSQL
 
@@ -346,8 +478,8 @@ as an oracle on valid SQL. MySQL's `ANSI_QUOTES` and
 
 `crates/glyph/src/database.rs`. The helper is `glyph-db` beside the
 running executable, never looked for on `PATH`, so an older install or
-another program of that name is not started. The first `DatabaseOpen`
-or `DatabaseConnect` starts it as one async task on the workers; before that there is no
+another program of that name is not started. The first `DatabaseOpen`,
+`DatabaseConnect` or keyring request starts it as one async task on the workers; before that there is no
 process and no thread. It has its own process group in `Groups`, its
 stderr goes to the log at `debug`.
 
@@ -366,7 +498,8 @@ kills the group.
 In a remote Glyph ([remote.md](remote.md)) `database_open` is refused:
 `sqlite files are not available over ssh`; `database_connect` works,
 as the connections and the helper are this machine's, and
-`database_config` is refused.
+`database_config` is refused. The form edits this machine's
+`databases.toml`; `A-v` reads the remote project's `.env`.
 
 ## Commands
 
@@ -377,6 +510,10 @@ as the connections and the helper are this machine's, and
 |---|---|
 | `database_open` | Prompt for a file, opened read-write in manual mode; `tab` / `S-tab` complete it a directory at a time, listed off the UI thread; `up` / `down` go through the files opened before |
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
+| `database_bind` | Pick a connection to bind to this project or unbind from it ([above](#the-connection-form)) |
+| `database_add` | The form of a new connection, bound to this project |
+| `database_edit` | Pick a connection to change in the form |
+| `database_remove` | Pick a connection to remove from this project or from `databases.toml` |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
 | `database_statement` | Prompt for a statement in the focused console's session, else the database opened last, after the [questions](#consoles); its history is in memory only, as statements may hold values |
 | `database_more` | The focused result's next page, with a count that many, else the newest result's |
@@ -390,7 +527,8 @@ The status line of a result or a bound document shows its session:
 `<name> RO` for a read-only one, `<name>`, `<name>: auto` in auto mode,
 `<name>: transaction open`, `connecting to <name>…`, or in
 `diagnostic-error` `<name>: transaction failed` and `<name>
-disconnected`. A lost session with a transaction open says `<name> was
+disconnected`; `<name> (changed)` in place of the name once its
+connection changed in `databases.toml`. A lost session with a transaction open says `<name> was
 lost; its transaction was rolled back`.
 
 Questions of the helper are those of git and ssh

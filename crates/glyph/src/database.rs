@@ -3,6 +3,9 @@
 //! workers. What it says goes to the editor; when it is lost, every
 //! connection ends and the next open starts it again.
 
+pub(crate) mod edit;
+pub(crate) mod env;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::io;
@@ -14,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{CommitMode, Connection, Engine, Place};
 use glyph_db_protocol::{
-    Access, Answer, ClientCertificate, Commit, Error, FilePath, Framer, FromHelper, Of, RunId,
-    Server, SessionId, Target, TlsMode, ToHelper, decode, encode_wiped,
+    Access, Answer, ClientCertificate, Commit, Error, FilePath, Framer, FromHelper, KeyringItem,
+    Of, RunId, Server, SessionId, Target, TlsMode, ToHelper, decode, encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -273,21 +276,64 @@ impl Database {
             }),
             Request::DatabaseKeep { ask, keep } => self.send(ToHelper::Kept { ask, keep }),
             Request::DatabasePasswords => {
-                if self.commands.is_none() && !self.start(editor, workers) {
-                    return;
-                }
-                self.keyring.extend(shown);
-                self.send(ToHelper::Passwords);
+                self.ask_keyring(editor, workers, ToHelper::Passwords, shown);
             }
             Request::DatabaseForget { item } => {
-                if self.commands.is_none() && !self.start(editor, workers) {
-                    return;
-                }
-                self.keyring.extend(shown);
-                self.send(ToHelper::Forget { item });
+                self.ask_keyring(editor, workers, ToHelper::Forget { item }, shown);
+            }
+            Request::DatabaseStore { item, password } => {
+                let password = Answer::new(password.into_bytes());
+                self.store(editor, workers, item, password, shown);
+            }
+            Request::DatabaseHas { item } => {
+                self.ask_keyring(editor, workers, ToHelper::Has { item }, shown);
             }
             _ => {}
         }
+    }
+
+    /// Keeps `password` in the keyring; without a helper the editor is
+    /// told it was not kept.
+    fn store<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        item: KeyringItem,
+        password: Answer,
+        shown: Option<Guard>,
+    ) where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        let store = ToHelper::Store {
+            item: item.clone(),
+            password,
+        };
+        if !self.ask_keyring(editor, workers, store, shown) {
+            editor.database_message(FromHelper::Stored {
+                item,
+                error: Some("the database helper is not running".to_owned()),
+            });
+        }
+    }
+
+    /// Sends a keyring request, the helper started for it; false when
+    /// it could not be.
+    fn ask_keyring<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        message: ToHelper,
+        shown: Option<Guard>,
+    ) -> bool
+    where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        if self.commands.is_none() && !self.start(editor, workers) {
+            return false;
+        }
+        self.keyring.extend(shown);
+        self.send(message);
+        true
     }
 
     fn show_run(&mut self, run: RunId, shown: Option<Guard>) {
@@ -409,7 +455,9 @@ impl Database {
             // The keyring answers in the order it was asked.
             FromHelper::Passwords { .. }
             | FromHelper::Forgotten { .. }
-            | FromHelper::KeyringFailed { .. } => drop(self.keyring.pop_front()),
+            | FromHelper::KeyringFailed { .. }
+            | FromHelper::Stored { .. }
+            | FromHelper::Has { .. } => drop(self.keyring.pop_front()),
             FromHelper::Hello { .. }
             | FromHelper::Columns { .. }
             | FromHelper::Notice { .. }

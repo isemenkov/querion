@@ -67,7 +67,13 @@ on start, after logging is up, and on each
   worker, with `create_new` and mode 600 and a commented example
   (`make_databases`, change
   [182](../plans/changes/182-database-postgres.md)); an existing file is
-  opened as it is.
+  opened as it is. The connection form, `database_bind` and
+  `database_remove` write it on a worker as a document is saved, with
+  the stamp it was read with, and read it again once when it changed in
+  between; a new one is made `0600`; one with errors or unsaved changes
+  here is left alone (change
+  [196](../plans/changes/196-project-connections.md),
+  [database.md](database.md#changing-databasestoml)).
 
 ## Command line
 

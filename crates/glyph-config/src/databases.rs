@@ -1,5 +1,10 @@
+mod bind;
+mod dotenv;
+mod edit;
+mod url;
+
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -8,6 +13,11 @@ use toml::de::DeTable;
 
 use crate::config::parse_toml;
 use crate::error::{ConfigError, Location, line_of};
+
+pub use bind::{Belongs, EntryPlace, Here, PROJECTS_MAX, ProjectEntry};
+pub use dotenv::parse_env;
+pub use edit::{DatabaseEdit, EditError};
+pub use url::{Fill, FillEngine, parse_url};
 
 /// Characters a connection's name has at most.
 const NAME_MAX: usize = 64;
@@ -23,6 +33,16 @@ pub struct Connection {
     pub read_only: bool,
     /// How the transactions of its sessions end at first.
     pub commit: CommitMode,
+    /// The projects it belongs to; `None` for every project.
+    pub projects: Option<Vec<ProjectEntry>>,
+}
+
+impl Connection {
+    /// How it stands to the project `here`, `None` without a project.
+    #[must_use]
+    pub fn belongs(&self, here: Option<&Here<'_>>) -> Belongs {
+        bind::belongs(self.projects.as_deref(), here)
+    }
 }
 
 /// When a connection's transactions are committed.
@@ -89,10 +109,21 @@ pub enum Engine {
 }
 
 impl Engine {
-    const fn name(self) -> &'static str {
+    /// As `engine` names it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Postgres => "postgres",
             Self::Mysql => "mysql",
+        }
+    }
+
+    /// The port without a `port` key.
+    #[must_use]
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Postgres => POSTGRES_PORT,
+            Self::Mysql => MYSQL_PORT,
         }
     }
 }
@@ -106,6 +137,17 @@ pub enum TlsMode {
     Require,
     /// Encrypted, the server's certificate and name checked.
     Verify,
+}
+
+impl TlsMode {
+    /// As `tls` names it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        TLS_MODES
+            .iter()
+            .find(|(_, mode)| *mode == self)
+            .map_or("off", |(name, _)| name)
+    }
 }
 
 const TLS_MODES: [(&str, TlsMode); 4] = [
@@ -146,29 +188,91 @@ struct Entry {
     #[serde(default)]
     read_only: bool,
     commit: Option<Spanned<String>>,
+    projects: Option<Spanned<Vec<Spanned<String>>>>,
 }
 
 /// The entry of one connection being checked.
-struct Check<'a> {
-    name: &'a str,
+struct Check {
     /// Where the connection's name is.
     at: usize,
-    locate: &'a dyn Fn(usize) -> Location,
-    errors: Vec<ConfigError>,
+    problems: Vec<Problem>,
 }
 
-impl Check<'_> {
-    fn error(&mut self, offset: usize, message: &str) {
-        let at = (self.locate)(offset);
-        let message = format!("connections.{}{message}", self.name);
-        self.errors.push(ConfigError::at(&at, message));
+/// A bad key of one connection, at `at` in its source.
+struct Problem {
+    at: usize,
+    key: &'static str,
+    /// The key is missing; `text` is empty then.
+    missing: bool,
+    text: String,
+}
+
+impl Problem {
+    /// The message of `databases.toml` for connection `name`.
+    fn message(&self, name: &str) -> String {
+        if self.missing {
+            format!("connections.{name}: {} is missing", self.key)
+        } else {
+            format!("connections.{name}.{}: {}", self.key, self.text)
+        }
+    }
+}
+
+/// What is wrong with one key of a connection checked alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyProblem {
+    /// `name` for the connection's name.
+    pub key: &'static str,
+    pub text: String,
+}
+
+/// A value of a connection's key, checked alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyValue {
+    Text(String),
+    Number(i64),
+    Flag(bool),
+    List(Vec<String>),
+}
+
+impl Check {
+    /// Connection `name` of `entry`, whose name is at `at`; else its
+    /// name and problems.
+    fn connection(
+        name: String,
+        mut entry: Entry,
+        at: usize,
+    ) -> Result<Connection, (String, Vec<Problem>)> {
+        let mut check = Self {
+            at,
+            problems: Vec::new(),
+        };
+        let read_only = entry.read_only;
+        let commit = check.commit(entry.commit.take());
+        let projects = check.projects(entry.projects.take());
+        let place = check.place(entry);
+        match place {
+            Some(place) if check.problems.is_empty() => Ok(Connection {
+                name,
+                place,
+                read_only,
+                commit,
+                projects,
+            }),
+            _ => Err((name, check.problems)),
+        }
     }
 
-    fn key_error(&mut self, key: &str, offset: usize, message: &str) {
-        self.error(offset, &format!(".{key}: {message}"));
+    fn key_error(&mut self, key: &'static str, offset: usize, message: &str) {
+        self.problems.push(Problem {
+            at: offset,
+            key,
+            missing: false,
+            text: message.to_owned(),
+        });
     }
 
-    fn not_for<T>(&mut self, key: &str, value: Option<&Spanned<T>>, engine: &str) {
+    fn not_for<T>(&mut self, key: &'static str, value: Option<&Spanned<T>>, engine: &str) {
         if let Some(value) = value {
             self.key_error(
                 key,
@@ -179,13 +283,18 @@ impl Check<'_> {
     }
 
     /// Whether a key that has to be there is.
-    fn needs(&mut self, key: &str, value: Option<&Spanned<String>>) {
+    fn needs(&mut self, key: &'static str, value: Option<&Spanned<String>>) {
         if value.is_none() {
-            self.error(self.at, &format!(": {key} is missing"));
+            self.problems.push(Problem {
+                at: self.at,
+                key,
+                missing: true,
+                text: String::new(),
+            });
         }
     }
 
-    fn text(&mut self, key: &str, value: Option<Spanned<String>>) -> Option<String> {
+    fn text(&mut self, key: &'static str, value: Option<Spanned<String>>) -> Option<String> {
         let value = value?;
         let at = value.span().start;
         let value = value.into_inner();
@@ -200,7 +309,7 @@ impl Check<'_> {
         }
     }
 
-    fn file(&mut self, key: &str, value: Option<Spanned<String>>) -> Option<String> {
+    fn file(&mut self, key: &'static str, value: Option<Spanned<String>>) -> Option<String> {
         let at = value.as_ref()?.span().start;
         let value = self.text(key, value)?;
         if value.starts_with('/') || value.starts_with("~/") {
@@ -223,6 +332,29 @@ impl Check<'_> {
                 CommitMode::default()
             }
         }
+    }
+
+    fn projects(
+        &mut self,
+        value: Option<Spanned<Vec<Spanned<String>>>>,
+    ) -> Option<Vec<ProjectEntry>> {
+        let value = value?;
+        let at = value.span().start;
+        let written = value.into_inner();
+        if written.len() > PROJECTS_MAX {
+            let message = format!("more than {PROJECTS_MAX} projects");
+            self.key_error("projects", at, &message);
+            return Some(Vec::new());
+        }
+        let mut entries = Vec::with_capacity(written.len());
+        for one in written {
+            let at = one.span().start;
+            match ProjectEntry::parse(one.get_ref()) {
+                Ok(entry) => entries.push(entry),
+                Err(why) => self.key_error("projects", at, &format!("{:?} {why}", one.get_ref())),
+            }
+        }
+        Some(entries)
     }
 
     fn place(&mut self, entry: Entry) -> Option<Place> {
@@ -377,6 +509,9 @@ impl Check<'_> {
     }
 }
 
+const NOT_A_NAME: &str =
+    "a name has 1 to 64 of A-Z, a-z, 0-9, _, . and -, and does not start with . or -";
+
 fn is_name(name: &str) -> bool {
     (1..=NAME_MAX).contains(&name.len())
         && !name.starts_with(['.', '-'])
@@ -441,35 +576,23 @@ impl Databases {
         entries.sort_by_key(|(name, _)| name.span().start);
         let mut errors = Vec::new();
         let mut connections = Vec::new();
-        for (name, mut entry) in entries {
+        for (name, entry) in entries {
             let at = name.span().start;
             let name = name.into_inner();
             if !is_name(&name) {
                 errors.push(ConfigError::at(
                     &locate(at),
-                    format!(
-                        "connections.{name:?}: a name has 1 to {NAME_MAX} of A-Z, a-z, 0-9, _, . and -, and does not start with . or -"
-                    ),
+                    format!("connections.{name:?}: {NOT_A_NAME}"),
                 ));
                 continue;
             }
-            let mut check = Check {
-                name: &name,
-                at,
-                locate: &locate,
-                errors: Vec::new(),
-            };
-            let read_only = entry.read_only;
-            let commit = check.commit(entry.commit.take());
-            let place = check.place(entry);
-            errors.append(&mut check.errors);
-            if let Some(place) = place {
-                connections.push(Connection {
-                    name,
-                    place,
-                    read_only,
-                    commit,
-                });
+            match Check::connection(name, entry, at) {
+                Ok(connection) => connections.push(connection),
+                Err((name, problems)) => {
+                    errors.extend(problems.iter().map(|problem| {
+                        ConfigError::at(&locate(problem.at), problem.message(&name))
+                    }));
+                }
             }
         }
         if errors.is_empty() {
@@ -477,6 +600,55 @@ impl Databases {
         } else {
             Err(errors)
         }
+    }
+
+    /// Connection `name` with `keys` as `databases.toml` would have them,
+    /// checked by the same rules.
+    ///
+    /// # Errors
+    ///
+    /// Every problem, by key.
+    pub fn check(
+        name: &str,
+        keys: &[(&'static str, KeyValue)],
+    ) -> Result<Connection, Vec<KeyProblem>> {
+        if !is_name(name) {
+            return Err(vec![KeyProblem {
+                key: "name",
+                text: NOT_A_NAME.to_owned(),
+            }]);
+        }
+        let mut table = toml_edit::DocumentMut::new();
+        for (key, value) in keys {
+            let value = match value {
+                KeyValue::Text(text) => toml_edit::Value::from(text.as_str()),
+                KeyValue::Number(number) => toml_edit::Value::from(*number),
+                KeyValue::Flag(flag) => toml_edit::Value::from(*flag),
+                KeyValue::List(list) => {
+                    toml_edit::Value::Array(list.iter().map(String::as_str).collect())
+                }
+            };
+            table.insert(key, toml_edit::Item::Value(value));
+        }
+        let entry: Entry = toml::from_str(&table.to_string()).map_err(|err| {
+            vec![KeyProblem {
+                key: "name",
+                text: err.message().to_owned(),
+            }]
+        })?;
+        Check::connection(name.to_owned(), entry, 0).map_err(|(_, problems)| {
+            problems
+                .into_iter()
+                .map(|problem| KeyProblem {
+                    key: problem.key,
+                    text: if problem.missing {
+                        "missing".to_owned()
+                    } else {
+                        problem.text
+                    },
+                })
+                .collect()
+        })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Connection> {
@@ -491,6 +663,19 @@ impl Databases {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.connections.is_empty()
+    }
+
+    /// Expands `~` in the local `projects` with `home` and takes the real
+    /// path of each directory from `canonical`, `None` when it is gone.
+    pub fn resolve(&mut self, home: Option<&Path>, canonical: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let entries = self
+            .connections
+            .iter_mut()
+            .filter_map(|connection| connection.projects.as_mut())
+            .flatten();
+        for entry in entries {
+            entry.resolve(home, canonical);
+        }
     }
 }
 
@@ -563,6 +748,7 @@ mod tests {
                     }),
                     read_only: true,
                     commit: CommitMode::Auto,
+                    projects: None,
                 },
                 &Connection {
                     name: "file".to_owned(),
@@ -571,6 +757,7 @@ mod tests {
                     },
                     read_only: false,
                     commit: CommitMode::Manual,
+                    projects: None,
                 },
             ]
         );
@@ -836,5 +1023,139 @@ mod tests {
             ));
         }
         parse(&postgres("ca = \"~/ca\""));
+    }
+
+    #[test]
+    fn projects_bind_a_connection() {
+        let databases = parse(&postgres(
+            "projects = [\"~/code/shop\", \"/srv/a\", \"ssh://deploy@example.com/srv/shop\"]\n\
+             [connections.none]\nengine = \"sqlite\"\npath = \"/a\"\nprojects = []",
+        ));
+        let written = |name: &str| {
+            databases
+                .get(name)
+                .and_then(|c| c.projects.as_ref())
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|entry| entry.written.as_str())
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(
+            written("a"),
+            Some(vec![
+                "~/code/shop",
+                "/srv/a",
+                "ssh://deploy@example.com/srv/shop"
+            ])
+        );
+        assert_eq!(written("none"), Some(Vec::new()));
+        assert_eq!(
+            parse(&postgres("")).get("a").map(|c| c.projects.is_none()),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn projects_are_resolved_against_the_home() {
+        let mut databases = parse(&postgres("projects = [\"~/shop\", \"/gone\"]"));
+        databases.resolve(Some(Path::new("/home/me")), &|path| {
+            (path == Path::new("/home/me/shop")).then(|| PathBuf::from("/data/shop"))
+        });
+        let here = |root| Here {
+            authority: None,
+            root: Path::new(root),
+            home: None,
+        };
+        let belongs = |root| databases.get("a").map(|c| c.belongs(Some(&here(root))));
+        assert_eq!(belongs("/home/me/shop"), Some(Belongs::Project));
+        assert_eq!(belongs("/data/shop/x"), Some(Belongs::Project));
+        assert_eq!(belongs("/gone"), Some(Belongs::Project));
+        assert_eq!(belongs("/elsewhere"), Some(Belongs::Other));
+    }
+
+    #[test]
+    fn bad_projects_name_line_and_key() {
+        assert_eq!(
+            errors(&postgres(
+                "projects = [\n  \"/a\",\n  \"shop\",\n  \"ssh://h\",\n]"
+            )),
+            [
+                ":7: connections.a.projects: \"shop\" is not a directory from / or ~/, or an ssh:// target",
+                ":8: connections.a.projects: \"ssh://h\" is a target without a path",
+            ]
+        );
+        let many: Vec<String> = (0..=PROJECTS_MAX).map(|n| format!("\"/p{n}\"")).collect();
+        assert_eq!(
+            errors(&postgres(&format!("projects = [{}]", many.join(", ")))),
+            [":5: connections.a.projects: more than 64 projects"]
+        );
+        let got = errors(&postgres("projects = \"/a\""));
+        assert!(
+            got[0].starts_with(":5: connections.a.projects: invalid type"),
+            "{}",
+            got[0]
+        );
+    }
+
+    fn text(value: &str) -> KeyValue {
+        KeyValue::Text(value.to_owned())
+    }
+
+    fn checked(
+        name: &str,
+        keys: &[(&'static str, KeyValue)],
+    ) -> Result<Connection, Vec<(&'static str, String)>> {
+        Databases::check(name, keys).map_err(|problems| {
+            problems
+                .into_iter()
+                .map(|problem| (problem.key, problem.text))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_connection_checked_alone_is_read_as_the_file_would_be() {
+        let keys = [
+            ("engine", text("mysql")),
+            ("socket", text("/run/mysqld.sock")),
+            ("user", text("me")),
+            ("read-only", KeyValue::Flag(true)),
+            ("projects", KeyValue::List(vec!["~/shop".to_owned()])),
+        ];
+        let connection = checked("shop", &keys).unwrap_or_else(|err| panic!("{err:?}"));
+        assert_eq!(connection.name, "shop");
+        assert!(connection.read_only);
+        assert!(matches!(
+            &connection.place,
+            Place::Server(Server { engine: Engine::Mysql, host, port: 3306, .. }) if host == "/run/mysqld.sock"
+        ));
+        assert_eq!(connection.projects.map(|entries| entries.len()), Some(1));
+    }
+
+    #[test]
+    fn a_connection_checked_alone_names_its_bad_keys() {
+        let keys = [
+            ("engine", text("postgres")),
+            ("port", KeyValue::Number(70000)),
+            ("tls", text("require")),
+            ("ca", text("ca.pem")),
+        ];
+        assert_eq!(
+            checked("a", &keys),
+            Err(vec![
+                ("host", "missing".to_owned()),
+                ("user", "missing".to_owned()),
+                ("port", "70000 is not a port".to_owned()),
+                ("ca", "used with tls = \"verify\" only".to_owned()),
+                ("ca", "not a path from / or ~/".to_owned()),
+            ])
+        );
+        assert_eq!(
+            checked("-a", &keys),
+            Err(vec![("name", NOT_A_NAME.to_owned())])
+        );
+        assert!(NOT_A_NAME.contains(&NAME_MAX.to_string()));
     }
 }

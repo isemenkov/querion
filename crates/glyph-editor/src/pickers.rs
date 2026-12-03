@@ -534,8 +534,10 @@ impl Editor {
             | PickerKind::Line { .. }
             | PickerKind::Prefixes
             | PickerKind::Passwords
-            | PickerKind::Connections
             | PickerKind::CommitFiles { .. } => None,
+            PickerKind::Connections { all, .. } => Some((self.connection_rows(*all), Vec::new())),
+            PickerKind::Bind => Some((self.connection_items(true), Vec::new())),
+            PickerKind::ConnectionForm { .. } => Some((self.form_items(), Vec::new())),
             PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
@@ -556,7 +558,9 @@ impl Editor {
             PickerKind::CodeActions
             | PickerKind::Remotes { .. }
             | PickerKind::Passwords
-            | PickerKind::Connections => {
+            | PickerKind::Connections { .. }
+            | PickerKind::Bind
+            | PickerKind::ConnectionForm { .. } => {
                 self.set_message("nothing to resume");
                 return;
             }
@@ -800,6 +804,9 @@ impl Editor {
             KeyResult::Grep(key) => self.grep_key(key),
             KeyResult::DropPrefix => self.drop_prefix(),
             KeyResult::Action(id) => return self.picker_action(id, now),
+            KeyResult::Close if matches!(picker.kind(), PickerKind::ConnectionForm { .. }) => {
+                self.leave_form();
+            }
             KeyResult::Close => self.close_picker(),
             KeyResult::TogglePreview => self.pickers.preview_on = !self.pickers.preview_on,
             KeyResult::PreviewLines(lines) => {
@@ -859,6 +866,9 @@ impl Editor {
             return Ok(());
         }
         let unmarked = picker.marked_count() == 0;
+        if self.connections_action(id, &kind) {
+            return Ok(());
+        }
         if id == ActionId::Accept
             && unmarked
             && let Some(open) = &mut self.window.picker
@@ -1028,6 +1038,8 @@ impl Editor {
             | Target::ServerMessage { .. }
             | Target::Password(_)
             | Target::Connection(_)
+            | Target::NewConnection
+            | Target::FormField(_)
             | Target::CommitFile(_)
             | Target::CommitDir { .. } => Ok(()),
         }
@@ -1125,8 +1137,11 @@ impl Editor {
                 return Ok(());
             }
             Target::Connection(name) => {
-                self.close_picker();
-                self.connection_picked(&name);
+                self.connection_chosen(kind, &name);
+                return Ok(());
+            }
+            target @ (Target::NewConnection | Target::FormField(_)) => {
+                self.form_target(&target);
                 return Ok(());
             }
             Target::Prefix(prefix) => {
@@ -1239,13 +1254,43 @@ impl Editor {
             }
             ActionId::Stage => self.stage_rows(targets, false),
             ActionId::Unstage => self.stage_rows(targets, true),
-            ActionId::Accept | ActionId::Split(_) | ActionId::SendToList | ActionId::NewWindow => {}
+            ActionId::Bind => {
+                if let [Target::Connection(name)] = targets {
+                    self.toggle_binding(name);
+                }
+            }
+            ActionId::EditConnection => {
+                if let [Target::Connection(name)] = targets {
+                    self.edit_connection(name);
+                }
+            }
+            ActionId::RemoveConnection => {
+                if let [Target::Connection(name)] = targets {
+                    self.ask_to_remove(name);
+                }
+            }
+            ActionId::ChangeField => {
+                if let [Target::FormField(field)] = targets {
+                    self.change_field(*field);
+                }
+            }
+            ActionId::Accept
+            | ActionId::Split(_)
+            | ActionId::SendToList
+            | ActionId::NewWindow
+            | ActionId::AllConnections
+            | ActionId::AddConnection
+            | ActionId::SaveConnection
+            | ActionId::GivePassword
+            | ActionId::TestConnection
+            | ActionId::FillFromUrl
+            | ActionId::FillFromEnv => {}
         }
     }
 
     /// The open picker's items built again, its query, selection and
     /// marks kept on the same targets.
-    fn rebuild_picker(&mut self) {
+    pub(crate) fn rebuild_picker(&mut self) {
         let Some(kind) = self
             .window
             .picker
@@ -1283,7 +1328,8 @@ impl Editor {
         }
         picker.select(n);
         if count >= 2 {
-            self.picker_action(ActionId::Accept, now)?;
+            let first = picker.kind().actions().first();
+            self.picker_action(first.map_or(ActionId::Accept, |action| action.id), now)?;
         }
         Ok(true)
     }
@@ -1396,6 +1442,8 @@ impl Editor {
             | Target::Prefix(_)
             | Target::Password(_)
             | Target::Connection(_)
+            | Target::NewConnection
+            | Target::FormField(_)
             | Target::CommitDir { .. } => None,
         }
     }

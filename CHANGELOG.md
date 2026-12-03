@@ -4,6 +4,35 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.24] - 2026-12-03 (untagged)
+
+### Added
+
+- Database connections belong to projects: `projects` in
+  `databases.toml` binds a connection to directories or `ssh://`
+  projects (every project without it, none with `[]`). The connections
+  pickers list the project's connections first, then the shared ones;
+  `A-o` shows all with their projects. `database_bind` (`space q b`,
+  `A-b`) binds a connection to this project or unbinds it.
+- Connections are added, changed and removed from inside Glyph:
+  `database_add` (`space q N`, `A-n`), `database_edit` (`space q C`,
+  `A-e`) and `database_remove` (`space q D`, `A-d`). The form shows
+  every field with its default and its problem; `A-s` saves into
+  `databases.toml`, keeping its comments and layout; `A-t` tests the
+  values with a read-only session; `A-u` fills it from a connection
+  URL, typed unseen; `A-v` fills it from the project's `.env`
+  (`DATABASE_URL` or Laravel's `DB_` values), connecting nowhere.
+- A password typed in the form (`A-k`), from a URL or `.env`, or
+  accepted by a test is kept in the keyring on save when asked to, and
+  never written to a file. Removing a connection deletes its stored
+  password; changing its host or user offers to forget the old one.
+  An open session of a changed connection shows `(changed)`.
+
+### Fixed
+
+- Connections of `databases.toml` open: the request never reached the
+  database helper.
+
 ## [0.12.23] - 2026-12-03 (untagged)
 
 ### Changed

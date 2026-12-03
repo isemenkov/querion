@@ -104,8 +104,15 @@ pub enum PickerKind {
     ServerMessages,
     /// The database passwords in the keyring, to delete one.
     Passwords,
-    /// The connections of `databases.toml`, to open one.
-    Connections,
+    /// The connections of `databases.toml`, for `pick`: those of the
+    /// project and the shared ones, or `all`.
+    Connections { all: bool, pick: ConnectionPick },
+    /// Every connection of `databases.toml`, to bind to the project or
+    /// unbind.
+    Bind,
+    /// The fields of a connection being added or changed; `title` names
+    /// it.
+    ConnectionForm { title: String },
     /// The files commit `id` of the repository at `root` changed, to
     /// open as they were in it; `title` is its short hash and subject.
     CommitFiles {
@@ -143,6 +150,15 @@ pub struct TitlePart {
 
 /// The pause in typing before grep searches again.
 pub const GREP_PAUSE: Duration = Duration::from_millis(80);
+
+/// What the connections picker's rows are chosen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionPick {
+    /// To connect, or open a console or attach as it was opened for.
+    Open,
+    Edit,
+    Remove,
+}
 
 /// What the refs picker's rows are chosen for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +228,18 @@ const CONNECTIONS: [Column; 4] = [
     Column::fill(Cut::Left).named("server"),
     Column::up_to(12).named("state"),
 ];
+const ALL_CONNECTIONS: [Column; 5] = [
+    Column::up_to(32).named("name"),
+    Column::up_to(12).named("engine"),
+    Column::fill(Cut::Left).named("server"),
+    Column::up_to(12).named("state"),
+    Column::up_to(40).named("projects"),
+];
+const CONNECTION_FORM: [Column; 3] = [
+    Column::up_to(12).named("field"),
+    Column::path().named("value"),
+    Column::fill(Cut::Right).named("problem"),
+];
 const SYMBOLS: [Column; 7] = [
     Column::inline(),
     Column::inline(),
@@ -280,7 +308,9 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
-            Self::Connections => &CONNECTIONS,
+            Self::Connections { all: false, .. } => &CONNECTIONS,
+            Self::Connections { all: true, .. } | Self::Bind => &ALL_CONNECTIONS,
+            Self::ConnectionForm { .. } => &CONNECTION_FORM,
             Self::CommitFiles { .. } => &COMMIT_FILES,
         }
     }
@@ -310,7 +340,9 @@ impl PickerKind {
             | Self::Prefixes
             | Self::ServerMessages
             | Self::Passwords
-            | Self::Connections
+            | Self::Connections { .. }
+            | Self::Bind
+            | Self::ConnectionForm { .. }
             | Self::CommitFiles { .. } => Source::Static,
         }
     }
@@ -343,7 +375,9 @@ impl PickerKind {
             Self::Prefixes => "prefixes",
             Self::ServerMessages => "server-messages",
             Self::Passwords => "passwords",
-            Self::Connections => "connections",
+            Self::Connections { .. } => "connections",
+            Self::Bind => "bind",
+            Self::ConnectionForm { .. } => "connection-form",
             Self::CommitFiles { .. } => "commit-files",
         }
     }
@@ -942,6 +976,22 @@ impl Picker {
         }
         if let PickerKind::CommitFiles { title, .. } = &self.kind {
             return Some(vec![part(title.clone(), None)]);
+        }
+        let title = match &self.kind {
+            PickerKind::Connections { all, pick } => match (pick, all) {
+                (ConnectionPick::Open, false) => None,
+                (ConnectionPick::Open, true) => Some("All connections"),
+                (ConnectionPick::Edit, _) => Some("Edit a connection"),
+                (ConnectionPick::Remove, _) => Some("Remove a connection"),
+            },
+            PickerKind::Bind => Some("Bind to this project"),
+            PickerKind::ConnectionForm { title } => {
+                return Some(vec![part(title.clone(), None)]);
+            }
+            _ => None,
+        };
+        if let Some(title) = title {
+            return Some(vec![part(title.to_owned(), None)]);
         }
         let label = self.kind.label()?;
         let always = matches!(self.kind, PickerKind::Line { .. } | PickerKind::Prefixes);

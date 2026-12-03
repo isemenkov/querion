@@ -98,6 +98,7 @@ pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
 pub use dashboard::{CurrentProject, DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
+pub use database::ConnectionField;
 pub use database::Link as DatabaseLink;
 pub use database_console::RollbackThen;
 pub use diagnostic::{Diagnostic, Severity};
@@ -166,7 +167,7 @@ pub use popup::{
     ServerFeatures, SignaturePopup, SignatureTrigger,
 };
 pub use projects::{Project, ProjectAt, RECENT_PROJECTS, RecentProjects, RunProjects};
-pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
+pub use prompt::{FormSecret, HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
 pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
     SelectionTarget, is_register,

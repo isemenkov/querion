@@ -85,6 +85,8 @@ pub(crate) struct WindowState {
     pub(crate) labels: Option<Labels>,
     /// The tabstops of the snippet being filled in.
     pub(crate) snippet: Option<SnippetSession>,
+    /// The connection form, kept while a prompt of it is up.
+    pub(crate) form: Option<crate::database::Form>,
 }
 
 impl WindowState {
@@ -128,6 +130,7 @@ impl WindowState {
             locations_built: 0,
             labels: None,
             snippet: None,
+            form: None,
         }
     }
 }

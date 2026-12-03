@@ -110,6 +110,26 @@ pub enum PromptKind {
     /// Whether to delete a password from the keyring: `y` deletes, any
     /// other key keeps it.
     ForgetPassword(KeyringItem),
+    /// Whether to bind the shared connection named to this project alone:
+    /// `y` binds it, any other key keeps it shared.
+    BindOnly(String),
+    /// The value of a field of the connection form; the form comes back
+    /// when it closes.
+    FormField(crate::database::ConnectionField),
+    /// A secret typed for the connection form, drawn and kept as
+    /// `Secret` is; the form comes back when it closes.
+    FormSecret(FormSecret),
+    /// Whether to keep the password given in the connection form in the
+    /// keyring: `y` keeps it, `n` saves without it, any other key goes
+    /// back to the form.
+    KeepFormPassword,
+    /// Whether to drop the changes of the connection form: `y` drops
+    /// them, any other key goes back to the form.
+    DiscardForm,
+    /// Whether to remove connection `name`: with `here`, `p` takes it
+    /// from this project and `e` removes it everywhere; else `y` removes
+    /// it. Any other key keeps it.
+    RemoveConnection { name: String, here: bool },
     /// Whether to run a statement a danger was found in: `y` asks the
     /// next question or runs, any other key runs nothing.
     DatabaseQuestion,
@@ -132,7 +152,9 @@ impl PromptKind {
             | Self::DatabaseFile
             | Self::Statement(_)
             | Self::Answer
-            | Self::Secret => true,
+            | Self::Secret
+            | Self::FormField(_)
+            | Self::FormSecret(_) => true,
             Self::Quit { .. }
             | Self::Recover
             | Self::FileQuestion
@@ -141,10 +163,30 @@ impl PromptKind {
             | Self::GitReword { .. }
             | Self::KeepPassword
             | Self::ForgetPassword(_)
+            | Self::BindOnly(_)
+            | Self::KeepFormPassword
+            | Self::DiscardForm
+            | Self::RemoveConnection { .. }
             | Self::DatabaseQuestion
             | Self::DatabaseRollback(_) => false,
         }
     }
+}
+
+impl PromptKind {
+    /// Whether nothing of its input is drawn, kept or left in memory.
+    #[must_use]
+    pub const fn is_secret(&self) -> bool {
+        matches!(self, Self::Secret | Self::FormSecret(_))
+    }
+}
+
+/// What a secret prompt of the connection form asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormSecret {
+    Password,
+    /// A connection URL, which may hold a password.
+    Url,
 }
 
 /// The `id` of the next prompt made.
@@ -152,6 +194,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Bytes a secret prompt has room for before its text moves.
 const SECRET_ROOM: usize = 256;
+/// As `SECRET_ROOM`, for a URL.
+const URL_ROOM: usize = 4096;
 
 /// One line of input read in the minibuffer: a label, the text typed after
 /// it and the cursor in it as a char index on a grapheme boundary.
@@ -188,7 +232,9 @@ struct Completion {
 impl Prompt {
     pub(crate) fn new(kind: PromptKind, label: impl Into<String>) -> Self {
         let mut line = LineInput::default();
-        if kind == PromptKind::Secret {
+        if kind == PromptKind::FormSecret(FormSecret::Url) {
+            line.reserve(URL_ROOM);
+        } else if kind.is_secret() {
             line.reserve(SECRET_ROOM);
         }
         Self {
@@ -429,7 +475,7 @@ impl Prompt {
 
 impl Drop for Prompt {
     fn drop(&mut self) {
-        if self.kind == PromptKind::Secret {
+        if self.kind.is_secret() {
             self.line.wipe();
         }
     }

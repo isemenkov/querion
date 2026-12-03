@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 240] = [
+const NAMES: [&str; 244] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -49,6 +49,10 @@ const NAMES: [&str; 240] = [
     "hex_toggle",
     "database_open",
     "database_connect",
+    "database_bind",
+    "database_add",
+    "database_edit",
+    "database_remove",
     "database_config",
     "database_statement",
     "database_more",
@@ -258,11 +262,15 @@ const NAMES: [&str; 240] = [
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 93] = [
+const GLOBAL: [&str; 97] = [
     "ssh_connect",
     "ssh_reconnect",
     "database_open",
     "database_connect",
+    "database_bind",
+    "database_add",
+    "database_edit",
+    "database_remove",
     "database_config",
     "database_statement",
     "database_more",
@@ -354,7 +362,13 @@ const GLOBAL: [&str; 93] = [
     "panel_leave",
 ];
 
-const PICKERS: [&str; 8] = [
+const PICKERS: [&str; 14] = [
+    "database_connect",
+    "database_console",
+    "database_attach",
+    "database_add",
+    "database_edit",
+    "database_remove",
     "file_picker",
     "global_search",
     "buffer_picker",
