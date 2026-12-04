@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
     Access, AskId, Commit, Error, FromHelper, KeyringItem, Of, RunId, SchemaRead, SessionId, Sql,
-    Target, ToHelper, Transaction, encode,
+    Target, ToHelper, Transaction, Way, encode,
 };
 
 use crate::secret::Password;
@@ -237,9 +237,13 @@ struct Offer {
     password: Password,
 }
 
+/// The ways into a session's container, when Glyph looked them up anew.
+type Ways = Arc<Mutex<Option<Vec<Way>>>>;
+
 /// A session thread's side: its mail, its answers and its canceller.
 pub(crate) struct Mailbox {
     session: SessionId,
+    ways: Ways,
     mail: Receiver<Post>,
     own: Weak<PostBox>,
     /// What came while an answer was waited for.
@@ -357,6 +361,31 @@ impl Mailbox {
             session: self.session,
             prompt,
         });
+        self.answer_to(ask)
+    }
+
+    /// The password the container's variables give `user`; `Refused`
+    /// without one.
+    pub(crate) fn container_password(&self, user: &str) -> Asked {
+        let ask = self.asks.add(&self.own);
+        self.out.send(&FromHelper::ContainerPassword {
+            ask,
+            session: self.session,
+            user: user.to_owned(),
+        });
+        self.answer_to(ask)
+    }
+
+    /// The ways into the container Glyph last looked up, if it did since
+    /// the session opened.
+    pub(crate) fn ways(&self) -> Option<Vec<Way>> {
+        self.ways
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn answer_to(&self, ask: AskId) -> Asked {
         loop {
             match self.wait() {
                 None => return Asked::Closed,
@@ -515,6 +544,7 @@ pub(crate) struct Idle;
 struct Handle {
     post: Arc<PostBox>,
     canceller: Canceller,
+    ways: Ways,
 }
 
 impl Handle {
@@ -587,6 +617,11 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             ToHelper::Lose { session, reason } => {
                 if let Some(handle) = self.open.get(&session) {
                     handle.send(Mail::Lose(reason));
+                }
+            }
+            ToHelper::Ways { session, ways } => {
+                if let Some(handle) = self.open.get(&session) {
+                    *handle.ways.lock().unwrap_or_else(PoisonError::into_inner) = Some(ways);
                 }
             }
             ToHelper::Answer { ask, answer } => {
@@ -672,8 +707,10 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             wake: Mutex::default(),
         });
         let canceller = Canceller::default();
+        let ways = Ways::default();
         let mailbox = Mailbox {
             session,
+            ways: Arc::clone(&ways),
             mail,
             own: Arc::downgrade(&post),
             held: RefCell::default(),
@@ -699,7 +736,14 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             });
         match started {
             Ok(_) => {
-                self.open.insert(session, Handle { post, canceller });
+                self.open.insert(
+                    session,
+                    Handle {
+                        post,
+                        canceller,
+                        ways,
+                    },
+                );
             }
             Err(err) => self.out.send(&FromHelper::Failed {
                 of: Of::Session(session),

@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.29] - 2026-12-04 (untagged)
+
+### Added
+
+- Databases in Docker containers: `docker = "<container>"` or
+  `compose = "<project>/<service>"` in `databases.toml` and the
+  connection form, in place of `host`, with `docker-context` to pin a
+  context and `docker-password = false` to keep the container's
+  variables unread. The container is looked up at every connect, so a
+  recreated one is found, and reached by the host network, its address
+  on a bridge, a published port or a relay through `docker exec` (with
+  `bash`, `socat` or `nc` in the image), the next one tried when one
+  stays silent. The password of the official images' variables (also
+  `_FILE`) is used when the server asks for one. With `ssh`, docker
+  runs on the ssh host through the tunnel's master. Keyring items of a
+  container carry its name and context.
+- `database_docker` (`space q o`) picks a running container that holds a
+  database and connects with the user and database its image names;
+  `database_docker_save` (`space q O`) opens that connection in the form
+  to keep it, bound to the project. Such connections show as
+  `<name> (docker)`. A `.env` import whose host is a service of the
+  project's compose containers takes `compose` in its place.
+
 ## [0.12.28] - 2026-12-03 (untagged)
 
 ### Added

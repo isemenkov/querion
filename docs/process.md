@@ -56,6 +56,14 @@ local.
 service under its own profile, started and removed for them; `make ci`
 has MariaDB alone, in the dev image. Run it when the helper's MySQL
 code changes.
+`make test-docker` runs the Docker tests (change
+[195](plans/changes/195-database-docker.md)) against a `docker:dind`
+daemon under the `test-docker` profile: the official PostgreSQL, MySQL
+and MariaDB images in each network setup, through all of Glyph. The
+daemon, its images (about 2 GB) and volumes are removed afterwards; it
+never sees the host's daemon. Run it when the code of
+`crates/glyph/src/database/docker.rs`, `relay.rs` or the ways in
+changes; `make ci` has a fake `docker` alone.
 
 `make run` and `make gui-shell` use the `gui` service, which mounts the
 host Wayland socket and `/dev/dri` so the editor opens a window on the

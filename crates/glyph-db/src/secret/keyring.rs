@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use glyph_db_protocol::KeyringItem;
+use glyph_db_protocol::{KeyringDocker, KeyringItem};
 use secret_service::blocking::{Item, SecretService};
 use secret_service::{EncryptionType, Error};
 use zeroize::Zeroizing;
@@ -161,15 +161,22 @@ fn connect() -> Result<SecretService<'static>, Failure> {
     SecretService::connect(EncryptionType::Dh).map_err(|_| Failure::NoService)
 }
 
+/// The docker attributes only for a container's item, so the items kept
+/// before they were added are found as they are.
 fn attributes(item: &KeyringItem) -> HashMap<&str, &str> {
-    HashMap::from([
+    let mut attributes = HashMap::from([
         ("application", APPLICATION),
         ("engine", item.engine.as_str()),
         ("host", item.host.as_str()),
         ("port", item.port.as_str()),
         ("user", item.user.as_str()),
         ("ssh", item.ssh.as_str()),
-    ])
+    ]);
+    if let Some(docker) = &item.docker {
+        attributes.insert("docker", docker.container.as_str());
+        attributes.insert("docker-context", docker.context.as_str());
+    }
+    attributes
 }
 
 /// Every item for `item`, the unlocked ones first.
@@ -251,6 +258,12 @@ impl Service for Desktop {
                 port,
                 user,
                 ssh,
+                docker: take("docker").map(|container| {
+                    Box::new(KeyringDocker {
+                        container,
+                        context: take("docker-context").unwrap_or_default(),
+                    })
+                }),
             });
         }
         items.sort();
@@ -264,5 +277,39 @@ impl Service for Desktop {
             item.delete()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(docker: Option<KeyringDocker>) -> KeyringItem {
+        KeyringItem {
+            label: "Glyph: shop".to_owned(),
+            engine: "postgres".to_owned(),
+            host: String::new(),
+            port: "5432".to_owned(),
+            user: "shop".to_owned(),
+            ssh: String::new(),
+            docker: docker.map(Box::new),
+        }
+    }
+
+    #[test]
+    fn a_container_s_item_is_found_by_its_container_and_context() {
+        let of_docker = item(Some(KeyringDocker {
+            container: "shop/db".to_owned(),
+            context: "prod".to_owned(),
+        }));
+        let docker = attributes(&of_docker);
+        assert_eq!(docker.get("docker"), Some(&"shop/db"));
+        assert_eq!(docker.get("docker-context"), Some(&"prod"));
+        assert_eq!(docker.get("host"), Some(&""));
+        let of_server = item(None);
+        let plain = attributes(&of_server);
+        assert_eq!(plain.get("docker"), None);
+        assert_eq!(plain.get("docker-context"), None);
+        assert_eq!(plain.len() + 2, docker.len());
     }
 }

@@ -161,6 +161,7 @@ fn ranked_on(
         | PickerKind::Prefixes
         | PickerKind::ServerMessages
         | PickerKind::Passwords
+        | PickerKind::Containers { .. }
         | PickerKind::Connections { .. }
         | PickerKind::Bind
         | PickerKind::ConnectionForm { .. } => Config::DEFAULT,

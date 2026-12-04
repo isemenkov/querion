@@ -1,6 +1,7 @@
 mod color;
 mod config;
 mod databases;
+pub mod docker;
 mod error;
 mod experimental;
 pub mod key;

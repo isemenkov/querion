@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use glyph_db_protocol::{Error, Server, TlsMode};
+use glyph_db_protocol::{Error, Server, TlsMode, Way};
 use rustix::net::sockopt;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpStream, UnixStream, lookup_host};
@@ -24,9 +24,11 @@ use tokio_postgres::{AsyncMessage, CancelToken, Client, Config, Connection, NoTl
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::stream::{Followed, Reader, State};
+use crate::bridge::Dial;
 use crate::secret::{Account, Password, Refused};
 use crate::session::Notices;
 use crate::tls;
+use crate::ways::{self, WAY_WAIT};
 
 /// How long connecting may take, the server's answers included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -189,6 +191,45 @@ impl AsyncWrite for UntilClosed {
     }
 }
 
+/// A socket that tells when its server first spoke.
+struct Heard {
+    socket: Socket,
+    heard: Arc<AtomicBool>,
+}
+
+impl AsyncRead for Heard {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.socket).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.heard.store(true, Ordering::Release);
+        }
+        read
+    }
+}
+
+impl AsyncWrite for Heard {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.socket).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
+}
+
 /// TLS whose messages are followed inside it.
 struct Following<C> {
     tls: C,
@@ -289,6 +330,19 @@ async fn connect_with(
     if let Some(password) = password {
         config.password(password.bytes());
     }
+    let start = Start {
+        server,
+        mode,
+        host,
+        tls,
+        config,
+        had_password: password.is_some(),
+        notices,
+        read_only,
+    };
+    if let Some(docker) = &server.docker {
+        return start.through_ways(&docker.ways).await;
+    }
     let (socket, address) = match &server.tunnel {
         Some(tunnel) => {
             let address = Address::Unix(tunnel.socket.clone());
@@ -302,65 +356,164 @@ async fn connect_with(
         }
         None => open_any(host, server.port).await.map_err(Refused::Other)?,
     };
-    let state = State::default();
-    let encrypted = Arc::new(AtomicBool::new(false));
-    let notices_left = Arc::new(AtomicUsize::new(NOTICES));
-    let refused = |err: tokio_postgres::Error| refused(&err, password.is_some());
-    let (client, version, driver) = if let Some(tls) = &tls {
-        let Ok(connect) =
-            MakeTlsConnect::<Followed<Socket>>::make_tls_connect(&mut tls.clone(), host);
-        let following = Following {
-            tls: connect,
-            encrypted: Arc::clone(&encrypted),
-        };
-        // The server's answer on TLS is one byte and no message.
-        let stream = Followed::new(socket, Reader::new(state.clone(), 1));
-        let (client, connection) = config
-            .connect_raw(stream, following)
-            .await
-            .map_err(refused)?;
-        let version = version(&connection);
-        let driver = tokio::spawn(drive(
-            connection,
-            notices.clone(),
-            Arc::clone(&notices_left),
-        ));
-        (client, version, driver)
-    } else {
-        let stream = Followed::new(socket, Reader::new(state.clone(), 0));
-        let (client, connection) = config.connect_raw(stream, NoTls).await.map_err(refused)?;
-        let version = version(&connection);
-        let driver = tokio::spawn(drive(
-            connection,
-            notices.clone(),
-            Arc::clone(&notices_left),
-        ));
-        (client, version, driver)
-    };
-    if read_only {
-        client
-            .batch_execute("SET default_transaction_read_only = on")
-            .await
-            .map_err(|err| Refused::Other(error_of(&err, 0)))?;
+    start.handshake(socket, address).await
+}
+
+/// What a connection is made with, whichever way it goes.
+struct Start<'a> {
+    server: &'a Server,
+    mode: TlsMode,
+    host: &'a str,
+    tls: Option<MakeRustlsConnect>,
+    config: Config,
+    had_password: bool,
+    notices: &'a Notices,
+    read_only: bool,
+}
+
+impl Start<'_> {
+    /// Tries the ways in order; see `ways`.
+    async fn through_ways(&self, ways: &[Way]) -> Result<(Live, String), Refused> {
+        let mut last = Refused::Other(Error::new("no way into the container"));
+        for (n, way) in ways.iter().enumerate() {
+            let only = n + 1 == ways.len();
+            let address = match ways::dial(way) {
+                Some(Dial::Tcp(address)) => Address::Tcp(address),
+                Some(Dial::Unix(path)) => Address::Unix(path),
+                None => continue,
+            };
+            let failed = |why: &dyn std::fmt::Display| {
+                Refused::Other(Error::new(format!(
+                    "cannot connect to {}, port {} by {}: {why}",
+                    self.host, self.server.port, way.label
+                )))
+            };
+            let opened = if only {
+                open(&address).await
+            } else {
+                timeout(WAY_WAIT, open(&address))
+                    .await
+                    .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "timed out")))
+            };
+            let socket = match opened {
+                Ok(socket) => socket,
+                Err(err) => {
+                    last = failed(&err);
+                    continue;
+                }
+            };
+            let heard = Arc::new(AtomicBool::new(false));
+            let socket: Socket = Box::new(Heard {
+                socket,
+                heard: Arc::clone(&heard),
+            });
+            let attempt = self.handshake(socket, address);
+            let result = if only {
+                attempt.await
+            } else {
+                tokio::select! {
+                    result = attempt => result,
+                    () = silent(&heard) => Err(failed(&"no answer")),
+                }
+            };
+            match result {
+                Ok(connected) => {
+                    ways::taken(self.server, way);
+                    return Ok(connected);
+                }
+                Err(Refused::Other(error)) if !only && !heard.load(Ordering::Acquire) => {
+                    last = if error.message.starts_with("cannot connect") {
+                        Refused::Other(error)
+                    } else {
+                        failed(&error.message)
+                    };
+                }
+                Err(refused) => return Err(refused),
+            }
+        }
+        Err(last)
     }
-    let encrypted = encrypted.load(Ordering::Acquire);
-    if mode == TlsMode::Require {
-        notices.send("the server's certificate is not checked".to_owned());
-    }
-    let live = Live {
-        cancel: Cancel {
-            token: client.cancel_token(),
-            address,
-            host: host.to_owned(),
+
+    async fn handshake(&self, socket: Socket, address: Address) -> Result<(Live, String), Refused> {
+        let Self {
+            server: _,
+            mode,
+            host,
             tls,
-        },
-        client,
-        state,
-        driver,
-        notices_left,
-    };
-    let encrypted = if encrypted { ", TLS" } else { "" };
-    Ok((live, format!("PostgreSQL {version}{encrypted}")))
+            config,
+            had_password,
+            notices,
+            read_only,
+        } = self;
+        let (mode, host, read_only) = (*mode, *host, *read_only);
+        let state = State::default();
+        let encrypted = Arc::new(AtomicBool::new(false));
+        let notices_left = Arc::new(AtomicUsize::new(NOTICES));
+        let refused = |err: tokio_postgres::Error| refused(&err, *had_password);
+        let (client, version, driver) = if let Some(tls) = &tls {
+            let Ok(connect) =
+                MakeTlsConnect::<Followed<Socket>>::make_tls_connect(&mut tls.clone(), host);
+            let following = Following {
+                tls: connect,
+                encrypted: Arc::clone(&encrypted),
+            };
+            // The server's answer on TLS is one byte and no message.
+            let stream = Followed::new(socket, Reader::new(state.clone(), 1));
+            let (client, connection) = config
+                .connect_raw(stream, following)
+                .await
+                .map_err(refused)?;
+            let version = version(&connection);
+            let driver = tokio::spawn(drive(
+                connection,
+                Notices::clone(notices),
+                Arc::clone(&notices_left),
+            ));
+            (client, version, driver)
+        } else {
+            let stream = Followed::new(socket, Reader::new(state.clone(), 0));
+            let (client, connection) = config.connect_raw(stream, NoTls).await.map_err(refused)?;
+            let version = version(&connection);
+            let driver = tokio::spawn(drive(
+                connection,
+                Notices::clone(notices),
+                Arc::clone(&notices_left),
+            ));
+            (client, version, driver)
+        };
+        if read_only {
+            client
+                .batch_execute("SET default_transaction_read_only = on")
+                .await
+                .map_err(|err| Refused::Other(error_of(&err, 0)))?;
+        }
+        let encrypted = encrypted.load(Ordering::Acquire);
+        if mode == TlsMode::Require {
+            notices.send("the server's certificate is not checked".to_owned());
+        }
+        let live = Live {
+            cancel: Cancel {
+                token: client.cancel_token(),
+                address,
+                host: host.to_owned(),
+                tls: tls.clone(),
+            },
+            client,
+            state,
+            driver,
+            notices_left,
+        };
+        let encrypted = if encrypted { ", TLS" } else { "" };
+        Ok((live, format!("PostgreSQL {version}{encrypted}")))
+    }
+}
+
+/// Ends `WAY_WAIT` after the start unless the server spoke by then.
+async fn silent(heard: &AtomicBool) {
+    tokio::time::sleep(WAY_WAIT).await;
+    if heard.load(Ordering::Acquire) {
+        std::future::pending::<()>().await;
+    }
 }
 
 fn version<S, T>(connection: &Connection<S, T>) -> String

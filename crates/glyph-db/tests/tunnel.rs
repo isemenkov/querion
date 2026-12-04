@@ -205,6 +205,7 @@ fn postgres_through_ssh_checks_its_certificate_against_host() {
         tls: Some(TlsMode::Verify),
         ca: ca.clone(),
         tunnel: Some(forward.tunnel()),
+        docker: None,
         ..postgres.tcp("127.0.0.1", SUPERUSER)
     };
     let mut helper = helper_in(home.path());
@@ -230,6 +231,7 @@ fn a_port_closed_behind_the_tunnel_names_host_port_and_ssh() {
     let mut helper = helper_in(home.path());
     let server = Server {
         tunnel: Some(forward.tunnel()),
+        docker: None,
         ..postgres.tcp("127.0.0.1", SUPERUSER)
     };
     let error = open(&mut helper, Target::Postgres(server.clone()))
@@ -261,6 +263,7 @@ fn a_session_lost_with_its_tunnel_connects_on_its_next_statement() {
     let mut helper = helper_in(home.path());
     let server = Server {
         tunnel: Some(forward.tunnel()),
+        docker: None,
         ..postgres.tcp("127.0.0.1", SUPERUSER)
     };
     let greeting = ok(open(&mut helper, Target::Postgres(server)));
@@ -295,6 +298,7 @@ fn a_statement_running_when_ssh_ends_loses_the_session() {
     let mut helper = helper_in(home.path());
     let server = Server {
         tunnel: Some(forward.tunnel()),
+        docker: None,
         ..postgres.tcp("127.0.0.1", SUPERUSER)
     };
     ok(open(&mut helper, Target::Postgres(server)));
@@ -332,6 +336,7 @@ fn mariadb_through_ssh_has_tls_named_for_host_and_stops_statements() {
         tls,
         ca: (tls == Some(TlsMode::Verify)).then(|| FilePath(made[0].clone())),
         tunnel: Some(forward.tunnel()),
+        docker: None,
         ..my.tcp("127.0.0.1", &user)
     };
     let mut helper = helper_in(home.path());

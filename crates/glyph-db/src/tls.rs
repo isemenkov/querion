@@ -20,9 +20,12 @@ pub(crate) fn mode(server: &Server, is_loopback: bool) -> TlsMode {
     if server.host.starts_with('/') {
         return TlsMode::Off;
     }
+    // Docker's own ends carry the traffic, unless they cross a network
+    // in clear.
+    let local = is_loopback || server.docker.as_ref().is_some_and(|docker| !docker.network);
     match server.tls {
         Some(mode) => mode,
-        None if is_loopback && server.ca.is_none() => TlsMode::Prefer,
+        None if local && server.ca.is_none() => TlsMode::Prefer,
         None => TlsMode::Verify,
     }
 }
@@ -214,6 +217,7 @@ mod tests {
             client: None,
             keyring: false,
             tunnel: None,
+            docker: None,
         }
     }
 

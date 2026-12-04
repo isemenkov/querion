@@ -78,6 +78,8 @@ fn each_engine_has_its_fields() {
             "engine|postgres",
             "host|db",
             "port|5433",
+            "docker|none",
+            "compose|none",
             "ssh|none, this machine",
             "user|me",
             "database|the user's name",
@@ -99,6 +101,8 @@ fn each_engine_has_its_fields() {
             "host",
             "socket|/run/mysqld.sock",
             "port",
+            "docker|none",
+            "compose|none",
             "ssh|none, this machine",
             "user|shop",
             "database|the user's name",
@@ -369,4 +373,99 @@ fn a_socket_url_fills_mysql_s_socket() {
         matches!(&connection.place, Place::Server(server) if server.host == "/run/mysqld.sock")
     );
     assert_eq!(form.password(), None);
+}
+
+const CONTAINERS: &str = "[connections.box]\n\
+     engine = \"mysql\"\n\
+     compose = \"shop/db\"\n\
+     docker-context = \"prod\"\n\
+     docker-password = false\n\
+     port = 3307\n\
+     user = \"me\"\n\
+     [connections.one]\n\
+     engine = \"postgres\"\n\
+     docker = \"pg-1\"\n\
+     user = \"me\"\n";
+
+#[test]
+fn a_container_connection_reads_back_with_its_docker_fields() {
+    let databases =
+        Databases::parse(CONTAINERS, Path::new("/c")).unwrap_or_else(|err| panic!("{err:?}"));
+    for connection in databases.iter() {
+        let form = Form::of(connection);
+        assert_eq!(
+            form.check(&databases).as_ref(),
+            Ok(connection),
+            "{}",
+            connection.name
+        );
+    }
+    let one = Form::of(databases.get("one").unwrap_or_else(|| panic!("no one")));
+    let shown = rows(&one, &databases);
+    for row in [
+        "host|the container",
+        "port|5432 in the container",
+        "docker|pg-1",
+        "compose|none",
+        "docker-context|docker's own",
+        "docker-password|read from the container's variables",
+    ] {
+        assert!(shown.contains(&row.to_owned()), "{row} in {shown:?}");
+    }
+    let boxed = Form::of(databases.get("box").unwrap_or_else(|| panic!("no box")));
+    let rows = rows(&boxed, &databases);
+    for row in [
+        "compose|shop/db",
+        "docker-context|prod",
+        "docker-password|not read",
+        "port|3307",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row} in {rows:?}");
+    }
+}
+
+#[test]
+fn compose_takes_the_place_of_the_host() {
+    let databases = Databases::default();
+    let mut form = Form::new("app".to_owned(), None);
+    form.set(ConnectionField::Host, "db");
+    form.set(ConnectionField::User, "me");
+    form.set(ConnectionField::Compose, "shop/db");
+    let problems = form.connection().err().unwrap_or_default();
+    assert_eq!(
+        problems,
+        [Problem {
+            field: ConnectionField::Host,
+            text: "not used with compose".to_owned()
+        }]
+    );
+    form.set_compose("shop/db");
+    assert_eq!(form.host(), "");
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(server.host, "db");
+    assert_eq!(
+        server
+            .docker
+            .as_ref()
+            .map(|docker| docker.container.to_string()),
+        Some("shop/db".to_owned())
+    );
+    assert!(!form.fields().contains(&ConnectionField::Socket));
+    assert!(form.fields().contains(&ConnectionField::DockerPassword));
+    form.step(ConnectionField::DockerPassword);
+    let connection = form
+        .connection()
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(
+        server.docker.as_ref().map(|docker| docker.password),
+        Some(false)
+    );
 }

@@ -1,6 +1,7 @@
 //! Databases: the connections the helper process holds, the statements
 //! run in them and their results, shown as grids.
 
+pub(crate) mod docker;
 mod form;
 mod passwords;
 
@@ -11,8 +12,8 @@ use std::path::{Path, PathBuf};
 use glyph_config::{Belongs, CommitMode, Connection, DatabaseEdit, Databases, Engine, Here, Place};
 use glyph_core::{Rope, Selection};
 use glyph_db_protocol::{
-    Access, Cell, Column, Commit, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql,
-    Transaction,
+    Access, Cell, Column, Commit, Error, FromHelper, KeyringDocker, KeyringItem, Of, RunId,
+    SessionId, Sql, Transaction,
 };
 use glyph_sql::Dialect;
 
@@ -40,7 +41,7 @@ use passwords::{FormTest, KeyringWaits};
 const FILE_HISTORY: &str = "database";
 const NOT_OPEN: &str = "no database is open; database_open opens one";
 
-pub(crate) const BUILTIN: [Command; 13] = [
+pub(crate) const BUILTIN: [Command; 15] = [
     Command {
         name: "database_open",
         doc: "Open a SQLite file.",
@@ -57,6 +58,18 @@ pub(crate) const BUILTIN: [Command; 13] = [
         name: "database_bind",
         doc: "Pick a connection to bind to this project, or unbind from it.",
         run: database_bind,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_docker",
+        doc: "Pick a running container that holds a database and connect to it.",
+        run: database_docker,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_docker_save",
+        doc: "Open the connection made by database_docker in the form, bound to this project.",
+        run: database_docker_save,
         scope: Scope::Global,
     },
     Command {
@@ -328,6 +341,7 @@ pub(crate) struct DatabaseState {
     pub(crate) console: ConsoleState,
     pub(crate) tree: crate::database_tree::TreeState,
     pub(crate) complete: crate::schema_complete::CompleteState,
+    pub(crate) docker: docker::DockerState,
 }
 
 /// A change to `databases.toml` being written.
@@ -447,6 +461,7 @@ impl DatabaseState {
     /// waiting go.
     pub(crate) fn end_session(&mut self, id: SessionId, reason: &str) -> Option<Session> {
         self.close_runs(|run| run.session == id, reason);
+        self.docker.forget(id);
         let at = self.sessions.iter().position(|session| session.id == id)?;
         let session = self.sessions.remove(at);
         if let Some(binding) = session
@@ -466,6 +481,7 @@ impl DatabaseState {
             binding.session = None;
             binding.queue.clear();
         }
+        self.docker.forget_all();
         std::mem::take(&mut self.sessions)
     }
 
@@ -500,12 +516,26 @@ const fn link_name(link: Link) -> &'static str {
     }
 }
 
+/// A connection's name as pickers and the status line show it: marked
+/// when its server is in a container.
+fn shown_name(name: &str, place: &Place) -> String {
+    if docker::in_docker(place) {
+        format!("{name} (docker)")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// `user@host:port/database`, or the file.
 fn place_of(connection: &Connection) -> String {
     match &connection.place {
         Place::Sqlite { path } => path.clone(),
         Place::Server(server) => {
-            let mut place = format!("{}@{}:{}", server.user, server.host, server.port);
+            let host = server.docker.as_ref().map_or_else(
+                || server.host.clone(),
+                |docker| docker.container.to_string(),
+            );
+            let mut place = format!("{}@{host}:{}", server.user, server.port);
             if let Some(database) = &server.database {
                 write!(place, "/{database}").ok();
             }
@@ -533,19 +563,31 @@ fn identity(connection: &Connection) -> Option<KeyringItem> {
     let Place::Server(server) = &connection.place else {
         return None;
     };
+    let docker = server.docker.as_ref().map(|docker| {
+        Box::new(KeyringDocker {
+            container: docker.container.to_string(),
+            context: docker.context.clone().unwrap_or_default(),
+        })
+    });
     Some(KeyringItem {
         label: format!("Glyph: {}", connection.name),
         engine: server.engine.name().to_owned(),
-        host: server.host.clone(),
+        host: if docker.is_some() {
+            String::new()
+        } else {
+            server.host.clone()
+        },
         port: server.port.to_string(),
         user: server.user.clone(),
         ssh: String::new(),
+        docker,
     })
 }
 
 /// Whether two items are of one account, whatever their labels.
 fn same_account(a: &KeyringItem, b: &KeyringItem) -> bool {
-    (&a.engine, &a.host, &a.port, &a.user, &a.ssh) == (&b.engine, &b.host, &b.port, &b.user, &b.ssh)
+    (&a.engine, &a.host, &a.port, &a.user, &a.ssh, &a.docker)
+        == (&b.engine, &b.host, &b.port, &b.user, &b.ssh, &b.docker)
 }
 
 /// The message of a form not saved for its first problem.
@@ -1262,7 +1304,7 @@ impl Editor {
                     .of_connection(&connection.name)
                     .map_or("", |session| link_name(session.link));
                 let mut cells = vec![
-                    picker::Cell::matched(connection.name.clone()),
+                    picker::Cell::matched(shown_name(&connection.name, &connection.place)),
                     picker::Cell::new(connection.place.engine(), CellStyle::Dim, true),
                     picker::Cell::new(one_line(&place_of(connection)), CellStyle::Dim, true),
                     picker::Cell::new(state, CellStyle::Dim, false),
@@ -1369,16 +1411,21 @@ impl Editor {
             return binding.map(|binding| (binding.connection.name.clone(), false));
         };
         let changed = session.place.is_some()
+            && session.connection.is_some()
             && session
                 .connection
                 .as_deref()
                 .and_then(|name| self.database.connections.get(name))
                 .map(|connection| &connection.place)
                 != session.place.as_ref();
+        let shown = match &session.place {
+            Some(place) => shown_name(&session.name, place),
+            None => session.name.clone(),
+        };
         let name = &if changed {
-            format!("{} (changed)", session.name)
+            format!("{shown} (changed)")
         } else {
-            session.name.clone()
+            shown
         };
         Some(match session.link {
             Link::Connecting { .. } => (format!("connecting to {name}…"), false),
@@ -1657,7 +1704,8 @@ impl Editor {
             | FromHelper::Schema { .. }
             | FromHelper::Definition { .. }
             | FromHelper::Names { .. }
-            | FromHelper::Catalog { .. } => {}
+            | FromHelper::Catalog { .. }
+            | FromHelper::ContainerPassword { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
             FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
             FromHelper::State {
@@ -2324,6 +2372,18 @@ fn database_bind(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         Some(name) => editor.toggle_binding(&name),
         None => editor.bind_picker(),
     }
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_docker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().docker_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_docker_save(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().save_docker();
     Ok(())
 }
 

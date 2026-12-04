@@ -19,6 +19,8 @@ RUN apt-get update \
       fonts-jetbrains-mono \
       fonts-noto-color-emoji \
       fonts-noto-core \
+      docker-cli \
+      netcat-openbsd \
       openssh-client \
       openssh-server \
       openssh-sftp-server \

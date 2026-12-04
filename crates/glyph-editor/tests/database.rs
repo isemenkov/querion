@@ -914,6 +914,7 @@ fn item(name: &str, ssh: &str) -> KeyringItem {
         port: "5432".to_owned(),
         user: "me".to_owned(),
         ssh: ssh.to_owned(),
+        docker: None,
     }
 }
 
@@ -1467,6 +1468,8 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
             "engine  postgres",
             "host  missing",
             "port  5432",
+            "docker  none",
+            "compose  none",
             "ssh  none, this machine",
             "user  missing",
             "database  the user's name",
@@ -1724,6 +1727,7 @@ fn removing_everywhere_closes_its_sessions_and_forgets_a_password_of_its_own() {
                     port: "3306".to_owned(),
                     user: "me".to_owned(),
                     ssh: String::new(),
+                    docker: None,
                 },
             },
         ]
@@ -1746,6 +1750,7 @@ fn item_of(name: &str, engine: &str, host: &str, port: &str) -> KeyringItem {
         port: port.to_owned(),
         user: "me".to_owned(),
         ssh: String::new(),
+        docker: None,
     }
 }
 
@@ -2203,4 +2208,245 @@ fn statement_document(editor: &mut Editor) -> DocumentId {
     editor.database_message(rows(RUN, &["1"], false));
     editor.database_message(done(RUN, None));
     editor.focused_view().document()
+}
+
+fn running(name: &str, image: &str, project: &str, dir: &str) -> glyph_config::docker::Running {
+    glyph_config::docker::Running {
+        id: format!("{name}-id"),
+        names: name.to_owned(),
+        image: image.to_owned(),
+        ports: "5432/tcp".to_owned(),
+        status: "Up 3 minutes (healthy)".to_owned(),
+        project: project.to_owned(),
+        service: if project.is_empty() {
+            String::new()
+        } else {
+            "db".to_owned()
+        },
+        working_dir: dir.to_owned(),
+    }
+}
+
+/// `database_docker` with `listed` answered; the job's id.
+fn docker_listed(
+    editor: &mut Editor,
+    listed: Vec<glyph_config::docker::Running>,
+    context: Option<&str>,
+) {
+    run(editor, "database_docker");
+    let requests = editor.take_requests();
+    let [Request::DatabaseDockerList { job, ssh: None }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    editor.database_docker_listed(*job, Ok((listed, context.map(str::to_owned))));
+}
+
+fn picker_labels(editor: &Editor) -> Vec<String> {
+    editor
+        .picker()
+        .unwrap_or_else(|| panic!("no picker"))
+        .items()
+        .iter()
+        .map(glyph_editor::Item::label)
+        .collect()
+}
+
+/// Picks the first container, its account answered with `user`.
+fn docker_connected(editor: &mut Editor, user: Option<&str>) -> glyph_config::Connection {
+    docker_listed(
+        editor,
+        vec![running("shop-db-1", "postgres:17", "shop", "/w")],
+        None,
+    );
+    key(editor, "ret");
+    let requests = editor.take_requests();
+    let [
+        Request::DatabaseDockerAccount {
+            job,
+            id,
+            engine,
+            ssh: None,
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(
+        (id.as_str(), *engine),
+        ("shop-db-1-id", glyph_config::Engine::Postgres)
+    );
+    editor.database_docker_account(
+        *job,
+        Ok((user.map(str::to_owned), Some("orders".to_owned()))),
+    );
+    if user.is_none() {
+        assert_eq!(
+            editor.prompt().map(glyph_editor::Prompt::label),
+            Some("user in shop/db: ")
+        );
+        type_text(editor, "me");
+        key(editor, "ret");
+    }
+    let requests = editor.take_requests();
+    let [Request::DatabaseConnect { connection, .. }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    connection.clone()
+}
+
+#[test]
+fn the_docker_picker_lists_the_projects_containers_first() {
+    let mut editor = editor();
+    docker_listed(
+        &mut editor,
+        vec![
+            running("other-db-1", "mysql:8.4", "other", "/elsewhere"),
+            running("shop-db-1", "postgres:17", "shop", "/w"),
+            running("lone", "registry/team/postgres@sha256:00", "", ""),
+        ],
+        Some("prod"),
+    );
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::Containers {
+            context: Some("prod".to_owned())
+        })
+    );
+    let rows = picker_labels(&editor);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        rows[0].starts_with("shop/db  postgres  postgres:17  healthy  prod"),
+        "{rows:?}"
+    );
+    assert!(rows[1].starts_with("other/db  mysql"), "{rows:?}");
+    assert!(rows[2].starts_with("lone  postgres"), "{rows:?}");
+}
+
+#[test]
+fn no_container_or_no_docker_is_said() {
+    let mut editor = editor();
+    docker_listed(&mut editor, Vec::new(), None);
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        editor.message(),
+        Some("no running container holds a database")
+    );
+    run(&mut editor, "database_docker");
+    let requests = editor.take_requests();
+    let [Request::DatabaseDockerList { job, .. }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    editor.database_docker_listed(*job, Err("docker is not installed".to_owned()));
+    assert_eq!(
+        editor.message(),
+        Some("containers not listed: docker is not installed")
+    );
+}
+
+#[test]
+fn a_picked_container_connects_with_the_images_account() {
+    let mut editor = editor();
+    let connection = docker_connected(&mut editor, Some("shop"));
+    let glyph_config::Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(connection.name, "db");
+    assert_eq!(
+        (
+            server.host.as_str(),
+            server.port,
+            server.user.as_str(),
+            server.database.as_deref()
+        ),
+        ("db", 5432, "shop", Some("orders"))
+    );
+    assert_eq!(
+        server
+            .docker
+            .as_ref()
+            .map(|docker| docker.container.to_string()),
+        Some("shop/db".to_owned())
+    );
+    let mut asked = self::editor();
+    let connection = docker_connected(&mut asked, None);
+    let glyph_config::Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(server.user, "me");
+}
+
+#[test]
+fn a_configured_connection_on_the_container_is_used_instead() {
+    let mut editor = editor();
+    editor.set_databases(servers(
+        "[connections.shop]\nengine = \"postgres\"\ncompose = \"shop/db\"\nuser = \"me\"\n",
+    ));
+    docker_listed(
+        &mut editor,
+        vec![running("shop-db-1", "postgres:17", "shop", "/w")],
+        None,
+    );
+    key(&mut editor, "ret");
+    let requests = editor.take_requests();
+    assert!(
+        matches!(requests.as_slice(), [Request::DatabaseConnect { connection, .. }] if connection.name == "shop"),
+        "{requests:?}"
+    );
+    run(&mut editor, "database_connect");
+    let rows = picked_rows(&editor);
+    assert!(
+        rows[0].starts_with("shop (docker)  postgres  me@shop/db:5432"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_container_connection_is_saved_through_the_form_bound_to_the_project() {
+    let mut editor = editor();
+    run(&mut editor, "database_docker_save");
+    assert_eq!(
+        editor.message(),
+        Some("no connection made by database_docker is open")
+    );
+    docker_connected(&mut editor, Some("shop"));
+    editor.database_message(FromHelper::Opened {
+        session: SESSION,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    let document = statement_document(&mut editor);
+    assert_eq!(
+        editor.database_status(document).map(|(text, _)| text),
+        Some("db (docker)".to_owned())
+    );
+    run(&mut editor, "database_docker_save");
+    let rows = form_rows(&editor);
+    for row in [
+        "name  db",
+        "host  the container",
+        "port  5432 in the container",
+        "docker  none",
+        "compose  shop/db",
+        "docker-context  docker's own",
+        "docker-password  read from the container's variables",
+        "user  shop",
+        "database  orders",
+        "projects  /w",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row} in {rows:?}");
+    }
+    key(&mut editor, "A-s");
+    let edits = edit_ids(&mut editor);
+    let [(_, glyph_config::DatabaseEdit::Add(connection), _)] = edits.as_slice() else {
+        panic!("{edits:?} {:?}", editor.message());
+    };
+    let text = glyph_config::Databases::edit(
+        None,
+        std::path::Path::new("/c"),
+        &glyph_config::DatabaseEdit::Add(connection.clone()),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    assert!(text.contains("compose = \"shop/db\""), "{text}");
+    let back = servers(&text);
+    let saved = back.get("db").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(saved.place, connection.place, "{text}");
 }

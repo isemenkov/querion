@@ -674,6 +674,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::DatabaseFile
         | PromptKind::Statement(_)
         | PromptKind::Answer
+        | PromptKind::ContainerUser
         | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -3295,7 +3296,9 @@ impl App {
                 | Request::DatabasePasswords
                 | Request::DatabaseForget { .. }
                 | Request::DatabaseStore { .. }
-                | Request::DatabaseHas { .. }) => {
+                | Request::DatabaseHas { .. }
+                | Request::DatabaseDockerList { .. }
+                | Request::DatabaseDockerAccount { .. }) => {
                     let home = env::var_os("HOME");
                     self.database.request(
                         &mut self.editor,

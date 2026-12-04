@@ -3,8 +3,10 @@
 //! workers. What it says goes to the editor; when it is lost, every
 //! connection ends and the next open starts it again.
 
+pub(crate) mod docker;
 pub(crate) mod edit;
 pub(crate) mod env;
+pub(crate) mod relay;
 pub(crate) mod tunnel;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -18,8 +20,9 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{CommitMode, Connection, Engine, Place};
 use glyph_db_protocol::{
-    Access, Answer, ClientCertificate, Commit, Error, FilePath, Framer, FromHelper, KeyringItem,
-    Of, RunId, Server, SessionId, Target, TlsMode, ToHelper, Tunnel, decode, encode_wiped,
+    Access, Answer, ClientCertificate, Commit, Docker, Error, FilePath, Framer, FromHelper,
+    KeyringItem, Of, RunId, Server, SessionId, Target, TlsMode, ToHelper, Tunnel, decode,
+    encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -28,6 +31,7 @@ use smol::future::{self, FutureExt};
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::activity::{Guard, Loader};
+use crate::database::docker::{DockerDone, Dockers};
 use crate::database::tunnel::{Deliver, Effect, Route, TunnelDone, Tunnels};
 use crate::git::kill;
 use crate::lsp::Groups;
@@ -100,6 +104,13 @@ fn target(connection: &Connection, home: Option<&OsStr>) -> Result<Target, Strin
                     .transpose()?,
                 keyring: server.keyring,
                 tunnel: None,
+                docker: server.docker.as_ref().map(|docker| Docker {
+                    container: docker.container.to_string(),
+                    context: docker.context.clone(),
+                    ways: Vec::new(),
+                    password: docker.password,
+                    network: false,
+                }),
             })
         }
     })
@@ -121,6 +132,9 @@ fn route(connection: &Connection) -> Option<(Route, String)> {
     let Place::Server(server) = &connection.place else {
         return None;
     };
+    if server.docker.is_some() {
+        return None;
+    }
     let ssh = server.ssh.clone()?;
     let route = Route {
         ssh: server.ssh_target()?,
@@ -136,6 +150,14 @@ where
 {
     let spawner = workers.spawner();
     Arc::new(move |done| spawner.deliver(T::from(DatabaseDone::Tunnel(done))))
+}
+
+fn deliver_docker<T>(workers: &Workers<T>) -> docker::Deliver
+where
+    T: From<DatabaseDone> + Send + 'static,
+{
+    let spawner = workers.spawner();
+    Arc::new(move |done| spawner.deliver(T::from(DatabaseDone::Docker(done))))
 }
 
 /// What sessions of `connection` may do; a file opened by path is
@@ -178,6 +200,7 @@ pub(crate) enum DatabaseDone {
         ended: Ended,
     },
     Tunnel(TunnelDone),
+    Docker(DockerDone),
 }
 
 /// The helper and what shows of its work.
@@ -200,12 +223,14 @@ pub(crate) struct Database {
     /// What waits for the keyring.
     keyring: VecDeque<Guard>,
     tunnels: Tunnels,
+    dockers: Dockers,
 }
 
 impl Database {
     pub(crate) fn new(groups: Groups) -> Self {
         Self {
             tunnels: Tunnels::new(groups.clone()),
+            dockers: Dockers::new(groups.clone()),
             groups,
             loader: Loader::default(),
             program: None,
@@ -223,6 +248,7 @@ impl Database {
     /// Shows what runs in `loader`.
     pub(crate) fn set_loader(&mut self, loader: Loader) {
         self.tunnels.set_loader(loader.clone());
+        self.dockers.set_loader(loader.clone());
         self.loader = loader;
     }
 
@@ -269,19 +295,19 @@ impl Database {
             Request::DatabaseRun { session, run, sql } => {
                 self.runs.insert(run, session);
                 self.show_run(run, shown);
-                self.pass(session, ToHelper::Execute { session, run, sql });
+                self.pass(editor, session, ToHelper::Execute { session, run, sql });
             }
             Request::DatabaseSchema { session, run, read } => {
                 self.runs.insert(run, session);
                 self.show_run(run, shown);
-                self.pass(session, ToHelper::Schema { session, run, read });
+                self.pass(editor, session, ToHelper::Schema { session, run, read });
             }
             Request::DatabaseMore { run } => {
                 self.show_run(run, shown);
                 self.send(ToHelper::More { run });
             }
             Request::DatabaseCancel { run } => {
-                if self.tunnels.drop_run(run) {
+                if self.tunnels.drop_run(run) | self.dockers.drop_run(run) {
                     self.forget_run(run);
                     editor.database_message(FromHelper::Cancelled { run });
                 } else {
@@ -291,10 +317,12 @@ impl Database {
             Request::DatabaseCloseRun { run } => {
                 self.forget_run(run);
                 self.tunnels.drop_run(run);
+                self.dockers.drop_run(run);
                 self.send(ToHelper::CloseRun { run });
             }
             Request::DatabaseClose { session } => {
                 self.forget_session(session);
+                self.dockers.release(session, &mut self.tunnels);
                 self.tunnels.release(session);
                 self.send(ToHelper::CloseSession { session });
             }
@@ -322,6 +350,8 @@ impl Database {
             Request::DatabaseHas { item } => {
                 self.ask_keyring(editor, workers, ToHelper::Has { item }, shown);
             }
+            request @ (Request::DatabaseDockerList { .. }
+            | Request::DatabaseDockerAccount { .. }) => self.docker_job(workers, request),
             _ => {}
         }
     }
@@ -372,9 +402,17 @@ impl Database {
             target,
             access,
         };
+        if docker::of(connection).is_some() {
+            self.dockers.deliver_with(|| deliver_docker(workers));
+            let effects = self
+                .dockers
+                .open(session, connection, open, &mut self.tunnels);
+            self.docker_effects(editor, effects);
+            return;
+        }
         match route {
             Some((route, _)) => {
-                if let Some(open) = self.tunnels.open(session, &route, open) {
+                if let Some(open) = self.tunnels.open(session, vec![route], open) {
                     self.send(open);
                 }
             }
@@ -444,6 +482,7 @@ impl Database {
     }
 
     fn forget_all(&mut self) {
+        self.dockers.release_all(&mut self.tunnels);
         self.tunnels.release_all();
         self.opening.clear();
         self.runs.clear();
@@ -451,10 +490,57 @@ impl Database {
         self.keyring.clear();
     }
 
-    /// Sends a message of `session`, held while its tunnel opens.
-    fn pass(&mut self, session: SessionId, message: ToHelper) {
-        if let Some(message) = self.tunnels.pass(session, message) {
+    /// Sends a message of `session`, held while its tunnel opens or its
+    /// container is looked up.
+    fn pass(&mut self, editor: &mut Editor, session: SessionId, message: ToHelper) {
+        if self.dockers.has(session) {
+            let effects = self.dockers.pass(session, message, &mut self.tunnels);
+            self.docker_effects(editor, effects);
+        } else if let Some(message) = self.tunnels.pass(session, message) {
             self.send(message);
+        }
+    }
+
+    /// A listing or read of containers, here or on an ssh host.
+    fn docker_job<T>(&mut self, workers: &Workers<T>, request: Request)
+    where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        self.dockers.deliver_with(|| deliver_docker(workers));
+        self.tunnels.deliver_with(|| deliver(workers));
+        let target = |ssh: Option<String>| {
+            ssh.as_deref()
+                .and_then(|ssh| glyph_config::ssh_target(ssh).ok())
+        };
+        match request {
+            Request::DatabaseDockerList { job, ssh } => {
+                self.dockers.list(job, target(ssh), &mut self.tunnels);
+            }
+            Request::DatabaseDockerAccount {
+                job,
+                id,
+                engine,
+                ssh,
+            } => {
+                self.dockers
+                    .account(job, id, engine, target(ssh), &mut self.tunnels);
+            }
+            _ => {}
+        }
+    }
+
+    /// Carries out what a docker event leads to.
+    fn docker_effects(&mut self, editor: &mut Editor, effects: Vec<docker::Effect>) {
+        for effect in effects {
+            match effect {
+                docker::Effect::Send(message) => self.send(message),
+                docker::Effect::Say(message) => {
+                    if self.commands.is_some() {
+                        self.shown_by(&message);
+                        editor.database_message(message);
+                    }
+                }
+            }
         }
     }
 
@@ -476,6 +562,15 @@ impl Database {
                     prompt,
                 } => editor.database_ssh_ask(attempt, ask, prompt),
                 Effect::QuestionsEnd(attempt) => editor.database_ssh_questions_end(attempt),
+                Effect::MasterUp { target, ctl } => {
+                    self.dockers.master_up(&target, &ctl, &mut self.tunnels);
+                }
+                Effect::MasterFailed { target, error } => {
+                    let effects = self
+                        .dockers
+                        .master_failed(&target, &error, &mut self.tunnels);
+                    self.docker_effects(editor, effects);
+                }
             }
         }
     }
@@ -534,7 +629,9 @@ impl Database {
                 generation,
                 message,
             } => {
-                if self.is_current(generation) {
+                if self.is_current(generation)
+                    && let Some(message) = self.dockers.seen(message)
+                {
                     self.shown_by(&message);
                     editor.database_message(message);
                 }
@@ -548,6 +645,18 @@ impl Database {
                 }
             }
             DatabaseDone::Tunnel(done) => self.tunnel(editor, done),
+            DatabaseDone::Docker(DockerDone::Listed { job, result }) => {
+                self.dockers.job_done(job, &mut self.tunnels);
+                editor.database_docker_listed(job, result);
+            }
+            DatabaseDone::Docker(DockerDone::Account { job, result }) => {
+                self.dockers.job_done(job, &mut self.tunnels);
+                editor.database_docker_account(job, result);
+            }
+            DatabaseDone::Docker(done) => {
+                let effects = self.dockers.done(done, &mut self.tunnels);
+                self.docker_effects(editor, effects);
+            }
         }
     }
 
@@ -567,6 +676,7 @@ impl Database {
             }
             | FromHelper::SessionClosed { session, .. } => {
                 self.forget_session(*session);
+                self.dockers.release(*session, &mut self.tunnels);
                 self.tunnels.release(*session);
             }
             FromHelper::Rows { run, .. } => drop(self.reading.remove(run)),
@@ -592,6 +702,7 @@ impl Database {
             | FromHelper::State { .. }
             | FromHelper::Connecting { .. }
             | FromHelper::Secret { .. }
+            | FromHelper::ContainerPassword { .. }
             | FromHelper::Keep { .. } => {}
         }
     }
@@ -626,6 +737,7 @@ impl Database {
     /// Closes the helper's stdin, which ends it, and the ssh tunnels.
     pub(crate) fn shutdown(&mut self) {
         self.forget_all();
+        self.dockers.shutdown();
         self.tunnels.shutdown();
         self.commands = None;
     }

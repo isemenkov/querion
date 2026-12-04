@@ -1,6 +1,7 @@
 //! The form `database_add` and `database_edit` show: the fields of one
 //! connection, each a picker row, checked as `databases.toml` is.
 
+use glyph_config::docker::Container;
 use glyph_config::{
     CommitMode, Connection, Databases, Engine, Fill, FillEngine, KeyProblem, KeyValue, Place,
     TlsMode,
@@ -19,6 +20,13 @@ pub enum ConnectionField {
     /// MySQL's socket file, in place of the host.
     Socket,
     Port,
+    /// The container the server runs in, by name or id.
+    Docker,
+    /// The container, by compose project and service.
+    Compose,
+    DockerContext,
+    /// Whether the container's variables give the password.
+    DockerPassword,
     /// The ssh host the host and port are seen from.
     Ssh,
     User,
@@ -45,6 +53,10 @@ impl ConnectionField {
             Self::Host => "host",
             Self::Socket => "socket",
             Self::Port => "port",
+            Self::Docker => "docker",
+            Self::Compose => "compose",
+            Self::DockerContext => "docker-context",
+            Self::DockerPassword => "docker-password",
             Self::Ssh => "ssh",
             Self::User => "user",
             Self::Database => "database",
@@ -73,18 +85,27 @@ impl ConnectionField {
     pub const fn is_choice(self) -> bool {
         matches!(
             self,
-            Self::Engine | Self::Tls | Self::Password | Self::ReadOnly | Self::Commit
+            Self::Engine
+                | Self::Tls
+                | Self::Password
+                | Self::DockerPassword
+                | Self::ReadOnly
+                | Self::Commit
         )
     }
 }
 
-const ALL: [ConnectionField; 17] = [
+const ALL: [ConnectionField; 21] = [
     ConnectionField::Name,
     ConnectionField::Engine,
     ConnectionField::Path,
     ConnectionField::Host,
     ConnectionField::Socket,
     ConnectionField::Port,
+    ConnectionField::Docker,
+    ConnectionField::Compose,
+    ConnectionField::DockerContext,
+    ConnectionField::DockerPassword,
     ConnectionField::Ssh,
     ConnectionField::User,
     ConnectionField::Database,
@@ -149,6 +170,10 @@ struct Values {
     host: String,
     socket: String,
     port: String,
+    docker: String,
+    compose: String,
+    docker_context: String,
+    docker_password: bool,
     ssh: String,
     user: String,
     database: String,
@@ -175,6 +200,10 @@ impl Values {
             host: String::new(),
             socket: String::new(),
             port: String::new(),
+            docker: String::new(),
+            compose: String::new(),
+            docker_context: String::new(),
+            docker_password: true,
             ssh: String::new(),
             user: String::new(),
             database: String::new(),
@@ -198,7 +227,17 @@ impl Values {
                     Engine::Postgres => FormEngine::Postgres,
                     Engine::Mysql => FormEngine::Mysql,
                 };
-                if server.engine == Engine::Mysql && server.host.starts_with('/') {
+                if let Some(docker) = &server.docker {
+                    match &docker.container {
+                        Container::Name(name) => values.docker.clone_from(name),
+                        compose @ Container::Compose { .. } => values.compose = compose.to_string(),
+                    }
+                    values.docker_context = docker.context.clone().unwrap_or_default();
+                    values.docker_password = docker.password;
+                    if server.port != server.engine.default_port() {
+                        values.port = server.port.to_string();
+                    }
+                } else if server.engine == Engine::Mysql && server.host.starts_with('/') {
                     values.socket.clone_from(&server.host);
                 } else {
                     values.host.clone_from(&server.host);
@@ -228,6 +267,9 @@ impl Values {
             ConnectionField::Host => &self.host,
             ConnectionField::Socket => &self.socket,
             ConnectionField::Port => &self.port,
+            ConnectionField::Docker => &self.docker,
+            ConnectionField::Compose => &self.compose,
+            ConnectionField::DockerContext => &self.docker_context,
             ConnectionField::Ssh => &self.ssh,
             ConnectionField::User => &self.user,
             ConnectionField::Database => &self.database,
@@ -237,10 +279,16 @@ impl Values {
             ConnectionField::Engine
             | ConnectionField::Tls
             | ConnectionField::Password
+            | ConnectionField::DockerPassword
             | ConnectionField::ReadOnly
             | ConnectionField::Commit
             | ConnectionField::Projects => return None,
         })
+    }
+
+    /// Whether the server is in a container.
+    fn in_docker(&self) -> bool {
+        !self.docker.is_empty() || !self.compose.is_empty()
     }
 
     fn text_mut(&mut self, field: ConnectionField) -> Option<&mut String> {
@@ -250,6 +298,9 @@ impl Values {
             ConnectionField::Host => &mut self.host,
             ConnectionField::Socket => &mut self.socket,
             ConnectionField::Port => &mut self.port,
+            ConnectionField::Docker => &mut self.docker,
+            ConnectionField::Compose => &mut self.compose,
+            ConnectionField::DockerContext => &mut self.docker_context,
             ConnectionField::Ssh => &mut self.ssh,
             ConnectionField::User => &mut self.user,
             ConnectionField::Database => &mut self.database,
@@ -259,6 +310,7 @@ impl Values {
             ConnectionField::Engine
             | ConnectionField::Tls
             | ConnectionField::Password
+            | ConnectionField::DockerPassword
             | ConnectionField::ReadOnly
             | ConnectionField::Commit
             | ConnectionField::Projects => return None,
@@ -295,6 +347,10 @@ impl Form {
             host: String::new(),
             socket: String::new(),
             port: String::new(),
+            docker: String::new(),
+            compose: String::new(),
+            docker_context: String::new(),
+            docker_password: true,
             ssh: String::new(),
             user: String::new(),
             database: String::new(),
@@ -317,6 +373,32 @@ impl Form {
             kept: None,
             testing: None,
         }
+    }
+
+    /// `connection`, not in `databases.toml` yet, to add.
+    pub(crate) fn adding(connection: &Connection) -> Self {
+        let mut form = Self::of(connection);
+        form.original = None;
+        form.initial = Self::new(String::new(), None).values;
+        form.field = ConnectionField::Name;
+        form
+    }
+
+    /// The projects it belongs to, `None` for every one.
+    pub(crate) fn set_projects(&mut self, projects: Option<Vec<String>>) {
+        self.values.projects = projects;
+    }
+
+    /// The container `compose` names in place of the host.
+    pub(crate) fn set_compose(&mut self, compose: &str) {
+        compose.clone_into(&mut self.values.compose);
+        self.values.host.clear();
+        self.values.docker.clear();
+    }
+
+    /// The host as typed, imported or filled.
+    pub(crate) fn host(&self) -> &str {
+        &self.values.host
     }
 
     /// `connection` to change.
@@ -435,8 +517,16 @@ impl Form {
         let mut fields = vec![F::Name, F::Engine];
         match self.values.engine {
             FormEngine::Sqlite => fields.push(F::Path),
-            FormEngine::Postgres => fields.extend([F::Host, F::Port, F::Ssh]),
-            FormEngine::Mysql => fields.extend([F::Host, F::Socket, F::Port, F::Ssh]),
+            FormEngine::Postgres => fields.extend([F::Host, F::Port, F::Docker, F::Compose]),
+            FormEngine::Mysql => {
+                fields.extend([F::Host, F::Socket, F::Port, F::Docker, F::Compose]);
+            }
+        }
+        if self.values.engine != FormEngine::Sqlite {
+            if self.values.in_docker() {
+                fields.extend([F::DockerContext, F::DockerPassword]);
+            }
+            fields.push(F::Ssh);
         }
         if self.values.engine != FormEngine::Sqlite {
             fields.extend([
@@ -468,6 +558,7 @@ impl Form {
                 };
             }
             ConnectionField::Password => values.keyring = !values.keyring,
+            ConnectionField::DockerPassword => values.docker_password = !values.docker_password,
             ConnectionField::ReadOnly => values.read_only = !values.read_only,
             ConnectionField::Commit => {
                 values.commit = match values.commit {
@@ -541,6 +632,9 @@ impl Form {
                 if values.engine == FormEngine::Mysql {
                     text("socket", &values.socket);
                 }
+                text("docker", &values.docker);
+                text("compose", &values.compose);
+                text("docker-context", &values.docker_context);
                 text("ssh", &values.ssh);
                 text("user", &values.user);
                 text("database", &values.database);
@@ -559,6 +653,9 @@ impl Form {
         }
         if values.keyring && values.engine != FormEngine::Sqlite {
             keys.push(("keyring", KeyValue::Flag(true)));
+        }
+        if !values.docker_password && values.engine != FormEngine::Sqlite && values.in_docker() {
+            keys.push(("docker-password", KeyValue::Flag(false)));
         }
         if values.read_only {
             keys.push(("read-only", KeyValue::Flag(true)));
@@ -662,6 +759,13 @@ impl Form {
                 }
                 (text, CellStyle::Normal)
             }
+            ConnectionField::DockerPassword => {
+                if values.docker_password {
+                    dim("read from the container's variables")
+                } else {
+                    ("not read".to_owned(), CellStyle::Normal)
+                }
+            }
             ConnectionField::ReadOnly => (yes_no(values.read_only).to_owned(), CellStyle::Normal),
             ConnectionField::Commit => match values.commit {
                 CommitMode::Manual => ("manual".to_owned(), CellStyle::Normal),
@@ -681,14 +785,22 @@ impl Form {
                     ConnectionField::Port if socket => "",
                     ConnectionField::Port => {
                         let port = values.engine.server().map_or(0, Engine::default_port);
+                        if values.in_docker() {
+                            return dim(&format!("{port} in the container"));
+                        }
                         return dim(&port.to_string());
                     }
                     ConnectionField::Socket if values.engine == FormEngine::Mysql => "none",
+                    ConnectionField::Host if values.in_docker() => "the container",
                     ConnectionField::Host if !values.ssh.is_empty() => glyph_config::SSH_HOST,
+                    ConnectionField::DockerContext => "docker's own",
                     ConnectionField::Ssh => "none, this machine",
                     ConnectionField::Database => "the user's name",
                     ConnectionField::Ca => "the system's",
-                    ConnectionField::ClientCert | ConnectionField::ClientKey => "none",
+                    ConnectionField::Docker
+                    | ConnectionField::Compose
+                    | ConnectionField::ClientCert
+                    | ConnectionField::ClientKey => "none",
                     _ => "",
                 };
                 dim(default)

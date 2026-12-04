@@ -115,6 +115,8 @@ fn route(request: &Request) -> Route {
         | Request::DatabaseForget { .. }
         | Request::DatabaseStore { .. }
         | Request::DatabaseHas { .. }
+        | Request::DatabaseDockerList { .. }
+        | Request::DatabaseDockerAccount { .. }
         | Request::DatabaseEnv { .. }
         | Request::DatabaseEdit { .. }
         | Request::ProfileReport

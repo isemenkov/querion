@@ -15,7 +15,7 @@ LICENSEDIR ?= $(PREFIX)/share/licenses/glyph
 ICON_SIZES := 16 24 32 48 64 128 256 512
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci test-mysql test-health bench bench-profile bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-mysql test-docker test-health bench bench-profile bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -43,6 +43,12 @@ test-mysql: ## The database helper's tests against MySQL 8.4, in a container sta
 	$(DEV) env GLYPH_TEST_MYSQL=mysql:3306 GLYPH_TEST_MYSQL_PASSWORD=glyph-test \
 		cargo nextest run -p glyph-db --run-ignored only -E 'test(/mysql84::/)'; \
 		status=$$?; docker compose --profile mysql rm -sf mysql; exit $$status
+
+test-docker: ## The Docker tests against a docker:dind daemon, started and removed for them with its images
+	docker compose --profile test-docker up -d --wait dind
+	docker compose --profile test-docker run --rm test-docker docker/test-docker.sh; \
+		status=$$?; docker compose --profile test-docker rm -sf dind; \
+		docker volume rm glyph_dind-run glyph_dind-data >/dev/null; exit $$status
 
 test-health: ## Time the checks, run the tests RUNS (10) times under load, report flaky and slow tests
 	$(DEV) docker/test-health.sh $(or $(RUNS),10)

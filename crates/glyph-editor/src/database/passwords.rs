@@ -60,7 +60,7 @@ impl Editor {
     }
 
     /// The form's rows built again where it is shown.
-    fn refresh_form(&mut self) {
+    pub(super) fn refresh_form(&mut self) {
         if self.form_shown() {
             self.rebuild_picker();
         }
@@ -213,6 +213,11 @@ impl Editor {
                         form.set_ssh(&target);
                         message.push_str("; reached through ");
                         message.push_str(&target);
+                    }
+                    if let Some(form) = editor.window.form.as_ref().filter(|form| form.is_server())
+                    {
+                        let host = form.host().to_owned();
+                        editor.check_env_host(&host);
                     }
                     message
                 }

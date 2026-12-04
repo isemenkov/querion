@@ -24,11 +24,11 @@ by the helper.
 
 - To the helper: `Hello`, `Open`, `Execute`, `Schema`, `More`, `Cancel`,
   `CloseRun`, `CloseSession`, `SetCommit`, `Answer`, `Kept`,
-  `Passwords`, `Forget`, `Store`, `Has`.
+  `Passwords`, `Forget`, `Store`, `Has`, `Ways`.
 - From the helper: `Hello`, `Opened`, `Schema`, `Definition`, `Columns`, `Rows`, `Done`,
   `Cancelled`, `RunClosed`, `Notice`, `State`, `Failed`,
   `SessionClosed`, `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`,
-  `Forgotten`, `KeyringFailed`, `Stored`, `Has`. A run ends with one of `Done`, `Cancelled`, `Failed`
+  `Forgotten`, `KeyringFailed`, `Stored`, `Has`, `ContainerPassword`. A run ends with one of `Done`, `Cancelled`, `Failed`
   and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
@@ -42,7 +42,8 @@ by the helper.
   connects anew and is lost idle, without a `State`.
 - `Open` names a `Target`: `Sqlite` with a path, or `Postgres` or
   `Mysql` with a `Server` (name, host or socket, port, user, database,
-  TLS mode, CA, client certificate, keyring); a socket is PostgreSQL's
+  TLS mode, CA, client certificate, keyring, the ssh `tunnel`, the
+  `docker` container with its ways in); a socket is PostgreSQL's
   directory, MySQL's file.
 - Both `Hello`s carry the version and never change form, so any two
   versions can tell each other apart.
@@ -94,10 +95,15 @@ wait, also one for the keyring.
 finds, one source after another; the engine only says accepted, refused
 or another error.
 
-1. The engine's password file, read by the helper.
-2. The keyring, when the connection turns it on.
-3. None at all, when neither had one: the server may not want any.
-4. Glyph asks, at most three times: `password for <user>@<connection>: `,
+1. For a server in a container ([below](#docker-containers)), unless
+   `docker-password = false`: none at all, then the container's
+   password, asked of Glyph (`ContainerPassword`) and read from the
+   image's variables there; it is read only once the server wants
+   one. A refused one says so in the notice.
+2. The engine's password file, read by the helper.
+3. The keyring, when the connection turns it on.
+4. None at all, when no source had one: the server may not want any.
+5. Glyph asks, at most three times: `password for <user>@<connection>: `,
    `refused; ` before it after a refusal. `esc` ends the open with
    `cancelled`, the third refusal with the server's error.
 
@@ -111,7 +117,8 @@ not be seen. A session keeps its password, wiped when it closes.
   `/var/run/postgresql` and `/tmp`, since libpq takes its own default
   one so and builds differ. Group or others having any access: ignored.
   Not read for a loopback host, a socket or no host behind ssh, as its
-  `localhost` means this machine's server.
+  `localhost` means this machine's server. For a container the host
+  matched is its service's or its own name, never `localhost`.
 - **`~/.my.cnf`**: `password` of `[client]` and `[mysql]`, the last one;
   the client's comments, quotes and escapes; `!include` is not followed.
   Others can write it: ignored. Group or others can read it: used, with
@@ -123,7 +130,11 @@ not be seen. A session keeps its password, wiped when it closes.
 The Secret Service over D-Bus, on one thread started by the first use,
 connected to anew by each call. An item is labelled `Glyph:
 <connection>`, with the attributes `application=glyph`, `engine`,
-`host`, `port`, `user` and `ssh` (empty without a tunnel). A locked one
+`host`, `port`, `user` and `ssh` (empty without a tunnel). A server in
+a container has an empty `host` and two more, `docker` (`<container>`
+or `<project>/<service>`) and `docker-context` (empty for docker's
+own); other items have neither, so the items kept before change 195
+are found as they were, and two containers are never one item. A locked one
 asks through the desktop's own prompt; closing that goes on to the
 minibuffer. No service is said once per run of the helper. A typed
 password that was accepted is offered (`keep the password of <name> in
@@ -236,7 +247,16 @@ closes the picker; accepting and `esc` both bring it back at the same
 field.
 
 - `ret` asks for a value in the minibuffer, or steps a choice (engine,
-  tls, password, read-only, commit). Switching the engine keeps the
+  tls, password, docker-password, read-only, commit).
+- **Container rows**: `docker` and `compose` (empty is `none`) after
+  the port; with one of them `host` shows `the container`, the port
+  `5432 in the container`, and `docker-context` (`docker's own`) and
+  `docker-password` (`read from the container's variables` / `not
+  read`) follow. A `.env` import whose host is a service of the
+  project's compose containers (label
+  `com.docker.compose.project.working_dir` inside the project root)
+  takes `compose` in its place, said in the message; emptying it keeps
+  the host. Switching the engine keeps the
   values the new one has.
 - A new connection is bound to the project (shared without one) and
   named after its directory, `<directory>-2`, … when taken.
@@ -513,6 +533,77 @@ forward's socket in `Server::tunnel`.
 - **Remote Glyph**: connections run from this machine as in a local
   Glyph; `ssh` is the connection's, not the project's.
 
+## Docker containers
+
+Change [195](../plans/changes/195-database-docker.md). A server
+connection with `docker` or `compose` ([config.md](config.md#databasestoml))
+is in a container: Glyph looks it up with the `docker` command at every
+connect (`crates/glyph/src/database/docker.rs`), as names outlive ids,
+addresses and published ports, and hands the helper the ways in, which
+it tries in order (`crates/glyph-db/src/ways.rs`). Output is parsed in
+`glyph-config/src/docker.rs` (pure).
+
+- **Lookup**: `docker context inspect` (the pinned `docker-context`, else
+  docker's current one, which has to exist), for `compose` `docker ps -a
+  --filter label=…` with the project and service labels (one-off
+  containers skipped, a running one preferred; none is `no container
+  <p>/<s>`, several `<n> containers of <p>/<s>; set docker`), then
+  `docker inspect --type container` with a template that prints no
+  variable. A stopped, paused or restarting container says so. Every
+  call has 15 s and runs in a process group of its own; only docker's
+  last stderr line is shown, all of them logged at debug.
+- **Here**: the ways other than the relay need the daemon on this
+  machine: a `unix://` context, and the container's id in
+  `/proc/<pid>/cgroup` of its process (on the ssh host over ssh).
+  Rootless docker (`docker info`) has no reachable container addresses.
+- **Ways in**, in order: the host network's loopback, the container's
+  addresses on its bridge networks when the bridge's interface exists
+  here (IPv4 first), its published ports (`0.0.0.0` taken as
+  `127.0.0.1`), then the relay. Each but the last has 2 s, and one that
+  closes or stays silent before the server's first byte gives way to the
+  next: MySQL's server speaks first and is peeked at; PostgreSQL's
+  startup carries no password. An error after that, or a refused
+  password, ends the search. The way taken is logged (`connected by
+  <way>`).
+- **Relay** (`relay.rs`, `relay.sh`): a socket of Glyph's (`0600`, in the
+  tunnels' dir) whose every connection runs `docker exec -i <id> sh -c
+  <script> glyph-relay <port>`, joining stdin and stdout to the port on
+  the container's loopback through `bash`'s `/dev/tcp` with `cat`, else
+  `socat`, else `nc` (`-N` when it has it, as OpenBSD's keeps the
+  connection after stdin ends). Copies go through 16 KiB buffers on
+  threads (not `io::copy`, whose `splice` from the pipe left the data
+  unsent), so a reader that stops stops the server. An image without
+  `sh` or any tool says `no bash, nc or socat in <container>; publish
+  its port`. Logins over the container's loopback are trusted by the
+  official PostgreSQL image (`trust` for local connections), so the
+  relay may need no password where an address does.
+- **Sessions**: a session's messages are held while its container is
+  looked up; `Open` then carries the ways, a later lookup sends `Ways`.
+  A lost session is looked up again before its next statement, so a
+  recreated container is found. Cancel and `KILL QUERY` go the
+  session's own way in. A session that fails while the health check says
+  `starting` adds `the container is still starting`.
+- **Password**: `ContainerPassword` asks Glyph, which reads the one
+  variable the image's rules give for the user (`POSTGRES_PASSWORD` for
+  `POSTGRES_USER`, default `postgres`; `MYSQL_PASSWORD` /
+  `MARIADB_PASSWORD` for their user; the `ROOT` ones for `root`; each
+  also as `_FILE`, read with `docker exec … cat`, absolute, at most
+  4 KiB, one final line break dropped). The listing template prints
+  names only, the value template one variable; values are `Zeroizing`,
+  not logged and sent as an `Answer`.
+- **TLS**: defaults to `prefer`, as the traffic stays between docker's
+  own ends, the name checked against the service or container name; a
+  `tcp://` context without TLS counts as a network and defaults to
+  `verify`.
+  MySQL without TLS over a plain `tcp://` context is not refused: its
+  driver sits on TCP behind the bridge as for ssh, so
+  `caching_sha2_password` goes RSA-encrypted.
+- **ssh**: with `ssh`, docker runs on the ssh host through the master
+  of [SSH tunnels](#ssh-tunnels) (`ssh -F none -S <ctl> -T -o
+  BatchMode=yes -- <host> '<quoted line>'`), which a session or a
+  listing holds open; the ways other than the relay become forwards of
+  that master, the relay's `docker exec` runs there too.
+
 ## SQL text
 
 `glyph-sql` (pure) cuts SQL into tokens and statements by the rules of
@@ -576,6 +667,8 @@ as the connections and the helper are this machine's, and
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
 | `database_bind` | Pick a connection to bind to this project or unbind from it ([above](#the-connection-form)) |
 | `database_add` | The form of a new connection, bound to this project |
+| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none. In a remote Glyph it lists the project host's containers |
+| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project, with `ssh` in a remote Glyph |
 | `database_edit` | Pick a connection to change in the form |
 | `database_remove` | Pick a connection to remove from this project or from `databases.toml` |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
@@ -597,7 +690,8 @@ The status line of a result or a bound document shows its session:
 `<name>: transaction open`, `connecting to <name>…`, or in
 `diagnostic-error` `<name>: transaction failed` and `<name>
 disconnected`; `<name> (changed)` in place of the name once its
-connection changed in `databases.toml`. A lost session with a transaction open says `<name> was
+connection changed in `databases.toml`; the name is `<name> (docker)`
+for a server in a container, in the connection picker too. A lost session with a transaction open says `<name> was
 lost; its transaction was rolled back`.
 
 Questions of the helper are those of git and ssh

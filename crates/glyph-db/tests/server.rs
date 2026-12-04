@@ -209,6 +209,7 @@ impl Postgres {
             client: None,
             keyring: false,
             tunnel: None,
+            docker: None,
         }
     }
 
@@ -621,6 +622,7 @@ impl Mysql {
             client: None,
             keyring: false,
             tunnel: None,
+            docker: None,
         }
     }
 

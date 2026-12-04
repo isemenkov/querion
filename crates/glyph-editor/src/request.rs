@@ -519,6 +519,20 @@ pub enum Request {
     DatabaseHas {
         item: KeyringItem,
     },
+    /// List the running containers that hold a database, on the ssh host
+    /// `ssh` when given; answered with `Editor::database_docker_listed`.
+    DatabaseDockerList {
+        job: u64,
+        ssh: Option<String>,
+    },
+    /// Read the user and database the variables of container `id` name
+    /// for `engine`; answered with `Editor::database_docker_account`.
+    DatabaseDockerAccount {
+        job: u64,
+        id: String,
+        engine: glyph_config::Engine,
+        ssh: Option<String>,
+    },
     /// Read the project's `.env` at `path`, through the project's
     /// backend; the text goes to `Editor::database_env_read` with `id`.
     DatabaseEnv {

@@ -12,6 +12,7 @@ use toml::Spanned;
 use toml::de::DeTable;
 
 use crate::config::parse_toml;
+use crate::docker::{self, Container, Docker};
 use crate::error::{ConfigError, Location, line_of};
 
 pub use bind::{Belongs, EntryPlace, Here, PROJECTS_MAX, ProjectEntry};
@@ -98,6 +99,9 @@ pub struct Server {
     /// The ssh host `host` and `port` are seen from, as written: `host`,
     /// `user@host` or `ssh://[user@]host[:port]`.
     pub ssh: Option<String>,
+    /// The container the server runs in; `host` is its service's or its
+    /// own name then, and `port` the container's.
+    pub docker: Option<Box<Docker>>,
 }
 
 impl Server {
@@ -220,6 +224,10 @@ struct Entry {
     client_key: Option<Spanned<String>>,
     keyring: Option<Spanned<bool>>,
     ssh: Option<Spanned<String>>,
+    docker: Option<Spanned<String>>,
+    compose: Option<Spanned<String>>,
+    docker_context: Option<Spanned<String>>,
+    docker_password: Option<Spanned<bool>>,
     #[serde(default)]
     read_only: bool,
     commit: Option<Spanned<String>>,
@@ -433,6 +441,10 @@ impl Check {
         self.not_for("port", entry.port.as_ref(), ENGINE);
         self.not_for("keyring", entry.keyring.as_ref(), ENGINE);
         self.not_for("ssh", entry.ssh.as_ref(), ENGINE);
+        self.not_for("docker", entry.docker.as_ref(), ENGINE);
+        self.not_for("compose", entry.compose.as_ref(), ENGINE);
+        self.not_for("docker-context", entry.docker_context.as_ref(), ENGINE);
+        self.not_for("docker-password", entry.docker_password.as_ref(), ENGINE);
         self.needs("path", entry.path.as_ref());
         Place::Sqlite {
             path: self.file("path", entry.path).unwrap_or_default(),
@@ -448,6 +460,10 @@ impl Check {
         }
         if let Some(socket) = entry.socket.take() {
             let at = socket.span().start;
+            if let Some(key) = docker_key(&entry) {
+                self.key_error("socket", at, &format!("not used with {key}"));
+                return self.server(entry, Engine::Mysql, MYSQL_PORT);
+            }
             if let Some(ssh) = &entry.ssh {
                 self.key_error("ssh", ssh.span().start, "not used with socket");
             }
@@ -466,15 +482,14 @@ impl Check {
 
     fn server(&mut self, mut entry: Entry, engine: Engine, default_port: u16) -> Server {
         self.not_for("path", entry.path.as_ref(), engine.name());
+        let docker = self.docker(&mut entry);
         let ssh_given = entry.ssh.is_some();
         let ssh = self.ssh(entry.ssh.take());
-        if !ssh_given {
-            self.needs("host", entry.host.as_ref());
-        }
         self.needs("user", entry.user.as_ref());
-        let host = match entry.host {
-            None if ssh_given => SSH_HOST.to_owned(),
-            host => self.text("host", host).unwrap_or_default(),
+        let host = match (&docker, entry.host) {
+            (Some(docker), _) => docker.container.host().to_owned(),
+            (None, None) if ssh_given => SSH_HOST.to_owned(),
+            (None, host) => self.text("host", host).unwrap_or_default(),
         };
         if ssh.is_some()
             && host.starts_with('/')
@@ -562,7 +577,71 @@ impl Check {
                 .map(|(cert, key)| ClientCertificate { cert, key }),
             keyring: entry.keyring.is_some_and(Spanned::into_inner),
             ssh,
+            docker: docker.map(Box::new),
         }
+    }
+
+    /// The container of `docker` or `compose`, with the keys that go
+    /// with them; `host` is taken out of `entry` when one is given, and
+    /// needed without them unless `ssh` is.
+    fn docker(&mut self, entry: &mut Entry) -> Option<Docker> {
+        let key = docker_key(entry);
+        let Some(key) = key else {
+            if entry.ssh.is_none() {
+                self.needs("host", entry.host.as_ref());
+            }
+            if let Some(value) = &entry.docker_context {
+                self.key_error("docker-context", value.span().start, ONLY_WITH_DOCKER);
+            }
+            if let Some(value) = &entry.docker_password {
+                self.key_error("docker-password", value.span().start, ONLY_WITH_DOCKER);
+            }
+            return None;
+        };
+        if let (Some(_), Some(compose)) = (&entry.docker, &entry.compose) {
+            self.key_error("compose", compose.span().start, "not used with docker");
+        }
+        if let Some(host) = entry.host.take() {
+            self.key_error("host", host.span().start, &format!("not used with {key}"));
+        }
+        let container = if let Some(name) = entry.docker.take() {
+            let at = name.span().start;
+            let name = self.text("docker", Some(name))?;
+            if let Some(problem) = docker::name_problem(&name) {
+                self.key_error("docker", at, &problem);
+                return None;
+            }
+            entry.compose = None;
+            Container::Name(name)
+        } else {
+            let compose = entry.compose.take()?;
+            let at = compose.span().start;
+            let text = self.text("compose", Some(compose))?;
+            match Container::compose(&text) {
+                Ok(container) => container,
+                Err(why) => {
+                    self.key_error("compose", at, &why);
+                    return None;
+                }
+            }
+        };
+        let context = match entry.docker_context.take() {
+            None => None,
+            Some(value) => {
+                let at = value.span().start;
+                let name = self.text("docker-context", Some(value))?;
+                if let Some(problem) = docker::name_problem(&name) {
+                    self.key_error("docker-context", at, &problem);
+                    return None;
+                }
+                Some(name)
+            }
+        };
+        Some(Docker {
+            container,
+            context,
+            password: entry.docker_password.take().is_none_or(Spanned::into_inner),
+        })
     }
 
     fn ssh(&mut self, value: Option<Spanned<String>>) -> Option<String> {
@@ -576,6 +655,19 @@ impl Check {
                 None
             }
         }
+    }
+}
+
+const ONLY_WITH_DOCKER: &str = "used with docker or compose only";
+
+/// The key that puts the connection in a container, when one does.
+const fn docker_key(entry: &Entry) -> Option<&'static str> {
+    if entry.docker.is_some() {
+        Some("docker")
+    } else if entry.compose.is_some() {
+        Some("compose")
+    } else {
+        None
     }
 }
 
@@ -816,6 +908,7 @@ mod tests {
                         }),
                         keyring: true,
                         ssh: None,
+                        docker: None,
                     }),
                     read_only: true,
                     commit: CommitMode::Auto,
@@ -863,6 +956,7 @@ mod tests {
                 client: None,
                 keyring: false,
                 ssh: None,
+                docker: None,
             }
         );
         assert!(parse("").is_empty());
@@ -952,7 +1046,7 @@ mod tests {
             "{}",
             got[0]
         );
-        assert!(!got[0].contains("password"), "{}", got[0]);
+        assert!(!got[0].contains("`password`"), "{}", got[0]);
         let got = errors("[connection.a]\nengine = \"sqlite\"\n");
         assert!(got[0].starts_with(":1: unknown field `connection`"));
     }
@@ -1229,6 +1323,116 @@ mod tests {
             got[0].starts_with(":5: connections.a.projects: invalid type"),
             "{}",
             got[0]
+        );
+    }
+
+    #[test]
+    fn a_container_takes_the_place_of_the_host() {
+        let databases = parse(
+            "[connections.a]\nengine = \"postgres\"\ndocker = \"shop-db-1\"\nuser = \"shop\"\n\
+             [connections.b]\nengine = \"mysql\"\ncompose = \"shop/db\"\nport = 3307\nuser = \"me\"\n\
+             docker-context = \"far\"\ndocker-password = false\nssh = \"deploy@example.com\"\n",
+        );
+        let server = |name| match databases.get(name).map(|c| &c.place) {
+            Some(Place::Server(server)) => server.clone(),
+            other => panic!("{other:?}"),
+        };
+        let a = server("a");
+        assert_eq!((a.host.as_str(), a.port), ("shop-db-1", 5432));
+        assert_eq!(
+            a.docker.as_deref(),
+            Some(&Docker {
+                container: Container::Name("shop-db-1".to_owned()),
+                context: None,
+                password: true,
+            })
+        );
+        let b = server("b");
+        assert_eq!((b.host.as_str(), b.port), ("db", 3307));
+        assert_eq!(
+            b.docker.as_deref(),
+            Some(&Docker {
+                container: Container::Compose {
+                    project: "shop".to_owned(),
+                    service: "db".to_owned(),
+                },
+                context: Some("far".to_owned()),
+                password: false,
+            })
+        );
+        assert_eq!(b.ssh.as_deref(), Some("deploy@example.com"));
+    }
+
+    #[test]
+    fn a_container_refuses_a_host_a_socket_and_sqlite() {
+        let pg =
+            |rest: &str| format!("[connections.a]\nengine = \"postgres\"\nuser = \"me\"\n{rest}\n");
+        assert_eq!(
+            errors(&pg("docker = \"a\"\ncompose = \"p/s\"")),
+            [":5: connections.a.compose: not used with docker"]
+        );
+        assert_eq!(
+            errors(&pg("compose = \"p/s\"\nhost = \"db\"")),
+            [":5: connections.a.host: not used with compose"]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"mysql\"\nuser = \"me\"\ndocker = \"a\"\nsocket = \"/s\"\n"
+            ),
+            [":5: connections.a.socket: not used with docker"]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\ndocker = \"a\"\ndocker-password = true\n"
+            ),
+            [
+                ":4: connections.a.docker: not for engine \"sqlite\"",
+                ":5: connections.a.docker-password: not for engine \"sqlite\"",
+            ]
+        );
+        assert_eq!(
+            errors(&postgres(
+                "docker-context = \"far\"\ndocker-password = false"
+            )),
+            [
+                ":5: connections.a.docker-context: used with docker or compose only",
+                ":6: connections.a.docker-password: used with docker or compose only",
+            ]
+        );
+    }
+
+    #[test]
+    fn container_and_context_names_are_never_options() {
+        let pg =
+            |rest: &str| format!("[connections.a]\nengine = \"postgres\"\nuser = \"me\"\n{rest}\n");
+        for bad in ["-H", "a;b", "ä", ".a"] {
+            let got = errors(&pg(&format!("docker = {bad:?}")));
+            assert_eq!(got.len(), 1, "{bad}");
+            assert!(
+                got[0].starts_with(":4: connections.a.docker: "),
+                "{}",
+                got[0]
+            );
+            let got = errors(&pg(&format!("docker = \"a\"\ndocker-context = {bad:?}")));
+            assert!(
+                got[0].starts_with(":5: connections.a.docker-context: "),
+                "{}",
+                got[0]
+            );
+            let got = errors(&pg(&format!("compose = \"p/{bad}\"")));
+            assert!(
+                got[0].starts_with(":4: connections.a.compose: "),
+                "{}",
+                got[0]
+            );
+        }
+        assert_eq!(
+            errors(&pg("docker = \"\"")),
+            [":4: connections.a.docker: empty"]
+        );
+        assert_eq!(
+            errors(&pg("compose = \"shop\"")),
+            [":4: connections.a.compose: \"shop\" is not project/service"]
         );
     }
 

@@ -255,6 +255,8 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q ,` | `database_config` | Open `databases.toml`, made with a commented example when missing |
 | `space q b` | `database_bind` | Pick a connection to bind to this project, or unbind from it |
 | `space q N` | `database_add` | Add a connection to `databases.toml`, bound to this project, in a form |
+| `space q o` | `database_docker` | Pick a running container that holds a database and connect to it |
+| `space q O` | `database_docker_save` | Open the connection made by `database_docker` in the form, bound to this project |
 | `space q C` | `database_edit` | Pick a connection to change in a form |
 | `space q D` | `database_remove` | Pick a connection to remove from `databases.toml` or from this project |
 | `space q q` | `database_console` | Pick a connection and open its console, connected |
@@ -565,6 +567,7 @@ marked *many* applies to all of them):
 | Remotes (`space g P` without upstream) | `ret` push |
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-o` every connection or the project's again, `A-b` bind / unbind, `A-n` add, `A-e` edit, `A-d` remove |
 | Bind (`space q b`) | `ret` bind to this project or unbind |
+| Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
 | Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from the project's `.env`; `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
 

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
     Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
-    Server, Sql, TlsMode, Transaction, fit_row, row_weight,
+    Server, Sql, TlsMode, Transaction, Way, fit_row, row_weight,
 };
 use glyph_sql::{
     Dialect, MysqlAction, begins_transaction, ends_transaction, mysql_action, mysql_commits,
@@ -29,10 +29,11 @@ use tokio::time::timeout;
 
 use crate::answers::{After, Answers, Ended, Wait};
 use crate::bridge::Bridge;
-use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
+use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Idle, Mail, Mailbox, Notices};
 use crate::sqlite::OPEN;
 use crate::tls;
+use crate::ways;
 
 const BEGIN: &str = "START TRANSACTION READ ONLY";
 /// How long connecting may take, the server's answers included.
@@ -109,6 +110,7 @@ fn account(server: &Server) -> Account {
         database: server.database.clone().unwrap_or_default(),
         ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
         keyring: server.keyring,
+        docker: Container::of(server.docker.as_ref()),
     }
 }
 
@@ -272,8 +274,9 @@ impl Session<'_> {
     fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
         let notices = self.mailbox.notices();
         let access = self.access;
+        let server = ways::current(self.server, self.mailbox.ways());
         self.runtime.block_on(async {
-            let connected = connect(self.server, &self.account, password, &notices, access);
+            let connected = connect(&server, &self.account, password, &notices, access);
             tokio::select! {
                 connected = connected => connected,
                 () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
@@ -633,7 +636,7 @@ impl Session<'_> {
             match self.mailbox.next_until(until) {
                 Ok(Some(mail)) => match answers.take(mail) {
                     Some(Wait::More) => return None,
-                    Some(Wait::Ended(ended)) => return Some(ended),
+                    Some(Wait::Ended(ended)) => return Some(*ended),
                     None => {}
                 },
                 Ok(None) => return Some((None, After::Close)),
@@ -1122,7 +1125,11 @@ async fn connect_with(
     access: Access,
 ) -> Result<(Live, String), Refused> {
     let mode = tls::mode(server, account.is_loopback());
-    let (builder, bridge) = options(server, password)?;
+    let into = match &server.docker {
+        Some(docker) => Some(into_container(server, &docker.ways).await?),
+        None => None,
+    };
+    let (builder, bridge) = options(server, password, into)?;
     let ssl = match mode {
         TlsMode::Off => None,
         _ => Some(ssl_opts(server, mode).map_err(Refused::Other)?),
@@ -1192,11 +1199,28 @@ async fn connect_with(
     Ok((live, format!("{engine} {number}{encrypted}")))
 }
 
+/// A port that leads into the container by the first way whose server
+/// greets.
+async fn into_container(server: &Server, ways: &[Way]) -> Result<Bridge, Refused> {
+    let host = server.host.trim_start_matches('[').trim_end_matches(']');
+    let (stream, dial, way) = ways::greeted(ways).await.map_err(|err| {
+        Refused::Other(Error::new(format!(
+            "cannot connect to {host}, port {} by {err}",
+            server.port
+        )))
+    })?;
+    let bridge = Bridge::to(dial, Some(stream))
+        .map_err(|err| Refused::Other(Error::new(format!("no port for the container: {err}"))))?;
+    ways::taken(server, way);
+    Ok(bridge)
+}
+
 /// The options of a connection without TLS, and the port it goes
-/// through to an ssh tunnel.
+/// through to an ssh tunnel or a container, `into` for the latter.
 fn options(
     server: &Server,
     password: Option<&Password>,
+    into: Option<Bridge>,
 ) -> Result<(OptsBuilder, Option<Bridge>), Refused> {
     let pass = password
         .map(|password| String::from_utf8(password.bytes().to_vec()))
@@ -1217,12 +1241,17 @@ fn options(
         .tcp_keepalive(Some(KEEPALIVE))
         .enable_cleartext_plugin(false)
         .connect_attribute("program_name", "glyph");
-    let bridge = server
-        .tunnel
-        .as_ref()
-        .map(|tunnel| Bridge::open(tunnel.socket.clone()))
-        .transpose()
-        .map_err(|err| Refused::Other(Error::new(format!("no port for the ssh tunnel: {err}"))))?;
+    let bridge = match into {
+        Some(bridge) => Some(bridge),
+        None => server
+            .tunnel
+            .as_ref()
+            .map(|tunnel| Bridge::open(tunnel.socket.clone()))
+            .transpose()
+            .map_err(|err| {
+                Refused::Other(Error::new(format!("no port for the ssh tunnel: {err}")))
+            })?,
+    };
     let builder = match &bridge {
         Some(bridge) => builder
             .ip_or_hostname(Ipv4Addr::LOCALHOST.to_string())
@@ -1233,11 +1262,11 @@ fn options(
     Ok((builder, bridge))
 }
 
-/// Through a tunnel the driver connects to 127.0.0.1, and the server's
-/// name is still checked against `host`.
+/// Through a tunnel or into a container the driver connects to
+/// 127.0.0.1, and the server's name is still checked against `host`.
 fn ssl_opts(server: &Server, mode: TlsMode) -> Result<SslOpts, Error> {
     let mut ssl = SslOpts::default();
-    if server.tunnel.is_some() {
+    if server.tunnel.is_some() || server.docker.is_some() {
         let host = server.host.trim_start_matches('[').trim_end_matches(']');
         ssl = ssl.with_danger_tls_hostname_override(Some(host.to_owned()));
     }

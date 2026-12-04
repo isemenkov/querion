@@ -12,6 +12,7 @@ mod secret;
 mod session;
 mod sqlite;
 mod tls;
+mod ways;
 
 #[cfg(test)]
 #[path = "../tests/server.rs"]

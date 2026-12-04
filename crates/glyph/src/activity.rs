@@ -373,6 +373,8 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::DatabaseForget { .. }
         | Request::DatabaseStore { .. }
         | Request::DatabaseHas { .. } => label("asking the keyring"),
+        Request::DatabaseDockerList { .. } => label("listing containers"),
+        Request::DatabaseDockerAccount { .. } => label("reading the container"),
         Request::DatabaseEnv { .. } => label("reading .env"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),

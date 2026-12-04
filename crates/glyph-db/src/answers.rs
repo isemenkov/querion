@@ -19,7 +19,7 @@ pub(crate) type Ended = (Option<FromHelper>, After);
 
 pub(crate) enum Wait {
     More,
-    Ended(Ended),
+    Ended(Box<Ended>),
 }
 
 /// The answers of one run.
@@ -56,8 +56,8 @@ impl<'a> Answers<'a> {
                         return wait;
                     }
                 }
-                Ok(None) => return Wait::Ended((None, After::Close)),
-                Err(Idle) => return Wait::Ended(self.idle()),
+                Ok(None) => return Wait::Ended(Box::new((None, After::Close))),
+                Err(Idle) => return Wait::Ended(Box::new(self.idle())),
             }
         }
     }
@@ -80,7 +80,7 @@ impl<'a> Answers<'a> {
             }
             _ => return None,
         };
-        Some(Wait::Ended(ended))
+        Some(Wait::Ended(Box::new(ended)))
     }
 
     /// No page was asked for in time.

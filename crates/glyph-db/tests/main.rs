@@ -1,6 +1,7 @@
 //! The helper as Glyph runs it: a process spoken to over its pipes.
 
 mod common;
+mod docker;
 mod mysql;
 mod postgres;
 mod process;

@@ -25,9 +25,10 @@ use tokio_postgres::types::{Kind, Type};
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
 
 use crate::answers::{After, Answers, Ended, Wait};
-use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
+use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Look, Mail, Mailbox};
 use crate::sqlite::{OPEN, OUTSIDE};
+use crate::ways;
 use connect::{Live, error_of};
 use stream::Transaction;
 
@@ -90,6 +91,7 @@ fn account(server: &Server) -> Account {
         database: server.database.clone().unwrap_or_default(),
         ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
         keyring: server.keyring,
+        docker: Container::of(server.docker.as_ref()),
     }
 }
 
@@ -174,9 +176,9 @@ impl Session<'_> {
     fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
         let notices = self.mailbox.notices();
         let read_only = self.access.read_only;
+        let server = ways::current(self.server, self.mailbox.ways());
         self.runtime.block_on(async {
-            let connected =
-                connect::connect(self.server, &self.account, password, &notices, read_only);
+            let connected = connect::connect(&server, &self.account, password, &notices, read_only);
             tokio::select! {
                 connected = connected => connected,
                 () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
@@ -494,7 +496,7 @@ impl Session<'_> {
             }
             match self.wait(answers) {
                 Waited::More => {}
-                Waited::Ended(ended) => return ran(ended, Some(rows), None, declared),
+                Waited::Ended(ended) => return ran(*ended, Some(rows), None, declared),
                 Waited::Lost(reason) => {
                     let failed = answers.failed(Error::new(&reason));
                     return ran(failed, None, Some(reason), declared);
@@ -568,8 +570,8 @@ impl Session<'_> {
                     Some(Wait::Ended(ended)) => Waited::Ended(ended),
                     None => continue,
                 },
-                Event::Closed => Waited::Ended((None, After::Close)),
-                Event::Idle => Waited::Ended(answers.idle()),
+                Event::Closed => Waited::Ended(Box::new((None, After::Close))),
+                Event::Idle => Waited::Ended(Box::new(answers.idle())),
                 Event::Lost(reason) => {
                     self.live = None;
                     Waited::Lost(reason)
@@ -713,7 +715,7 @@ async fn end(live: &Live, begun: Begun, commit: bool, rows: Option<Rows>) -> Opt
 
 enum Waited {
     More,
-    Ended(Ended),
+    Ended(Box<Ended>),
     Lost(String),
 }
 

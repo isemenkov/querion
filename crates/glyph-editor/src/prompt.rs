@@ -116,6 +116,8 @@ pub enum PromptKind {
     /// The value of a field of the connection form; the form comes back
     /// when it closes.
     FormField(crate::database::ConnectionField),
+    /// The user to connect as to a container whose variables name none.
+    ContainerUser,
     /// A secret typed for the connection form, drawn and kept as
     /// `Secret` is; the form comes back when it closes.
     FormSecret(FormSecret),
@@ -154,6 +156,7 @@ impl PromptKind {
             | Self::Answer
             | Self::Secret
             | Self::FormField(_)
+            | Self::ContainerUser
             | Self::FormSecret(_) => true,
             Self::Quit { .. }
             | Self::Recover

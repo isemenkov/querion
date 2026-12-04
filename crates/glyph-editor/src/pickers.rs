@@ -534,6 +534,7 @@ impl Editor {
             | PickerKind::Line { .. }
             | PickerKind::Prefixes
             | PickerKind::Passwords
+            | PickerKind::Containers { .. }
             | PickerKind::CommitFiles { .. } => None,
             PickerKind::Connections { all, .. } => Some((self.connection_rows(*all), Vec::new())),
             PickerKind::Bind => Some((self.connection_items(true), Vec::new())),
@@ -558,6 +559,7 @@ impl Editor {
             PickerKind::CodeActions
             | PickerKind::Remotes { .. }
             | PickerKind::Passwords
+            | PickerKind::Containers { .. }
             | PickerKind::Connections { .. }
             | PickerKind::Bind
             | PickerKind::ConnectionForm { .. } => {
@@ -1039,6 +1041,7 @@ impl Editor {
             | Target::Password(_)
             | Target::Connection(_)
             | Target::NewConnection
+            | Target::Container(_)
             | Target::FormField(_)
             | Target::CommitFile(_)
             | Target::CommitDir { .. } => Ok(()),
@@ -1136,8 +1139,8 @@ impl Editor {
                 self.ask_to_forget(item);
                 return Ok(());
             }
-            Target::Connection(name) => {
-                self.connection_chosen(kind, &name);
+            target @ (Target::Connection(_) | Target::Container(_)) => {
+                self.database_target(kind, target);
                 return Ok(());
             }
             target @ (Target::NewConnection | Target::FormField(_)) => {
@@ -1443,6 +1446,7 @@ impl Editor {
             | Target::Password(_)
             | Target::Connection(_)
             | Target::NewConnection
+            | Target::Container(_)
             | Target::FormField(_)
             | Target::CommitDir { .. } => None,
         }

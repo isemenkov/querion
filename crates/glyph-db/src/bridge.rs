@@ -1,12 +1,13 @@
-//! A port of 127.0.0.1 that leads to an ssh tunnel's socket, for the
-//! MySQL driver: it runs no TLS over a Unix socket and sends passwords
-//! over one in clear. Only connections of this process are taken.
+//! A port of 127.0.0.1 that leads to an ssh tunnel's socket or a way
+//! into a container, for the MySQL driver: it runs no TLS over a Unix
+//! socket and sends passwords over one in clear. Only connections of
+//! this process are taken.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -19,6 +20,74 @@ pub(crate) struct Bridge {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Where a bridge's connections go.
+#[derive(Debug, Clone)]
+pub(crate) enum Dial {
+    Unix(PathBuf),
+    Tcp(SocketAddr),
+}
+
+impl Dial {
+    fn connect(&self) -> io::Result<Stream> {
+        Ok(match self {
+            Self::Unix(path) => Stream::Unix(UnixStream::connect(path)?),
+            Self::Tcp(address) => {
+                let stream = TcpStream::connect(address)?;
+                stream.set_nodelay(true)?;
+                Stream::Tcp(stream)
+            }
+        })
+    }
+}
+
+/// A connection made, blocking.
+#[derive(Debug)]
+pub(crate) enum Stream {
+    Unix(UnixStream),
+    Tcp(TcpStream),
+}
+
+impl Stream {
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(match self {
+            Self::Unix(stream) => Self::Unix(stream.try_clone()?),
+            Self::Tcp(stream) => Self::Tcp(stream.try_clone()?),
+        })
+    }
+
+    fn shutdown_write(&self) {
+        match self {
+            Self::Unix(stream) => stream.shutdown(Shutdown::Write).ok(),
+            Self::Tcp(stream) => stream.shutdown(Shutdown::Write).ok(),
+        };
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.read(buf),
+            Self::Tcp(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(stream) => stream.write(buf),
+            Self::Tcp(stream) => stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Unix(stream) => stream.flush(),
+            Self::Tcp(stream) => stream.flush(),
+        }
+    }
+}
+
 impl Bridge {
     /// Listens on a free port of 127.0.0.1 for connections to `socket`.
     ///
@@ -26,6 +95,16 @@ impl Bridge {
     ///
     /// No port, or no thread.
     pub(crate) fn open(socket: PathBuf) -> io::Result<Self> {
+        Self::to(Dial::Unix(socket), None)
+    }
+
+    /// Listens on a free port of 127.0.0.1 for connections to `dial`; the
+    /// first one taken gets `first`, already made, when given.
+    ///
+    /// # Errors
+    ///
+    /// No port, or no thread.
+    pub(crate) fn to(dial: Dial, first: Option<Stream>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
@@ -33,13 +112,17 @@ impl Bridge {
         let thread = thread::Builder::new()
             .name("glyph-db-bridge".to_owned())
             .spawn(move || {
+                let mut first = first;
                 for stream in listener.incoming() {
                     if stopping.load(Ordering::Acquire) {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
                     if is_own(&stream) {
-                        pipe(stream, &socket);
+                        let made = first.take().map_or_else(|| dial.connect(), Ok);
+                        if let Ok(made) = made {
+                            pipe(stream, made);
+                        }
                     } else {
                         eprintln!(
                             "refused a connection to the ssh tunnel's port from another process"
@@ -69,23 +152,19 @@ impl Drop for Bridge {
     }
 }
 
-/// Copies both ways between `tcp` and a new connection to `socket`; a
-/// socket that cannot be reached closes `tcp`.
-fn pipe(tcp: TcpStream, socket: &Path) {
-    let Ok(unix) = UnixStream::connect(socket) else {
-        return;
-    };
-    let (Ok(from_tcp), Ok(from_unix)) = (tcp.try_clone(), unix.try_clone()) else {
+/// Copies both ways between `tcp` and `other`.
+fn pipe(tcp: TcpStream, other: Stream) {
+    let (Ok(from_tcp), Ok(mut from_other)) = (tcp.try_clone(), other.try_clone()) else {
         return;
     };
     let up = move || {
-        let mut unix = unix;
-        io::copy(&mut &from_tcp, &mut unix).ok();
-        unix.shutdown(Shutdown::Write).ok();
+        let mut other = other;
+        io::copy(&mut &from_tcp, &mut other).ok();
+        other.shutdown_write();
     };
     let down = move || {
         let mut tcp = tcp;
-        io::copy(&mut &from_unix, &mut tcp).ok();
+        io::copy(&mut from_other, &mut tcp).ok();
         tcp.shutdown(Shutdown::Write).ok();
     };
     thread::Builder::new()

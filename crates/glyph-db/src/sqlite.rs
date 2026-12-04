@@ -215,7 +215,7 @@ fn execute_in(
         }
         match answers.wait() {
             Wait::More => {}
-            Wait::Ended(ended) => return ended,
+            Wait::Ended(ended) => return *ended,
         }
         page = match answers.timed(|| pages.page()) {
             Some(Ok(page)) => page,

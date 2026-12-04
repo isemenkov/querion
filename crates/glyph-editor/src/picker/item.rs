@@ -368,6 +368,8 @@ pub enum Target {
     Connection(String),
     /// The row that opens the form of a new connection.
     NewConnection,
+    /// A running container that holds a database.
+    Container(Box<crate::database::docker::Picked>),
     /// A field of the connection form.
     FormField(crate::database::ConnectionField),
     /// A row of the git status picker: a file of `group`, or with `dir`

@@ -333,7 +333,9 @@ fn a_killed_helper_says_its_last_line() {
     while ended.is_none() && Instant::now() < deadline {
         ended = f.workers.take().into_iter().find_map(|done| match done {
             DatabaseDone::Ended { ended, .. } => Some(ended),
-            DatabaseDone::Message { .. } | DatabaseDone::Tunnel(_) => None,
+            DatabaseDone::Message { .. } | DatabaseDone::Tunnel(_) | DatabaseDone::Docker(_) => {
+                None
+            }
         });
         thread::sleep(Duration::from_millis(5));
     }
@@ -752,6 +754,7 @@ fn connections_become_targets_with_their_files_under_home() {
             client: None,
             keyring: false,
             tunnel: None,
+            docker: None,
         }))
     );
     assert_eq!(
@@ -770,6 +773,7 @@ fn connections_become_targets_with_their_files_under_home() {
             }),
             keyring: true,
             tunnel: None,
+            docker: None,
         }))
     );
     assert_eq!(
@@ -785,6 +789,7 @@ fn connections_become_targets_with_their_files_under_home() {
             client: None,
             keyring: false,
             tunnel: None,
+            docker: None,
         }))
     );
     assert_eq!(

@@ -51,7 +51,8 @@ pub struct RunId(pub u64);
 pub struct AskId(pub u64);
 
 /// What a password Glyph stored in the keyring is for; `ssh` is empty
-/// without a tunnel.
+/// without a tunnel. A server in a container has `docker`, and `host`
+/// empty then.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct KeyringItem {
     pub label: String,
@@ -60,6 +61,18 @@ pub struct KeyringItem {
     pub port: String,
     pub user: String,
     pub ssh: String,
+    #[serde(default)]
+    pub docker: Option<Box<KeyringDocker>>,
+}
+
+/// The container of a keyring item; an item of another connection has
+/// neither of these attributes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub struct KeyringDocker {
+    /// The container or `project/service`.
+    pub container: String,
+    /// Empty for the docker command's own.
+    pub context: String,
 }
 
 /// The text of a statement; its `Debug` says its length only, so no log
@@ -108,6 +121,43 @@ pub struct Server {
     pub keyring: bool,
     /// The ssh tunnel `host` and `port` are reached through.
     pub tunnel: Option<Tunnel>,
+    /// The container the server runs in; `host` is its service's or its
+    /// own name then, for TLS and password files.
+    pub docker: Option<Docker>,
+}
+
+/// A server in a container and the ways into it, found by Glyph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Docker {
+    /// The container or `project/service`, as the connection names it.
+    pub container: String,
+    /// The docker context, as the connection names it.
+    pub context: Option<String>,
+    /// Tried in order: the next one when a way refuses, is silent, or
+    /// closes before the server's first byte. The last is the answer.
+    pub ways: Vec<Way>,
+    /// Whether `ContainerPassword` is asked before the other sources.
+    pub password: bool,
+    /// Docker's own traffic crosses a network unencrypted.
+    pub network: bool,
+}
+
+/// One way into a container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    /// What it is, as logged.
+    pub label: String,
+    pub address: Address,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Address {
+    Tcp {
+        host: String,
+        port: u16,
+    },
+    /// A socket of Glyph's that leads in.
+    Unix(#[serde(with = "path_bytes")] PathBuf),
 }
 
 /// A forward Glyph holds open to a server through ssh.
@@ -284,6 +334,12 @@ pub enum ToHelper {
         run: RunId,
         read: SchemaRead,
     },
+    /// The ways into the container of a lost session, looked up anew;
+    /// its next connect uses them.
+    Ways {
+        session: SessionId,
+        ways: Vec<Way>,
+    },
 }
 
 /// What the helper tells Glyph. A run ends with one of `Done`,
@@ -363,6 +419,13 @@ pub enum FromHelper {
         ask: AskId,
         session: SessionId,
         prompt: String,
+    },
+    /// The password the container's variables give `user`, asked of
+    /// Glyph; `Answer` gives it, or none.
+    ContainerPassword {
+        ask: AskId,
+        session: SessionId,
+        user: String,
     },
     /// Whether to keep the password the session was opened with in the
     /// keyring.

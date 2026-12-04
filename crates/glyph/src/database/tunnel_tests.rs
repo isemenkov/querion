@@ -349,6 +349,7 @@ struct Fixture {
     asked: Vec<String>,
     /// The answer every question gets.
     answer: Option<&'static str>,
+    masters_up: Vec<Result<PathBuf, String>>,
     groups: Groups,
 }
 
@@ -388,6 +389,7 @@ impl Fixture {
             lost: Vec::new(),
             asked: Vec::new(),
             answer: None,
+            masters_up: Vec::new(),
             groups,
         }
     }
@@ -417,10 +419,11 @@ impl Fixture {
                 client: None,
                 keyring: false,
                 tunnel: None,
+                docker: None,
             }),
             access: Access::default(),
         };
-        if let Some(open) = self.tunnels.open(SessionId(session), &route, open) {
+        if let Some(open) = self.tunnels.open(SessionId(session), vec![route], open) {
             self.sent.push(open);
         }
         socket
@@ -438,6 +441,8 @@ impl Fixture {
                     self.tunnels.answer(ask, answer);
                 }
                 Effect::QuestionsEnd(_) => {}
+                Effect::MasterUp { ctl, .. } => self.masters_up.push(Ok(ctl)),
+                Effect::MasterFailed { error, .. } => self.masters_up.push(Err(error)),
             }
         }
     }
@@ -520,6 +525,50 @@ fn sessions_share_the_master_and_a_statement_passes_at_once() {
     assert!(fixture.tunnels.pass(SessionId(1), run).is_some());
     assert_eq!(greeting(&other), b"hello");
     assert_eq!(fixture.sockets().len(), 3, "{:?}", fixture.sockets());
+}
+
+#[test]
+fn a_holder_opens_the_master_and_keeps_it_until_unheld() {
+    let mut fixture = Fixture::new("tunnel-hold");
+    let ssh = Fixture::route(1).ssh;
+    let held = ok(fixture.tunnels.hold(Holder::Job(1), &ssh));
+    assert_eq!(held, None, "the master opens first");
+    assert_eq!(fixture.tunnels.ctl(&ssh), None);
+    fixture.until("the master", |f| !f.masters_up.is_empty());
+    let Some(Ok(ctl)) = fixture.masters_up.first().cloned() else {
+        panic!("{:?}", fixture.masters_up);
+    };
+    assert_eq!(fixture.tunnels.ctl(&ssh), Some(ctl.clone()));
+    assert_eq!(
+        ok(fixture.tunnels.hold(Holder::Session(SessionId(2)), &ssh)),
+        Some(ctl)
+    );
+    fixture.tunnels.unhold(Holder::Job(1));
+    fixture.tunnels.release(SessionId(2));
+    fixture.until("the master's end", |f| f.masters() == 0);
+    assert_eq!(fixture.masters_up.len(), 1);
+    assert_eq!(fixture.groups.pids(), Vec::<i32>::new());
+}
+
+#[test]
+fn a_session_of_several_forwards_waits_for_them_all() {
+    let mut fixture = Fixture::new("tunnel-routes");
+    let (one, two) = (Fixture::route(greeter()), Fixture::route(greeter()));
+    let first = ok(fixture.tunnels.socket(&one));
+    let second = ok(fixture.tunnels.socket(&two));
+    let open = ToHelper::Execute {
+        session: SessionId(1),
+        run: RunId(1),
+        sql: Sql("select 1".to_owned()),
+    };
+    let passed = fixture.tunnels.open(SessionId(1), vec![one, two], open);
+    assert!(passed.is_none(), "held until both forwards stand");
+    fixture.until("the statement", |f| f.sent.len() == 1);
+    assert_eq!(greeting(&first), b"hello");
+    assert_eq!(greeting(&second), b"hello");
+    fixture.tunnels.release_routes(SessionId(1));
+    fixture.until("the master's end", |f| f.masters() == 0);
+    assert!(fixture.lost.is_empty(), "{:?}", fixture.lost);
 }
 
 #[test]

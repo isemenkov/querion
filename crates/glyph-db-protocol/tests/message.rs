@@ -4,10 +4,11 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use glyph_db_protocol::{
-    Access, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
-    ERROR_LIMIT, Error, FilePath, FromHelper, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin,
-    PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target,
-    TlsMode, ToHelper, Transaction, Tunnel, decode, encode, encode_wiped, fit_row, row_weight,
+    Access, Address, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
+    Docker, ERROR_LIMIT, Error, FilePath, FromHelper, KeyringDocker, KeyringItem, MAX_FRAME,
+    NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT,
+    TYPE_LIMIT, Target, TlsMode, ToHelper, Transaction, Tunnel, Way, decode, encode, encode_wiped,
+    fit_row, row_weight,
 };
 use proptest::prelude::*;
 use zeroize::Zeroizing;
@@ -32,6 +33,10 @@ fn item() -> KeyringItem {
         port: "5432".to_owned(),
         user: "shop".to_owned(),
         ssh: "box".to_owned(),
+        docker: Some(Box::new(KeyringDocker {
+            container: "shop/db".to_owned(),
+            context: "far".to_owned(),
+        })),
     }
 }
 
@@ -86,6 +91,7 @@ fn every_message_round_trips() {
                 client: None,
                 keyring: false,
                 tunnel: None,
+                docker: None,
             }),
             access: Access::default(),
         },
@@ -106,7 +112,26 @@ fn every_message_round_trips() {
                 keyring: true,
                 tunnel: Some(Tunnel {
                     ssh: "deploy@bastion".to_owned(),
-                    socket: odd,
+                    socket: odd.clone(),
+                }),
+                docker: Some(Docker {
+                    container: "shop/db".to_owned(),
+                    context: Some("far".to_owned()),
+                    ways: vec![
+                        Way {
+                            label: "container address 172.18.0.2, port 5432".to_owned(),
+                            address: Address::Tcp {
+                                host: "172.18.0.2".to_owned(),
+                                port: 5432,
+                            },
+                        },
+                        Way {
+                            label: "docker exec relay to port 5432".to_owned(),
+                            address: Address::Unix(odd),
+                        },
+                    ],
+                    password: true,
+                    network: false,
                 }),
             }),
             access: Access::default(),
@@ -451,6 +476,16 @@ fn every_message_of_passwords_round_trips() {
             password: answer(b"p\xff"),
         },
         ToHelper::Has { item: item() },
+        ToHelper::Ways {
+            session,
+            ways: vec![Way {
+                label: "published port ::1, port 5433".to_owned(),
+                address: Address::Tcp {
+                    host: "::1".to_owned(),
+                    port: 5433,
+                },
+            }],
+        },
     ] {
         round_trip(&message);
     }
@@ -463,6 +498,11 @@ fn every_message_of_passwords_round_trips() {
         FromHelper::Keep {
             ask: AskId(4),
             session,
+        },
+        FromHelper::ContainerPassword {
+            ask: AskId(5),
+            session,
+            user: "shop".to_owned(),
         },
         FromHelper::Passwords {
             items: vec![item(), KeyringItem::default()],

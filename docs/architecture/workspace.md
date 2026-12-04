@@ -241,7 +241,10 @@ Change [213](../plans/changes/213-cloud-ci.md) (workflows:
 [testing.md](testing.md#cloud-runs)). Tools, none of them a crate
 dependency:
 
-- Dev image (`docker/dev/Dockerfile`, `dev` stage): `shellcheck` and
+- Dev image (`docker/dev/Dockerfile`, `dev` stage): `shellcheck`,
+  `docker-cli` and `netcat-openbsd` (the Docker tests of change
+  [195](../plans/changes/195-database-docker.md): the CLI for
+  `make test-docker`, `nc` for the relay's own test) and
   `linux-perf` from Debian (perf moved from the `gui` stage, which
   inherits it); `inferno` 0.12.8 (collapsed stacks, flamegraphs,
   differential flamegraphs) and `rustfilt` 0.2.1 (demangles Rust's

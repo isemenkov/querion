@@ -11,7 +11,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use glyph_db_protocol::{Answer, Error, KeyringItem};
+use glyph_db_protocol::{Answer, Error, KeyringDocker, KeyringItem};
 use zeroize::Zeroizing;
 
 use crate::session::{Asked, Mailbox};
@@ -103,22 +103,60 @@ pub(crate) struct Account {
     pub(crate) ssh: Option<String>,
     /// Whether the keyring is looked in and offered.
     pub(crate) keyring: bool,
+    /// The container the server runs in.
+    pub(crate) docker: Option<Container>,
+}
+
+/// A server's container, as its connection names it.
+#[derive(Debug, Clone)]
+pub(crate) struct Container {
+    /// The container or `project/service`.
+    pub(crate) name: String,
+    pub(crate) context: Option<String>,
+    /// Whether its variables are asked for the password.
+    pub(crate) password: bool,
+}
+
+impl Container {
+    pub(crate) fn of(docker: Option<&glyph_db_protocol::Docker>) -> Option<Self> {
+        docker.map(|docker| Self {
+            name: docker.container.clone(),
+            context: docker.context.clone(),
+            password: docker.password,
+        })
+    }
 }
 
 impl Account {
+    /// A container's item has no host: its address changes, and a
+    /// server elsewhere of the same name is another one.
     fn item(&self) -> KeyringItem {
+        let (host, docker) = match &self.docker {
+            Some(container) => (
+                String::new(),
+                Some(Box::new(KeyringDocker {
+                    container: container.name.clone(),
+                    context: container.context.clone().unwrap_or_default(),
+                })),
+            ),
+            None => (self.host.clone(), None),
+        };
         KeyringItem {
             label: format!("Glyph: {}", self.name),
             engine: self.engine.name().to_owned(),
-            host: self.host.clone(),
+            host,
             port: self.port.to_string(),
             user: self.user.clone(),
             ssh: self.ssh.clone().unwrap_or_default(),
+            docker,
         }
     }
 
     /// Whether `host` is the machine it is seen from.
     pub(crate) fn is_loopback(&self) -> bool {
+        if self.docker.is_some() {
+            return false;
+        }
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
         host.is_empty()
             || host.starts_with(['/', '@'])
@@ -165,7 +203,10 @@ impl Files {
             (Engine::Mysql, _) => (self.home.as_ref()?.join(".my.cnf"), "~/.my.cnf".to_owned()),
         };
         // Its entries for localhost mean this machine's server.
-        if account.engine == Engine::Postgres && account.ssh.is_some() && account.is_loopback() {
+        let local_name = account.docker.is_some() && account.host.eq_ignore_ascii_case("localhost");
+        if account.engine == Engine::Postgres
+            && ((account.ssh.is_some() && account.is_loopback()) || local_name)
+        {
             return None;
         }
         let (file, mode) = match read(&path) {
@@ -289,6 +330,10 @@ pub(crate) struct Opened<T> {
     pub(crate) password: Option<Password>,
 }
 
+/// The connection, its server, its password and whether that may be
+/// kept in the keyring.
+type WithPassword<T> = (T, String, Option<Password>, bool);
+
 /// How an open ended without a connection.
 enum Stop {
     /// The session closes.
@@ -304,6 +349,8 @@ struct Opening<'a, F> {
     kept: Option<&'a Password>,
     connect: F,
     refused: Vec<Password>,
+    /// Whether no password was tried.
+    tried_none: bool,
     error: Option<Error>,
     notices: Vec<String>,
 }
@@ -314,9 +361,12 @@ where
 {
     /// Connects with `password` unless it was refused before.
     fn attempt(&mut self, password: Option<&Password>) -> Result<Option<(T, String)>, Stop> {
-        if password.is_some_and(|password| self.refused.contains(password)) {
+        if password.is_some_and(|password| self.refused.contains(password))
+            || (password.is_none() && self.tried_none)
+        {
             return Ok(None);
         }
+        self.tried_none |= password.is_none();
         match (self.connect)(password) {
             Ok(connected) => Ok(Some(connected)),
             Err(Refused::Other(error)) => Err(Stop::Failed(error)),
@@ -335,6 +385,9 @@ where
             && let Some((connection, server)) = self.attempt(Some(kept))?
         {
             return Ok((connection, server, Some(kept.clone()), false));
+        }
+        if let Some(opened) = self.with_container_password()? {
+            return Ok(opened);
         }
         if let Some(found) = self.files.find(self.account, &mut self.notices) {
             if let Some((connection, server)) = self.attempt(Some(&found.password))? {
@@ -389,6 +442,33 @@ where
             }
         }
         Err(Stop::Failed(self.error.take().unwrap_or_default()))
+    }
+
+    /// Without a password first, as the container's is read only when
+    /// the server wants one; then that one.
+    fn with_container_password(&mut self) -> Result<Option<WithPassword<T>>, Stop> {
+        if !self
+            .account
+            .docker
+            .as_ref()
+            .is_some_and(|container| container.password)
+        {
+            return Ok(None);
+        }
+        if let Some((connection, server)) = self.attempt(None)? {
+            return Ok(Some((connection, server, None, false)));
+        }
+        let password = match self.mailbox.container_password(&self.account.user) {
+            Asked::Answer(password) if password.is_set() => password,
+            Asked::Answer(_) | Asked::Refused => return Ok(None),
+            Asked::Closed => return Err(Stop::Closed),
+        };
+        if let Some((connection, server)) = self.attempt(Some(&password))? {
+            return Ok(Some((connection, server, Some(password), false)));
+        }
+        self.notices
+            .push("the server refused the container's password".to_owned());
+        Ok(None)
     }
 }
 
@@ -445,6 +525,7 @@ fn find<T>(
         kept,
         connect,
         refused: Vec::new(),
+        tried_none: false,
         error: None,
         notices: Vec::new(),
     };

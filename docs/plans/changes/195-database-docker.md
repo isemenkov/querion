@@ -301,10 +301,39 @@ section), `docs/keymap.md`, `docs/roadmap.md`, `CHANGELOG.md`.
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Keyring attributes for a container (phase C) | An empty `host` plus `docker` (`<container>` or `<project>/<service>`) and `docker-context` (empty for docker's own); other items carry neither | The maintainer asked for the best option: items of earlier versions are found as before, and two containers of one service name or context are never one item |
+| `database_docker_save` appends a table to `databases.toml` | Opens the connection form (196) filled with the docker connection, `compose` when the container has the labels, bound to the project, `ssh` in a remote Glyph | Maintainer asked to investigate and take the best: the form checks, names, tests and stores the password as for any connection; a buffer would bypass all of that |
+| `.env` import keeps its host | When the host is a service of the project's compose containers, `compose` takes its place, said in the message; emptying it keeps the host | A `.env` written for compose names the service, which resolves only inside the compose network |
+| Container password before the files of 181 | Before the files, and only once the server asked: the connect tries no password first | Reading the variables only when needed keeps them out of reach when the server trusts the peer |
+| MySQL without TLS over a plain `tcp://` context refused | Not refused | As 188: the driver sits on TCP behind the bridge, so `caching_sha2_password` goes RSA-encrypted |
+| Relay tools in the script's order `bash`, `nc`, `socat` | `bash`, `socat`, `nc`; OpenBSD's `nc` with `-N` when its help lists it | `socat` and `bash` end cleanly when stdin closes; OpenBSD's `nc` keeps the connection without `-N` (the named risk, seen in the relay test) |
+| Relay copies by `io::copy` | A 16 KiB buffer loop per direction | `io::copy` from the `docker exec` pipe to the Unix socket used `splice` and delivered nothing in the tests |
+| Relay stops by connecting to its own socket | `shutdown(SHUT_RD)` on the listening socket (`rustix` `net`, already a dependency) | Connecting fails once the socket's file is gone, which left the accept thread hanging |
+| Protocol: ways in `Open` | Also `ToHelper::Ways` (a lookup after a loss) and `FromHelper::ContainerPassword`; `Wait::Ended` | A recreated container gets new ways for an existing session; the password is read by Glyph, not the helper |
+| Files as listed | Also created `crates/glyph-db/src/ways.rs`, `crates/glyph-db/tests/docker.rs`, `crates/glyph-editor/src/database/docker.rs`, `crates/glyph/src/database/docker_live.rs`; also modified `glyph-db/src/bridge.rs`, `answers.rs`, `main.rs`, `glyph-editor/src/database/{form,passwords}.rs`, `picker/`, `prompt.rs`, `request.rs`, `editor.rs`, `glyph/src/app.rs`, `activity.rs`; `secret/pgpass.rs` unchanged, the host check is in `secret.rs` | The ways need their own module; the bridge connects over the chosen way; the editor side grew past `database.rs` |
+| Image: `docker-cli` | Also `netcat-openbsd` | The relay's `nc` test needs an `nc` |
+| `make test-docker`: a compose project with secrets | A container with compose's labels and `POSTGRES_PASSWORD_FILE` | The lookup reads only the labels; no `docker compose` plugin is needed in the image |
+| Boxed large values | `Server.docker`, `KeyringDocker` and `Picked` are boxed | Clippy's `large_enum_variant` |
+| `make ci` tests: engines through the relay with each tool, several sessions, cancel, a 100 MB result, a hanging docker, over `sshd` | The relay with each tool against an echo server; the engines through every way in `make test-docker`; ways in order against real PostgreSQL and MariaDB in `glyph-db/tests/docker.rs` | Not written in this change; see the deferral table |
+| `make test-docker`: a `tcp://` context with the defaults | The context's test sets `tls = "prefer"` | dind's `tcp://` has no TLS, so it counts as a network and defaults to `verify` (as planned), which the official images' servers without TLS refuse |
+| `make ci` before done | Narrow tests in the container and `make lint`; the full check is the `CI` workflow | Process rule: `make ci` runs locally only on the maintainer's request |
 
 ## Status
 
-Planned 2026-11-24. Not approved for implementation yet.
+Planned 2026-11-24. Approved 2026-12-04 ("implement"). Done 2026-12-04
+in 0.12.29 (untagged): `docker`, `compose`, `docker-context` and
+`docker-password` in `databases.toml` and the form; a lookup at every
+connect through the `docker` command, on the ssh host through 188's
+master; ways in tried in order (host loopback, bridge address, published
+port, the `docker exec` relay with `bash`, `socat` or `nc`); the
+container's password from its variables; keyring items by container and
+context; `database_docker` (`space q o`) and `database_docker_save`
+(`space q O`); `<name> (docker)` in the picker and status. Tests of
+`glyph-config`, `glyph-db-protocol`, `glyph-editor`, `glyph-db` and
+`glyph` pass in the dev container (image rebuilt with `docker-cli` and
+`netcat-openbsd`), `make lint` is clean, `make test-docker` passes its
+8 scenarios; it found the inspect template failing on containers
+without a health check, fixed. The full check is left to `CI`.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
@@ -313,3 +342,4 @@ Planned 2026-11-24. Not approved for implementation yet.
 | Starting a stopped container or compose service | Not asked for | Later change if asked |
 | Databases that listen only on a Unix socket in the container | Rare; needs a tool in the image that speaks Unix sockets | Later change if asked |
 | Variables of other images (Bitnami's `POSTGRESQL_*`) | The prompt works | Later change if asked |
+| `make ci` tests of several sessions, cancel, a 100 MB result, a hanging docker and `sshd` over the relay | Not written here; the relay, ways and lookups are covered by the fake docker, the engines by `make test-docker` | A follow-up test change |

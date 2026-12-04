@@ -7,6 +7,7 @@ use super::{
     CommitMode, Connection, Databases, Engine, MYSQL_PORT, POSTGRES_PORT, PROJECTS_MAX, Place,
     TLS_MODES,
 };
+use crate::docker::Container;
 use crate::error::ConfigError;
 
 /// A change to `databases.toml`.
@@ -117,13 +118,27 @@ fn keys(connection: &Connection) -> Keys {
         Place::Sqlite { path } => keys.push(("path", text(path))),
         Place::Server(server) => {
             let socket = server.engine == Engine::Mysql && server.host.starts_with('/');
-            keys.push((if socket { "socket" } else { "host" }, text(&server.host)));
+            match server.docker.as_ref().map(|docker| &docker.container) {
+                Some(Container::Name(name)) => keys.push(("docker", text(name))),
+                Some(compose @ Container::Compose { .. }) => {
+                    keys.push(("compose", text(&compose.to_string())));
+                }
+                None => keys.push((if socket { "socket" } else { "host" }, text(&server.host))),
+            }
             let default_port = match server.engine {
                 Engine::Postgres => POSTGRES_PORT,
                 Engine::Mysql => MYSQL_PORT,
             };
             if !socket && server.port != default_port {
                 keys.push(("port", Written::Number(server.port)));
+            }
+            if let Some(docker) = &server.docker {
+                if let Some(context) = &docker.context {
+                    keys.push(("docker-context", text(context)));
+                }
+                if !docker.password {
+                    keys.push(("docker-password", Written::Flag(false)));
+                }
             }
             if let Some(ssh) = &server.ssh {
                 keys.push(("ssh", text(ssh)));
@@ -659,6 +674,7 @@ mod tests {
                 client: None,
                 keyring: false,
                 ssh: None,
+                docker: None,
             }),
             read_only: false,
             commit: CommitMode::Manual,
@@ -1080,6 +1096,7 @@ mod tests {
                             client: None,
                             keyring,
                             ssh: None,
+                            docker: None,
                         }),
                     };
                     let projects = projects.map(|entries| {

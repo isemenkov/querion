@@ -72,6 +72,34 @@ services:
       timeout: 5s
       retries: 60
 
+  # The Docker daemon of make test-docker, its socket for the dev user's group; the tests never see the host's.
+  dind:
+    profiles: [test-docker]
+    image: docker:28.5.2-dind
+    privileged: true
+    command: ["--group", "${GID:-1000}"]
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - dind-run:/var/run
+      - dind-data:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # The dev service in the network and process namespace of dind, so containers' loopback, bridges and processes are as on the daemon's machine.
+  test-docker:
+    extends: dev
+    profiles: [test-docker]
+    network_mode: service:dind
+    pid: service:dind
+    environment:
+      DOCKER_HOST: unix:///var/run/dind/docker.sock
+    volumes:
+      - dind-run:/var/run/dind
+
   arch:
     profiles: [pkg]
     build:
@@ -86,6 +114,8 @@ services:
       - arch-cargo:/home/builder/.cargo
 
 volumes:
+  dind-run:
+  dind-data:
   arch-cargo:
   cargo-registry:
   cargo-git:

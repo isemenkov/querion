@@ -107,9 +107,30 @@ pub(crate) enum TunnelDone {
     Idle { target: Target, idle: u64 },
 }
 
+/// What keeps a master open besides forwards: a session looking its
+/// container up, or a listing of containers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Holder {
+    Session(SessionId),
+    Job(u64),
+}
+
+/// The attempt the questions of docker's own ssh are asked under.
+const DOCKER_QUESTIONS: u64 = u64::MAX;
+
 /// What the database side does after a tunnel event.
 #[derive(Debug)]
 pub(crate) enum Effect {
+    /// The master of `target` stands, for its holders.
+    MasterUp {
+        target: Target,
+        ctl: PathBuf,
+    },
+    /// The master of `target` did not open, for its holders.
+    MasterFailed {
+        target: Target,
+        error: String,
+    },
     Send(ToHelper),
     /// Told to the editor as if the helper said it.
     Say(FromHelper),
@@ -165,6 +186,7 @@ struct Master {
     ctl: PathBuf,
     state: State,
     forwards: HashMap<(String, u16), Forward>,
+    holders: BTreeSet<Holder>,
     /// Raised whenever a session starts or the idle wait begins anew.
     idle: u64,
 }
@@ -174,7 +196,8 @@ impl Master {
         self.forwards
             .values()
             .map(|forward| forward.users.len())
-            .sum()
+            .sum::<usize>()
+            + self.holders.len()
     }
 
     const fn attempt(&self) -> Option<u64> {
@@ -205,7 +228,7 @@ pub(crate) struct Tunnels {
     /// The runtime dir the sockets go in, once made.
     dir: Option<PathBuf>,
     masters: HashMap<Target, Master>,
-    sessions: BTreeMap<SessionId, Route>,
+    sessions: BTreeMap<SessionId, Vec<Route>>,
     asks: BTreeMap<u64, (u64, Sender<Option<Answer>>)>,
     next_file: u64,
     next_attempt: u64,
@@ -284,21 +307,10 @@ impl Tunnels {
             return Ok(forward.socket.clone());
         }
         let socket = self.file(&dir, "sock")?;
-        let ctl = if let Some(master) = self.masters.get(&route.ssh) {
-            master.ctl.clone()
-        } else {
-            let ctl = self.file(&dir, "ctl")?;
-            if ctl.as_os_str().len() + CONTROL_SUFFIX > SOCKET_PATH_MAX {
-                return Err(too_long(&dir));
-            }
-            ctl
+        self.master(&route.ssh)?;
+        let Some(master) = self.masters.get_mut(&route.ssh) else {
+            return Err(too_long(&dir));
         };
-        let master = self.masters.entry(route.ssh.clone()).or_insert(Master {
-            ctl,
-            state: State::Down,
-            forwards: HashMap::new(),
-            idle: 0,
-        });
         master.forwards.insert(
             route.server(),
             Forward {
@@ -309,6 +321,98 @@ impl Tunnels {
             },
         );
         Ok(socket)
+    }
+
+    /// The master of `target`, made known.
+    fn master(&mut self, target: &Target) -> Result<(), String> {
+        if self.masters.contains_key(target) {
+            return Ok(());
+        }
+        let dir = self.dir()?;
+        let ctl = self.file(&dir, "ctl")?;
+        if ctl.as_os_str().len() + CONTROL_SUFFIX > SOCKET_PATH_MAX {
+            return Err(too_long(&dir));
+        }
+        self.masters.insert(
+            target.clone(),
+            Master {
+                ctl,
+                state: State::Down,
+                forwards: HashMap::new(),
+                holders: BTreeSet::new(),
+                idle: 0,
+            },
+        );
+        Ok(())
+    }
+
+    /// A new socket path of the runtime dir, named and swept as the
+    /// tunnels' are.
+    ///
+    /// # Errors
+    ///
+    /// No directory for it, or its path is too long for a socket.
+    pub(crate) fn fresh_socket(&mut self) -> Result<PathBuf, String> {
+        let dir = self.dir()?;
+        self.file(&dir, "sock")
+    }
+
+    /// The ssh program masters run with.
+    pub(crate) fn ssh_program(&self) -> OsString {
+        self.ssh.program.clone()
+    }
+
+    /// The control socket of the standing master of `target`.
+    pub(crate) fn ctl(&self, target: &Target) -> Option<PathBuf> {
+        let master = self.masters.get(target)?;
+        matches!(master.state, State::Up { .. }).then(|| master.ctl.clone())
+    }
+
+    /// Keeps the master of `target` open for `holder`: its control socket
+    /// when it stands, else `None` and it opens, `Effect::MasterUp` or
+    /// `MasterFailed` following.
+    ///
+    /// # Errors
+    ///
+    /// No directory for its socket.
+    pub(crate) fn hold(
+        &mut self,
+        holder: Holder,
+        target: &Target,
+    ) -> Result<Option<PathBuf>, String> {
+        self.master(target)?;
+        let Some(master) = self.masters.get_mut(target) else {
+            return Ok(None);
+        };
+        master.holders.insert(holder);
+        master.idle += 1;
+        match master.state {
+            State::Up { .. } => Ok(Some(master.ctl.clone())),
+            State::Down => {
+                self.start(target);
+                Ok(None)
+            }
+            State::Opening { .. } | State::Closing { .. } => Ok(None),
+        }
+    }
+
+    /// `holder` no longer needs its masters.
+    pub(crate) fn unhold(&mut self, holder: Holder) {
+        let held: Vec<Target> = self
+            .masters
+            .iter_mut()
+            .filter_map(|(target, master)| master.holders.remove(&holder).then(|| target.clone()))
+            .collect();
+        for target in held {
+            self.unused(&target);
+        }
+    }
+
+    /// An askpass for docker's own ssh, as an `ssh://` context runs it.
+    pub(crate) fn job_asker(&mut self) -> Option<Asker> {
+        let deliver = self.deliver.clone()?;
+        self.dir().ok()?;
+        self.asker(DOCKER_QUESTIONS, &deliver)
     }
 
     fn dir(&mut self) -> Result<PathBuf, String> {
@@ -347,35 +451,46 @@ impl Tunnels {
     pub(crate) fn open(
         &mut self,
         session: SessionId,
-        route: &Route,
+        routes: Vec<Route>,
         message: ToHelper,
     ) -> Option<ToHelper> {
-        self.sessions.insert(session, route.clone());
-        if let Some(master) = self.masters.get_mut(&route.ssh) {
-            master.idle += 1;
-            if let Some(forward) = master.forwards.get_mut(&route.server()) {
-                forward.users.insert(session);
+        for route in &routes {
+            if let Some(master) = self.masters.get_mut(&route.ssh) {
+                master.idle += 1;
+                if let Some(forward) = master.forwards.get_mut(&route.server()) {
+                    forward.users.insert(session);
+                }
             }
         }
+        self.sessions.insert(session, routes);
         self.pass(session, message)
     }
 
-    /// `message` of a session: given back to be sent now, unless the
-    /// session's forward is down, which opens it and holds the message.
+    /// `message` of a session: given back to be sent now, unless one of
+    /// the session's forwards is down, which opens it and holds the
+    /// message; once it stands the message is passed again.
     pub(crate) fn pass(&mut self, session: SessionId, message: ToHelper) -> Option<ToHelper> {
-        let Some(route) = self.sessions.get(&session).cloned() else {
+        let Some(routes) = self.sessions.get(&session).cloned() else {
+            return Some(message);
+        };
+        let down = routes.into_iter().find(|route| {
+            self.masters.get(&route.ssh).is_some_and(|master| {
+                let up = matches!(master.state, State::Up { .. });
+                master
+                    .forwards
+                    .get(&route.server())
+                    .is_some_and(|forward| !(up && forward.way == Way::Up))
+            })
+        });
+        let Some(route) = down else {
             return Some(message);
         };
         let Some(master) = self.masters.get_mut(&route.ssh) else {
             return Some(message);
         };
-        let up = matches!(master.state, State::Up { .. });
         let Some(forward) = master.forwards.get_mut(&route.server()) else {
             return Some(message);
         };
-        if up && forward.way == Way::Up {
-            return Some(message);
-        }
         forward.waiting.push((session, message));
         if forward.way == Way::Down {
             forward.way = Way::Opening;
@@ -413,17 +528,25 @@ impl Tunnels {
     /// The session ended: what it held is dropped, and its master closes
     /// `IDLE` after its last session.
     pub(crate) fn release(&mut self, session: SessionId) {
-        let Some(route) = self.sessions.remove(&session) else {
+        self.release_routes(session);
+        self.unhold(Holder::Session(session));
+    }
+
+    /// The session's forwards are no longer its own, its holds stay.
+    pub(crate) fn release_routes(&mut self, session: SessionId) {
+        let Some(routes) = self.sessions.remove(&session) else {
             return;
         };
-        let Some(master) = self.masters.get_mut(&route.ssh) else {
-            return;
-        };
-        if let Some(forward) = master.forwards.get_mut(&route.server()) {
-            forward.users.remove(&session);
-            forward.waiting.retain(|(of, _)| *of != session);
+        for route in routes {
+            let Some(master) = self.masters.get_mut(&route.ssh) else {
+                continue;
+            };
+            if let Some(forward) = master.forwards.get_mut(&route.server()) {
+                forward.users.remove(&session);
+                forward.waiting.retain(|(of, _)| *of != session);
+            }
+            self.unused(&route.ssh);
         }
-        self.unused(&route.ssh);
     }
 
     /// Every session ended, with the helper.
@@ -431,6 +554,14 @@ impl Tunnels {
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
             self.release(session);
+        }
+        let holders: BTreeSet<Holder> = self
+            .masters
+            .values()
+            .flat_map(|master| master.holders.iter().copied())
+            .collect();
+        for holder in holders {
+            self.unhold(holder);
         }
     }
 
@@ -492,10 +623,10 @@ impl Tunnels {
                 prompt,
                 reply,
             } => {
-                let live = self
-                    .masters
-                    .values()
-                    .any(|master| matches!(master.state, State::Opening { attempt: of, .. } if of == attempt));
+                let live = attempt == DOCKER_QUESTIONS
+                    || self.masters.values().any(
+                        |master| matches!(master.state, State::Opening { attempt: of, .. } if of == attempt),
+                    );
                 if live {
                     self.next_ask += 1;
                     self.asks.insert(self.next_ask, (attempt, reply));
@@ -547,6 +678,12 @@ impl Tunnels {
             Ok(pid) => {
                 info!("ssh tunnel to {} open", target.host);
                 master.state = State::Up { attempt, pid };
+                if !master.holders.is_empty() {
+                    effects.push(Effect::MasterUp {
+                        target: target.clone(),
+                        ctl: master.ctl.clone(),
+                    });
+                }
                 let opening: Vec<(String, u16)> = master
                     .forwards
                     .iter()
@@ -561,6 +698,12 @@ impl Tunnels {
             Err(error) => {
                 warn!("{error}");
                 master.state = State::Down;
+                if !master.holders.is_empty() {
+                    effects.push(Effect::MasterFailed {
+                        target: target.clone(),
+                        error: error.clone(),
+                    });
+                }
                 let mut failed = Vec::new();
                 for forward in master.forwards.values_mut() {
                     forward.way = Way::Down;
@@ -592,11 +735,11 @@ impl Tunnels {
         match result {
             Ok(()) => {
                 forward.way = Way::Up;
-                effects.extend(
-                    waiting
-                        .into_iter()
-                        .map(|(_, message)| Effect::Send(message)),
-                );
+                for (session, message) in waiting {
+                    if let Some(message) = self.pass(session, message) {
+                        effects.push(Effect::Send(message));
+                    }
+                }
             }
             Err(error) => {
                 warn!("{error}");
@@ -625,15 +768,16 @@ impl Tunnels {
             warn!("{reason}");
         }
         let mut held = false;
+        let waiting: BTreeSet<SessionId> = master
+            .forwards
+            .values()
+            .flat_map(|forward| forward.waiting.iter().map(|(session, _)| *session))
+            .collect();
+        let mut told = BTreeSet::new();
         for forward in master.forwards.values_mut() {
             forward.way = Way::Down;
-            let waiting: BTreeSet<SessionId> = forward
-                .waiting
-                .iter()
-                .map(|(session, _)| *session)
-                .collect();
             for session in &forward.users {
-                if !waiting.contains(session) {
+                if !waiting.contains(session) && told.insert(*session) {
                     effects.push(Effect::Lose {
                         session: *session,
                         reason: reason.clone(),

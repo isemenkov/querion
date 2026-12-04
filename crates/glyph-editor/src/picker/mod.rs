@@ -110,6 +110,9 @@ pub enum PickerKind {
     /// Every connection of `databases.toml`, to bind to the project or
     /// unbind.
     Bind,
+    /// The running containers that hold a database; `context` names
+    /// docker's context when its daemon is not on this machine.
+    Containers { context: Option<String> },
     /// The fields of a connection being added or changed; `title` names
     /// it.
     ConnectionForm { title: String },
@@ -222,6 +225,13 @@ const PASSWORDS: [Column; 3] = [
     Column::up_to(12).named("engine"),
     Column::fill(Cut::Right).named("server"),
 ];
+const CONTAINERS: [Column; 5] = [
+    Column::up_to(32).named("container"),
+    Column::up_to(12).named("engine"),
+    Column::fill(Cut::Left).named("image"),
+    Column::up_to(12).named("health"),
+    Column::up_to(16).named("context"),
+];
 const CONNECTIONS: [Column; 4] = [
     Column::up_to(32).named("name"),
     Column::up_to(12).named("engine"),
@@ -308,6 +318,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
+            Self::Containers { .. } => &CONTAINERS,
             Self::Connections { all: false, .. } => &CONNECTIONS,
             Self::Connections { all: true, .. } | Self::Bind => &ALL_CONNECTIONS,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
@@ -340,6 +351,7 @@ impl PickerKind {
             | Self::Prefixes
             | Self::ServerMessages
             | Self::Passwords
+            | Self::Containers { .. }
             | Self::Connections { .. }
             | Self::Bind
             | Self::ConnectionForm { .. }
@@ -375,6 +387,7 @@ impl PickerKind {
             Self::Prefixes => "prefixes",
             Self::ServerMessages => "server-messages",
             Self::Passwords => "passwords",
+            Self::Containers { .. } => "containers",
             Self::Connections { .. } => "connections",
             Self::Bind => "bind",
             Self::ConnectionForm { .. } => "connection-form",

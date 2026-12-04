@@ -68,6 +68,7 @@ fn account() -> Account {
         database: "shop".to_owned(),
         ssh: None,
         keyring: false,
+        docker: None,
     }
 }
 
@@ -1052,4 +1053,28 @@ fn without_a_bus_there_is_no_keyring() {
     {
         assert_eq!(Desktop.list(), Err(Failure::NoService));
     }
+}
+
+#[test]
+fn a_container_s_pgpass_line_is_its_own_name_never_localhost() {
+    let dir = TestDir::new();
+    dir.file(
+        ".pgpass",
+        "localhost:5432:*:me:local\ndb:5432:*:me:container\n",
+        0o600,
+    );
+    let in_docker = |host: &str| Account {
+        host: host.to_owned(),
+        docker: Some(Container {
+            name: "shop/db".to_owned(),
+            context: None,
+            password: true,
+        }),
+        ..account()
+    };
+    assert_eq!(
+        find(&dir.files(), &in_docker("db")).0.as_deref(),
+        Some("container")
+    );
+    assert_eq!(find(&dir.files(), &in_docker("localhost")).0, None);
 }

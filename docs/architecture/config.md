@@ -690,6 +690,13 @@ ssh = "deploy@bastion"    # host, user@host or ssh://[user@]host[:port]
 host = "10.0.0.5"         # seen from the ssh host; 127.0.0.1 when left out
 user = "app"
 
+[connections.app]
+engine = "postgres"
+compose = "shop/db"       # or docker = "shop-db-1"; in place of host
+docker-context = "prod"   # docker's current context when left out
+docker-password = false   # read from the container's variables when left out
+user = "app"
+
 [connections.local]
 engine = "sqlite"
 path = "~/data/local.db"
@@ -710,7 +717,20 @@ path = "~/data/local.db"
   of `~/.ssh/config`; `host` may then be left out for `127.0.0.1`. Not
   for `sqlite`, nor with a socket. How the tunnel works is in
   [database.md](database.md#ssh-tunnels).
-- `tls` defaults to `verify`, `prefer` for loopback hosts. A security
+- `docker` / `compose` (change
+  [195](../plans/changes/195-database-docker.md)): the container the
+  server runs in, by name or id, or by compose project and service as
+  `<project>/<service>`; each part matches `[a-zA-Z0-9][a-zA-Z0-9_.-]*`,
+  so no value reads as an option. One of the two, in place of `host`
+  (`host: not used with docker`) and of MySQL's `socket`; `port` is the
+  container's, its engine's default when left out. `docker-context` pins
+  a context of the docker command; `docker-password = false` keeps the
+  container's variables from being read. Either of these without
+  `docker` or `compose` is `used with docker or compose only`; none of
+  them is for `sqlite`. With `ssh`, docker runs on the ssh host. How the
+  container is reached is in [database.md](database.md#docker-containers).
+- `tls` defaults to `verify`, `prefer` for loopback hosts and for a
+  container, unless its context is `tcp://` without TLS. A security
   setting that would be ignored is an error: `ca` without `tls =
   "verify"`, a client certificate with `tls = "off"` or without its
   key, TLS keys or `require` / `verify` on a socket.

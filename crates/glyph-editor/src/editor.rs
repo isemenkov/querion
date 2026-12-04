@@ -2723,6 +2723,7 @@ impl Editor {
             | PromptKind::SshTarget
             | PromptKind::DatabaseFile
             | PromptKind::Statement(_)
+            | PromptKind::ContainerUser
             | PromptKind::FormField(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
@@ -3319,6 +3320,7 @@ impl Editor {
             PromptKind::SurroundTag(_)
                 | PromptKind::Rename
                 | PromptKind::Branch
+                | PromptKind::ContainerUser
                 | PromptKind::FormField(_)
         );
         let ctrl = key.mods == Modifiers::CTRL;
@@ -3380,6 +3382,7 @@ impl Editor {
             PromptKind::DatabaseFile => self.accept_database_file(line),
             PromptKind::Statement(session) => self.accept_statement(*session, line),
             PromptKind::FormField(field) => self.accept_field(*field, line),
+            PromptKind::ContainerUser => self.accept_container_user(line),
             PromptKind::FormSecret(_) => {}
             PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
             PromptKind::Search(kind) => {
@@ -3607,6 +3610,7 @@ impl Editor {
                     | PromptKind::Answer
                     | PromptKind::Secret
                     | PromptKind::FormField(_)
+                    | PromptKind::ContainerUser
                     | PromptKind::FormSecret(_)
             );
             let typed = line && printable(Some(text)).is_some();

@@ -195,6 +195,7 @@ const PREFIXES: [Action; 1] = [action(RET, "type", ActionId::Accept, Marks::One)
 const SERVER_MESSAGES: [Action; 1] = [action(RET, "copy", ActionId::Accept, Marks::One)];
 
 const PASSWORDS: [Action; 1] = [action(RET, "forget", ActionId::Accept, Marks::One)];
+const CONTAINERS: [Action; 1] = [action(RET, "connect", ActionId::Accept, Marks::One)];
 
 /// The connections picker's actions: `ret` for its pick, then the keys
 /// every one has.
@@ -270,6 +271,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
+            Self::Containers { .. } => &CONTAINERS,
             Self::Connections { all, pick } => match (pick, all) {
                 (ConnectionPick::Open, false) => &CONNECTIONS,
                 (ConnectionPick::Open, true) => &ALL_CONNECTIONS,
@@ -322,6 +324,7 @@ impl PickerKind {
                 | Self::Remotes { .. }
                 | Self::Prefixes
                 | Self::Passwords
+                | Self::Containers { .. }
                 | Self::Connections { .. }
                 | Self::Bind
                 | Self::ConnectionForm { .. }
