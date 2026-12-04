@@ -70,7 +70,10 @@ impl<'a> Answers<'a> {
             Mail::CloseRun(run) if run == self.run => {
                 self.closed("the result was closed", After::Next)
             }
-            mail @ (Mail::Execute { .. } | Mail::Schema { .. } | Mail::Commit(_)) => self.closed(
+            mail @ (Mail::Execute { .. }
+            | Mail::Schema { .. }
+            | Mail::Export { .. }
+            | Mail::Commit(_)) => self.closed(
                 "the result was closed by a later statement",
                 After::Take(mail),
             ),
@@ -103,6 +106,17 @@ impl<'a> Answers<'a> {
     pub(crate) const fn failed(&self, error: Error) -> Ended {
         let of = Of::Run(self.run);
         (Some(FromHelper::Failed { of, error }), After::Next)
+    }
+
+    /// The export's file is in its place.
+    pub(crate) fn exported(&self, (rows, bytes): (u64, u64)) -> Ended {
+        let message = FromHelper::Exported {
+            run: self.run,
+            rows,
+            bytes,
+            elapsed_us: u64::try_from(self.spent.as_micros()).unwrap_or(u64::MAX),
+        };
+        (Some(message), After::Next)
     }
 
     pub(crate) fn done(&self, affected: Option<u64>) -> Ended {

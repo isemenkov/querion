@@ -35,7 +35,7 @@ fn opened(helper: &mut Helper, server: Server) -> String {
 }
 
 /// A server, a helper and a session open as the superuser on the socket.
-fn session() -> (Postgres, TestDir, Helper) {
+pub(crate) fn session() -> (Postgres, TestDir, Helper) {
     let postgres = Postgres::start();
     let home = TestDir::new();
     let mut helper = helper_in(home.path());

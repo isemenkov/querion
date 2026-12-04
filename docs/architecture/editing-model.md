@@ -1929,6 +1929,15 @@ dropped when an edit touched it; the error is a diagnostic of source
 `database` beside the servers' ones, gone once an edit touches its
 statement or the console runs again.
 
+Change [191](../plans/changes/191-database-export.md) adds
+`database_export` (`database_export.rs`): the format picker
+(`PickerKind::ExportFormat`), the path prompt (`PromptKind::ExportPath`,
+checked by `Request::DatabaseExportPath` and answered with
+`Editor::export_path_checked`) and the replace question
+(`PromptKind::ExportReplace`); the export's own session and its
+messages stay out of the session messages
+([database.md](database.md#export)).
+
 ### Explorer, git and symbol commands
 
 Experiments until change

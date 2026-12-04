@@ -252,6 +252,57 @@ pub enum Transaction {
     Failed,
 }
 
+/// The form of the file an export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Format {
+    Csv,
+    Tsv,
+    /// One array of objects.
+    Json,
+    /// One object per line.
+    Jsonl,
+    /// `INSERT` statements.
+    Sql,
+}
+
+impl Format {
+    pub const ALL: [Self; 5] = [Self::Csv, Self::Tsv, Self::Json, Self::Jsonl, Self::Sql];
+
+    /// The file name extension, also the format's name.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Tsv => "tsv",
+            Self::Json => "json",
+            Self::Jsonl => "jsonl",
+            Self::Sql => "sql",
+        }
+    }
+}
+
+/// A table, as the `INSERT`s of an export name it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub schema: Option<String>,
+    pub name: String,
+}
+
+/// A query's rows, read to their end and written to a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Export {
+    pub sql: Sql,
+    pub format: Format,
+    /// Absolute.
+    #[serde(with = "path_bytes")]
+    pub path: PathBuf,
+    /// Whether a file at `path` is replaced; without, one found there at
+    /// the end fails the export.
+    pub replace: bool,
+    /// The table the `INSERT`s name; without, the one every column is of.
+    pub table: Option<Table>,
+}
+
 /// What Glyph tells the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToHelper {
@@ -271,6 +322,14 @@ pub enum ToHelper {
         session: SessionId,
         run: RunId,
         sql: Sql,
+    },
+    /// Write the rows of a query to a file as `run`, in a session that
+    /// runs nothing else meanwhile; answered with `Exporting` while it
+    /// goes on, then `Exported`, `Failed` or `Cancelled`.
+    Export {
+        session: SessionId,
+        run: RunId,
+        export: Export,
     },
     /// The next page of the run's rows.
     More {
@@ -343,7 +402,7 @@ pub enum ToHelper {
 }
 
 /// What the helper tells Glyph. A run ends with one of `Done`,
-/// `Cancelled`, `Failed` and `RunClosed`.
+/// `Exported`, `Cancelled`, `Failed` and `RunClosed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FromHelper {
     /// The answer to `Hello`, with the helper's own version.
@@ -377,6 +436,21 @@ pub enum FromHelper {
     },
     Cancelled {
         run: RunId,
+    },
+    /// How far an export is, every half second while it runs.
+    Exporting {
+        run: RunId,
+        rows: u64,
+        bytes: u64,
+        /// Since the export began.
+        elapsed_us: u64,
+    },
+    /// The export's file is complete and in its place.
+    Exported {
+        run: RunId,
+        rows: u64,
+        bytes: u64,
+        elapsed_us: u64,
     },
     /// The run's result was closed before its last row was read.
     RunClosed {

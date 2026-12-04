@@ -535,6 +535,7 @@ impl Editor {
             | PickerKind::Prefixes
             | PickerKind::Passwords
             | PickerKind::Containers { .. }
+            | PickerKind::ExportFormat
             | PickerKind::CommitFiles { .. } => None,
             PickerKind::Connections { all, .. } => Some((self.connection_rows(*all), Vec::new())),
             PickerKind::Bind => Some((self.connection_items(true), Vec::new())),
@@ -560,6 +561,7 @@ impl Editor {
             | PickerKind::Remotes { .. }
             | PickerKind::Passwords
             | PickerKind::Containers { .. }
+            | PickerKind::ExportFormat
             | PickerKind::Connections { .. }
             | PickerKind::Bind
             | PickerKind::ConnectionForm { .. } => {
@@ -1042,6 +1044,7 @@ impl Editor {
             | Target::Connection(_)
             | Target::NewConnection
             | Target::Container(_)
+            | Target::ExportFormat(_)
             | Target::FormField(_)
             | Target::CommitFile(_)
             | Target::CommitDir { .. } => Ok(()),
@@ -1088,30 +1091,7 @@ impl Editor {
         now: Instant,
     ) -> Result<(), EditorError> {
         match target {
-            Target::Command(entry) => {
-                let name = self
-                    .window
-                    .picker
-                    .as_ref()
-                    .and_then(Picker::selected_item)
-                    .map(|item| item.cells[0].text.to_string());
-                self.take_picker();
-                if let Some(name) = name {
-                    self.note_command(name);
-                }
-                let (count, register) = match *kind {
-                    PickerKind::Commands { count, register } => (count, register),
-                    _ => (None, None),
-                };
-                let invocation = Invocation {
-                    count,
-                    register,
-                    char: None,
-                    second_char: None,
-                    now,
-                };
-                return self.run_entry(entry.run, invocation);
-            }
+            Target::Command(entry) => return self.accept_command(kind, entry.run, now),
             Target::Project(project) => {
                 self.close_picker();
                 self.requests.push(Request::OpenProject {
@@ -1141,6 +1121,10 @@ impl Editor {
             }
             target @ (Target::Connection(_) | Target::Container(_)) => {
                 self.database_target(kind, target);
+                return Ok(());
+            }
+            Target::ExportFormat(format) => {
+                self.export_format_chosen(format);
                 return Ok(());
             }
             target @ (Target::NewConnection | Target::FormField(_)) => {
@@ -1186,6 +1170,38 @@ impl Editor {
         }
         self.scroll_to_cursor(self.window.focused);
         Ok(())
+    }
+
+    /// Runs the palette's chosen command with the palette's count and
+    /// register, and closes the palette.
+    fn accept_command(
+        &mut self,
+        kind: &PickerKind,
+        run: Run,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let name = self
+            .window
+            .picker
+            .as_ref()
+            .and_then(Picker::selected_item)
+            .map(|item| item.cells[0].text.to_string());
+        self.take_picker();
+        if let Some(name) = name {
+            self.note_command(name);
+        }
+        let (count, register) = match *kind {
+            PickerKind::Commands { count, register } => (count, register),
+            _ => (None, None),
+        };
+        let invocation = Invocation {
+            count,
+            register,
+            char: None,
+            second_char: None,
+            now,
+        };
+        self.run_entry(run, invocation)
     }
 
     /// Puts a palette label first among the recent commands.
@@ -1447,6 +1463,7 @@ impl Editor {
             | Target::Connection(_)
             | Target::NewConnection
             | Target::Container(_)
+            | Target::ExportFormat(_)
             | Target::FormField(_)
             | Target::CommitDir { .. } => None,
         }

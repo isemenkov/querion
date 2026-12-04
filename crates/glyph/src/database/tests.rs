@@ -189,6 +189,7 @@ fn open(path: &Path, session: u64) -> Request {
     Request::DatabaseOpen {
         session: SessionId(session),
         path: path.to_path_buf(),
+        access: Access::default(),
     }
 }
 

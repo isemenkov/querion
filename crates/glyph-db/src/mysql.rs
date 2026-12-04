@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
-    Server, Sql, TlsMode, Transaction, Way, fit_row, row_weight,
+    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
+    RunId, Server, Sql, Table, TlsMode, Transaction, Way, fit_row, row_weight,
 };
 use glyph_sql::{
     Dialect, MysqlAction, begins_transaction, ends_transaction, mysql_action, mysql_commits,
@@ -29,6 +29,7 @@ use tokio::time::timeout;
 
 use crate::answers::{After, Answers, Ended, Wait};
 use crate::bridge::Bridge;
+use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop};
 use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Idle, Mail, Mailbox, Notices};
 use crate::sqlite::OPEN;
@@ -36,6 +37,13 @@ use crate::tls;
 use crate::ways;
 
 const BEGIN: &str = "START TRANSACTION READ ONLY";
+/// An export's transaction, whose snapshot `InnoDB` takes at once.
+const EXPORT_BEGIN: &str = "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY";
+/// The generated columns of a table, `?` its database and its name.
+const GENERATED: &str = "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
+     WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? \
+     AND (EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%' \
+     OR EXTRA LIKE '%PERSISTENT GENERATED%')";
 /// How long connecting may take, the server's answers included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE: Duration = Duration::from_secs(30);
@@ -312,6 +320,11 @@ impl Session<'_> {
                         return;
                     }
                 }
+                Mail::Export { run, export } => match self.export(run, &export) {
+                    After::Next => {}
+                    After::Take(mail) => next = Some(mail),
+                    After::Close => return,
+                },
                 Mail::Commit(to) => self.set_commit(to),
                 Mail::Lose(reason) if self.live.is_some() => self.lose(reason),
                 _ => {}
@@ -420,6 +433,70 @@ impl Session<'_> {
             .block_on(crate::introspect::mysql::read(&mut live.conn, read));
         crate::introspect::answer(self.mailbox, run, found);
         true
+    }
+
+    /// Writes a query's rows to the export's file, in a read-only
+    /// transaction of its own.
+    fn export(&mut self, run: RunId, export: &Export) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        if let Some(error) = refusal(&export.sql.0, true) {
+            return tell(answers.failed(error));
+        }
+        let sql = sent(&export.sql.0);
+        if !export::is_query(sql, Dialect::Mysql) {
+            return tell(answers.failed(Error::new(ONLY_QUERIES)));
+        }
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        let (mut begun, mut unread) = (false, false);
+        let written = self.timed(&mut answers, async |live| {
+            settle(live).await?;
+            live.conn
+                .query_drop(EXPORT_BEGIN)
+                .await
+                .map_err(|err| Fault::of(&err))?;
+            begun = true;
+            write_export(live, (mailbox, run), export, sql, &mut unread).await
+        });
+        let ended = match written {
+            Ok(written) => answers.exported(written),
+            Err(Halt::Ended(ended)) => *ended,
+            Err(Halt::Lost(reason)) => {
+                let after = tell(answers.failed(Error::new(&reason)));
+                self.lose(reason);
+                return after;
+            }
+            Err(Halt::Close(reason)) => return self.close_with(&answers, reason),
+        };
+        let ok = matches!(ended.0, Some(FromHelper::Exported { .. }));
+        match self.finish(begun, ok, unread) {
+            Finished::Ok | Finished::Refused(_) => tell(ended),
+            Finished::Left => self.close_with(&answers, Some(LEFT.to_owned())),
+            Finished::Close(reason) => {
+                tell(ended);
+                self.live = None;
+                mailbox.closed(reason);
+                After::Close
+            }
+            Finished::Lost(reason) => {
+                let after = tell(ended);
+                self.lose(reason);
+                after
+            }
+        }
     }
 
     /// Runs a statement and serves its pages until it ends.
@@ -761,6 +838,125 @@ async fn start(
         rows.page(live).await?
     };
     Ok((columns, rows, page))
+}
+
+impl Fault {
+    fn stop(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled => Self {
+                error: Error::new("cancelled"),
+                stopped: true,
+                lost: false,
+            },
+            Stop::Failed(error) => Self::own(error),
+        }
+    }
+}
+
+/// Reads a query's rows off the connection into the export's file; the
+/// rows and bytes written. `unread` tells whether rows are left on the
+/// connection.
+async fn write_export(
+    live: &mut Live,
+    (mailbox, run): (&Mailbox, RunId),
+    export: &Export,
+    sql: &str,
+    unread: &mut bool,
+) -> Result<(u64, u64), Fault> {
+    let statement = live.conn.prep(sql).await.map_err(|err| Fault::of(&err))?;
+    let params = statement.num_params();
+    let prepared: Vec<Column> = statement.columns().iter().map(column).collect();
+    live.conn
+        .close(statement)
+        .await
+        .map_err(|err| Fault::of(&err))?;
+    if params > 0 {
+        let error = "the statement has parameters without values";
+        return Err(Fault::own(Error::new(error)));
+    }
+    if prepared.is_empty() {
+        return Err(Fault::own(Error::new(ONLY_QUERIES)));
+    }
+    // The table is read about before the rows hold the connection.
+    let table = export::table(export, &prepared).map_err(Fault::own)?;
+    let generated = match &table {
+        Some(table) => generated(live, table).await?,
+        None => Generated::default(),
+    };
+    let result = live
+        .conn
+        .query_iter(sql)
+        .await
+        .map_err(|err| Fault::of(&err))?;
+    let described = result.columns();
+    drop(result);
+    let described = described.as_deref().unwrap_or(&[]);
+    if described.is_empty() {
+        rest(live).await?;
+        return Err(Fault::own(Error::new(ONLY_QUERIES)));
+    }
+    *unread = true;
+    let columns: Vec<Column> = described.iter().map(column).collect();
+    let binary: Vec<bool> = described.iter().map(is_binary).collect();
+    let into = Insert {
+        table: table.as_ref(),
+        generated: &generated,
+        dialect: Dialect::Mysql,
+    };
+    let mut writing =
+        export::Run::start(mailbox, run, export, &columns, into).map_err(Fault::own)?;
+    loop {
+        let row = match QueryResult::<TextProtocol>::new(&mut live.conn)
+            .next()
+            .await
+        {
+            Ok(Some(row)) => row,
+            Ok(None) => break,
+            Err(err) => {
+                *unread = false;
+                return Err(Fault::of(&err));
+            }
+        };
+        let values: Vec<export::Value<'_>> = (0..row.len())
+            .map(|n| {
+                let binary = binary.get(n).copied().unwrap_or(false);
+                let class = columns.get(n).map_or(Class::Other, |column| column.class);
+                export_value(row.as_ref(n), binary, class)
+            })
+            .collect();
+        writing.row(&values).map_err(Fault::stop)?;
+    }
+    *unread = false;
+    rest(live).await?;
+    writing.look().map_err(Fault::stop)?;
+    writing.finish().map_err(Fault::own)
+}
+
+/// A value of the text protocol, as its column's class reads it.
+fn export_value(value: Option<&Value>, binary: bool, class: Class) -> export::Value<'_> {
+    let text = match value {
+        None | Some(Value::NULL) => return export::Value::Null,
+        Some(Value::Bytes(bytes)) if binary => return export::Value::Bytes(bytes.into()),
+        Some(Value::Bytes(bytes)) => String::from_utf8_lossy(bytes),
+        Some(value) => value.as_sql(true).into(),
+    };
+    match class {
+        Class::Number => export::Value::Number(text),
+        Class::Json => export::Value::Json(text),
+        _ => export::Value::Text(text),
+    }
+}
+
+async fn generated(live: &mut Live, table: &Table) -> Result<Generated, Fault> {
+    let names: Vec<String> = live
+        .conn
+        .exec(GENERATED, (table.schema.as_deref(), table.name.as_str()))
+        .await
+        .map_err(|err| Fault::of(&err))?;
+    Ok(Generated {
+        generated: names.into_iter().collect(),
+        identity: std::collections::BTreeSet::new(),
+    })
 }
 
 /// Reads the results after the first, which a procedure's call has.

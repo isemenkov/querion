@@ -264,27 +264,11 @@ impl Database {
     {
         let shown = self.loader.of(&request);
         match request {
-            Request::DatabaseOpen { session, path } => {
-                let path = match paths::typed(&path, home) {
-                    Ok(path) => path,
-                    Err(err) => {
-                        editor.database_message(FromHelper::Failed {
-                            of: Of::Session(session),
-                            error: Error::new(err.to_string()),
-                        });
-                        return;
-                    }
-                };
-                if self.commands.is_none() && !self.start(editor, workers) {
-                    return;
-                }
-                self.opening.extend(shown.map(|guard| (session, guard)));
-                self.send(ToHelper::Open {
-                    session,
-                    target: Target::Sqlite { path },
-                    access: Access::default(),
-                });
-            }
+            Request::DatabaseOpen {
+                session,
+                path,
+                access,
+            } => self.open_file(editor, workers, (session, access), &path, home, shown),
             Request::DatabaseConnect {
                 session,
                 connection,
@@ -293,14 +277,24 @@ impl Database {
                 self.send(ToHelper::SetCommit { session, commit });
             }
             Request::DatabaseRun { session, run, sql } => {
-                self.runs.insert(run, session);
-                self.show_run(run, shown);
-                self.pass(editor, session, ToHelper::Execute { session, run, sql });
+                let message = ToHelper::Execute { session, run, sql };
+                self.start_run(editor, (session, run), message, shown);
+            }
+            Request::DatabaseExport {
+                session,
+                run,
+                export,
+            } => {
+                let message = ToHelper::Export {
+                    session,
+                    run,
+                    export,
+                };
+                self.start_run(editor, (session, run), message, shown);
             }
             Request::DatabaseSchema { session, run, read } => {
-                self.runs.insert(run, session);
-                self.show_run(run, shown);
-                self.pass(editor, session, ToHelper::Schema { session, run, read });
+                let message = ToHelper::Schema { session, run, read };
+                self.start_run(editor, (session, run), message, shown);
             }
             Request::DatabaseMore { run } => {
                 self.show_run(run, shown);
@@ -358,6 +352,38 @@ impl Database {
 
     /// Opens `session` of `connection`, through its tunnel when it has
     /// one.
+    fn open_file<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        (session, access): (SessionId, Access),
+        path: &Path,
+        home: Option<&OsStr>,
+        shown: Option<Guard>,
+    ) where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        let path = match paths::typed(path, home) {
+            Ok(path) => path,
+            Err(err) => {
+                editor.database_message(FromHelper::Failed {
+                    of: Of::Session(session),
+                    error: Error::new(err.to_string()),
+                });
+                return;
+            }
+        };
+        if self.commands.is_none() && !self.start(editor, workers) {
+            return;
+        }
+        self.opening.extend(shown.map(|guard| (session, guard)));
+        self.send(ToHelper::Open {
+            session,
+            target: Target::Sqlite { path },
+            access,
+        });
+    }
+
     fn connect<T>(
         &mut self,
         editor: &mut Editor,
@@ -462,6 +488,18 @@ impl Database {
         self.keyring.extend(shown);
         self.send(message);
         true
+    }
+
+    fn start_run(
+        &mut self,
+        editor: &mut Editor,
+        (session, run): (SessionId, RunId),
+        message: ToHelper,
+        shown: Option<Guard>,
+    ) {
+        self.runs.insert(run, session);
+        self.show_run(run, shown);
+        self.pass(editor, session, message);
     }
 
     fn show_run(&mut self, run: RunId, shown: Option<Guard>) {
@@ -681,6 +719,7 @@ impl Database {
             }
             FromHelper::Rows { run, .. } => drop(self.reading.remove(run)),
             FromHelper::Done { run, .. }
+            | FromHelper::Exported { run, .. }
             | FromHelper::Schema { run, .. }
             | FromHelper::Definition { run, .. }
             | FromHelper::Names { run, .. }
@@ -703,6 +742,7 @@ impl Database {
             | FromHelper::Connecting { .. }
             | FromHelper::Secret { .. }
             | FromHelper::ContainerPassword { .. }
+            | FromHelper::Exporting { .. }
             | FromHelper::Keep { .. } => {}
         }
     }

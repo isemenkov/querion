@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, Catalog, Cell, Column, Commit, Error, Framer, FromHelper, Names, Of, RunId,
+    Access, Catalog, Cell, Column, Commit, Error, Export, Framer, FromHelper, Names, Of, RunId,
     SchemaEntry, SchemaRead, SessionId, Sql, Target, ToHelper, Transaction, decode, encode,
 };
 use rusqlite::Connection;
@@ -189,6 +189,68 @@ impl Helper {
 
     pub(crate) fn execute(&mut self, sql: &str) -> RunId {
         self.execute_in(SESSION, sql)
+    }
+
+    /// Sends an export of `SESSION`; its run.
+    pub(crate) fn export(&mut self, export: Export) -> RunId {
+        self.runs += 1;
+        let run = RunId(self.runs);
+        self.send(&ToHelper::Export {
+            session: SESSION,
+            run,
+            export,
+        });
+        run
+    }
+
+    /// How the export `run` ended: its rows and bytes, or its error;
+    /// `on_progress` is called at each `Exporting`.
+    pub(crate) fn exported_with(
+        &mut self,
+        run: RunId,
+        mut on_progress: impl FnMut(&mut Self, u64),
+    ) -> Result<(u64, u64), Error> {
+        loop {
+            match self.next() {
+                FromHelper::Exporting { run: of, rows, .. } if of == run => on_progress(self, rows),
+                FromHelper::Exported {
+                    run: of,
+                    rows,
+                    bytes,
+                    ..
+                } if of == run => return Ok((rows, bytes)),
+                FromHelper::Failed {
+                    of: Of::Run(of),
+                    error,
+                } if of == run => return Err(error),
+                FromHelper::Cancelled { run: of } if of == run => {
+                    return Err(Error::new("cancelled"));
+                }
+                FromHelper::Notice { .. } | FromHelper::State { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    pub(crate) fn exported(&mut self, run: RunId) -> Result<(u64, u64), Error> {
+        self.exported_with(run, |_, _| {})
+    }
+
+    /// The most memory the helper has held, in bytes.
+    pub(crate) fn peak_memory(&self) -> u64 {
+        let status = fs::read_to_string(format!("/proc/{}/status", self.child.id()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let line = status
+            .lines()
+            .find(|line| line.starts_with("VmHWM:"))
+            .unwrap_or_else(|| panic!("no VmHWM"));
+        let kib: u64 = line["VmHWM:".len()..]
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .unwrap_or_else(|err| panic!("{err}"));
+        kib * 1024
     }
 
     /// Sends a schema read of `session`; its run.

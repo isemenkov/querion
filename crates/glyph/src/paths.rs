@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs::DirBuilder;
+use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -108,6 +108,50 @@ pub(crate) fn typed(path: &Path, home: Option<&OsStr>) -> io::Result<PathBuf> {
     std::path::absolute(expanded)
 }
 
+/// Where an export typed as `path` goes: `~` read, a relative path from
+/// `base`, else from home; and whether a file is there already.
+pub(crate) fn export_target(
+    path: &Path,
+    base: Option<&Path>,
+    home: Option<&OsStr>,
+) -> Result<(PathBuf, bool), String> {
+    let home_dir = home.map(Path::new).filter(|home| home.is_absolute());
+    let expanded = match (path.strip_prefix("~"), home_dir) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        (Ok(_), None) => return Err("there is no home directory".to_owned()),
+        _ => path.to_path_buf(),
+    };
+    let joined = if expanded.is_absolute() {
+        expanded
+    } else {
+        match base.or(home_dir) {
+            Some(base) => base.join(expanded),
+            None => return Err("there is no home directory".to_owned()),
+        }
+    };
+    let target = std::path::absolute(&joined).map_err(|err| err.to_string())?;
+    let shown = target.display();
+    if path.as_os_str().as_encoded_bytes().ends_with(b"/") || target.file_name().is_none() {
+        return Err(format!("{shown} names a directory, not a file"));
+    }
+    match fs::metadata(&target) {
+        Ok(meta) if meta.is_dir() => Err(format!("{shown} is a directory")),
+        Ok(_) => Ok((target, true)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let parent = target.parent().unwrap_or(Path::new("/"));
+            match fs::metadata(parent) {
+                Ok(meta) if meta.is_dir() => Ok((target, false)),
+                Ok(_) => Err(format!("{} is not a directory", parent.display())),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    Err(format!("{} does not exist", parent.display()))
+                }
+                Err(err) => Err(format!("{}: {err}", parent.display())),
+            }
+        }
+        Err(err) => Err(format!("{shown}: {err}")),
+    }
+}
+
 pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
@@ -115,7 +159,6 @@ pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -344,5 +387,38 @@ mod tests {
         assert_eq!(typed("~u/a", home), Some(cwd.join("~u/a")));
         assert_eq!(typed("~/a", None), Some(cwd.join("~/a")));
         assert_eq!(typed("~/a", Some(OsStr::new("rel"))), Some(cwd.join("~/a")));
+    }
+
+    #[test]
+    fn an_export_goes_from_the_base_else_home_and_says_what_is_there() {
+        let root = std::env::temp_dir().join(format!("glyph-export-{}", std::process::id()));
+        let dir = root.join("w");
+        fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{err}"));
+        fs::write(dir.join("old.csv"), "").unwrap_or_else(|err| panic!("{err}"));
+        let home = Some(root.as_os_str());
+        let at = |path: &str, base: Option<&Path>| export_target(Path::new(path), base, home);
+        assert_eq!(at("a.csv", Some(&dir)), Ok((dir.join("a.csv"), false)));
+        assert_eq!(at("old.csv", Some(&dir)), Ok((dir.join("old.csv"), true)));
+        assert_eq!(at("w/a.csv", None), Ok((dir.join("a.csv"), false)));
+        assert_eq!(
+            at("~/w/a.csv", Some(Path::new("/x"))),
+            Ok((dir.join("a.csv"), false))
+        );
+        assert_eq!(
+            at("w", None),
+            Err(format!("{} is a directory", dir.display()))
+        );
+        assert!(
+            at("new/", Some(&dir)).is_err_and(|err| err.ends_with("names a directory, not a file"))
+        );
+        assert_eq!(
+            at("none/a.csv", Some(&dir)),
+            Err(format!("{} does not exist", dir.join("none").display()))
+        );
+        assert_eq!(
+            export_target(Path::new("a.csv"), None, None),
+            Err("there is no home directory".to_owned())
+        );
+        fs::remove_dir_all(&root).unwrap_or_else(|err| panic!("{err}"));
     }
 }

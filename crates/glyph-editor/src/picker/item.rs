@@ -366,6 +366,8 @@ pub enum Target {
     Password(glyph_db_protocol::KeyringItem),
     /// A connection of `databases.toml`, by name.
     Connection(String),
+    /// A format `database_export` writes.
+    ExportFormat(glyph_db_protocol::Format),
     /// The row that opens the form of a new connection.
     NewConnection,
     /// A running container that holds a database.

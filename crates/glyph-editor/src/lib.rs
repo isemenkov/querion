@@ -10,6 +10,7 @@ mod cursor;
 pub mod dashboard;
 mod database;
 mod database_console;
+mod database_export;
 pub mod database_grid;
 mod database_tree;
 mod diagnostic;

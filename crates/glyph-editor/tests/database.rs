@@ -4,7 +4,8 @@ use std::time::Instant;
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::Rope;
 use glyph_db_protocol::{
-    AskId, Cell, Class, Column, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql,
+    Access, AskId, Cell, Class, Column, Error, Export, Format, FromHelper, KeyringItem, Of, RunId,
+    SessionId, Sql,
 };
 use glyph_editor::{
     Answer, DirEntry, DocumentId, Editor, EntryKind, Invocation, KeyPress, Mode, PickerKind,
@@ -137,6 +138,7 @@ fn a_file_is_asked_for_and_opened() {
         [Request::DatabaseOpen {
             session: SESSION,
             path: "~/a dir/shop.db".into(),
+            access: Access::default(),
         }]
     );
     editor.database_message(FromHelper::Opened {
@@ -469,6 +471,7 @@ fn a_lost_helper_is_one_message_and_no_text() {
         [Request::DatabaseOpen {
             session: SessionId(3),
             path: "shop.db".into(),
+            access: Access::default(),
         }]
     );
 }
@@ -2449,4 +2452,228 @@ fn a_container_connection_is_saved_through_the_form_bound_to_the_project() {
     let back = servers(&text);
     let saved = back.get("db").unwrap_or_else(|| panic!("{text}"));
     assert_eq!(saved.place, connection.place, "{text}");
+}
+
+/// The paged grid, its requests taken.
+fn grid() -> Editor {
+    let (mut editor, _) = paged();
+    editor.take_requests();
+    editor
+}
+
+/// Picks `format` in the format picker, rows in `Format::ALL` order.
+fn pick_format(editor: &mut Editor, format: Format) {
+    let at = Format::ALL
+        .iter()
+        .position(|one| *one == format)
+        .unwrap_or_else(|| panic!("{format:?}"));
+    for _ in 0..at {
+        key(editor, "down");
+    }
+    key(editor, "ret");
+}
+
+/// `database_export` of the paged grid, `format` picked and `path`
+/// typed for the suggested name.
+fn export_asked(editor: &mut Editor, format: Format, path: Option<&str>) -> Vec<Request> {
+    run(editor, "database_export");
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::ExportFormat)
+    );
+    pick_format(editor, format);
+    assert_eq!(
+        editor.prompt().map(|prompt| prompt.kind().clone()),
+        Some(PromptKind::ExportPath)
+    );
+    if let Some(path) = path {
+        key(editor, "C-u");
+        type_text(editor, path);
+    }
+    key(editor, "ret");
+    editor.take_requests()
+}
+
+fn export_of(path: &str, format: Format, replace: bool) -> Export {
+    Export {
+        sql: Sql("select 1".to_owned()),
+        format,
+        path: path.into(),
+        replace,
+        table: None,
+    }
+}
+
+fn read_only() -> Access {
+    Access {
+        read_only: true,
+        ..Access::default()
+    }
+}
+
+#[test]
+fn a_grid_is_exported_in_a_read_only_session_of_its_own() {
+    let mut editor = grid();
+    run(&mut editor, "database_export");
+    key(&mut editor, "esc");
+    assert_eq!(editor.take_requests(), []);
+    run(&mut editor, "database_export");
+    pick_format(&mut editor, Format::Csv);
+    assert_eq!(input(&editor), "shop.csv");
+    key(&mut editor, "ret");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseExportPath {
+            id: 1,
+            path: "shop.csv".into(),
+            base: Some("/w".into()),
+        }]
+    );
+    editor.export_path_checked(1, Ok(("/w/shop.csv".into(), false)));
+    let session = SessionId(2);
+    let run = RunId(2);
+    assert_eq!(
+        editor.take_requests(),
+        [
+            Request::DatabaseOpen {
+                session,
+                path: "shop.db".into(),
+                access: read_only(),
+            },
+            Request::DatabaseExport {
+                session,
+                run,
+                export: export_of("/w/shop.csv", Format::Csv, false),
+            }
+        ]
+    );
+    assert_eq!(editor.message(), Some("exporting shop to shop.csv…"));
+    editor.database_message(FromHelper::Opened {
+        session,
+        server: "SQLite 3".to_owned(),
+    });
+    assert_eq!(editor.message(), Some("exporting shop to shop.csv…"));
+    editor.database_message(FromHelper::Exporting {
+        run,
+        rows: 120_000,
+        bytes: 1,
+        elapsed_us: 2_500_000,
+    });
+    assert_eq!(
+        editor.message(),
+        Some("exporting shop: 120 000 rows, 2.5 s")
+    );
+    editor.database_message(FromHelper::Exported {
+        run,
+        rows: 1_204_331,
+        bytes: 212 * 1024 * 1024,
+        elapsed_us: 1,
+    });
+    assert_eq!(
+        editor.message(),
+        Some("exported 1 204 331 rows to shop.csv (212 MiB)")
+    );
+    assert_eq!(editor.take_requests(), [Request::DatabaseClose { session }]);
+}
+
+#[test]
+fn an_existing_file_is_replaced_only_on_yes() {
+    let mut editor = grid();
+    export_asked(&mut editor, Format::Json, Some("/tmp/out.json"));
+    editor.export_path_checked(1, Ok(("/tmp/out.json".into(), true)));
+    assert_eq!(
+        editor.prompt().map(|prompt| prompt.kind().clone()),
+        Some(PromptKind::ExportReplace)
+    );
+    key(&mut editor, "n");
+    assert_eq!(editor.take_requests(), []);
+    assert_eq!(editor.message(), Some("nothing was exported"));
+    export_asked(&mut editor, Format::Json, Some("/tmp/out.json"));
+    editor.export_path_checked(2, Ok(("/tmp/out.json".into(), true)));
+    key(&mut editor, "y");
+    let requests = editor.take_requests();
+    assert_eq!(
+        requests.last(),
+        Some(&Request::DatabaseExport {
+            session: SessionId(2),
+            run: RunId(2),
+            export: export_of("/tmp/out.json", Format::Json, true),
+        })
+    );
+}
+
+#[test]
+fn a_path_that_cannot_be_written_says_why() {
+    let mut editor = grid();
+    export_asked(&mut editor, Format::Sql, None);
+    editor.export_path_checked(1, Err("/nope is not a directory".to_owned()));
+    assert_eq!(editor.take_requests(), []);
+    assert_eq!(
+        editor.message(),
+        Some("cannot export there: /nope is not a directory")
+    );
+}
+
+#[test]
+fn one_export_of_a_grid_runs_at_a_time_and_cancel_stops_it() {
+    let mut editor = grid();
+    export_asked(&mut editor, Format::Tsv, None);
+    editor.export_path_checked(1, Ok(("/w/shop.tsv".into(), false)));
+    editor.take_requests();
+    run(&mut editor, "database_export");
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        editor.message(),
+        Some("shop is being exported to shop.tsv; database_cancel stops it")
+    );
+    run(&mut editor, "database_cancel");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseCancel { run: RunId(2) }]
+    );
+    editor.database_message(FromHelper::Cancelled { run: RunId(2) });
+    assert_eq!(editor.message(), Some("the export of shop was cancelled"));
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseClose {
+            session: SessionId(2)
+        }]
+    );
+    run(&mut editor, "database_export");
+    assert!(editor.picker().is_some());
+}
+
+#[test]
+fn a_failed_export_says_why_and_a_lost_helper_ends_it() {
+    let mut editor = grid();
+    export_asked(&mut editor, Format::Csv, None);
+    editor.export_path_checked(1, Ok(("/w/shop.csv".into(), false)));
+    editor.take_requests();
+    editor.database_message(FromHelper::Failed {
+        of: Of::Run(RunId(2)),
+        error: Error::new("only queries can be exported"),
+    });
+    assert_eq!(
+        editor.message(),
+        Some("cannot export shop: only queries can be exported")
+    );
+    export_asked(&mut editor, Format::Csv, None);
+    editor.export_path_checked(2, Ok(("/w/shop.csv".into(), false)));
+    editor.database_ended("the database helper stopped");
+    run(&mut editor, "database_export");
+    assert_eq!(
+        editor.message(),
+        Some("the connection of this result is closed")
+    );
+}
+
+#[test]
+fn nothing_to_export_says_what_to_focus() {
+    let mut editor = editor();
+    run(&mut editor, "database_export");
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        editor.message(),
+        Some("focus a result grid, or select a table in the Database panel")
+    );
 }

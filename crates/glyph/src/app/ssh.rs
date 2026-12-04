@@ -101,6 +101,8 @@ fn route(request: &Request) -> Route {
         | Request::SshHosts { .. }
         | Request::DatabaseConnect { .. }
         | Request::DatabaseRun { .. }
+        | Request::DatabaseExport { .. }
+        | Request::DatabaseExportPath { .. }
         | Request::DatabaseSchema { .. }
         | Request::DatabaseSetCommit { .. }
         | Request::DatabaseMore { .. }
@@ -742,6 +744,7 @@ mod tests {
             route(&Request::DatabaseOpen {
                 session: glyph_db_protocol::SessionId(1),
                 path: path.clone(),
+                access: glyph_db_protocol::Access::default(),
             }),
             Route::Refused("sqlite files are not available over ssh")
         );

@@ -129,10 +129,28 @@ Modified: `Cargo.toml`, `Cargo.lock`, `crates/glyph-db/Cargo.toml`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Builds on `glyph-db` as of 190 | Landed before 190, on 189's code | 190 was still planned; export uses nothing of it (maintainer, 2026-12-04) |
+| `base64` 0.23.1 | 0.22.1 | The version already in the lock, so no second copy in the tree (maintainer: "make the best") |
+| SQL names a table | The selected table, else the one every column of the result comes from, else refused with a message naming the other formats | The plan did not say; an `INSERT` into a table nobody named would be guessed (maintainer: "make the best") |
+| Binary in CSV and TSV unsaid | `\x` hex, PostgreSQL's form | `COPY` reads it back into `bytea`, the round trip the tests check; JSON keeps base64, SQL literals (maintainer: "make the best") |
+| A full disk on a small tmpfs | A unit test whose sink fails with `ENOSPC` through a `Sink` trait | The dev container cannot mount a tmpfs unprivileged; the injected error runs everywhere, CI included (maintainer: "make the best") |
+| Files: no editor module named | `crates/glyph-editor/src/database_export.rs`; also `request.rs`, `editor.rs`, `pickers.rs`, `lib.rs`, `commands.rs`, `crates/glyph/src/` (`app.rs`, `app/ssh.rs`, `activity.rs`, `paths.rs`), `docs/architecture/workspace.md` | The flow (picker, path check, replace question, messages) is its own state; the path is checked on a worker of the app; the dependency rows |
+| `Exporting` with rows and bytes | Also the time running | The open risk of a long read-only transaction: the message shows it |
+| `Request::DatabaseOpen` unchanged | Takes an `Access` | The export reopens a SQLite file read-only |
+| Generated columns left out | Also PostgreSQL identity `ALWAYS` columns get `OVERRIDING SYSTEM VALUE` | Their exported values would be refused otherwise |
+| A negative zero unsaid | Written quoted in SQL (`'-0'`) | As a bare literal it is the integer 0 and loses its sign in a float column |
+| A million rows in each format on three engines | Every format on SQLite; CSV on PostgreSQL and MySQL/MariaDB, each with a write from another session during the export | The writers are the same for every engine; the engine part is the reading, which one format checks |
+| No `glyph-ui` files | The three command palette snapshots re-recorded at the new command count | The `CI` run of 0.12.29 failed on them, still at the count before that change; this change moves the count again (maintainer: "make the best") |
+| `accept_target` and `Database::request` grow by their new arms | The palette's command moved to `accept_command`; the SQLite open to `open_file`, and the run, export and schema arms share `start_run` | Both passed the lint's limit of 100 lines a function |
+| `make ci`, `make test-mysql` | Narrow container runs; the full check is left to the `CI` workflow; MySQL 8.4 tests are `#[ignore]`d for `make test-mysql` | Project rule: no local `make ci` unless asked |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Done 2026-12-04, 0.12.30 (untagged).
+
+With this the steps of phase 6 (078) are done. Its exit: the mutation
+run waits for the maintainer to ask; the risk review is in the report
+of this change.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

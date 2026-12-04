@@ -679,6 +679,7 @@ as the connections and the helper are this machine's, and
 | `database_restart` | Stop the helper; the next open starts it |
 | `database_forget_password` | Pick one of the keyring's items that Glyph stored and delete it after a `y` |
 | `database_tree` | Show the Database panel ([below](#schema-tree)) |
+| `database_export` | Write the focused grid's statement, or the table selected in the Database panel, to a file ([below](#export)) |
 
 With the Database panel focused, `database_add`, `database_edit`,
 `database_remove` and `database_bind` act on the selected row's
@@ -822,6 +823,63 @@ Change [186](../plans/changes/186-sql-console.md);
   commits; `:q!` and a second close of the window quit without asking,
   rolling back the same way. A closed console's session closes, its
   grids keeping their rows.
+
+## Export
+
+Change [191](../plans/changes/191-database-export.md).
+`database_export` (`space q e`) writes the rows of the table selected
+in the focused Database panel, else of the focused grid's statement, to
+a file: a picker of the format, then a path prompt (`export to: `,
+`local path: ` in a remote Glyph) with `<table or connection>.<ext>`
+typed, the name of the table every column comes from, else of the
+session. A relative path starts at the project root, in a remote Glyph
+at home; `~` is read. The path is looked up off the UI thread; an
+existing file asks `replace <file>? y/n`.
+
+The statement runs again, whole, in a read-only session of its own
+(`Purpose::Export`): the grid holds cut cells and at most 200 000 rows.
+Only one statement that reads rows (`SELECT`, `WITH`, `VALUES`,
+`TABLE`) is taken, else `only queries can be exported`; the session's
+own read-only checks stop the rest. On PostgreSQL it is one `REPEATABLE
+READ` read-only transaction, its rows read through a cursor in fetches
+sized by their weight (1 000 rows, fewer for wide ones, up to 8 MiB);
+on MySQL and MariaDB one `START TRANSACTION WITH CONSISTENT SNAPSHOT,
+READ ONLY`, rows read off the connection; on SQLite one read
+statement. So the file is one snapshot, and it does not see the grid
+session's uncommitted rows or temporary tables: the start message says
+so when that session has a transaction open.
+
+The helper writes the file (`glyph-db/src/export/`): rows never pass
+the pipe. A temporary file `.<name>.<random>.part` beside the target,
+mode 600, is synced, given the replaced file's mode or the umask's,
+then renamed over it; without `replace` the rename refuses a file made
+meanwhile. Cancel, an error, a full disk or the session's end remove
+it. Every 500 ms the helper sends `Exporting` (rows, bytes, time); the
+message says `exporting orders: 120 000 rows, 3.5 s`, and at the end
+`exported 1 204 331 rows to orders.csv (212 MiB)`. `database_cancel`
+stops the export of the focused grid or table, else the window's
+newest. One export of each grid session or table at a time, any number
+at once; the session closes when its export ends.
+
+| Format | Written as |
+|---|---|
+| CSV | RFC 4180, CRLF, a header; NULL empty, empty text `""`, as `COPY … CSV` reads |
+| TSV | PostgreSQL `COPY` text: a header, NULL `\N`, tab, line breaks and backslash escaped |
+| JSON | An array of objects, one per line; JSONL one object per line |
+| SQL | `INSERT` of 100 rows each, names quoted in the connection's dialect |
+
+Numbers stay numbers in JSON only when a double reads them exactly
+(integers up to 2^53), else they are strings; JSON columns nest,
+compacted; binary is base64 in JSON, `\x` hex in CSV and TSV (what
+`COPY` reads into `bytea`), a literal in SQL. Repeated column names
+are refused for JSON and SQL, whose keys and columns they are.
+
+SQL needs one table: the selected one, else the table every column of
+the result comes from, else `SQL export needs every column from one
+table; CSV, TSV and JSON take any query`. Generated columns are left
+out; PostgreSQL identity `ALWAYS` columns add `OVERRIDING SYSTEM
+VALUE`. The schema is kept on PostgreSQL and for an attached SQLite
+file, left out on MySQL, whose dump goes into the database chosen.
 
 ## Schema tree
 

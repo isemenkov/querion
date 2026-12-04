@@ -2724,6 +2724,7 @@ impl Editor {
             | PromptKind::DatabaseFile
             | PromptKind::Statement(_)
             | PromptKind::ContainerUser
+            | PromptKind::ExportPath
             | PromptKind::FormField(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
@@ -2771,6 +2772,11 @@ impl Editor {
             PromptKind::DatabaseQuestion => {
                 self.window.prompt = None;
                 self.answer_database_question(yes_key(press));
+                Ok(())
+            }
+            PromptKind::ExportReplace => {
+                self.window.prompt = None;
+                self.answer_export_replace(yes_key(press));
                 Ok(())
             }
             PromptKind::DatabaseRollback(then) => {
@@ -3383,6 +3389,7 @@ impl Editor {
             PromptKind::Statement(session) => self.accept_statement(*session, line),
             PromptKind::FormField(field) => self.accept_field(*field, line),
             PromptKind::ContainerUser => self.accept_container_user(line),
+            PromptKind::ExportPath => self.accept_export_path(line),
             PromptKind::FormSecret(_) => {}
             PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
             PromptKind::Search(kind) => {
@@ -3405,7 +3412,8 @@ impl Editor {
             | PromptKind::DiscardForm
             | PromptKind::RemoveConnection { .. }
             | PromptKind::DatabaseQuestion
-            | PromptKind::DatabaseRollback(_) => {
+            | PromptKind::DatabaseRollback(_)
+            | PromptKind::ExportReplace => {
                 prompt::remember(&mut self.history, line);
                 return self.run_typed(line, now);
             }

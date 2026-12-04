@@ -6,8 +6,8 @@ use std::path::{self, Path};
 use std::time::Duration;
 
 use glyph_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
-    Sql, Transaction, fit_row, row_weight,
+    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
+    RunId, Sql, Table, Transaction, fit_row, row_weight,
 };
 use glyph_sql::{Dialect, controls_transaction};
 use rusqlite::config::DbConfig;
@@ -16,6 +16,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Rows, Statement};
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop, Value};
 use crate::session::{Mail, Mailbox};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -71,6 +72,12 @@ pub(crate) fn serve(path: &Path, access: Access, mailbox: &Mailbox) {
             Mail::Schema { run, read } => {
                 let found = crate::introspect::sqlite::read(&connection, &read);
                 crate::introspect::answer(mailbox, run, found);
+                mailbox.next()
+            }
+            Mail::Export { run, export } => {
+                if let (Some(message), _) = export_rows(&connection, mailbox, run, &export) {
+                    mailbox.end(run, &message);
+                }
                 mailbox.next()
             }
             Mail::More(_) | Mail::Cancel(_) | Mail::CloseRun(_) | Mail::Lose(_) | Mail::Close => {
@@ -223,6 +230,103 @@ fn execute_in(
             None => return answers.cancelled(),
         };
     }
+}
+
+/// Writes a query's rows, read in one statement, to the export's file.
+fn export_rows(connection: &Connection, mailbox: &Mailbox, run: RunId, export: &Export) -> Ended {
+    let mut answers = Answers::new(mailbox, run);
+    let sql = export.sql.0.as_str();
+    if !export::is_query(sql, Dialect::Sqlite) {
+        return answers.failed(Error::new(ONLY_QUERIES));
+    }
+    let stop = |err: &rusqlite::Error| {
+        if is_interrupt(err) {
+            Stop::Cancelled
+        } else {
+            Stop::Failed(error_of(err, sql))
+        }
+    };
+    let done = answers.timed(|| {
+        let mut statement = prepare(connection, sql).map_err(Stop::Failed)?;
+        let width = statement.column_count();
+        if width == 0 || !statement.readonly() {
+            return Err(Stop::Failed(Error::new(ONLY_QUERIES)));
+        }
+        let columns = columns(&statement);
+        let table = export::table(export, &columns).map_err(Stop::Failed)?;
+        let generated = match &table {
+            Some(table) => generated(connection, table).map_err(|err| stop(&err))?,
+            None => Generated::default(),
+        };
+        let into = Insert {
+            table: table.as_ref(),
+            generated: &generated,
+            dialect: Dialect::Sqlite,
+        };
+        let mut writing =
+            export::Run::start(mailbox, run, export, &columns, into).map_err(Stop::Failed)?;
+        let classes: Vec<Class> = columns.iter().map(|column| column.class).collect();
+        let mut rows = statement.raw_query();
+        while let Some(row) = rows.next().map_err(|err| stop(&err))? {
+            let values = classes
+                .iter()
+                .enumerate()
+                .map(|(n, class)| Ok(value(row.get_ref(n)?, *class)))
+                .collect::<rusqlite::Result<Vec<Value<'_>>>>()
+                .map_err(|err| stop(&err))?;
+            writing.row(&values)?;
+        }
+        drop(rows);
+        writing.look()?;
+        writing.finish().map_err(Stop::Failed)
+    });
+    match done {
+        Some(Ok(written)) => answers.exported(written),
+        Some(Err(Stop::Failed(error))) => answers.failed(error),
+        Some(Err(Stop::Cancelled)) | None => answers.cancelled(),
+    }
+}
+
+/// The generated columns of a table: `table_xinfo` marks them hidden as
+/// 2, virtual, or 3, stored.
+fn generated(connection: &Connection, table: &Table) -> rusqlite::Result<Generated> {
+    let schema = table.schema.as_deref().unwrap_or("main");
+    let mut statement =
+        connection.prepare("SELECT name, hidden FROM pragma_table_xinfo(?1, ?2)")?;
+    let found = statement.query_map((&table.name, schema), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut generated = Generated::default();
+    for column in found {
+        let (name, hidden) = column?;
+        if matches!(hidden, 2 | 3) {
+            generated.generated.insert(name);
+        }
+    }
+    Ok(generated)
+}
+
+/// A value whole, of its own type whatever the column declares.
+fn value(value: ValueRef<'_>, class: Class) -> Value<'_> {
+    match (value, class) {
+        (ValueRef::Null, _) => Value::Null,
+        (ValueRef::Integer(0), Class::Bool) => Value::Bool(false),
+        (ValueRef::Integer(1), Class::Bool) => Value::Bool(true),
+        (ValueRef::Integer(value), _) => Value::Number(value.to_string().into()),
+        (ValueRef::Real(value), _) => Value::Number(real_text(value).into()),
+        (ValueRef::Text(text), Class::Json) => Value::Json(String::from_utf8_lossy(text)),
+        (ValueRef::Text(text), _) => Value::Text(String::from_utf8_lossy(text)),
+        (ValueRef::Blob(bytes), _) => Value::Bytes(bytes.into()),
+    }
+}
+
+/// A float as the shortest text that reads back as it; an infinity as a
+/// number too large, which SQLite reads as one.
+fn real_text(value: f64) -> String {
+    if value.is_infinite() {
+        return if value > 0.0 { "9e999" } else { "-9e999" }.to_owned();
+    }
+    format!("{value:?}")
 }
 
 fn failed_by(answers: &Answers<'_>, err: &rusqlite::Error, sql: &str) -> Ended {

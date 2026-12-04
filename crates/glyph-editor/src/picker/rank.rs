@@ -162,6 +162,7 @@ fn ranked_on(
         | PickerKind::ServerMessages
         | PickerKind::Passwords
         | PickerKind::Containers { .. }
+        | PickerKind::ExportFormat
         | PickerKind::Connections { .. }
         | PickerKind::Bind
         | PickerKind::ConnectionForm { .. } => Config::DEFAULT,

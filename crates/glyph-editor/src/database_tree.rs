@@ -429,7 +429,7 @@ pub(crate) fn quoted_name(name: &str, dialect: Dialect) -> String {
 }
 
 /// `schema.name` or `name`, quoted where needed.
-fn qualified(schema: Option<&str>, name: &str, dialect: Dialect) -> String {
+pub(crate) fn qualified(schema: Option<&str>, name: &str, dialect: Dialect) -> String {
     match schema {
         Some(schema) => format!(
             "{}.{}",
@@ -1154,6 +1154,12 @@ impl Editor {
         } else {
             "this project's connections shown"
         });
+    }
+
+    /// The table or view of the focused Database panel's selected row,
+    /// with its connection and schema.
+    pub(crate) fn tree_selected_table(&self) -> Option<(String, Option<String>, String)> {
+        self.selected_table()
     }
 
     /// The table or view of the selected row, with its connection and

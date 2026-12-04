@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use glyph_config::Language;
 use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
-use glyph_db_protocol::{AskId, KeyringItem, RunId, SessionId, Sql};
+use glyph_db_protocol::{Access, AskId, Export, KeyringItem, RunId, SessionId, Sql};
 use glyph_git::{ObjectId, Order, Repo, SyncCommand};
 use glyph_syntax::{Grammar, Tree};
 
@@ -432,6 +432,7 @@ pub enum Request {
     DatabaseOpen {
         session: SessionId,
         path: PathBuf,
+        access: Access,
     },
     /// Open a connection of `databases.toml` in the database helper.
     DatabaseConnect {
@@ -469,6 +470,22 @@ pub enum Request {
         session: SessionId,
         run: RunId,
         read: glyph_db_protocol::SchemaRead,
+    },
+    /// Write the rows of a query to a file, in a session that runs
+    /// nothing else; answered with `FromHelper::Exporting`, then
+    /// `Exported`, `Failed` or `Cancelled`.
+    DatabaseExport {
+        session: SessionId,
+        run: RunId,
+        export: Export,
+    },
+    /// Where on this machine the file an export is typed to goes: `~`
+    /// read, a relative path from `base`, else from home. Answered with
+    /// `Editor::export_path_checked` and `id`.
+    DatabaseExportPath {
+        id: u64,
+        path: PathBuf,
+        base: Option<PathBuf>,
     },
     /// Read the run's next page.
     DatabaseMore {

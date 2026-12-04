@@ -367,6 +367,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseOpen { path, .. } => Shown::Label(opening(path, None)),
         Request::DatabaseConnect { connection, .. } => Shown::Label(connecting(&connection.name)),
         Request::DatabaseRun { .. } => label("running the statement"),
+        Request::DatabaseExport { .. } => label("exporting rows"),
         Request::DatabaseMore { .. } => label("reading rows"),
         Request::DatabaseSchema { .. } => label("reading the schema"),
         Request::DatabasePasswords
@@ -376,6 +377,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseDockerList { .. } => label("listing containers"),
         Request::DatabaseDockerAccount { .. } => label("reading the container"),
         Request::DatabaseEnv { .. } => label("reading .env"),
+        Request::DatabaseExportPath { .. } => label("checking the export path"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
         Request::Paste { .. }

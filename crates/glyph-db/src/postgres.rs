@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use glyph_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId,
-    Server, Sql, fit_row, row_weight,
+    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
+    RunId, Server, Sql, Table, fit_row, row_weight,
 };
 use glyph_sql::{Action, Dialect, action, controls_transaction, statements};
 use tokio::runtime::{Builder, Runtime};
@@ -25,6 +25,7 @@ use tokio_postgres::types::{Kind, Type};
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop, Value};
 use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
 use crate::session::{IDLE, Look, Mail, Mailbox};
 use crate::sqlite::{OPEN, OUTSIDE};
@@ -36,6 +37,14 @@ use stream::Transaction;
 /// for good; the encoding is the one the driver reads.
 const BEGIN: &str = "BEGIN READ ONLY; SET LOCAL client_encoding = 'UTF8'; SELECT 1";
 const CURSOR: &str = "\"glyph cursor\"";
+/// An export's transaction: the rows and the table's columns are read in
+/// one snapshot, and `bytea` comes as hex.
+const EXPORT_BEGIN: &str = "BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ; \
+     SET LOCAL client_encoding = 'UTF8'; SET LOCAL bytea_output = 'hex'; SELECT 1";
+/// Rows an export fetches at once, fewer when they are heavy.
+const EXPORT_FETCH: usize = 1000;
+/// The bytes of values an export's fetch is kept near.
+const EXPORT_WEIGHT: usize = 8 * 1024 * 1024;
 /// How long the end of a transaction is waited for.
 const END_WAIT: Duration = Duration::from_secs(30);
 /// How long a statement being stopped holds up a closing session, and a
@@ -211,6 +220,11 @@ impl Session<'_> {
                         return;
                     }
                 }
+                Event::Mail(Mail::Export { run, export }) => match self.export(run, &export) {
+                    After::Next => {}
+                    After::Take(mail) => next = Some(mail),
+                    After::Close => return,
+                },
                 Event::Mail(Mail::Commit(to)) => self.set_commit(to),
                 Event::Mail(Mail::Lose(reason)) if self.live.is_some() => self.lose(reason),
                 Event::Mail(_) | Event::Idle => {}
@@ -355,6 +369,62 @@ impl Session<'_> {
             .block_on(crate::introspect::postgres::read(&live.client, read));
         crate::introspect::answer(self.mailbox, run, found);
         true
+    }
+
+    /// Writes a query's rows to the export's file, in a read-only
+    /// transaction of its own.
+    fn export(&mut self, run: RunId, export: &Export) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        let sql = export.sql.0.as_str();
+        if let Some(error) = refusal(sql, true) {
+            return tell(answers.failed(error));
+        }
+        if action(sql) != Action::Query {
+            return tell(answers.failed(Error::new(ONLY_QUERIES)));
+        }
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        let mut begun = Begun::No;
+        let written = self.timed(&mut answers, async |client| {
+            begun = Begun::Sent;
+            client
+                .batch_execute(EXPORT_BEGIN)
+                .await
+                .map_err(|err| Fault::of(&err, 0))?;
+            begun = Begun::Yes;
+            write_export(client, mailbox, run, export).await
+        });
+        let ended = match written {
+            Ok(written) => answers.exported(written),
+            Err(ended) => *ended,
+        };
+        match self.finish(begun, false, None) {
+            Finished::Ok | Finished::Refused(_) => tell(ended),
+            Finished::Left => {
+                tell(answers.failed(Error::new(LEFT)));
+                self.live = None;
+                mailbox.closed(LEFT.to_owned());
+                After::Close
+            }
+            Finished::Lost(reason) => {
+                let after = tell(ended);
+                self.lose(reason);
+                after
+            }
+        }
     }
 
     /// Runs a statement and serves its pages until it ends.
@@ -783,6 +853,158 @@ impl Fault {
             stopped: false,
         }
     }
+}
+
+impl Fault {
+    fn stop(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled => Self {
+                error: Error::new("cancelled"),
+                stopped: true,
+            },
+            Stop::Failed(error) => Self::own(error),
+        }
+    }
+}
+
+/// Reads a query's rows through a cursor, a fetch at a time, into the
+/// export's file; the rows and bytes written.
+async fn write_export(
+    client: &Client,
+    mailbox: &Mailbox,
+    run: RunId,
+    export: &Export,
+) -> Result<(u64, u64), Fault> {
+    let sql = export.sql.0.as_str();
+    let statement = client
+        .prepare(sql)
+        .await
+        .map_err(|err| Fault::of(&err, 0))?;
+    if !statement.params().is_empty() {
+        let error = "the statement has parameters without values";
+        return Err(Fault::own(Error::new(error)));
+    }
+    let columns = columns(client, statement.columns()).await?;
+    drop(statement);
+    if columns.is_empty() {
+        return Err(Fault::own(Error::new(ONLY_QUERIES)));
+    }
+    let table = export::table(export, &columns).map_err(Fault::own)?;
+    let generated = match &table {
+        Some(table) => generated(client, table).await?,
+        None => Generated::default(),
+    };
+    let into = Insert {
+        table: table.as_ref(),
+        generated: &generated,
+        dialect: Dialect::Postgres,
+    };
+    let mut writing =
+        export::Run::start(mailbox, run, export, &columns, into).map_err(Fault::own)?;
+    let declare = format!("DECLARE {CURSOR} NO SCROLL CURSOR FOR ");
+    client
+        .batch_execute(&format!("{declare}{sql}"))
+        .await
+        .map_err(|err| Fault::of(&err, declare.len()))?;
+    let classes: Vec<Class> = columns.iter().map(|column| column.class).collect();
+    let mut count = EXPORT_FETCH;
+    loop {
+        let stream = client
+            .simple_query_raw(&fetch(count))
+            .await
+            .map_err(|err| Fault::of(&err, 0))?;
+        let mut stream = pin!(stream);
+        let (mut got, mut weight) = (0, 0);
+        while let Some(message) = stream.next().await {
+            let SimpleQueryMessage::Row(row) = message.map_err(|err| Fault::of(&err, 0))? else {
+                continue;
+            };
+            got += 1;
+            let values = classes
+                .iter()
+                .enumerate()
+                .map(|(n, class)| {
+                    let text = row.try_get(n)?;
+                    weight += text.map_or(0, str::len);
+                    Ok(export_value(text, *class))
+                })
+                .collect::<Result<Vec<Value<'_>>, tokio_postgres::Error>>()
+                .map_err(|err| Fault::of(&err, 0))?;
+            writing.row(&values).map_err(Fault::stop)?;
+        }
+        writing.look().map_err(Fault::stop)?;
+        if got < count {
+            break;
+        }
+        count = (EXPORT_WEIGHT / (weight / got).max(1)).clamp(1, EXPORT_FETCH);
+    }
+    writing.finish().map_err(Fault::own)
+}
+
+/// A value of the server's text, as its column's class reads it.
+fn export_value(text: Option<&str>, class: Class) -> Value<'_> {
+    let Some(text) = text else {
+        return Value::Null;
+    };
+    match (class, text) {
+        (Class::Number, _) => Value::Number(text.into()),
+        (Class::Bool, "t") => Value::Bool(true),
+        (Class::Bool, "f") => Value::Bool(false),
+        (Class::Json, _) => Value::Json(text.into()),
+        (Class::Binary, _) => export::hex_bytes(text).map_or_else(
+            || Value::Text(text.into()),
+            |bytes| Value::Bytes(bytes.into()),
+        ),
+        _ => Value::Text(text.into()),
+    }
+}
+
+/// The columns of a table an `INSERT` cannot give values: generated
+/// ones from PostgreSQL 12, identities always generated from 10.
+async fn generated(client: &Client, table: &Table) -> Result<Generated, Fault> {
+    let fault = |err: tokio_postgres::Error| Fault::of(&err, 0);
+    let version: i32 = client
+        .query_one(
+            "SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.int4",
+            &[],
+        )
+        .await
+        .map_err(fault)?
+        .get(0);
+    let generated = if version >= 120_000 {
+        "a.attgenerated OPERATOR(pg_catalog.<>) ''"
+    } else {
+        "false"
+    };
+    let identity = if version >= 100_000 {
+        "a.attidentity OPERATOR(pg_catalog.=) 'a'"
+    } else {
+        "false"
+    };
+    let sql = format!(
+        "SELECT a.attname::pg_catalog.text, {generated}, {identity} \
+         FROM pg_catalog.pg_attribute a \
+         WHERE a.attrelid OPERATOR(pg_catalog.=) (CASE WHEN $1::pg_catalog.text IS NULL \
+         THEN pg_catalog.quote_ident($2::pg_catalog.text) \
+         ELSE pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text) END\
+         )::pg_catalog.regclass \
+         AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped"
+    );
+    let rows = client
+        .query(&sql, &[&table.schema, &table.name])
+        .await
+        .map_err(fault)?;
+    let mut found = Generated::default();
+    for row in rows {
+        let name: String = row.try_get(0).map_err(fault)?;
+        if row.try_get(1).map_err(fault)? {
+            found.generated.insert(name.clone());
+        }
+        if row.try_get(2).map_err(fault)? {
+            found.identity.insert(name);
+        }
+    }
+    Ok(found)
 }
 
 /// Why a statement is not sent.

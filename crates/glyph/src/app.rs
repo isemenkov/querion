@@ -675,6 +675,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::Statement(_)
         | PromptKind::Answer
         | PromptKind::ContainerUser
+        | PromptKind::ExportPath
         | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -691,7 +692,8 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::DiscardForm
         | PromptKind::RemoveConnection { .. }
         | PromptKind::DatabaseQuestion
-        | PromptKind::DatabaseRollback(_) => false,
+        | PromptKind::DatabaseRollback(_)
+        | PromptKind::ExportReplace => false,
     }
 }
 
@@ -768,6 +770,11 @@ enum Outcome {
     },
     /// A console file made, or why not.
     ConsoleMade(Result<PathBuf, String>),
+    /// Where an export goes and whether a file is there, for check `id`.
+    ExportPath {
+        id: u64,
+        checked: Result<(PathBuf, bool), String>,
+    },
     /// A project's `.env` read for the connection form `id`, or why not.
     EnvRead {
         id: u64,
@@ -940,6 +947,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::DatabasesMade(_)
         | Outcome::DatabasesEdited { .. }
         | Outcome::ConsoleMade(_)
+        | Outcome::ExportPath { .. }
         | Outcome::EnvRead { .. }
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
@@ -1474,6 +1482,7 @@ impl App {
                 self.requests();
                 self.redraw_soon();
             }
+            Outcome::ExportPath { id, checked } => self.editor.export_path_checked(id, checked),
             Outcome::DatabasesMade(made) | Outcome::ConsoleMade(made) => {
                 self.databases_made(made);
                 self.requests();
@@ -1856,6 +1865,24 @@ impl App {
         let started = self.workers.blocking(
             move || Outcome::DatabasesMade(config_files::make_databases(&dir)),
             |message| Outcome::DatabasesMade(Err(message)),
+        );
+        if let Err(message) = started {
+            self.editor.set_message(message);
+        }
+    }
+
+    /// Looks up on a worker where the export typed as `path` goes.
+    fn check_export_path(&mut self, id: u64, path: PathBuf, base: Option<PathBuf>) {
+        let home = env::var_os("HOME");
+        let started = self.workers.blocking(
+            move || Outcome::ExportPath {
+                id,
+                checked: paths::export_target(&path, base.as_deref(), home.as_deref()),
+            },
+            move |message| Outcome::ExportPath {
+                id,
+                checked: Err(message),
+            },
         );
         if let Err(message) = started {
             self.editor.set_message(message);
@@ -3280,9 +3307,13 @@ impl App {
                     }
                     self.git_log.request(&self.workers, request);
                 }
+                Request::DatabaseExportPath { id, path, base } => {
+                    self.check_export_path(id, path, base);
+                }
                 request @ (Request::DatabaseOpen { .. }
                 | Request::DatabaseConnect { .. }
                 | Request::DatabaseRun { .. }
+                | Request::DatabaseExport { .. }
                 | Request::DatabaseSchema { .. }
                 | Request::DatabaseSetCommit { .. }
                 | Request::DatabaseMore { .. }

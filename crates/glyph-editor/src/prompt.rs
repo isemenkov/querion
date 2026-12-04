@@ -138,6 +138,11 @@ pub enum PromptKind {
     /// Whether to roll back an open transaction to go on: `y` does what
     /// waited, any other key keeps the transaction.
     DatabaseRollback(crate::database_console::RollbackThen),
+    /// The file `database_export` writes, on this machine.
+    ExportPath,
+    /// Whether the export replaces the file there: `y` replaces it, any
+    /// other key exports nothing.
+    ExportReplace,
 }
 
 impl PromptKind {
@@ -157,7 +162,8 @@ impl PromptKind {
             | Self::Secret
             | Self::FormField(_)
             | Self::ContainerUser
-            | Self::FormSecret(_) => true,
+            | Self::FormSecret(_)
+            | Self::ExportPath => true,
             Self::Quit { .. }
             | Self::Recover
             | Self::FileQuestion
@@ -171,7 +177,8 @@ impl PromptKind {
             | Self::DiscardForm
             | Self::RemoveConnection { .. }
             | Self::DatabaseQuestion
-            | Self::DatabaseRollback(_) => false,
+            | Self::DatabaseRollback(_)
+            | Self::ExportReplace => false,
         }
     }
 }

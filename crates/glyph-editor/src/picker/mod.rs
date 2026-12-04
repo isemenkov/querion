@@ -104,6 +104,8 @@ pub enum PickerKind {
     ServerMessages,
     /// The database passwords in the keyring, to delete one.
     Passwords,
+    /// The formats `database_export` writes.
+    ExportFormat,
     /// The connections of `databases.toml`, for `pick`: those of the
     /// project and the shared ones, or `all`.
     Connections { all: bool, pick: ConnectionPick },
@@ -232,6 +234,10 @@ const CONTAINERS: [Column; 5] = [
     Column::up_to(12).named("health"),
     Column::up_to(16).named("context"),
 ];
+const EXPORT_FORMATS: [Column; 2] = [
+    Column::up_to(8).named("format"),
+    Column::fill(Cut::Right).named("written as"),
+];
 const CONNECTIONS: [Column; 4] = [
     Column::up_to(32).named("name"),
     Column::up_to(12).named("engine"),
@@ -319,6 +325,7 @@ impl PickerKind {
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
+            Self::ExportFormat => &EXPORT_FORMATS,
             Self::Connections { all: false, .. } => &CONNECTIONS,
             Self::Connections { all: true, .. } | Self::Bind => &ALL_CONNECTIONS,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
@@ -352,6 +359,7 @@ impl PickerKind {
             | Self::ServerMessages
             | Self::Passwords
             | Self::Containers { .. }
+            | Self::ExportFormat
             | Self::Connections { .. }
             | Self::Bind
             | Self::ConnectionForm { .. }
@@ -388,6 +396,7 @@ impl PickerKind {
             Self::ServerMessages => "server-messages",
             Self::Passwords => "passwords",
             Self::Containers { .. } => "containers",
+            Self::ExportFormat => "export-formats",
             Self::Connections { .. } => "connections",
             Self::Bind => "bind",
             Self::ConnectionForm { .. } => "connection-form",

@@ -155,6 +155,8 @@ pub(crate) enum Purpose {
     Tree,
     /// A table's rows the tree opened in a grid, closed with it.
     Rows,
+    /// An export's own, read-only, closed when it ends.
+    Export,
 }
 
 /// A connection to a database.
@@ -174,6 +176,8 @@ pub(crate) struct Session {
     /// Where its connection was when it opened.
     place: Option<Place>,
     pub(crate) purpose: Purpose,
+    /// The SQLite file it was opened by path from.
+    pub(crate) file: Option<PathBuf>,
 }
 
 impl Session {
@@ -298,6 +302,24 @@ impl Run {
     pub(crate) fn is_busy(&self) -> bool {
         self.state == State::Reading && self.document.is_none()
     }
+
+    pub(crate) fn sql(&self) -> &str {
+        &self.sql
+    }
+
+    /// The table every column of the result is of, when there is one.
+    pub(crate) fn common_table(&self) -> Option<String> {
+        let columns = self.columns.as_ref()?;
+        let first = columns.first()?.origin.as_ref()?;
+        columns
+            .iter()
+            .all(|column| {
+                column.origin.as_ref().is_some_and(|origin| {
+                    origin.schema == first.schema && origin.table == first.table
+                })
+            })
+            .then(|| first.table.clone())
+    }
 }
 
 /// The directory `tab` listed for the file prompt.
@@ -342,6 +364,7 @@ pub(crate) struct DatabaseState {
     pub(crate) tree: crate::database_tree::TreeState,
     pub(crate) complete: crate::schema_complete::CompleteState,
     pub(crate) docker: docker::DockerState,
+    pub(crate) export: crate::database_export::ExportState,
 }
 
 /// A change to `databases.toml` being written.
@@ -425,6 +448,7 @@ impl DatabaseState {
             dialect: new.dialect,
             place,
             purpose: new.purpose,
+            file: None,
         });
         id
     }
@@ -675,7 +699,14 @@ impl Editor {
             dialect: Dialect::Sqlite,
             purpose: Purpose::User,
         });
-        self.requests.push(Request::DatabaseOpen { session, path });
+        if let Some(open) = self.database.session_mut(session) {
+            open.file = Some(path.clone());
+        }
+        self.requests.push(Request::DatabaseOpen {
+            session,
+            path,
+            access: Access::default(),
+        });
     }
 
     /// The connections of `databases.toml`.
@@ -1555,6 +1586,10 @@ impl Editor {
     /// statements dropped, or of the focused result, else the newest one
     /// that is busy.
     fn cancel_statement(&mut self) {
+        if let Some(run) = self.export_to_cancel(true) {
+            self.requests.push(Request::DatabaseCancel { run });
+            return;
+        }
         let document = self.focused_view().document;
         if let Some(binding) = self.database.console.bindings.get_mut(&document) {
             let dropped = std::mem::take(&mut binding.queue).len();
@@ -1568,7 +1603,7 @@ impl Editor {
             match out {
                 Some(run) => self.requests.push(Request::DatabaseCancel { run }),
                 None if dropped > 0 => self.set_message("the statements left were dropped"),
-                None => self.set_message("no statement is running"),
+                None => self.nothing_to_cancel(),
             }
             return;
         }
@@ -1582,6 +1617,14 @@ impl Editor {
                 .map(|(&id, _)| id)
         };
         match focused.or_else(busy) {
+            Some(run) => self.requests.push(Request::DatabaseCancel { run }),
+            None => self.nothing_to_cancel(),
+        }
+    }
+
+    /// No statement runs: the newest export of the window stops, if any.
+    fn nothing_to_cancel(&mut self) {
+        match self.export_to_cancel(false) {
             Some(run) => self.requests.push(Request::DatabaseCancel { run }),
             None => self.set_message("no statement is running"),
         }
@@ -1638,6 +1681,7 @@ impl Editor {
 
     /// `database_restart`.
     fn restart_database(&mut self) {
+        self.exports_ended("the database helper was stopped");
         self.database.end_all("the database helper was stopped");
         self.tree_reset();
         self.database_questions_end(None);
@@ -1649,6 +1693,7 @@ impl Editor {
     /// Every connection closes as the project is left.
     pub(crate) fn leave_databases(&mut self) {
         self.window.form = None;
+        self.exports_ended("the project was left");
         for session in self.database.end_all("the project was left") {
             self.requests.push(Request::DatabaseClose {
                 session: session.id,
@@ -1664,6 +1709,7 @@ impl Editor {
     /// The helper ended: every connection and run ends with `message`.
     pub fn database_ended(&mut self, message: &str) {
         self.keyring_ended();
+        self.exports_ended(message);
         self.database.end_all(message);
         self.tree_reset();
         self.database_questions_end(None);
@@ -1696,7 +1742,10 @@ impl Editor {
     }
 
     fn helper_message(&mut self, message: FromHelper) {
-        if self.test_message(&message) || self.tree_message(&message) {
+        if self.test_message(&message)
+            || self.tree_message(&message)
+            || self.export_message(&message)
+        {
             return;
         }
         match message {
@@ -1705,7 +1754,9 @@ impl Editor {
             | FromHelper::Definition { .. }
             | FromHelper::Names { .. }
             | FromHelper::Catalog { .. }
-            | FromHelper::ContainerPassword { .. } => {}
+            | FromHelper::ContainerPassword { .. }
+            | FromHelper::Exporting { .. }
+            | FromHelper::Exported { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
             FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
             FromHelper::State {
@@ -1913,7 +1964,7 @@ impl Editor {
     }
 
     /// A message in the window, or the active one once that is closed.
-    fn say_in(&mut self, window: WindowId, text: String) {
+    pub(crate) fn say_in(&mut self, window: WindowId, text: String) {
         if self
             .in_window(window, |editor| editor.set_message(text.clone()))
             .is_none()

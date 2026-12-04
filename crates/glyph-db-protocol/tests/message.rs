@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use glyph_db_protocol::{
     Access, Address, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
-    Docker, ERROR_LIMIT, Error, FilePath, FromHelper, KeyringDocker, KeyringItem, MAX_FRAME,
-    NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT,
-    TYPE_LIMIT, Target, TlsMode, ToHelper, Transaction, Tunnel, Way, decode, encode, encode_wiped,
-    fit_row, row_weight,
+    Docker, ERROR_LIMIT, Error, Export, FilePath, Format, FromHelper, KeyringDocker, KeyringItem,
+    MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql,
+    TEXT_LIMIT, TYPE_LIMIT, Table, Target, TlsMode, ToHelper, Transaction, Tunnel, Way, decode,
+    encode, encode_wiped, fit_row, row_weight,
 };
 use proptest::prelude::*;
 use zeroize::Zeroizing;
@@ -141,6 +141,20 @@ fn every_message_round_trips() {
             run,
             sql: Sql("select '😀\n\"'".to_owned()),
         },
+        ToHelper::Export {
+            session,
+            run,
+            export: Export {
+                sql: Sql("select 1".to_owned()),
+                format: Format::Sql,
+                path: PathBuf::from(OsString::from_vec(b"/tmp/\xff.sql".to_vec())),
+                replace: true,
+                table: Some(Table {
+                    schema: Some("public".to_owned()),
+                    name: "orders".to_owned(),
+                }),
+            },
+        },
         ToHelper::More { run },
         ToHelper::Cancel { run },
         ToHelper::CloseRun { run },
@@ -182,6 +196,18 @@ fn every_message_round_trips() {
             elapsed_us: 12,
         },
         FromHelper::Cancelled { run },
+        FromHelper::Exporting {
+            run,
+            rows: 1,
+            bytes: 2,
+            elapsed_us: 3,
+        },
+        FromHelper::Exported {
+            run,
+            rows: 3,
+            bytes: 4,
+            elapsed_us: 5,
+        },
         FromHelper::State {
             session,
             transaction: Transaction::Failed,
@@ -564,4 +590,13 @@ fn what_is_not_hexadecimal_is_no_answer() {
         .err()
         .map_or_default(|err| err.to_string());
     assert!(err.contains("expected an answer"), "{err}");
+}
+
+#[test]
+fn each_format_is_named_by_its_extension() {
+    let names: Vec<&str> = Format::ALL
+        .iter()
+        .map(|format| format.extension())
+        .collect();
+    assert_eq!(names, ["csv", "tsv", "json", "jsonl", "sql"]);
 }

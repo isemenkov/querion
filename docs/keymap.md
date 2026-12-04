@@ -264,6 +264,7 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q r` | `database_run` | Run the selected statements, else the statement under the cursor |
 | `space q R` | `database_run_all` | Run every statement of the document, stopping at the first error |
 | `space q i` | `database_statement` | Run one SQL statement in the focused console's database, else the one opened last |
+| `space q e` | `database_export` | Write the rows of the focused grid's statement, or of the table selected in the Database panel, to a file as CSV, TSV, JSON or SQL |
 | `space q n` | `database_more` | Read the next page of the result, or count pages |
 | `space q x` | `database_cancel` | Cancel the statement of the focused console or result, else the newest running one |
 | `space q p` | `database_pin` | Keep the focused result when the console runs again, or no longer |
@@ -567,6 +568,7 @@ marked *many* applies to all of them):
 | Remotes (`space g P` without upstream) | `ret` push |
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-o` every connection or the project's again, `A-b` bind / unbind, `A-n` add, `A-e` edit, `A-d` remove |
 | Bind (`space q b`) | `ret` bind to this project or unbind |
+| Export formats (`space q e`) | `ret` export in that format |
 | Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
 | Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from the project's `.env`; `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |

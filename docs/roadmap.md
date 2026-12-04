@@ -224,7 +224,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [188](plans/changes/188-database-ssh-tunnel.md) | SSH tunnels for database connections (S57) | done | 0.12.28 (untagged) |
 | [189](plans/changes/189-schema-completion.md) | Schema-aware completion in SQL consoles (S58) | done | 0.12.27 (untagged) |
 | [190](plans/changes/190-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (S59) | planned | next patch (untagged) |
-| [191](plans/changes/191-database-export.md) | Export to CSV, TSV, JSON and SQL, streamed (S60) | planned | next patch (untagged) |
+| [191](plans/changes/191-database-export.md) | Export to CSV, TSV, JSON and SQL, streamed (S60) | done | 0.12.30 (untagged) |
 | [192](plans/changes/192-activity-loader.md) | Loader at the minibuffer's right end for background work (ssh connect, files, git, language servers), loading text in views that stay empty, a host that does not answer named | done | 0.11.38 (untagged) |
 | [193](plans/changes/193-lsp-progress.md) | Language servers' `$/progress` (indexing, project load) in the loader, joined with the request that waits for it | done | 0.11.39 (untagged) |
 | [194](plans/changes/194-lsp-messages.md) | Language server errors shown: failed and dropped requests, crashes and server states in the minibuffer, a status bar mark, the `lsp_messages` list | done | 0.11.40 (untagged) |

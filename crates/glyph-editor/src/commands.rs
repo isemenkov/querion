@@ -444,6 +444,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(crate::server_messages::BUILTIN)
         .chain(crate::database::BUILTIN)
         .chain(crate::database_console::BUILTIN)
+        .chain(crate::database_export::BUILTIN)
         .chain(crate::database_grid::BUILTIN)
 }
 

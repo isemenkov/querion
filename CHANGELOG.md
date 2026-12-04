@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.30] - 2026-12-04 (untagged)
+
+### Added
+
+- `database_export` (`space q e`): writes the rows of the focused
+  grid's statement, or of the table selected in the Database panel, to
+  a file as CSV, TSV, JSON, JSONL or SQL `INSERT`s. The statement runs
+  again whole in a read-only session of its own, as one snapshot; the
+  file is written by the helper through a temporary file, with
+  progress in the message, and `database_cancel` stops it.
+
 ## [0.12.29] - 2026-12-04 (untagged)
 
 ### Added

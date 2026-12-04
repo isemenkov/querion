@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Access, AskId, Commit, Error, FromHelper, KeyringItem, Of, RunId, SchemaRead, SessionId, Sql,
-    Target, ToHelper, Transaction, Way, encode,
+    Access, AskId, Commit, Error, Export, FromHelper, KeyringItem, Of, RunId, SchemaRead,
+    SessionId, Sql, Target, ToHelper, Transaction, Way, encode,
 };
 
 use crate::secret::Password;
@@ -65,6 +65,11 @@ pub(crate) enum Mail {
     Schema {
         run: RunId,
         read: Box<SchemaRead>,
+    },
+    /// Write a query's rows to a file.
+    Export {
+        run: RunId,
+        export: Box<Export>,
     },
     More(RunId),
     Cancel(RunId),
@@ -591,6 +596,14 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             ToHelper::Schema { session, run, read } => {
                 let read = Box::new(read);
                 self.start_run(session, run, Mail::Schema { run, read });
+            }
+            ToHelper::Export {
+                session,
+                run,
+                export,
+            } => {
+                let export = Box::new(export);
+                self.start_run(session, run, Mail::Export { run, export });
             }
             ToHelper::More { run } => self.tell(run, Mail::More(run)),
             ToHelper::Cancel { run } => {

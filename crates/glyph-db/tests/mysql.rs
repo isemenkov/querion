@@ -45,7 +45,7 @@ fn opened(helper: &mut Helper, server: Server) -> String {
 }
 
 /// A helper and a session open as `root` with the test's database.
-fn session(my: &Mysql) -> (TestDir, Helper) {
+pub(crate) fn session(my: &Mysql) -> (TestDir, Helper) {
     let home = TestDir::new();
     let mut helper = helper_in(home.path());
     let user = my.user("glyph", PASSWORD, "");

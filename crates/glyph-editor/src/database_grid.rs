@@ -1191,7 +1191,7 @@ fn cell_markup(cell: &Cell, class: Class) -> Markup {
 }
 
 /// `12 bytes`, `64 KiB`, `3.5 MiB`.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     const KIB: u64 = 1024;
     match bytes {
         0..KIB => format!("{bytes} bytes"),
