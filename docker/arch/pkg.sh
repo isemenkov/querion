@@ -21,25 +21,25 @@ namcap PKGBUILD
 BUILDDIR=/tmp/build SRCDEST=/tmp/src PKGDEST="$out" \
   makepkg --syncdeps --cleanbuild --noconfirm
 
-pkg=$(ls "$out"/glyph-git-[0-9]*.pkg.tar.zst)
+pkg=$(ls "$out"/querion-git-[0-9]*.pkg.tar.zst)
 echo "== namcap $(basename "$pkg")"
 namcap "$pkg"
 
 sudo pacman -U --noconfirm "$pkg"
 echo "== desktop-file-validate"
-desktop-file-validate /usr/share/applications/glyph.desktop
+desktop-file-validate /usr/share/applications/querion.desktop
 
 status=0
-glyph --bogus 2>/tmp/start.err || status=$?
-if [ "$status" -ne 2 ] || ! grep -qx 'usage: glyph \[--\] \[FILE\]' /tmp/start.err; then
-  echo "the installed glyph did not start: exit $status" >&2
+querion --bogus 2>/tmp/start.err || status=$?
+if [ "$status" -ne 2 ] || ! grep -qx 'usage: querion \[--\] \[FILE\]' /tmp/start.err; then
+  echo "the installed querion did not start: exit $status" >&2
   cat /tmp/start.err >&2
   exit 1
 fi
-echo "== installed glyph starts: exit 2 with the usage line"
-if ! /usr/bin/glyph-db < /dev/null; then
-  echo "the installed glyph-db did not start" >&2
+echo "== installed querion starts: exit 2 with the usage line"
+if ! /usr/bin/querion-db < /dev/null; then
+  echo "the installed querion-db did not start" >&2
   exit 1
 fi
-echo "== installed glyph-db starts and ends with its stdin"
+echo "== installed querion-db starts and ends with its stdin"
 echo "== package: target/pkg/$(basename "$pkg")"

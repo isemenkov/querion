@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cuts the Seti-UI, Devicons and codicon blocks out of Symbols Nerd Font
-# Mono into crates/glyph-render/fonts. Needs curl, tar, sha256sum and docker;
+# Mono into crates/querion-render/fonts. Needs curl, tar, sha256sum and docker;
 # pyftsubset runs in a throwaway python container.
 set -euo pipefail
 
@@ -21,7 +21,7 @@ devicons_license_url=https://raw.githubusercontent.com/vorillaz/devicons/ed0c567
 devicons_license_sha256=508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-fonts="$root/crates/glyph-render/fonts"
+fonts="$root/crates/querion-render/fonts"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

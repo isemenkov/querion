@@ -1,10 +1,10 @@
-pkgname=glyph-git
-_name=glyph
+pkgname=querion-git
+_name=querion
 pkgver=0.7.3
 pkgrel=1
-pkgdesc='Modal GPU text editor for Wayland'
+pkgdesc='Graphical database client for Wayland'
 arch=(x86_64)
-url='https://github.com/isemenkov/glyph'
+url='https://github.com/isemenkov/querion'
 license=(MIT OFL-1.1)
 depends=(glibc hicolor-icon-theme libgcc libxkbcommon vulkan-icd-loader wayland)
 makedepends=(cargo clang git)
@@ -12,7 +12,7 @@ optdepends=('git: git features'
             'vulkan-driver: GPU rendering')
 provides=("$_name")
 conflicts=("$_name")
-source=("$_name::git+https://github.com/isemenkov/glyph.git")
+source=("$_name::git+https://github.com/isemenkov/querion.git")
 sha256sums=('SKIP')
 # makepkg's -flto=auto turns the C parsers into GCC LTO objects that Rust's linker cannot read.
 options=(!lto)
@@ -35,7 +35,7 @@ build() {
   cd "$_name"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p glyph -p glyph-db
+  cargo build --frozen --release -p querion -p querion-db
 }
 
 check() {
@@ -44,12 +44,12 @@ check() {
   export CARGO_TARGET_DIR=target
   # The PostgreSQL and MariaDB tests start a server of their own, which
   # the build does not have; make ci runs them.
-  cargo test --frozen -p glyph-core -p glyph-config -p glyph-syntax -p glyph-git \
-    -p glyph-db-protocol -p glyph-sql -p glyph-db -- --skip postgres:: --skip mysql::
+  cargo test --frozen -p querion-core -p querion-config -p querion-syntax -p querion-git \
+    -p querion-db-protocol -p querion-sql -p querion-db -- --skip postgres:: --skip mysql::
 }
 
 package() {
   cd "$_name"
-  make install-files DESTDIR="$pkgdir" PREFIX=/usr BIN=target/release/glyph \
+  make install-files DESTDIR="$pkgdir" PREFIX=/usr BIN=target/release/querion \
     LICENSEDIR="/usr/share/licenses/$pkgname"
 }

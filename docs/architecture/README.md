@@ -1,14 +1,14 @@
-# Glyph — Architecture
+# Querion — Architecture
 
-Current design. Research in [../research/](../research/) is input only:
-its recommendations are proposals until a change plan adopts them, and
+Current design. Research (Glyph's, in [its repository](https://github.com/isemenkov/glyph/tree/master/docs/research)) is
+input only: its recommendations are proposals until a change plan adopts them, and
 items listed under "Open questions" in a topic are claims checked and
-found doubtful. Glyph is a custom-drawn GUI editor (`winit` + `wgpu`),
-not a terminal editor.
+found doubtful. Querion is a custom-drawn GUI database client (`winit` + `wgpu`),
+with a built-in modal editor; not a terminal application.
 
 | Topic | File |
 |---|---|
-| What Glyph is and is not, feature priorities | [scope.md](scope.md) |
+| What Querion is and is not, feature priorities | [scope.md](scope.md) |
 | Buffers, views, commands, keymaps, modes | [editing-model.md](editing-model.md) |
 | Rope, transactions, undo tree | [core.md](core.md) |
 | Window, GPU, text, IME, clipboard | [render.md](render.md) |

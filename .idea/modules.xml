@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/glyph.iml" filepath="$PROJECT_DIR$/.idea/glyph.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/querion.iml" filepath="$PROJECT_DIR$/.idea/querion.iml" />
     </modules>
   </component>
 </project>

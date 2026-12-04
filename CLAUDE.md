@@ -1,4 +1,4 @@
-# Glyph
+# Querion
 
 Docs index: [docs/README.md](docs/README.md). Architecture:
 [docs/architecture/](docs/architecture/README.md); status:
@@ -30,8 +30,9 @@ before the code.
 
 ## Question decisions
 
-Architecture, plans and research may be wrong (`docs/research/` is
-unverified AI discussion). On an inconsistency between docs, code
+Architecture, plans and research may be wrong (research, Querion's in
+`docs/research/` and Glyph's linked from the docs, is unverified AI
+discussion). On an inconsistency between docs, code
 contradicting a doc, or a clearly better option: stop and ask, naming
 the item, evidence and proposal. Never silently follow or silently
 change it. The fix needs approval and a plan.
@@ -52,12 +53,12 @@ changes. "yes", "go ahead" or plan approval are not enough; ask first.
 
 Never run `cargo` on the host. Use `make build|test|lint|fmt|ci`, or
 `docker compose run --rm dev <command>` for anything narrower (e.g.
-`docker compose run --rm dev cargo nextest run -p glyph-core`).
+`docker compose run --rm dev cargo nextest run -p querion-core`).
 `make pkg` builds in the project's Arch container.
 
 After building a new image, remove the project's old containers and
 replaced images (`docker compose rm -f`, `docker image prune -f
---filter label=com.docker.compose.project=glyph`); never other
+--filter label=com.docker.compose.project=querion`); never other
 projects' containers or any volume.
 
 When a task that built is finished, every time: clear the rebuildable
@@ -142,13 +143,15 @@ Each fix is its own change with a plan, flaky tests first.
 
 ## App messages
 
-Text Glyph shows or logs (status bar, prompts, config and LSP errors,
+Text Querion shows or logs (status bar, prompts, config and LSP errors,
 log lines) never refers to docs: no paths, no change numbers. Say the
 fact itself. Code comments may cite docs.
 
 ## Docs
 
-- `docs/research/` is frozen; never edit it. Current truth lives in
+- `docs/research/` is frozen; never edit it (Querion has none yet;
+  Glyph's stays in Glyph's repository). Plans imported from Glyph,
+  `docs/plans/glyph/`, are records. Current truth lives in
   `docs/architecture/`, `docs/roadmap.md`, `docs/process.md`; update
   them in the same change that affects them.
 - After moving or renaming a doc, check every relative link resolves.

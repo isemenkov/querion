@@ -1,6 +1,6 @@
 # Keymap
 
-Every key Glyph binds by default. The tables under a `[table]` heading
+Every key Querion binds by default. The tables under a `[table]` heading
 are the default `keymap.toml` tables, and a test checks they list
 exactly its bindings; the fixed keys after them belong to pickers,
 the explorer, popups and prompts and cannot be changed.
@@ -200,9 +200,9 @@ Not in `keymap.toml`; no binding may start with them.
 |---|---|---|
 | `space f` | `file_picker` | Pick a file under the project root to open |
 | `space b` | `buffer_picker` | Pick an open document to show |
-| `space o` | `project_picker` | Open a recent project in a new Glyph |
-| `space O` | `ssh_connect` | Start a Glyph whose files are on an ssh host |
-| `space R` | `ssh_reconnect` | Connect this Glyph to its ssh host again |
+| `space o` | `project_picker` | Open a recent project in a new Querion |
+| `space O` | `ssh_connect` | Start a Querion whose files are on an ssh host |
+| `space R` | `ssh_reconnect` | Connect this Querion to its ssh host again |
 | `space ?` | `command_palette` | Open the command palette |
 | `space j` | `jump_picker` | Pick a place from the jump list |
 | `space J` | `save_selection` | Add the selection to the jump list |
@@ -557,7 +557,7 @@ marked *many* applies to all of them):
 | Tabs (`space b`) | `ret` show, `C-v` / `C-s` split, `A-d` close, `A-w` save (many) |
 | Commands (`space ?`) | `ret` run |
 | Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
-| Projects (`space o`) | `ret` switch this Glyph to it, `C-o` open in a new window, `A-d` forget |
+| Projects (`space o`) | `ret` switch this Querion to it, `C-o` open in a new window, `A-d` forget |
 | Locations, references | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-J` / `A-K` first row of the next / previous file |
 | Code actions (`space a`) | `ret` apply |
 | Symbols (`space s`, `space S`) | `ret` go to, `C-v` / `C-s` split; outline: `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
@@ -604,7 +604,7 @@ marked *many* applies to all of them):
 |---|---|
 | `j` `down` `tab` `C-n`, `k` `up` `S-tab` `C-p` | Next / previous row, wrapping |
 | `ret` | Run the selected row |
-| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project (switching this Glyph to it) |
+| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project (switching this Querion to it) |
 | `C-o` | Open the selected recent project in a new window |
 | `esc` | Close |
 

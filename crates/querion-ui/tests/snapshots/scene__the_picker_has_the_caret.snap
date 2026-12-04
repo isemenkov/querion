@@ -1,0 +1,5 @@
+---
+source: crates/querion-ui/tests/scene.rs
+expression: caret.unwrap_or_default()
+---
+73.20 21.60 2.00 20.00

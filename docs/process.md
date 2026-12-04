@@ -1,4 +1,4 @@
-# Glyph — Process
+# Querion — Process
 
 How changes are planned, versioned and documented. `CLAUDE.md` at the
 repository root carries a short copy of these rules; this file is the
@@ -52,27 +52,27 @@ change end with `make lint`: formatting is the first step of `CI`, and
 tests and clippy do not check it. Releases and `make pkg` stay
 local.
 `make test-mysql` runs the database helper's tests against MySQL 8.4
-(change [183](plans/changes/183-database-mysql.md)), in a `mysql`
+(change [183](plans/glyph/183-database-mysql.md)), in a `mysql`
 service under its own profile, started and removed for them; `make ci`
 has MariaDB alone, in the dev image. Run it when the helper's MySQL
 code changes.
 `make test-docker` runs the Docker tests (change
-[195](plans/changes/195-database-docker.md)) against a `docker:dind`
+[195](plans/glyph/195-database-docker.md)) against a `docker:dind`
 daemon under the `test-docker` profile: the official PostgreSQL, MySQL
-and MariaDB images in each network setup, through all of Glyph. The
+and MariaDB images in each network setup, through all of Querion. The
 daemon, its images (about 2 GB) and volumes are removed afterwards; it
 never sees the host's daemon. Run it when the code of
-`crates/glyph/src/database/docker.rs`, `relay.rs` or the ways in
+`crates/querion/src/database/docker.rs`, `relay.rs` or the ways in
 changes; `make ci` has a fake `docker` alone.
 
 `make run` and `make gui-shell` use the `gui` service, which mounts the
 host Wayland socket and `/dev/dri` so the editor opens a window on the
 host session.
 
-After building a new `glyph-dev`, `glyph-gui` or `glyph-arch` image, remove the
+After building a new `querion-dev`, `querion-gui` or `querion-arch` image, remove the
 project's old containers and the images the build replaced:
 `docker compose rm -f` and `docker image prune -f --filter
-label=com.docker.compose.project=glyph`. Leave other projects'
+label=com.docker.compose.project=querion`. Leave other projects'
 containers and every volume alone.
 
 When a task that built is finished (its last build or test done),
@@ -135,9 +135,9 @@ flaky tests first.
 ## Mutation testing
 
 `make mutants` runs `cargo mutants` over the pure crates (the list in
-`docker/mutants.sh`: `glyph-core`, `glyph-editor`, `glyph-config`,
-`glyph-db-protocol`, `glyph-lsp`, `glyph-remote`, `glyph-sql`,
-`glyph-syntax`) with memory capped at 90% of the host's
+`docker/mutants.sh`: `querion-core`, `querion-editor`, `querion-config`,
+`querion-db-protocol`, `querion-lsp`, `querion-remote`, `querion-sql`,
+`querion-syntax`) with memory capped at 90% of the host's
 (`MUTANTS_MEM_PERCENT`), and each test process's data memory at
 2 GiB (`MUTANTS_TEST_MEM`). How to read its output: [testing](architecture/testing.md#mutation-testing).
 
@@ -166,8 +166,9 @@ Never two runs at once; they share `mutants.out/`.
 
 ## Questioning decisions
 
-Architecture, plans and research may be wrong: [research/](research/)
-is unverified AI discussion. On an inconsistency between docs, code
+Architecture, plans and research may be wrong: research, Querion's in
+`docs/research/` and [Glyph's](https://github.com/isemenkov/glyph/tree/master/docs/research) linked from the docs, is
+unverified AI discussion. On an inconsistency between docs, code
 that contradicts a doc, or a clearly better option, stop and ask,
 naming the item, the evidence and the proposal. Never silently follow
 it or silently change it. The fix needs approval and goes through a
@@ -221,7 +222,7 @@ commit; ask first. The default branch is `master`.
 
 ## Messages the software shows
 
-Text Glyph shows or logs (status bar, prompts, config and LSP errors,
+Text Querion shows or logs (status bar, prompts, config and LSP errors,
 log lines) never refers to the docs: no paths, no change numbers. It
 states the fact itself. Code comments may cite docs.
 
@@ -289,7 +290,7 @@ the compatibility promise. How it works in code:
   silently; the plan's `Decisions` records the answer.
 - A plan marks its feature experimental in `Decisions`, naming the
   experiment (lower-case letters, digits, `_`), its one-line
-  description (the `about` of its `EXPERIMENTS` entry, which Glyph
+  description (the `about` of its `EXPERIMENTS` entry, which Querion
   writes above its line in `config.toml`) and what decides keeping it.
 - Its commands are named `exp_<name>` or `exp_<name>_<action>`; the
   default keymap binds none.
@@ -321,11 +322,12 @@ Short and plain, readable by someone who has not seen the change:
 
 | Kind | Place |
 | --- | --- |
-| What Glyph is, build, quick start | `README.md` |
+| What Querion is, build, quick start | `README.md` |
 | User-visible changes per release | `CHANGELOG.md` |
-| How Glyph is built, kept current | `docs/architecture/<topic>.md`, listed in its `README.md` |
+| How Querion is built, kept current | `docs/architecture/<topic>.md`, listed in its `README.md` |
 | Change status | `docs/roadmap.md` |
 | Plans (records, not edited after the work except status) | `docs/plans/changes/` |
+| Plans imported from Glyph, under their Glyph numbers (records) | `docs/plans/glyph/` |
 | Background research, added as new files, never edited | `docs/research/` |
 | These rules | `docs/process.md` |
 
@@ -333,7 +335,8 @@ A new architecture topic gets its own file and a row in
 [architecture/README.md](architecture/README.md); file names are topics,
 not numbers. Links between docs are relative.
 
-- [research/](research/) is a frozen input: new research is added as
-  a new file, existing files are never edited.
+- `docs/research/` is a frozen input: new research is added as a new
+  file, existing files are never edited. Glyph's research stays in
+  [Glyph's repository](https://github.com/isemenkov/glyph/tree/master/docs/research).
 - After moving or renaming a doc, check that every relative link to and
   from it still resolves.

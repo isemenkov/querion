@@ -6,9 +6,9 @@
 set -euo pipefail
 
 # ci/mutants-due.sh reads the pure crates from this line.
-crates=(glyph-core glyph-editor glyph-config glyph-db-protocol glyph-lsp glyph-remote glyph-sql glyph-syntax)
+crates=(querion-core querion-editor querion-config querion-db-protocol querion-lsp querion-remote querion-sql querion-syntax)
 mib=1048576
-# One worker over glyph-editor (2026-11-04): memory.peak and its /tmp
+# One worker over querion-editor (2026-11-04): memory.peak and its /tmp
 # copy with target dir, each plus 25 %.
 worker_memory=$((3200 * mib))
 worker_disk=$((1600 * mib))
@@ -136,7 +136,7 @@ echo "\$ ${command[*]}"
 # Parallel workers sharing one target dir test each other's builds: each
 # copy of the tree needs its own.
 env -u CARGO_TARGET_DIR NEXTEST_PROFILE=mutants NEXTEST_TEST_THREADS="$threads" \
-    "$runner_var=$(cd "$(dirname "$0")" && pwd)/test-limit.sh" GLYPH_TEST_DATA="$test_data" \
+    "$runner_var=$(cd "$(dirname "$0")" && pwd)/test-limit.sh" QUERION_TEST_DATA="$test_data" \
     "${command[@]}" &
 pid=$!
 
@@ -146,13 +146,13 @@ watch() {
         if [ "$(free_bytes "$tmp")" -lt "$floor" ]; then
             # cargo-mutants stops its workers and keeps mutants.out/ on SIGINT.
             kill -INT "$pid" 2>/dev/null || true
-            echo low > "$tmp/glyph-mutants-low-disk"
+            echo low > "$tmp/querion-mutants-low-disk"
             return
         fi
         sleep 5
     done
 }
-rm -f "$tmp/glyph-mutants-low-disk"
+rm -f "$tmp/querion-mutants-low-disk"
 watch &
 watcher=$!
 trap 'kill -INT "$pid" 2>/dev/null || true' INT TERM
@@ -161,9 +161,9 @@ status=0
 wait "$pid" || status=$?
 kill "$watcher" 2>/dev/null || true
 wait "$watcher" 2>/dev/null || true
-if [ -e "$tmp/glyph-mutants-low-disk" ]; then
+if [ -e "$tmp/querion-mutants-low-disk" ]; then
     low_disk=true
-    rm -f "$tmp/glyph-mutants-low-disk"
+    rm -f "$tmp/querion-mutants-low-disk"
 fi
 
 kills=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null || true)

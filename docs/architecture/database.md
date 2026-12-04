@@ -1,25 +1,25 @@
 # Databases
 
-Change [180](../plans/changes/180-database-helper.md); the phase's
+Change [180](../plans/glyph/180-database-helper.md); the phase's
 steps are in the [implementation plan](../implementation-plan.md). The
-drivers run in a process of their own, `glyph-db`; the statements,
+drivers run in a process of their own, `querion-db`; the statements,
 results and prompts are the editor's. So far: SQLite files,
 PostgreSQL, MySQL and MariaDB servers, read-write unless a connection
-says `read-only` (change [186](../plans/changes/186-sql-console.md)),
-results as grids (change [184](../plans/changes/184-result-grid.md)),
+says `read-only` (change [186](../plans/glyph/186-sql-console.md)),
+results as grids (change [184](../plans/glyph/184-result-grid.md)),
 SQL consoles with manual commit ([below](#consoles)), where
 passwords come from (change
-[181](../plans/changes/181-database-credentials.md)), named connections
+[181](../plans/glyph/181-database-credentials.md)), named connections
 in `databases.toml` (change
-[182](../plans/changes/182-database-postgres.md)) and MySQL (change
-[183](../plans/changes/183-database-mysql.md)).
+[182](../plans/glyph/182-database-postgres.md)) and MySQL (change
+[183](../plans/glyph/183-database-mysql.md)).
 
 ## Protocol
 
-`glyph-db-protocol` (pure) is what both sides speak over the helper's
+`querion-db-protocol` (pure) is what both sides speak over the helper's
 stdin and stdout. A frame is a `u32` big-endian length and that many
 bytes of JSON; a length over 64 MiB is a protocol error on either side.
-`SessionId` and `RunId` are numbered by Glyph and never reused, `AskId`
+`SessionId` and `RunId` are numbered by Querion and never reused, `AskId`
 by the helper.
 
 - To the helper: `Hello`, `Open`, `Execute`, `Schema`, `More`, `Cancel`,
@@ -32,7 +32,7 @@ by the helper.
   and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
-- **Transactions** (change [186](../plans/changes/186-sql-console.md)):
+- **Transactions** (change [186](../plans/glyph/186-sql-console.md)):
   `Open` carries an `Access`, `read_only` and the commit mode, `Manual`
   or `Auto`; `SetCommit` changes the mode, refused with the notice `a
   transaction is open; commit or roll it back first` while one is. A
@@ -53,7 +53,7 @@ by the helper.
 - **Columns** carry a name, the engine's type name, a class and, when
   the column reads one of a table, its origin: schema, table, column
   and whether it is part of the table's primary key (change
-  [184](../plans/changes/184-result-grid.md)).
+  [184](../plans/glyph/184-result-grid.md)).
 - **Cells** are the engine's own text with a class per column for
   alignment; text is cut at 64 KiB on a char boundary, bytes at 4 KiB,
   with the whole length kept. `fit_row` cuts the longest cells of a row
@@ -68,7 +68,7 @@ by the helper.
 
 ## Helper
 
-`crates/glyph-db`: the main thread reads stdin, one thread writes
+`crates/querion-db`: the main thread reads stdin, one thread writes
 stdout, each session has a thread with a mailbox. The end of stdin ends
 the process at once, whatever a session is busy with. A panic in a
 session thread closes that session (`SessionClosed`) and leaves the
@@ -91,19 +91,19 @@ wait, also one for the keyring.
 
 ## Passwords
 
-`crates/glyph-db/src/secret.rs`: `open` connects with the passwords it
+`crates/querion-db/src/secret.rs`: `open` connects with the passwords it
 finds, one source after another; the engine only says accepted, refused
 or another error.
 
 1. For a server in a container ([below](#docker-containers)), unless
    `docker-password = false`: none at all, then the container's
-   password, asked of Glyph (`ContainerPassword`) and read from the
+   password, asked of Querion (`ContainerPassword`) and read from the
    image's variables there; it is read only once the server wants
    one. A refused one says so in the notice.
 2. The engine's password file, read by the helper.
 3. The keyring, when the connection turns it on.
 4. None at all, when no source had one: the server may not want any.
-5. Glyph asks, at most three times: `password for <user>@<connection>: `,
+5. Querion asks, at most three times: `password for <user>@<connection>: `,
    `refused; ` before it after a refusal. `esc` ends the open with
    `cancelled`, the third refusal with the server's error.
 
@@ -128,8 +128,8 @@ not be seen. A session keeps its password, wiped when it closes.
 ### Keyring
 
 The Secret Service over D-Bus, on one thread started by the first use,
-connected to anew by each call. An item is labelled `Glyph:
-<connection>`, with the attributes `application=glyph`, `engine`,
+connected to anew by each call. An item is labelled `Querion:
+<connection>`, with the attributes `application=querion`, `engine`,
 `host`, `port`, `user` and `ssh` (empty without a tunnel). A server in
 a container has an empty `host` and two more, `docker` (`<container>`
 or `<project>/<service>`) and `docker-context` (empty for docker's
@@ -142,7 +142,7 @@ the keyring? y/n`); the session works meanwhile. An item of the same
 attributes is changed in place.
 
 The connection form (change
-[196](../plans/changes/196-project-connections.md),
+[196](../plans/glyph/196-project-connections.md),
 [below](#the-connection-form)) uses two more messages. `Store { item,
 password }` keeps a password given in the form, answered by `Stored`
 with the error, if any. `Has { item }` answers whether an item of the
@@ -154,7 +154,7 @@ never carries the password. `Forget` removes an item, as for
 The Secret Service has no access per program: any program of the same
 desktop session may read an unlocked item. With KeePassXC, its Secret
 Service integration is turned on in its settings and a group of its
-own is exposed to it, which keeps Glyph's passwords apart from the
+own is exposed to it, which keeps Querion's passwords apart from the
 rest; the desktop's own keyring (GNOME Keyring, KWallet) needs nothing.
 
 ### What is wiped
@@ -189,25 +189,25 @@ code). Temporary tables work.
 ## Connections
 
 `databases.toml` in the config dir ([config.md](config.md#databasestoml))
-holds named connections, `glyph-config`'s `Databases`. It is apart from
+holds named connections, `querion-config`'s `Databases`. It is apart from
 `config.toml`, which people publish with their dotfiles: hosts and user
 names are one person's. It reloads with the other files; a bad file
 keeps the connections in use. Sessions open keep the connection they
-were opened with. Glyph turns a connection into the helper's `Target`
-(`crates/glyph/src/database.rs`), `~/` paths under `$HOME`.
+were opened with. Querion turns a connection into the helper's `Target`
+(`crates/querion/src/database.rs`), `~/` paths under `$HOME`.
 
 ### Projects
 
-Change [196](../plans/changes/196-project-connections.md). `projects`
+Change [196](../plans/glyph/196-project-connections.md). `projects`
 binds a connection to projects ([config.md](config.md#databasestoml));
 without the key it is shared by every project, `[]` belongs to none.
 An entry covers the project at or below it, compared by whole path
 components, as written and as canonicalized at load (`Databases::resolve`,
-`glyph-config/src/databases/bind.rs`); an `ssh://` entry compares by the
-authority of [177](../plans/changes/177-recent-remote-projects.md) and
-the path, so a remote Glyph's project matches without a connection. A
+`querion-config/src/databases/bind.rs`); an `ssh://` entry compares by the
+authority of [177](../plans/glyph/177-recent-remote-projects.md) and
+the path, so a remote Querion's project matches without a connection. A
 directory that is gone matches nothing and stays. The current project
-is `Editor::current_project_at()`; with none (Glyph on the home
+is `Editor::current_project_at()`; with none (Querion on the home
 directory) only shared connections are the project's.
 
 Binding orders and filters, it permits nothing: the connections pickers
@@ -218,7 +218,7 @@ with its projects. Nothing connects when a project opens.
 
 ### Changing `databases.toml`
 
-`Databases::edit` (`glyph-config/src/databases/edit.rs`, pure) adds,
+`Databases::edit` (`querion-config/src/databases/edit.rs`, pure) adds,
 changes, renames, removes, binds and unbinds over the file's text with
 `toml_edit`: comments, order and formatting of the rest stay, keys at
 their default are not written, a new connection is a table at the end,
@@ -227,14 +227,14 @@ keeps its place. The text written is parsed back and must hold exactly
 the wanted connections, else `cannot change <name> in databases.toml
 as it is written; the file is unchanged`.
 
-The worker (`crates/glyph/src/database/edit.rs`) reads the file with
+The worker (`crates/querion/src/database/edit.rs`) reads the file with
 its stamp and saves as a document is saved (temp file, rename, links
 kept). Changed in between: read and edited once more; a second change
 is an error. A new file is made `0600`. A file with errors is never
 touched (`databases.toml has errors; fix them first`), nor one with
-unsaved changes in this Glyph (`databases.toml has unsaved changes`).
+unsaved changes in this Querion (`databases.toml has unsaved changes`).
 The worker reads the file again as a reload does and the editor takes
-it with the edit's message; other Glyphs reload through their watcher.
+it with the edit's message; other Querions reload through their watcher.
 
 ### The connection form
 
@@ -281,7 +281,7 @@ field.
   <error>`. The form's password answers the helper's first question;
   one typed in it, the form put aside meanwhile, stays in the form once
   accepted. The helper's offer to keep it is declined: saving decides.
-- **URL** (`A-u`, `glyph-config/src/databases/url.rs`): asked in a
+- **URL** (`A-u`, `querion-config/src/databases/url.rs`): asked in a
   secret prompt, so it is not drawn or kept. `postgres`, `postgresql`,
   `mysql`, `mariadb`, `mysql2` and `sqlite`; the user information ends
   at the last `@`, so a password keeps unescaped `#`, `/` and `@`;
@@ -290,10 +290,10 @@ field.
   libpq's `host`, `port`, `user`, `password` and `dbname` parameters,
   a socket path as PostgreSQL's host or MySQL's `socket`. Other
   parameters are named as not taken. Errors never quote the URL.
-- **`.env`** (`A-v`, `glyph-config/src/databases/dotenv.rs`): the
+- **`.env`** (`A-v`, `querion-config/src/databases/dotenv.rs`): the
   project's root `.env`, read on that key alone through the project's
-  backend (so in a remote Glyph too), a regular file of at most
-  256 KiB (`crates/glyph/src/database/env.rs`). `DATABASE_URL`, else
+  backend (so in a remote Querion too), a regular file of at most
+  256 KiB (`crates/querion/src/database/env.rs`). `DATABASE_URL`, else
   Laravel's `DB_URL`, else `DB_CONNECTION` with `DB_HOST`, `DB_PORT`,
   `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; read as
   `vlucas/phpdotenv` does (quotes, escapes, `export`, comments,
@@ -304,7 +304,7 @@ field.
   root, Laravel's `database/database.sqlite` when `DB_DATABASE` is
   empty. A filled server takes the URL's or file's whole place and
   account, a socket dropping the TLS settings; `ssh` is kept. In a
-  remote Glyph `.env` sets `ssh` to the project's target, as its hosts
+  remote Querion `.env` sets `ssh` to the project's target, as its hosts
   are seen from there.
 - **ssh** row: `tab` completes the host as `ssh_connect` does
   ([remote.md](remote.md#host-completion)); empty is `none, this
@@ -328,9 +328,9 @@ without a project, `no project here`.
 
 ## PostgreSQL
 
-`crates/glyph-db/src/postgres.rs`: `tokio-postgres` on a current-thread
+`crates/querion-db/src/postgres.rs`: `tokio-postgres` on a current-thread
 `tokio` runtime on the session's own thread, the only place `tokio`
-runs ([concurrency.md](concurrency.md)). `application_name=glyph`, TCP
+runs ([concurrency.md](concurrency.md)). `application_name=querion`, TCP
 keepalive (30 s, then 3 probes 10 s apart, user timeout 60 s), connect
 timeout 15 s, `default_transaction_read_only=on`. Notices go on as
 `Notice`, 100 per statement. A pooler must be in session mode:
@@ -342,13 +342,13 @@ session settings.
   column they come from, and errors with their position; it also makes
   the server refuse a second statement in the text. A query (`SELECT`,
   `VALUES`, `TABLE`, `WITH` without a data-modifying part, by
-  `glyph-sql`) runs as `DECLARE "glyph cursor" NO SCROLL CURSOR` and
+  `querion-sql`) runs as `DECLARE "querion cursor" NO SCROLL CURSOR` and
   `FETCH 201`, then `FETCH 200`, over the simple protocol; anything else
   runs over the simple protocol directly and its rows are read as a
   stream. The driver's portals give binary values only, which would need
   a decoder per type. A volatile function in a query runs only for the
   rows fetched, as in every paging client.
-- **Read-write** (change [186](../plans/changes/186-sql-console.md)):
+- **Read-write** (change [186](../plans/glyph/186-sql-console.md)):
   `default_transaction_read_only` is left alone and transaction control
   is sent. A statement runs in the transaction that is open; with none,
   manual mode sends `BEGIN` first, unless it is transaction control
@@ -393,10 +393,10 @@ session settings.
 
 ## MySQL and MariaDB
 
-`crates/glyph-db/src/mysql.rs`: `mysql_async`, one connection and no
+`crates/querion-db/src/mysql.rs`: `mysql_async`, one connection and no
 pool, on a current-thread `tokio` runtime on the session's thread. The
 server's version tells MySQL (8 and newer) from MariaDB (10.6 and
-newer); the session is `utf8mb4` and names itself `program_name=glyph`
+newer); the session is `utf8mb4` and names itself `program_name=querion`
 in the connection attributes, which MySQL keeps only without TLS, as
 the driver's TLS request has no attributes. `prefer_socket` is off, so
 a loopback host never turns into a socket by itself; no `LOCAL INFILE`
@@ -421,7 +421,7 @@ takes a `String`. Connect timeout 15 s, TCP keepalive 30 s.
   sends `DO 0` after any kill. Where the second connection cannot be
   opened, the session closes and says so. A `SLEEP` told to stop ends as
   if it was not, and counts as cancelled.
-- **Read-write** (change [186](../plans/changes/186-sql-console.md)):
+- **Read-write** (change [186](../plans/glyph/186-sql-console.md)):
   manual mode sets `autocommit = 0` at each connect, auto mode leaves it
   on; no statement is wrapped. `SET autocommit` and `completion_type`
   are refused (`not available: database_commit_mode sets how
@@ -464,7 +464,7 @@ takes a `String`. Connect timeout 15 s, TCP keepalive 30 s.
 
 ### TLS
 
-`crates/glyph-db/src/tls.rs`: `rustls` with `ring`. A socket has no TLS.
+`crates/querion-db/src/tls.rs`: `rustls` with `ring`. A socket has no TLS.
 MySQL's driver builds its own `rustls` config from the roots and the
 client's PEM files `tls.rs` reads and checks; its built-in roots
 (`webpki-roots`) are turned off for `verify`, and `require` and
@@ -482,11 +482,11 @@ has no access for group or others, unless root owns it.
 
 ## SSH tunnels
 
-Change [188](../plans/changes/188-database-ssh-tunnel.md). A server
+Change [188](../plans/glyph/188-database-ssh-tunnel.md). A server
 connection with `ssh` ([config.md](config.md#databasestoml)) is reached
 through the system's OpenSSH; `host` and `port` are seen from the ssh
-host, `127.0.0.1` when `host` is not given. Glyph runs ssh
-(`crates/glyph/src/database/tunnel.rs`), the helper is given the
+host, `127.0.0.1` when `host` is not given. Querion runs ssh
+(`crates/querion/src/database/tunnel.rs`), the helper is given the
 forward's socket in `Server::tunnel`.
 
 - **Master**: one per ssh target, private: `ssh -M -S <ctl> -N -T -a
@@ -505,14 +505,14 @@ forward's socket in `Server::tunnel`.
   session's error, `cannot connect to <host>, port <port> through <ssh>:
   …`, as the forward itself stands.
 - **Files**: `db-<pid>-<n>.ctl` and `.sock` in the askpass sockets' dir
-  (`$XDG_RUNTIME_DIR/glyph`, `0700`), removed when the master ends; a
+  (`$XDG_RUNTIME_DIR/querion`, `0700`), removed when the master ends; a
   path longer than a socket takes (107 bytes, the control socket's 17
-  more while ssh makes it) is refused. Files of Glyphs that ended are
+  more while ssh makes it) is refused. Files of Querions that ended are
   removed at the first tunnel.
 - **Sharing**: every session of a forward uses it, consoles, schema tree
   and cancel alike, so one passphrase serves them; `ssh -O exit` closes
-  the master 30 s after its last session. Quitting Glyph kills it.
-- **Questions**: ssh asks through Glyph's askpass (076), a socket per
+  the master 30 s after its last session. Quitting Querion kills it.
+- **Questions**: ssh asks through Querion's askpass (076), a socket per
   attempt, in the shared queue of the minibuffer (`DatabaseSshAnswer`);
   answers are not kept, and are dropped with the attempt.
 - **Loss**: when the master ends, its sessions are told
@@ -525,23 +525,23 @@ forward's socket in `Server::tunnel`.
   for another. PostgreSQL's driver runs over the socket. MySQL's driver
   has no TLS over a Unix socket (`mysql_async` 0.37 skips it and sends
   `caching_sha2_password` in clear there), so the helper opens a port of
-  `127.0.0.1` per connection (`crates/glyph-db/src/bridge.rs`) that
+  `127.0.0.1` per connection (`crates/querion-db/src/bridge.rs`) that
   pipes to the socket and takes only connections of its own process
   (the peer's socket, found in `/proc/net/tcp`, open in
   `/proc/self/fd`); the driver connects there with
   `tls_hostname_override` set to `host`. `KILL QUERY` goes the same way.
-- **Remote Glyph**: connections run from this machine as in a local
-  Glyph; `ssh` is the connection's, not the project's.
+- **Remote Querion**: connections run from this machine as in a local
+  Querion; `ssh` is the connection's, not the project's.
 
 ## Docker containers
 
-Change [195](../plans/changes/195-database-docker.md). A server
+Change [195](../plans/glyph/195-database-docker.md). A server
 connection with `docker` or `compose` ([config.md](config.md#databasestoml))
-is in a container: Glyph looks it up with the `docker` command at every
-connect (`crates/glyph/src/database/docker.rs`), as names outlive ids,
+is in a container: Querion looks it up with the `docker` command at every
+connect (`crates/querion/src/database/docker.rs`), as names outlive ids,
 addresses and published ports, and hands the helper the ways in, which
-it tries in order (`crates/glyph-db/src/ways.rs`). Output is parsed in
-`glyph-config/src/docker.rs` (pure).
+it tries in order (`crates/querion-db/src/ways.rs`). Output is parsed in
+`querion-config/src/docker.rs` (pure).
 
 - **Lookup**: `docker context inspect` (the pinned `docker-context`, else
   docker's current one, which has to exist), for `compose` `docker ps -a
@@ -565,9 +565,9 @@ it tries in order (`crates/glyph-db/src/ways.rs`). Output is parsed in
   startup carries no password. An error after that, or a refused
   password, ends the search. The way taken is logged (`connected by
   <way>`).
-- **Relay** (`relay.rs`, `relay.sh`): a socket of Glyph's (`0600`, in the
+- **Relay** (`relay.rs`, `relay.sh`): a socket of Querion's (`0600`, in the
   tunnels' dir) whose every connection runs `docker exec -i <id> sh -c
-  <script> glyph-relay <port>`, joining stdin and stdout to the port on
+  <script> querion-relay <port>`, joining stdin and stdout to the port on
   the container's loopback through `bash`'s `/dev/tcp` with `cat`, else
   `socat`, else `nc` (`-N` when it has it, as OpenBSD's keeps the
   connection after stdin ends). Copies go through 16 KiB buffers on
@@ -583,7 +583,7 @@ it tries in order (`crates/glyph-db/src/ways.rs`). Output is parsed in
   recreated container is found. Cancel and `KILL QUERY` go the
   session's own way in. A session that fails while the health check says
   `starting` adds `the container is still starting`.
-- **Password**: `ContainerPassword` asks Glyph, which reads the one
+- **Password**: `ContainerPassword` asks Querion, which reads the one
   variable the image's rules give for the user (`POSTGRES_PASSWORD` for
   `POSTGRES_USER`, default `postgres`; `MYSQL_PASSWORD` /
   `MARIADB_PASSWORD` for their user; the `ROOT` ones for `root`; each
@@ -606,7 +606,7 @@ it tries in order (`crates/glyph-db/src/ways.rs`). Output is parsed in
 
 ## SQL text
 
-`glyph-sql` (pure) cuts SQL into tokens and statements by the rules of
+`querion-sql` (pure) cuts SQL into tokens and statements by the rules of
 `psql`'s `psqlscan.l`, of SQLite and of the `mysql` client: strings with
 their escapes (`E''`, `U&''`, MySQL's backslashes and `"` strings),
 quoted names (MySQL's backquotes), nested comments, dollar quotes with
@@ -623,9 +623,9 @@ executable comment first, or other. `sqlparser` is only in its tests,
 as an oracle on valid SQL. MySQL's `ANSI_QUOTES` and
 `NO_BACKSLASH_ESCAPES` are not read.
 
-## In Glyph
+## In Querion
 
-`crates/glyph/src/database.rs`. The helper is `glyph-db` beside the
+`crates/querion/src/database.rs`. The helper is `querion-db` beside the
 running executable, never looked for on `PATH`, so an older install or
 another program of that name is not started. The first `DatabaseOpen`,
 `DatabaseConnect` or keyring request starts it as one async task on the workers; before that there is no
@@ -633,15 +633,15 @@ process and no thread. It has its own process group in `Groups`, its
 stderr goes to the log at `debug`.
 
 `App` routes each request of the editor by name, with no catch-all arm
-(change [235](../plans/changes/235-database-connect-routed.md)): a
+(change [235](../plans/glyph/235-database-connect-routed.md)): a
 new `Request` variant without a destination does not compile, so a
 database request cannot fall silently to the language servers as
 `DatabaseConnect` did from change 182 to 196.
 
-| What happens | What Glyph says |
+| What happens | What Querion says |
 |---|---|
-| Not there | `glyph-db is not installed beside glyph` |
-| Other version | `glyph-db is version <a>, glyph is <b>; reinstall glyph` |
+| Not there | `querion-db is not installed beside querion` |
+| Other version | `querion-db is version <a>, querion is <b>; reinstall querion` |
 | Lost (ended, nonsense, no hello in 10 s) | `the database helper stopped; connections closed`, its last stderr line in the log at `warn` |
 | Lost three times in 60 s | Not started again until `database_restart` |
 
@@ -650,7 +650,7 @@ the helper again. Results carry the start's generation; those of a
 replaced helper are dropped. Quitting closes its stdin, waits 500 ms and
 kills the group.
 
-In a remote Glyph ([remote.md](remote.md)) `database_open` is refused:
+In a remote Querion ([remote.md](remote.md)) `database_open` is refused:
 `sqlite files are not available over ssh`; `database_connect` works,
 as the connections and the helper are this machine's, and
 `database_config` is refused. The form edits this machine's
@@ -658,7 +658,7 @@ as the connections and the helper are this machine's, and
 
 ## Commands
 
-`crates/glyph-editor/src/database.rs`, keys in
+`crates/querion-editor/src/database.rs`, keys in
 [keymap.md](../keymap.md) (`space q`).
 
 | Command | Does |
@@ -667,8 +667,8 @@ as the connections and the helper are this machine's, and
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
 | `database_bind` | Pick a connection to bind to this project or unbind from it ([above](#the-connection-form)) |
 | `database_add` | The form of a new connection, bound to this project |
-| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none. In a remote Glyph it lists the project host's containers |
-| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project, with `ssh` in a remote Glyph |
+| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none. In a remote Querion it lists the project host's containers |
+| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project, with `ssh` in a remote Querion |
 | `database_edit` | Pick a connection to change in the form |
 | `database_remove` | Pick a connection to remove from this project or from `databases.toml` |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
@@ -677,7 +677,7 @@ as the connections and the helper are this machine's, and
 | `database_cancel` | The focused console's run, its statements left dropped, or the focused result's, else the newest busy one |
 | `database_disconnect` | Close the focused console's or result's database, else the one opened last; an open transaction asks first |
 | `database_restart` | Stop the helper; the next open starts it |
-| `database_forget_password` | Pick one of the keyring's items that Glyph stored and delete it after a `y` |
+| `database_forget_password` | Pick one of the keyring's items that Querion stored and delete it after a `y` |
 | `database_tree` | Show the Database panel ([below](#schema-tree)) |
 | `database_export` | Write the focused grid's statement, or the table selected in the Database panel, to a file ([below](#export)) |
 
@@ -700,15 +700,15 @@ Questions of the helper are those of git and ssh
 is open, dropped with their session.
 
 A result is a generated document `result: <name>` shown as a grid
-(change [184](../plans/changes/184-result-grid.md), below). It is shown
+(change [184](../plans/glyph/184-result-grid.md), below). It is shown
 where it was asked for, unless another document is shown there since or
 text is being typed: then it is a tab. Closing it closes its run.
 Leaving the project closes every connection.
 
 ## Result grid
 
-`crates/glyph-editor/src/database_grid.rs` (`Grid`, the commands),
-drawn by `crates/glyph-ui/src/grid.rs`. As the hex view and the git
+`crates/querion-editor/src/database_grid.rs` (`Grid`, the commands),
+drawn by `crates/querion-ui/src/grid.rs`. As the hex view and the git
 log, the grid is a read-only text document, not a view of its own:
 motions, `/` search, the mouse, scrolling, splits and tabs work on its
 text unchanged. The editor keeps a `Grid` per result document
@@ -767,20 +767,20 @@ helper cut is refused: `<column> is longer than 64 KiB; export it`
 
 ## Consoles
 
-Change [186](../plans/changes/186-sql-console.md);
-`crates/glyph-editor/src/database_console.rs`.
+Change [186](../plans/glyph/186-sql-console.md);
+`crates/querion-editor/src/database_console.rs`.
 
 - **Binding.** A document bound to a connection runs its statements in a
   session of its own (`owner`), so two consoles' transactions never mix.
   `database_console` picks a connection and opens its console file,
   `<state dir>/consoles/<name>.sql` ([files.md](files.md#sessions)),
   connected; any document there is that connection's console, bound when
-  first run. In a remote Glyph the console is a scratch bound to it.
+  first run. In a remote Querion the console is a scratch bound to it.
   `database_attach` binds any document for this run; the binding is not
   kept in the session file.
 - **What runs.** `database_run` runs each selection in order: its text,
   cut into its statements, when it is longer than a grapheme, else the
-  statement under its cursor (`glyph_sql::statement_at`: the one it is in
+  statement under its cursor (`querion_sql::statement_at`: the one it is in
   or right after; between two, the one before when it ends on the
   cursor's line, else the next; none after the last). `database_run_all`
   runs every statement. The document's text is cut by the connection's
@@ -794,9 +794,9 @@ Change [186](../plans/changes/186-sql-console.md);
   `WHERE` at its own parenthesis level, wherever it stands (a CTE too;
   one after `FOR`, `ON`, `DO`, `KEY`, `THEN`, `BEFORE`, `AFTER`, `OF`,
   `OR`, `GRANT`, `REVOKE` or a comma is part of another statement),
-  `DROP`, `TRUNCATE` and `ALTER … DROP` (`glyph_sql::danger`); on MySQL
+  `DROP`, `TRUNCATE` and `ALTER … DROP` (`querion_sql::danger`); on MySQL
   in manual mode a statement that commits implicitly while a transaction
-  is open (`glyph_sql::mysql_commits`, the server's list). They name the
+  is open (`querion_sql::mysql_commits`, the server's list). They name the
   connection and the statement's first line. Statements inside a
   string, such as a `DO` block's or a routine's body, are not seen.
   Read-only connections ask nothing.
@@ -826,13 +826,13 @@ Change [186](../plans/changes/186-sql-console.md);
 
 ## Export
 
-Change [191](../plans/changes/191-database-export.md).
+Change [191](../plans/glyph/191-database-export.md).
 `database_export` (`space q e`) writes the rows of the table selected
 in the focused Database panel, else of the focused grid's statement, to
 a file: a picker of the format, then a path prompt (`export to: `,
-`local path: ` in a remote Glyph) with `<table or connection>.<ext>`
+`local path: ` in a remote Querion) with `<table or connection>.<ext>`
 typed, the name of the table every column comes from, else of the
-session. A relative path starts at the project root, in a remote Glyph
+session. A relative path starts at the project root, in a remote Querion
 at home; `~` is read. The path is looked up off the UI thread; an
 existing file asks `replace <file>? y/n`.
 
@@ -849,7 +849,7 @@ statement. So the file is one snapshot, and it does not see the grid
 session's uncommitted rows or temporary tables: the start message says
 so when that session has a transaction open.
 
-The helper writes the file (`glyph-db/src/export/`): rows never pass
+The helper writes the file (`querion-db/src/export/`): rows never pass
 the pipe. A temporary file `.<name>.<random>.part` beside the target,
 mode 600, is synced, given the replaced file's mode or the umask's,
 then renamed over it; without `replace` the rename refuses a file made
@@ -883,7 +883,7 @@ file, left out on MySQL, whose dump goes into the database chosen.
 
 ## Schema tree
 
-Change [187](../plans/changes/187-schema-tree.md). The Database panel
+Change [187](../plans/glyph/187-schema-tree.md). The Database panel
 (`PanelKind::Database`, `[panels] database`, left by default) shows
 this project's connections, every one after `database_tree_all`, as a
 tree: connection (its engine dimmed, `RO` when read-only) → schema
@@ -904,7 +904,7 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
   read and closed after 10 idle minutes; it is never the session
   statements run in, so a read neither fails in an aborted transaction
   nor holds its locks. Its end fails what it was reading.
-- **Catalogs.** `glyph-db/src/introspect/`. SQLite: `sqlite_schema`
+- **Catalogs.** `querion-db/src/introspect/`. SQLite: `sqlite_schema`
   and the `pragma_*` table functions; a generated column's expression
   from the table's text. PostgreSQL: `pg_catalog`, expressions by
   `pg_get_expr(…, true)`; a table's definition is reconstructed from
@@ -916,7 +916,7 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
   (`pg_catalog`, `information_schema`, `mysql`, `sys`,
   `performance_schema`, `sqlite_` tables) show after
   `database_tree_system`.
-- **Cache.** `SchemaCache` (`glyph-editor/src/schema.rs`) keeps every
+- **Cache.** `SchemaCache` (`querion-editor/src/schema.rs`) keeps every
   level read per connection, for change 189's completion too. A
   statement that starts with `create`, `alter`, `drop`, `rename`,
   `truncate` or `comment` in a user session marks its connection
@@ -936,13 +936,13 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
 
 ## Schema completion
 
-Change [189](../plans/changes/189-schema-completion.md). In a console
+Change [189](../plans/glyph/189-schema-completion.md). In a console
 or a document bound to a connection the completion menu offers the
 schema's names (`completion::Source::Database`), after a path's entries
 and before a language server's items and words; a word equal to one of
 its labels is left out. A document bound to nothing is as before.
 
-- **Context** (`glyph_sql::context`, pure). The statement under the
+- **Context** (`querion_sql::context`, pure). The statement under the
   cursor is found by the splitting rules above and read from its
   tokens, not a tree, as it is nearly always unfinished. It gives the
   place: a table after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`;
@@ -985,5 +985,5 @@ its labels is left out. A document bound to nothing is as before.
   listed. Kinds: class for tables, field for columns, function,
   keyword; the detail is the type or the schema, the documentation the
   comment. At most 200 items, re-picked as the word grows past what
-  was cut. Measured (`glyph-bench`, `popups`): with 50 000 columns a
+  was cut. Measured (`querion-bench`, `popups`): with 50 000 columns a
   menu after `FROM` 0.3 ms, an alias's columns 7 µs.

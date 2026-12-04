@@ -9,9 +9,9 @@ MUTANTS_MEM_PERCENT ?= 90
 
 PREFIX ?= /usr/local
 LOCAL ?= $(HOME)/.local
-BIN ?= target/install/glyph
-DB_BIN ?= $(dir $(BIN))glyph-db
-LICENSEDIR ?= $(PREFIX)/share/licenses/glyph
+BIN ?= target/install/querion
+DB_BIN ?= $(dir $(BIN))querion-db
+LICENSEDIR ?= $(PREFIX)/share/licenses/querion
 ICON_SIZES := 16 24 32 48 64 128 256 512
 
 .DEFAULT_GOAL := help
@@ -40,36 +40,36 @@ ci: ## Format, then every check of the CI workflow: shellcheck, script tests, cl
 
 test-mysql: ## The database helper's tests against MySQL 8.4, in a container started and removed for them
 	docker compose --profile mysql up -d --wait mysql
-	$(DEV) env GLYPH_TEST_MYSQL=mysql:3306 GLYPH_TEST_MYSQL_PASSWORD=glyph-test \
-		cargo nextest run -p glyph-db --run-ignored only -E 'test(/mysql84::/)'; \
+	$(DEV) env QUERION_TEST_MYSQL=mysql:3306 QUERION_TEST_MYSQL_PASSWORD=querion-test \
+		cargo nextest run -p querion-db --run-ignored only -E 'test(/mysql84::/)'; \
 		status=$$?; docker compose --profile mysql rm -sf mysql; exit $$status
 
 test-docker: ## The Docker tests against a docker:dind daemon, started and removed for them with its images
 	docker compose --profile test-docker up -d --wait dind
 	docker compose --profile test-docker run --rm test-docker docker/test-docker.sh; \
 		status=$$?; docker compose --profile test-docker rm -sf dind; \
-		docker volume rm glyph_dind-run glyph_dind-data >/dev/null; exit $$status
+		docker volume rm querion_dind-run querion_dind-data >/dev/null; exit $$status
 
 test-health: ## Time the checks, run the tests RUNS (10) times under load, report flaky and slow tests
 	$(DEV) docker/test-health.sh $(or $(RUNS),10)
 
 bench: ## Large-file benchmarks of the text core: ARGS="..."
-	$(DEV) cargo bench -p glyph-bench $(ARGS)
+	$(DEV) cargo bench -p querion-bench $(ARGS)
 
-bench-profile: ## glyph-bench benches under perf into profile/: ARGS="<bench> [filter] [--hot] [--timings]" or ARGS="--all ..."
+bench-profile: ## querion-bench benches under perf into profile/: ARGS="<bench> [filter] [--hot] [--timings]" or ARGS="--all ..."
 	mkdir -p profile
 	docker compose run --rm bench-profile docker/bench-profile.sh $(ARGS)
 
 bench-check: ## Typing latency against its budgets, non-zero exit on a miss
-	$(DEV) env GLYPH_BENCH_BUDGET=1 cargo bench -p glyph-bench --bench typing -- full_
+	$(DEV) env QUERION_BENCH_BUDGET=1 cargo bench -p querion-bench --bench typing -- full_
 
 deps-check: ## Report advisories, duplicate dependencies, and the workflow and launcher pins against their newest tags
 	$(DEV) sh -c 'cargo deny check advisories && cargo tree --workspace --duplicates && ci/pins.sh'
 
 release: ## Release build copied to target/install/
-	$(DEV) sh -c 'cargo build --release --locked -p glyph -p glyph-db \
+	$(DEV) sh -c 'cargo build --release --locked -p querion -p querion-db \
 		&& mkdir -p target/install \
-		&& cp "$$CARGO_TARGET_DIR/release/glyph" "$$CARGO_TARGET_DIR/release/glyph-db" target/install/'
+		&& cp "$$CARGO_TARGET_DIR/release/querion" "$$CARGO_TARGET_DIR/release/querion-db" target/install/'
 
 install: release ## Release build installed in LOCAL (~/.local) with desktop entry and icon
 	$(MAKE) --no-print-directory install-files desktop-caches PREFIX="$(LOCAL)" DESTDIR=
@@ -84,18 +84,18 @@ install-files:
 		test -f "$$bin" || { echo "$$bin is missing: run make release first, without sudo" >&2; exit 1; }; \
 	done
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 0755 "$(DB_BIN)" "$(DESTDIR)$(PREFIX)/bin/.glyph-db.new"
-	mv -f "$(DESTDIR)$(PREFIX)/bin/.glyph-db.new" "$(DESTDIR)$(PREFIX)/bin/glyph-db"
-	install -m 0755 "$(BIN)" "$(DESTDIR)$(PREFIX)/bin/.glyph.new"
-	mv -f "$(DESTDIR)$(PREFIX)/bin/.glyph.new" "$(DESTDIR)$(PREFIX)/bin/glyph"
-	install -Dm 0644 dist/glyph.desktop "$(DESTDIR)$(PREFIX)/share/applications/glyph.desktop"
-	install -Dm 0644 dist/icons/glyph.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/glyph.svg"
+	install -m 0755 "$(DB_BIN)" "$(DESTDIR)$(PREFIX)/bin/.querion-db.new"
+	mv -f "$(DESTDIR)$(PREFIX)/bin/.querion-db.new" "$(DESTDIR)$(PREFIX)/bin/querion-db"
+	install -m 0755 "$(BIN)" "$(DESTDIR)$(PREFIX)/bin/.querion.new"
+	mv -f "$(DESTDIR)$(PREFIX)/bin/.querion.new" "$(DESTDIR)$(PREFIX)/bin/querion"
+	install -Dm 0644 dist/querion.desktop "$(DESTDIR)$(PREFIX)/share/applications/querion.desktop"
+	install -Dm 0644 dist/icons/querion.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/querion.svg"
 	for n in $(ICON_SIZES); do \
-		install -Dm 0644 dist/icons/$$n.png "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/glyph.png" || exit 1; \
+		install -Dm 0644 dist/icons/$$n.png "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/querion.png" || exit 1; \
 	done
-	install -Dm 0644 README.md "$(DESTDIR)$(PREFIX)/share/doc/glyph/README.md"
+	install -Dm 0644 README.md "$(DESTDIR)$(PREFIX)/share/doc/querion/README.md"
 	install -Dm 0644 LICENSE "$(DESTDIR)$(LICENSEDIR)/LICENSE"
-	install -Dm 0644 crates/glyph-render/fonts/OFL.txt "$(DESTDIR)$(LICENSEDIR)/OFL.txt"
+	install -Dm 0644 crates/querion-render/fonts/OFL.txt "$(DESTDIR)$(LICENSEDIR)/OFL.txt"
 
 # gtk-update-icon-cache needs the theme's index.theme, which a user prefix usually lacks; lookup works without a cache.
 desktop-caches:
@@ -111,12 +111,12 @@ uninstall-system: ## Remove the install from PREFIX (/usr/local): sudo make unin
 	@if [ -z "$(DESTDIR)" ]; then $(MAKE) --no-print-directory desktop-caches PREFIX="$(PREFIX)"; fi
 
 uninstall-files:
-	rm -f "$(DESTDIR)$(PREFIX)/bin/glyph" "$(DESTDIR)$(PREFIX)/bin/.glyph.new" \
-		"$(DESTDIR)$(PREFIX)/bin/glyph-db" "$(DESTDIR)$(PREFIX)/bin/.glyph-db.new" \
-		"$(DESTDIR)$(PREFIX)/share/applications/glyph.desktop" \
-		"$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/glyph.svg"
-	for n in $(ICON_SIZES); do rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/glyph.png"; done
-	rm -rf "$(DESTDIR)$(PREFIX)/share/doc/glyph" "$(DESTDIR)$(LICENSEDIR)"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/querion" "$(DESTDIR)$(PREFIX)/bin/.querion.new" \
+		"$(DESTDIR)$(PREFIX)/bin/querion-db" "$(DESTDIR)$(PREFIX)/bin/.querion-db.new" \
+		"$(DESTDIR)$(PREFIX)/share/applications/querion.desktop" \
+		"$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/querion.svg"
+	for n in $(ICON_SIZES); do rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/querion.png"; done
+	rm -rf "$(DESTDIR)$(PREFIX)/share/doc/querion" "$(DESTDIR)$(LICENSEDIR)"
 
 pkg: ## Arch package of HEAD built and checked in the Arch container, to target/pkg/
 	docker compose run --rm arch docker/arch/pkg.sh
@@ -127,12 +127,12 @@ mutants: ## Mutation run over the pure crates (ARGS="--changed-since last": thos
 	MUTANTS_MEM=$${kib}k docker compose run --rm -e MUTANTS_TEST_MEM mutants docker/mutants.sh $(ARGS)
 
 run: ## Run the editor on the host Wayland session: ARGS="<file>"
-	$(GUI) sh -c 'cargo build -p glyph-db && exec cargo run -p glyph -- "$$@"' sh $(ARGS)
+	$(GUI) sh -c 'cargo build -p querion-db && exec cargo run -p querion -- "$$@"' sh $(ARGS)
 
 profile: ## Record the release editor under perf into profile/perf.data: ARGS="<file>", PERF_ARGS="..."
 	mkdir -p profile
-	$(PROFILE) sh -c 'cargo build --profile profiling -p glyph -p glyph-db \
-		&& perf record $(PERF_ARGS) -o profile/perf.data -- "$$CARGO_TARGET_DIR/profiling/glyph" $(ARGS)'
+	$(PROFILE) sh -c 'cargo build --profile profiling -p querion -p querion-db \
+		&& perf record $(PERF_ARGS) -o profile/perf.data -- "$$CARGO_TARGET_DIR/profiling/querion" $(ARGS)'
 
 profile-report: ## Open perf report on profile/perf.data
 	$(PROFILE) perf report -i profile/perf.data

@@ -1,4 +1,4 @@
-name: glyph
+name: querion
 
 services:
   dev:
@@ -8,7 +8,7 @@ services:
       args:
         UID: ${UID:-1000}
         GID: ${GID:-1000}
-    image: glyph-dev
+    image: querion-dev
     init: true
     volumes:
       - .:/workspace
@@ -22,18 +22,18 @@ services:
     profiles: [gui]
     build:
       target: gui
-    image: glyph-gui
+    image: querion-gui
     shm_size: 1gb
     environment:
       - WAYLAND_DISPLAY=/run/host-wayland
-      - GLYPH_LOG
-      - GLYPH_PRESENT_MODE
+      - QUERION_LOG
+      - QUERION_PRESENT_MODE
       - WAYLAND_DEBUG
       - VK_ICD_FILENAMES
     volumes:
       - ${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY:-wayland-0}:/run/host-wayland
-      - ./.dev/config:/home/dev/.config/glyph
-      - ./.dev/state:/home/dev/.local/state/glyph
+      - ./.dev/config:/home/dev/.config/querion
+      - ./.dev/state:/home/dev/.local/state/querion
     devices:
       - /dev/dri:/dev/dri
 
@@ -63,11 +63,11 @@ services:
     profiles: [mysql]
     image: mysql:8.4.11
     environment:
-      MYSQL_ROOT_PASSWORD: glyph-test
+      MYSQL_ROOT_PASSWORD: querion-test
     tmpfs:
       - /var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pglyph-test"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pquerion-test"]
       interval: 2s
       timeout: 5s
       retries: 60
@@ -107,7 +107,7 @@ services:
       args:
         UID: ${UID:-1000}
         GID: ${GID:-1000}
-    image: glyph-arch
+    image: querion-arch
     init: true
     volumes:
       - .:/workspace

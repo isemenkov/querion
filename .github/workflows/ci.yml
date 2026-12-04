@@ -35,7 +35,7 @@ jobs:
           {
             echo "UID=$(id -u)"
             echo "GID=$(id -g)"
-            echo "CI_CACHE=$HOME/glyph-ci"
+            echo "CI_CACHE=$HOME/querion-ci"
           } >> "$GITHUB_ENV"
           df -h /
       - uses: docker/setup-buildx-action@v4
@@ -47,14 +47,14 @@ jobs:
           build-args: |
             UID=${{ env.UID }}
             GID=${{ env.GID }}
-          tags: glyph-dev
+          tags: querion-dev
           load: true
-          cache-from: type=gha,scope=glyph-dev
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=glyph-dev,mode=max,ignore-error=true' || '' }}
+          cache-from: type=gha,scope=querion-dev
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=querion-dev,mode=max,ignore-error=true' || '' }}
       - name: Restore the cargo cache
         uses: actions/cache/restore@v6
         with:
-          path: ~/glyph-ci
+          path: ~/querion-ci
           key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
@@ -72,5 +72,5 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
-          path: ~/glyph-ci
+          path: ~/querion-ci
           key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}

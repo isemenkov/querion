@@ -10,7 +10,7 @@ on:
         description: Head ref (empty for the dispatched commit)
         default: ""
       bench:
-        description: "One divan bench of glyph-bench (typing, frames, text, ...); empty for all"
+        description: "One divan bench of querion-bench (typing, frames, text, ...); empty for all"
         default: ""
       server-type:
         description: "Hetzner server type; auto: cheapest with 4 dedicated vCPUs"
@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 env:
-  SERVER: glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}
+  SERVER: querion-ci-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   up:
@@ -57,7 +57,7 @@ jobs:
 
   profile:
     needs: up
-    runs-on: [self-hosted, "glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    runs-on: [self-hosted, "querion-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: ${{ fromJSON('{"1":50,"2":110,"3":170,"4":230}')[inputs.hours] }}
     steps:
       - uses: actions/checkout@v7
@@ -106,10 +106,10 @@ jobs:
           build-args: |
             UID=${{ env.UID }}
             GID=${{ env.GID }}
-          tags: glyph-dev
+          tags: querion-dev
           load: true
-          cache-from: type=gha,scope=glyph-dev-hetzner
-          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max,ignore-error=true
+          cache-from: type=gha,scope=querion-dev-hetzner
+          cache-to: type=gha,scope=querion-dev-hetzner,mode=max,ignore-error=true
       - name: Profile base and head
         env:
           BENCH: ${{ inputs.bench }}
@@ -126,7 +126,7 @@ jobs:
           # before them profiles the same way.
           script="$GITHUB_WORKSPACE/head/docker/bench-profile.sh"
           for tree in $trees; do
-            if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "glyph-$tree" \
+            if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "querion-$tree" \
               run --rm -T -v "$script:/usr/local/bin/bench-profile:ro" bench-profile bench-profile "$@"; then
               if [ "$tree" = head ]; then
                 exit 1
@@ -156,7 +156,7 @@ jobs:
             declare -A runs=([head]=0 [base]=0)
             for tree in $order; do
               runs[$tree]=$((runs[$tree] + 1))
-              if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "glyph-$tree" \
+              if ! docker compose -f head/docker-compose.yml --project-directory "$tree" -p "querion-$tree" \
                 run --rm -T -v "$script:/usr/local/bin/bench-profile:ro" bench-profile \
                 bench-profile timings "$bench" profile "${runs[$tree]}"; then
                 if [ "$tree" = head ]; then
@@ -174,7 +174,7 @@ jobs:
         run: |
           mkdir -p base/profile
           cd head
-          docker compose -p glyph-head run --rm -T -v "$GITHUB_WORKSPACE/base/profile:/base:ro" dev \
+          docker compose -p querion-head run --rm -T -v "$GITHUB_WORKSPACE/base/profile:/base:ro" dev \
             docker/bench-profile.sh compare /base profile --out profile/compare
           {
             if [ "$BASE" = "$HEAD" ]; then

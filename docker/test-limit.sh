@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Cargo's target runner for test binaries in mutation runs, set by
-# docker/mutants.sh. GLYPH_TEST_DATA=<bytes> runs the test under that
-# RLIMIT_DATA; GLYPH_TEST_DATA=measure:<file> runs it without a limit and
+# docker/mutants.sh. QUERION_TEST_DATA=<bytes> runs the test under that
+# RLIMIT_DATA; QUERION_TEST_DATA=measure:<file> runs it without a limit and
 # appends its peak RSS in KiB and its command line to file.
 set -euo pipefail
 
-limit=${GLYPH_TEST_DATA:?GLYPH_TEST_DATA is not set}
+limit=${QUERION_TEST_DATA:?QUERION_TEST_DATA is not set}
 case "$limit" in
     measure:*)
         exec python3 -c '
@@ -25,7 +25,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 ' "${limit#measure:}" "$@"
         ;;
     '' | *[!0-9]*)
-        echo "GLYPH_TEST_DATA must be a number of bytes or measure:<file>, not $limit" >&2
+        echo "QUERION_TEST_DATA must be a number of bytes or measure:<file>, not $limit" >&2
         exit 2
         ;;
 esac

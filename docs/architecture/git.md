@@ -1,35 +1,35 @@
 # Git
 
-Phase 5 (change [055](../plans/changes/055-phase-5-git.md)). So far
-the backend of change [056](../plans/changes/056-git-backend.md): the
+Phase 5 (change [055](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/055-phase-5-git.md)). So far
+the backend of change [056](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/056-git-backend.md): the
 repository and the `HEAD` and index text of every open file, kept
 current for the diff steps that follow, and since change
-[060](../plans/changes/060-diff-hunks.md) the changed lines of each
+[060](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/060-diff-hunks.md) the changed lines of each
 file against them ([Changed lines](#changed-lines)), drawn in the
 gutter and on the scrollbar since change
-[061](../plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)), with
+[061](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)), with
 commands to go to, select and revert hunks since change
-[062](../plans/changes/062-hunk-commands.md) ([Hunk
+[062](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/062-hunk-commands.md) ([Hunk
 commands](#hunk-commands)), and to stage and unstage them since change
-[066](../plans/changes/066-stage-hunks.md) ([Staging](#staging)), the
+[066](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/066-stage-hunks.md) ([Staging](#staging)), the
 first write to a repository.
-Change [058](../plans/changes/058-commit-graph-layout.md) adds the
+Change [058](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/058-commit-graph-layout.md) adds the
 pure part of the upcoming git log: reading `git log` and laying out the
 commit graph ([Log and graph](#log-and-graph)). Change
-[067](../plans/changes/067-git-status-picker.md) starts the repository
+[067](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/067-git-status-picker.md) starts the repository
 workflow with the status picker ([Status picker](#status-picker)).
-Change [068](../plans/changes/068-git-commit.md) adds commit and
-amend ([Commit](#commit)), change [070](../plans/changes/070-git-branches.md)
+Change [068](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/068-git-commit.md) adds commit and
+amend ([Commit](#commit)), change [070](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/070-git-branches.md)
 switching and creating branches and the branch in the status line
 ([Branches](#branches)). These were the experiments `git_diff`, `git`
 and `git_log` until change
-[112](../plans/changes/112-git-explorer-symbols-core.md) made them core:
+[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md) made them core:
 every opened file's repository is found, read and watched, and a
 missing `git` binary is one message.
 
 ## Layers
 
-- `glyph-git` (pure): argument lists, batch-check input lines, the
+- `querion-git` (pure): argument lists, batch-check input lines, the
   parsing of `rev-parse` and `cat-file --batch-check` output, the
   failure classes of stderr and the text rules for blob bytes; the
   index write's arguments and the parsing of `ls-files -s -z` and
@@ -40,8 +40,8 @@ missing `git` binary is one message.
   check-ref-format and head arguments, the head state and the remote
   branch split (`branch.rs`); the `diff-tree` arguments and reader of a
   commit's files (`commit_files.rs`).
-- `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
-- `glyph-editor`: `Document::git_repo`, `git_base` and
+- `querion-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
+- `querion-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
   store answers, `Request::GitRepo { document, path }` and
   `Request::GitForget { document }` ask. `Base { head, index }` holds a
@@ -54,7 +54,7 @@ missing `git` binary is one message.
   `Request::GitWriteIndex` with its `IndexWrite`.
   `git_status.rs`: the status picker's rows, `Request::GitStatus`,
   `Request::GitStageFiles` and their answers.
-- `glyph` (`git.rs`, `git_diff.rs`, `git_status.rs`, `watch.rs`): the
+- `querion` (`git.rs`, `git_diff.rs`, `git_status.rs`, `watch.rs`): the
   runner, the jobs, the per repository refresh state, the diff jobs,
   the status and stage jobs and the watcher.
 
@@ -102,7 +102,7 @@ refresh is lost (logged at `warn`).
 - `--filters` applies the conversion of a checkout (end of line,
   `ident`, smudge filters), so a CRLF work tree file is not one big
   change.
-- **Git log** (change [059](../plans/changes/059-git-log-view.md)), run in the repository root: discovery of the
+- **Git log** (change [059](../plans/glyph/059-git-log-view.md)), run in the repository root: discovery of the
   focused document's path, else of the working directory
   (`discover_in`); `REFS_ARGS` (`git for-each-ref` over
   `refs/heads`, `refs/remotes`, `refs/tags`, fields split by `%1f`:
@@ -119,7 +119,7 @@ refresh is lost (logged at `warn`).
   renames as `old => new`, at most `SHOWN_FILES` (50) kept and the rest
   counted. Without `-s`: git before 2.42 drops `--numstat` with it.
 - **Commit files** (change
-  [200](../plans/changes/200-git-log-commit-files.md)), in the
+  [200](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/200-git-log-commit-files.md)), in the
   repository root: `git diff-tree -r -z -M --raw --numstat
   --no-commit-id --no-ext-diff --no-textconv --end-of-options <parent>
   <id>`, or `--root … <id>` for a root commit ([Commit
@@ -169,7 +169,7 @@ Nothing draws them yet.
   in its `HEAD` block (none of it is in the index), else `Partly`.
   When the index blob is the `HEAD` blob, diff(index, text) is the
   `HEAD` diff and is not run again.
-- **Blocks** (change [093](../plans/changes/093-hunk-matching-slides.md)):
+- **Blocks** (change [093](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/093-hunk-matching-slides.md)):
   the three diffs are over different texts and can align one edit at
   different repeated lines (`b a a c` → `a c c` puts the added `c`
   before `HEAD`'s `c`, the index diff after it), so their ranges need
@@ -210,8 +210,8 @@ Nothing draws them yet.
 
 Change 062, in `git_diff.rs`, `Scope::Text`; `] g` / `[ g` go to the
 next / previous change and `] G` / `[ G` to the last / first (change
-[112](../plans/changes/112-git-explorer-symbols-core.md), as Helix);
-since change [114](../plans/changes/114-keymap-redesign.md) `m g`
+[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md), as Helix);
+since change [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md) `m g`
 selects, `space g r` reverts ([keymap.md](../keymap.md)). Each works
 on the hunks as they stand, moved through edits when a diff is in
 flight; without `Changes` (no base, untracked, not text) each shows
@@ -245,7 +245,7 @@ flight; without `Changes` (no base, untracked, not text) each shows
 
 ### Staging
 
-Change [066](../plans/changes/066-stage-hunks.md), as Zed does it: the
+Change [066](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/066-stage-hunks.md), as Zed does it: the
 index entry is pointed at a new blob holding the text to stage, not
 patched (`git apply --cached`), so no patch context can drift and any
 number of hunks is one blob. `Scope::Text`; `space g s` stages,
@@ -288,10 +288,10 @@ number of hunks is one blob. `Scope::Text`; `space g s` stages,
 
 ### Status picker
 
-Change [067](../plans/changes/067-git-status-picker.md).
+Change [067](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/067-git-status-picker.md).
 `git_status` (`Scope::Global`, `space g` since change
-[112](../plans/changes/112-git-explorer-symbols-core.md), `space g g`
-since change [114](../plans/changes/114-keymap-redesign.md)) reads the
+[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md), `space g g`
+since change [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)) reads the
 status of the repository of the focused document, else of the working
 directory (`Request::GitStatus { seq, at, glob }`, a blocking job), and
 opens `PickerKind::GitStatus { root }` over its rows; outside a
@@ -307,13 +307,13 @@ changes` and opens nothing. Only the newest read's answer
   are skipped; `# branch.oid (initial)` tells a repository without
   commits.
 - **Rows** (a tree since change
-  [161](../plans/changes/161-git-status-tree.md),
-  `glyph_editor::git_tree::ChangeTree` on the shared picker tree,
+  [161](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/161-git-status-tree.md),
+  `querion_editor::git_tree::ChangeTree` on the shared picker tree,
   [editing-model.md](editing-model.md#pickers)): a header row per
   non-empty group, `Conflicts`, `Staged`, `Changes`, `Untracked`
   (`ChangeGroup`), with its file count dim, then the group's files
   under their folders, folders before files, each by name; a folder
-  whose only child is one folder is one row (`crates/glyph-editor/src`).
+  whose only child is one folder is one row (`crates/querion-editor/src`).
   A conflicted file is in `Conflicts` with both letters (`UU`, `AA`,
   `DU`, …); else a file with index changes has a row in `Staged` (the
   index letter) and one with work tree changes a row in `Changes` (the
@@ -328,7 +328,7 @@ changes` and opens nothing. Only the newest read's answer
   group, path, dir }` (absolute path; a header's is the root with
   `dir`), so the two rows of one file are told apart and marks and the
   selection keep across reads.
-- **Groups** (change [201](../plans/changes/201-git-status-groups.md)):
+- **Groups** (change [201](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/201-git-status-groups.md)):
   a header row is drawn as a section bar, a rounded band in
   `picker-group` under the selection, with the group's icon
   (`cod-warning`, `cod-check`, `cod-edit`, `cod-question`; none with
@@ -350,7 +350,7 @@ changes` and opens nothing. Only the newest read's answer
   preview`. `A-J` / `A-K` select the next / previous file row,
   wrapping, skipping headers, folders and context rows, the row kept
   in view as `down` keeps it (change
-  [234](../plans/changes/234-picker-next-file.md)); a file in two
+  [234](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/234-picker-next-file.md)); a file in two
   groups is visited once per group.
 - **Opening position**: closing the picker, by any way, keeps for its
   repository root the selected row's target and its offset from the
@@ -365,7 +365,7 @@ changes` and opens nothing. Only the newest read's answer
 - **Folds**: `A-h` / `A-l` / `A-H` / `A-L` as in the outline, and
   `ret` on a folder or header row toggles its fold (with no rows
   marked). Folds are kept per repository root by group and folder path
-  while Glyph runs (`StatusState::folds`, kept through a project
+  while Querion runs (`StatusState::folds`, kept through a project
   switch), so the read after a stage, `space .` and the next opening
   keep them; everything starts unfolded. A marked row folded away
   stays marked and counted.
@@ -431,7 +431,7 @@ changes` and opens nothing. Only the newest read's answer
 
 ### Explorer status
 
-Change [113](../plans/changes/113-explorer-git-status.md)
+Change [113](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/113-explorer-git-status.md)
 ([editing-model.md](editing-model.md#explorer)). While the explorer is
 open, `Request::ExplorerGitStatus { explorer, generation, dir }` reads
 the status of the repository holding the listed directory with the
@@ -446,9 +446,9 @@ git dir ([watcher](#watcher)).
 
 ### Commit
 
-Change [068](../plans/changes/068-git-commit.md);
-`git_commit.rs` in `glyph-git` (args, parsing, the template),
-`glyph-editor` (commands, the message document) and the binary (jobs).
+Change [068](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/068-git-commit.md);
+`git_commit.rs` in `querion-git` (args, parsing, the template),
+`querion-editor` (commands, the message document) and the binary (jobs).
 `git_commit` and `git_commit_amend` (`Scope::Global`, `space g c` /
 `space g C` since change 114) ask for the message document of the focused document's
 repository, else the working directory's
@@ -472,7 +472,7 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   `HEAD` pointed to lately (git leaves the last message there after
   every commit, from a terminal too, and `HEAD` may have moved since by
   a pull, checkout, reword or rebase): since change
-  [206](../plans/changes/206-commit-draft-leftover.md) the messages of
+  [206](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/206-commit-draft-leftover.md) the messages of
   the last 50 entries of `HEAD`'s reflog (`log -g --max-count=50
   --format=%B%x00 HEAD`) and `HEAD`'s own, which is the only one when
   the reflog is missing or unreadable (`core.logAllRefUpdates` off),
@@ -533,9 +533,9 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
 
 ### Reword
 
-Change [198](../plans/changes/198-git-log-reword.md); `reword.rs` in
-`glyph-git` (args, parsing, the template), `git_reword.rs` in
-`glyph-editor` (command, question, message document) and in the binary
+Change [198](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/198-git-log-reword.md); `reword.rs` in
+`querion-git` (args, parsing, the template), `git_reword.rs` in
+`querion-editor` (command, question, message document) and in the binary
 (jobs, without a time limit). `git_log_reword` (`R` in the git log)
 changes the message of the commit under the primary cursor
 ([editing-model.md](editing-model.md#git-log)), any commit `HEAD`
@@ -594,9 +594,9 @@ reaches.
 
 ### Push, pull and fetch
 
-Change [069](../plans/changes/069-git-sync.md);
-`sync.rs` in `glyph-git` (args, stderr parsing, prompt kinds),
-`git_sync.rs` in `glyph-editor` (commands, questions, the remotes
+Change [069](../plans/glyph/069-git-sync.md);
+`sync.rs` in `querion-git` (args, stderr parsing, prompt kinds),
+`git_sync.rs` in `querion-editor` (commands, questions, the remotes
 picker) and in the binary (jobs), `askpass.rs` in the binary.
 `git_push`, `git_pull`, `git_fetch` (`Scope::Global`, `space g P` /
 `space g p` / `space g f` since change 114; `git_cancel` `space g x`) ask for `Request::GitSync { job, command, at, remote,
@@ -643,7 +643,7 @@ running sync (`nothing to cancel` without one).
   (lines, at most 1 000 of 1 KiB kept). The newest `<Phase>: NN% (`
   segment, `remote: ` cut, shows in the loader as `git <cmd>: <phase>
   NN%` at most every 100 ms, whatever keys are typed (change
-  [192](../plans/changes/192-activity-loader.md)). A failure says `<cmd> failed: <line>`: the first `fatal:`,
+  [192](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/192-activity-loader.md)). A failure says `<cmd> failed: <line>`: the first `fatal:`,
   `error:` or `!` line with that prefix cut, else the first line that
   is no progress, `hint:` or `remote:`; all lines are logged at `warn`.
 - **Cancel**: `git_cancel`, or `C-c` in a question, marks the job
@@ -655,16 +655,16 @@ running sync (`nothing to cancel` without one).
   pulled files reload as on focus gain ([files.md](files.md#changes-on-disk)).
 
 **Askpass.** Credential helpers run first, as always, so stored
-credentials prompt nothing. When git or ssh still asks, Glyph answers:
+credentials prompt nothing. When git or ssh still asks, Querion answers:
 
 - Each git run gets a socket `askpass-<pid>-<n>` (mode `0600`) in
-  `$XDG_RUNTIME_DIR/glyph`, else `<temp dir>/glyph-<uid>` (made `0700`,
+  `$XDG_RUNTIME_DIR/querion`, else `<temp dir>/querion-<uid>` (made `0700`,
   refused when it is no directory of this user), removed when the run
   ends. The environment has `GIT_ASKPASS` and `SSH_ASKPASS` set to
-  Glyph's own path (`current_exe`), `SSH_ASKPASS_REQUIRE=force` and
-  `GLYPH_ASKPASS=<socket>`. Without the directory nothing can be
+  Querion's own path (`current_exe`), `SSH_ASKPASS_REQUIRE=force` and
+  `QUERION_ASKPASS=<socket>`. Without the directory nothing can be
   asked (logged) and a prompt fails as `terminal prompts disabled`.
-- **Helper mode**: `glyph` started with `GLYPH_ASKPASS` set, before
+- **Helper mode**: `querion` started with `QUERION_ASKPASS` set, before
   anything else in `main`, connects, writes its first argument (the
   prompt), shuts its write side and reads one byte: `1` and the
   answer, which it prints with a line break and exits 0, or `0`
@@ -698,8 +698,8 @@ credentials prompt nothing. When git or ssh still asks, Glyph answers:
 
 ### Branches
 
-Change [070](../plans/changes/070-git-branches.md);
-`branch.rs` in `glyph-git`, `git_branch.rs` in `glyph-editor`
+Change [070](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/070-git-branches.md);
+`branch.rs` in `querion-git`, `git_branch.rs` in `querion-editor`
 (commands, the switch picker, the head of each document) and in the
 binary (jobs). `git_switch` and `git_branch_create`
 (`Scope::Global`, `space g b` / `space g B` since change 114) work in the focused document's
@@ -734,7 +734,7 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   is never made by git's guess. A local branch that is the one
   `symbolic-ref --quiet --short HEAD` names (a remote branch whose
   local one is checked out) runs nothing: `already on <name>`
-  (change [199](../plans/changes/199-git-log-switch.md)). Success:
+  (change [199](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/199-git-log-switch.md)). Success:
   `switched to <name>`; failure
   (local changes in the way included): `cannot switch: <line>`, the
   first `error:` or `fatal:` line with its prefix cut, else the first,
@@ -747,7 +747,7 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   existing branch `branch <name> exists`; else `git switch --no-guess
   -c <name>`, `created and switched to <name>`.
 - **From the git log** (change
-  [199](../plans/changes/199-git-log-switch.md)): `git_log_switch`
+  [199](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/199-git-log-switch.md)): `git_log_switch`
   (`c` in `[git-log]`) takes the refs of the commit under the primary
   cursor of the focused log view (`Commit::refs` without its `Head`
   refs, so without the current branch, and without remote `HEAD`s),
@@ -776,7 +776,7 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   per document; `Editor::git_head_label` gives the status line's text
   ([ui.md](ui.md#component-trait), `StatusBar`).
 - **Project head** (change
-  [176](../plans/changes/176-dashboard-current-project.md)): the
+  [176](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/176-dashboard-current-project.md)): the
   dashboard's branch does not depend on open documents.
   `Request::ProjectHead { seq, root }` runs `discover_in(root)` and,
   in a repository, the two head calls at its root
@@ -791,11 +791,11 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
 
 ### Conflicts
 
-Change [071](../plans/changes/071-git-conflicts.md);
-`operation.rs` in `glyph-git` (operation state, continue and abort
-lines), `git_conflict.rs` in `glyph-editor` (parser, commands, resolve
+Change [071](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/071-git-conflicts.md);
+`operation.rs` in `querion-git` (operation state, continue and abort
+lines), `git_conflict.rs` in `querion-editor` (parser, commands, resolve
 on save) and in the binary (continue and abort jobs). Starting a merge
-or rebase is not in Glyph: the conflicts come from outside.
+or rebase is not in Querion: the conflicts come from outside.
 
 - **Unmerged files and operation**: each refresh of a repository also
   runs `CONFLICTED_ARGS` (`diff --name-only --diff-filter=U -z`) and
@@ -803,7 +803,7 @@ or rebase is not in Glyph: the conflicts come from outside.
   from `msgnum` / `end`) or `rebase-apply/` without `applying` (step
   from `next` / `last`; `applying` is `git am`) is a rebase, else
   `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`
-  (`glyph_git::read_operation`; a rebase wins over the heads its
+  (`querion_git::read_operation`; a rebase wins over the heads its
   stopped pick leaves). `Editor::set_git_merge(document, refresh,
   operation, unmerged)` keeps the newest per document, `unmerged` the
   path git knows the file by. The watcher already sees these files and
@@ -865,7 +865,7 @@ or rebase is not in Glyph: the conflicts come from outside.
 
 ### Inline changes
 
-Change [065](../plans/changes/065-inline-changes.md), in
+Change [065](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/065-inline-changes.md), in
 `git_diff.rs`. **`git_diff_toggle`** (`Scope::Text`, `space g d`
 since change 114, `Editor::toggle_changes(view)`) shows or hides the changes of
 the focused view's document in that view: `changes shown` /
@@ -873,14 +873,14 @@ the focused view's document in that view: `changes shown` /
 per view and per document shown in it (`View::changes_shown`, a map
 from each document the view shows changes for to its `ChangesBase`,
 carried by `Editor::put` when the view switches documents; change
-[208](../plans/changes/208-inline-changes-per-document.md)): going to
+[208](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/208-inline-changes-per-document.md)): going to
 another file and back by any way shows the changes again, a file gone
 to keeps its own setting, and a closed document leaves every view's
 map. Empty when a view, split or window opens, not kept in sessions;
 the gutter signs stay either way.
 
 - **Base** (change
-  [209](../plans/changes/209-inline-changes-against-index.md)):
+  [209](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/209-inline-changes-against-index.md)):
   `ChangesBase::Head` or `Index`, `View::changes_base()`. The toggle
   hides a shown document whatever its base, else shows it against
   `HEAD`. The status picker opens a file from a `Changes` row against
@@ -918,7 +918,7 @@ the gutter signs stay either way.
   Until the tree arrives the rows are plain.
 - **Changed words**: `Changes::compute` gives a changed hunk with as
   many old as new lines, at most `WORD_DIFF_LINES` (50), its `Words`:
-  each old line against its new line by `glyph_core::diff::words`
+  each old line against its new line by `querion_core::diff::words`
   (similar's word diff, words and whitespace runs as tokens), runs of
   chars per line. An edit touching the hunk drops them (`Hunk::new`)
   until the next result; other hunks get none.
@@ -927,8 +927,8 @@ the gutter signs stay either way.
 
 ### Commit files
 
-Change [200](../plans/changes/200-git-log-commit-files.md),
-`glyph_editor::git_commit_files` and the binary's
+Change [200](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/200-git-log-commit-files.md),
+`querion_editor::git_commit_files` and the binary's
 `git_commit_files.rs` (run as git log jobs). **`git_log_files`**
 (`Scope::Global`, `d` in `[git-log]`) takes the commit under the
 primary cursor of the focused log view (`not in the git log` outside
@@ -936,7 +936,7 @@ it) and asks `Request::GitCommitFiles { seq, root, id, parent }`,
 `parent` its first parent, none for a root commit; only the newest
 answer is taken, in the window that asked.
 
-- **Read**: `glyph_git::commit_files_args` ([Calls](#calls)): against
+- **Read**: `querion_git::commit_files_args` ([Calls](#calls)): against
   the first parent named, so a merge lists what it brought into its
   first parent (`diff-tree --first-parent` alone lists nothing for a
   merge without `-m`), a root commit against the empty tree.
@@ -950,7 +950,7 @@ answer is taken, in the window that asked.
   reads every file, under the 16 MiB answer limit (about 120 000).
 - **Picker**: `PickerKind::CommitFiles { root, id, title }`, its title
   `<hash7> <subject>`. Its rows are a tree since change
-  [207](../plans/changes/207-commit-files-tree.md), the status
+  [207](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/207-commit-files-tree.md), the status
   picker's `ChangeTree` under no header (a node's group is `None`):
   the files under their folders, folders before files, each by name, a
   folder whose only child is one folder one row; a renamed or copied
@@ -969,7 +969,7 @@ answer is taken, in the window that asked.
   folders shown as dim context rows in tree order, folds ignored; the
   count is matched files / files. It opens on the first file row no
   fold hides. Folds are kept per repository root by folder path while
-  Glyph runs, through a project switch, not in the session, written
+  Querion runs, through a project switch, not in the session, written
   when the picker closes. `space .` resumes over the same tree with its
   query, folds and selection; queries are kept as `commit-files`. For
   the 20 000 files of the commit measured above (spread over 2 000
@@ -1014,7 +1014,7 @@ and against itself:
 | 256 MiB (whole-file limit) | 66 ms | 3.5 s | 78 ms |
 
 `slide_past_edge_*` (change
-[233](../plans/changes/233-diff-trim-slide-edge.md), 2026-12-01, load
+[233](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/233-diff-trim-slide-edge.md), 2026-12-01, load
 about 6 of 20 cores): one changed line, 10 lines, then a run of 300
 equal lines with one removed, whose hunk slides past the trimmed edge.
 Growing that end's context to 512 lines and diffing again takes 1 MiB
@@ -1039,13 +1039,13 @@ the worker executor, no thread of its own. The watcher is generic
 (directories in, debounced changed paths per key out). Per repository
 with an open document, for the open git log's repository (a change
 there refreshes the log) and since change
-[113](../plans/changes/113-explorer-git-status.md) for the repository
+[113](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/113-explorer-git-status.md) for the repository
 whose state the open explorer shows (a change there reads its status
 again), and since change
-[176](../plans/changes/176-dashboard-current-project.md) for the
+[176](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/176-dashboard-current-project.md) for the
 project's repository while a dashboard shows its branch (a change
 there reads its `HEAD` again), and since change
-[206](../plans/changes/206-commit-draft-leftover.md) for the open
+[206](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/206-commit-draft-leftover.md) for the open
 commit message's repository, whose file lives in the git dir (a change
 there reads its comment block again), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
@@ -1071,7 +1071,7 @@ first line, and the document keeps the base it has.
 ## Log and graph
 
 Change 058; run by the git log view (change
-[059](../plans/changes/059-git-log-view.md), [Calls](#calls)).
+[059](../plans/glyph/059-git-log-view.md), [Calls](#calls)).
 
 ### Log format
 

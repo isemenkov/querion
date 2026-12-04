@@ -30,7 +30,7 @@ permissions:
   actions: read
 
 env:
-  SERVER: glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}
+  SERVER: querion-ci-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   ci-passed:
@@ -71,7 +71,7 @@ jobs:
 
   mutants:
     needs: up
-    runs-on: [self-hosted, "glyph-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
+    runs-on: [self-hosted, "querion-ci-${{ github.run_id }}-${{ github.run_attempt }}"]
     # The hours max-cost buys minus 10 minutes: a guard against a hung
     # run, not a limit on a normal one.
     timeout-minutes: ${{ fromJSON(needs.up.outputs.job-minutes) }}
@@ -97,10 +97,10 @@ jobs:
           build-args: |
             UID=${{ env.UID }}
             GID=${{ env.GID }}
-          tags: glyph-dev
+          tags: querion-dev
           load: true
-          cache-from: type=gha,scope=glyph-dev-hetzner
-          cache-to: type=gha,scope=glyph-dev-hetzner,mode=max,ignore-error=true
+          cache-from: type=gha,scope=querion-dev-hetzner
+          cache-to: type=gha,scope=querion-dev-hetzner,mode=max,ignore-error=true
       - name: Mutation run
         env:
           SCOPE: ${{ inputs.scope }}

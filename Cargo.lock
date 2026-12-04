@@ -1386,246 +1386,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glyph"
-version = "0.12.30"
-dependencies = [
- "globset",
- "glyph-config",
- "glyph-core",
- "glyph-db-protocol",
- "glyph-editor",
- "glyph-git",
- "glyph-laravel",
- "glyph-lsp",
- "glyph-remote",
- "glyph-render",
- "glyph-syntax",
- "glyph-ui",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "log",
- "png",
- "proptest",
- "rustix 1.1.6",
- "semver",
- "serde",
- "serde_json",
- "smol",
- "trash",
- "wayland-client",
- "wayland-protocols",
- "wayland-server",
- "wgpu",
- "winit",
- "zeroize",
-]
-
-[[package]]
-name = "glyph-bench"
-version = "0.12.30"
-dependencies = [
- "cosmic-text",
- "divan",
- "glyph-config",
- "glyph-core",
- "glyph-db-protocol",
- "glyph-editor",
- "glyph-git",
- "glyph-render",
- "glyph-sql",
- "glyph-syntax",
- "glyph-ui",
- "nucleo-matcher",
- "tree-sitter",
- "wgpu",
-]
-
-[[package]]
-name = "glyph-config"
-version = "0.12.30"
-dependencies = [
- "glyph-remote",
- "proptest",
- "semver",
- "serde",
- "serde_json",
- "toml",
- "toml_edit",
- "unicode-segmentation",
- "zeroize",
-]
-
-[[package]]
-name = "glyph-core"
-version = "0.12.30"
-dependencies = [
- "imara-diff",
- "proptest",
- "regex-cursor",
- "regex-syntax",
- "ropey",
- "similar 3.2.1",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "glyph-db"
-version = "0.12.30"
-dependencies = [
- "base64",
- "csv",
- "futures-util",
- "glyph-db-protocol",
- "glyph-sql",
- "mysql_async",
- "proptest",
- "rusqlite",
- "rustix 1.1.6",
- "rustls",
- "rustls-native-certs",
- "secret-service",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "zeroize",
-]
-
-[[package]]
-name = "glyph-db-protocol"
-version = "0.12.30"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
- "zeroize",
-]
-
-[[package]]
-name = "glyph-editor"
-version = "0.12.30"
-dependencies = [
- "csscolorparser",
- "glyph-config",
- "glyph-core",
- "glyph-db-protocol",
- "glyph-git",
- "glyph-remote",
- "glyph-sql",
- "glyph-syntax",
- "jiff",
- "nucleo-matcher",
- "proptest",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "unicode-width",
- "zeroize",
-]
-
-[[package]]
-name = "glyph-git"
-version = "0.12.30"
-dependencies = [
- "proptest",
-]
-
-[[package]]
-name = "glyph-laravel"
-version = "0.12.30"
-dependencies = [
- "glyph-config",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "glyph-lsp"
-version = "0.12.30"
-dependencies = [
- "globset",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "glyph-remote"
-version = "0.12.30"
-dependencies = [
- "proptest",
-]
-
-[[package]]
-name = "glyph-render"
-version = "0.12.30"
-dependencies = [
- "cosmic-text",
- "etagere",
- "log",
- "png",
- "proptest",
- "unicode-script",
- "unicode-segmentation",
- "wgpu",
-]
-
-[[package]]
-name = "glyph-sql"
-version = "0.12.30"
-dependencies = [
- "proptest",
- "sqlparser",
-]
-
-[[package]]
-name = "glyph-syntax"
-version = "0.12.30"
-dependencies = [
- "glyph-core",
- "proptest",
- "ropey",
- "streaming-iterator",
- "tree-sitter",
- "tree-sitter-css",
- "tree-sitter-go",
- "tree-sitter-html",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-lua",
- "tree-sitter-md",
- "tree-sitter-php",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-scss",
- "tree-sitter-sequel",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-vue-next",
-]
-
-[[package]]
-name = "glyph-ui"
-version = "0.12.30"
-dependencies = [
- "glyph-config",
- "glyph-core",
- "glyph-db-protocol",
- "glyph-editor",
- "glyph-git",
- "glyph-remote",
- "glyph-render",
- "glyph-syntax",
- "insta",
- "png",
- "proptest",
- "wgpu",
-]
-
-[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3120,6 +2880,246 @@ dependencies = [
  "bitflags 2.13.2",
  "memchr",
  "unicase",
+]
+
+[[package]]
+name = "querion"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "log",
+ "png",
+ "proptest",
+ "querion-config",
+ "querion-core",
+ "querion-db-protocol",
+ "querion-editor",
+ "querion-git",
+ "querion-laravel",
+ "querion-lsp",
+ "querion-remote",
+ "querion-render",
+ "querion-syntax",
+ "querion-ui",
+ "rustix 1.1.6",
+ "semver",
+ "serde",
+ "serde_json",
+ "smol",
+ "trash",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-server",
+ "wgpu",
+ "winit",
+ "zeroize",
+]
+
+[[package]]
+name = "querion-bench"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "divan",
+ "nucleo-matcher",
+ "querion-config",
+ "querion-core",
+ "querion-db-protocol",
+ "querion-editor",
+ "querion-git",
+ "querion-render",
+ "querion-sql",
+ "querion-syntax",
+ "querion-ui",
+ "tree-sitter",
+ "wgpu",
+]
+
+[[package]]
+name = "querion-config"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "querion-remote",
+ "semver",
+ "serde",
+ "serde_json",
+ "toml",
+ "toml_edit",
+ "unicode-segmentation",
+ "zeroize",
+]
+
+[[package]]
+name = "querion-core"
+version = "0.1.0"
+dependencies = [
+ "imara-diff",
+ "proptest",
+ "regex-cursor",
+ "regex-syntax",
+ "ropey",
+ "similar 3.2.1",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "querion-db"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "csv",
+ "futures-util",
+ "mysql_async",
+ "proptest",
+ "querion-db-protocol",
+ "querion-sql",
+ "rusqlite",
+ "rustix 1.1.6",
+ "rustls",
+ "rustls-native-certs",
+ "secret-service",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "zeroize",
+]
+
+[[package]]
+name = "querion-db-protocol"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "querion-editor"
+version = "0.1.0"
+dependencies = [
+ "csscolorparser",
+ "jiff",
+ "nucleo-matcher",
+ "proptest",
+ "pulldown-cmark",
+ "querion-config",
+ "querion-core",
+ "querion-db-protocol",
+ "querion-git",
+ "querion-remote",
+ "querion-sql",
+ "querion-syntax",
+ "serde",
+ "serde_json",
+ "unicode-width",
+ "zeroize",
+]
+
+[[package]]
+name = "querion-git"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "querion-laravel"
+version = "0.1.0"
+dependencies = [
+ "querion-config",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "querion-lsp"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "querion-remote"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "querion-render"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "etagere",
+ "log",
+ "png",
+ "proptest",
+ "unicode-script",
+ "unicode-segmentation",
+ "wgpu",
+]
+
+[[package]]
+name = "querion-sql"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "sqlparser",
+]
+
+[[package]]
+name = "querion-syntax"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "querion-core",
+ "ropey",
+ "streaming-iterator",
+ "tree-sitter",
+ "tree-sitter-css",
+ "tree-sitter-go",
+ "tree-sitter-html",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-lua",
+ "tree-sitter-md",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-scss",
+ "tree-sitter-sequel",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-vue-next",
+]
+
+[[package]]
+name = "querion-ui"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "png",
+ "proptest",
+ "querion-config",
+ "querion-core",
+ "querion-db-protocol",
+ "querion-editor",
+ "querion-git",
+ "querion-remote",
+ "querion-render",
+ "querion-syntax",
+ "wgpu",
 ]
 
 [[package]]

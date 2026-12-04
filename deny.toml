@@ -10,7 +10,7 @@ ignore = [
   # fontdb 0.23 (under cosmic-text 0.19) reads font metadata with ttf-parser and has no release without it; shaping and outlines use skrifa.
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, no fontdb release without it" },
   # mysql_common 0.37 (under mysql_async 0.37.1) needs curve25519-dalek 4; the affected AVX-512 backend is only selected on nightly. Drop with the mysql_async release on dalek >= 5.1.
-  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 under mysql_common: AVX-512 backend needs nightly, Glyph builds on stable; mysql_async has no release on dalek 5.1" },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 under mysql_common: AVX-512 backend needs nightly, Querion builds on stable; mysql_async has no release on dalek 5.1" },
 ]
 
 [licenses]
@@ -44,7 +44,7 @@ allow-wildcard-paths = true
 highlight = "all"
 deny = [
   { crate = "tokio", reason = "smol only, but in the database helper; see docs/architecture/concurrency.md", wrappers = [
-    "glyph-db",
+    "querion-db",
     "mysql_async",
     "tokio-postgres",
     "tokio-postgres-rustls",

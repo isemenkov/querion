@@ -1,0 +1,37 @@
+[package]
+name = "querion-editor"
+description = "Editor state, modes and commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+querion-core.workspace = true
+querion-syntax.workspace = true
+querion-config.workspace = true
+querion-db-protocol.workspace = true
+querion-sql.workspace = true
+querion-git.workspace = true
+querion-remote.workspace = true
+csscolorparser.workspace = true
+jiff.workspace = true
+nucleo-matcher.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
+unicode-width.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[[test]]
+name = "editor"
+path = "tests/main.rs"

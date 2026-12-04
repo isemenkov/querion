@@ -1,49 +1,58 @@
-# Glyph
+# Querion
 
-A custom-drawn desktop text editor in Rust. Glyph takes its frame from
-Emacs (documents and views, named commands, layered keymaps, a
-minibuffer) and its interaction from Helix (select first, then act;
-multiple selections as the normal case). It draws everything itself:
-own window through `winit`, GPU rendering through `wgpu`, own text
-pipeline. It is not a terminal editor.
+A graphical database client for PostgreSQL, MySQL / MariaDB and SQLite,
+in Rust: saved connections, local, over SSH and in Docker containers;
+an SQL console with manual commit; result grids; a schema tree;
+schema-aware completion; export; and cell editing. Querion draws
+everything itself: own window through `winit`, GPU rendering through
+`wgpu`, own text pipeline. The SQL console and `.sql` scripts are
+edited with a built-in modal editor (select first, then act; multiple
+selections as the normal case).
 
-Glyph is Wayland only and Linux only. It is built for and tested on the
+Querion is Wayland only and Linux only. It is built for and tested on the
 [Locus](https://github.com/isemenkov/locus) compositor on Arch Linux;
 there is no X11, XWayland, macOS or Windows support.
 
-**Status:** scaffold. The workspace, crates, dev container and docs
-exist; there is no editor to use yet. See [docs/roadmap.md](docs/roadmap.md).
+**Status:** Querion starts as the code of
+[Glyph](https://github.com/isemenkov/glyph) 0.12.30, a modal text
+editor, with its history and its database features. It still carries
+Glyph's code editor tools (git, language servers, project search); they
+leave in the next change. See [docs/roadmap.md](docs/roadmap.md).
+
+## Coming from Glyph
+
+Querion keeps its own files: config in `~/.config/querion`, state in
+`~/.local/state/querion`, and its own keyring entries. To reuse Glyph's
+connections, copy them:
+
+```sh
+mkdir -p ~/.config/querion
+cp ~/.config/glyph/databases.toml ~/.config/querion/
+```
+
+Passwords Glyph kept in the keyring are not copied; Querion asks for
+them again and offers to keep them.
 
 ## Goals
 
-- **Stable and low-maintenance.** A solo-maintained editor that stays
-  usable: small dependency set, pure crates that are unit-, property-
-  and mutation-tested, every change planned and versioned.
-- **Selection-first modal editing.** Normal, select and insert modes.
-  Motions create or extend selections; actions such as delete, change
-  and yank work on the current selections.
-- **Programming support built in.** Tree-sitter highlighting and
-  structural text objects, a built-in LSP client, fuzzy picker, splits.
+- **Stable and low-maintenance.** A solo-maintained application that
+  stays usable: small dependency set, pure crates that are unit-,
+  property- and mutation-tested, every change planned and versioned.
+- **Drivers apart from the window.** Database drivers run in a helper
+  process, `querion-db`; a driver that blocks or crashes does not take
+  the window with it.
+- **Careful with data.** Manual commit, read-only connections,
+  questions before dangerous statements, edits reviewed as the
+  statements they become and applied in one transaction.
 - **Discoverable.** Every action is a named command in a registry; a
   command palette shows commands with their current bindings.
 
 ## Non-goals
 
-- No scripting or plugin runtime: no Lisp, Lua, WASM or plugins.
-  Configuration is static TOML; flexibility comes from the command
-  registry, layered keymaps, the palette and piping selections through
-  shell commands.
+- No scripting or plugin runtime. Configuration is static TOML.
 - No terminal UI, no native widgets, no embedded AI tools.
+- No ER diagrams, no user and permission management.
 - No platforms beyond Wayland on Linux.
-
-## Features by priority
-
-| Tier | Features |
-|---|---|
-| Must | Modal editing (normal, select, insert), rope buffer, selection-first keymap, multiple selections, undo tree, search and replace, Tree-sitter highlighting, fuzzy file picker, splits |
-| Should | LSP (diagnostics, hover, go-to-definition, completion), auto-pairs, surround, marks, sessions |
-| Could | DAP, file tree panel, embedded terminal, snippets, pipe selection through shell commands |
-| Not | Scripting or plugin runtime, embedded AI tools |
 
 Full scope: [docs/architecture/scope.md](docs/architecture/scope.md).
 
@@ -73,7 +82,7 @@ Every key: [docs/keymap.md](docs/keymap.md).
   keystrokes into one undo step) and invert. Undo history is a tree, so
   undoing and then editing starts a new branch and keeps the old one.
 - **Rendering.** Immediate mode: each frame UI components emit draw
-  commands, which the renderer batches into few draw calls. Glyph owns
+  commands, which the renderer batches into few draw calls. Querion owns
   a small 2D renderer (a quad pipeline and a glyph atlas); text shaping
   and rasterizing come from `cosmic-text` (proposed). Frames are drawn
   on demand, not continuously. HiDPI through fractional scaling.
@@ -94,7 +103,7 @@ Every key: [docs/keymap.md](docs/keymap.md).
   Results computed for an old document version are dropped. `tokio` is
   not used.
 - **Configuration.** `config.toml`, `keymap.toml`, `languages.toml` and
-  `themes/<name>.toml` under `$XDG_CONFIG_HOME/glyph/`, overriding
+  `themes/<name>.toml` under `$XDG_CONFIG_HOME/querion/`, overriding
   built-in defaults. Unknown keys are errors naming file, line and key;
   a bad file keeps the last good config.
 
@@ -106,67 +115,63 @@ one by one, each through its own change plan. Full design:
 
 | Crate | Role | Pure |
 |---|---|---|
-| `glyph-core` | Rope buffer, positions, selections, change sets, undo history | yes |
-| `glyph-editor` | Editor state: documents, views, modes, command registry, commands | yes |
-| `glyph-config` | TOML settings, keymaps, themes | yes |
-| `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
-| `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
-| `glyph-render` | `wgpu` surface, text shaping, glyph atlas | no |
-| `glyph-ui` | Compositor and components | no |
-| `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
+| `querion-core` | Rope buffer, positions, selections, change sets, undo history | yes |
+| `querion-editor` | Editor state: documents, views, modes, command registry, commands | yes |
+| `querion-config` | TOML settings, keymaps, themes | yes |
+| `querion-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
+| `querion-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
+| `querion-render` | `wgpu` surface, text shaping, glyph atlas | no |
+| `querion-ui` | Compositor and components | no |
+| `querion` | Binary: `winit` event loop, worker pool, wiring | no |
 
 Pure crates do no I/O, spawn no threads and never depend on rendering,
 UI or windowing crates. Dependencies point downward:
 
 ```
-glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-config, glyph-syntax, glyph-render
-glyph-ui      → glyph-render, glyph-editor, glyph-config
-glyph-editor  → glyph-core, glyph-syntax, glyph-config
-glyph-syntax  → glyph-core
-glyph-core    → (none)
-glyph-config  → (none)
-glyph-lsp     → (none)
-glyph-render  → (none)
+querion         → querion-ui, querion-editor, querion-core, querion-lsp, querion-config, querion-syntax, querion-render
+querion-ui      → querion-render, querion-editor, querion-config
+querion-editor  → querion-core, querion-syntax, querion-config
+querion-syntax  → querion-core
+querion-core    → (none)
+querion-config  → (none)
+querion-lsp     → (none)
+querion-render  → (none)
 ```
 
-`glyph-lsp` talks to `glyph` only through messages. Details:
+`querion-lsp` talks to `querion` only through messages. Details:
 [docs/architecture/workspace.md](docs/architecture/workspace.md).
 
 ## Platform
 
-Glyph uses what Locus offers: `xdg_shell` windows with server-side
-decorations (Glyph draws no titlebar), fractional scaling, cursor shape,
+Querion uses what Locus offers: `xdg_shell` windows with server-side
+decorations (Querion draws no titlebar), fractional scaling, cursor shape,
 clipboard and primary selection, activation, presentation timing,
 FIFO present (`fifo-v1`, `commit-timing-v1`, Locus 0.5.28) and dmabuf.
 Locus offers `text-input-v3` for IME from 0.5.27 when its
-`input.input_method` switch is on; Glyph wires the `winit` IME events.
+`input.input_method` switch is on; Querion wires the `winit` IME events.
 Details: [docs/architecture/render.md](docs/architecture/render.md).
 
 ## Roadmap
 
-1. **Smallest useful editor:** window and GPU surface, text rendering,
-   rope document with one selection, normal and insert modes,
-   undo/redo, open and save.
-2. **Programming support:** multiple selections, motions, select mode,
-   Tree-sitter highlighting, LSP foundation, fuzzy picker, splits.
-3. **Polish:** surround, marks, sessions, status bar, completion and
-   diagnostics popups, profiling.
-4. **Optional:** DAP, snippets, pipe to shell commands.
+1. **Import:** Glyph's code and history, renamed, building and passing
+   CI.
+2. **Trim:** what a database client does not use leaves.
+3. **Databases:** cell editing, then a layout made for a database
+   client.
 
-Open questions (damage tracking, `wgpu` churn, accessibility, huge
-files) each get a spike before the phase that depends on them. Known
-risks: [docs/architecture/risks.md](docs/architecture/risks.md).
+Details: [docs/roadmap.md](docs/roadmap.md). Known risks:
+[docs/architecture/risks.md](docs/architecture/risks.md).
 
 ## Install
 
-Glyph runs on Wayland and needs a Vulkan driver. All routes build in
+Querion runs on Wayland and needs a Vulkan driver. All routes build in
 Docker; the host needs only `make` and Docker.
 
-Arch package (`glyph-git`, built from the checked-out commit):
+Arch package (`querion-git`, built from the checked-out commit):
 
 ```sh
-make pkg                                      # target/pkg/glyph-git-*.pkg.tar.zst
-sudo pacman -U target/pkg/glyph-git-[0-9]*.pkg.tar.zst
+make pkg                                      # target/pkg/querion-git-*.pkg.tar.zst
+sudo pacman -U target/pkg/querion-git-[0-9]*.pkg.tar.zst
 ```
 
 User-local, no root (`~/.local/bin` must be on `PATH`):
@@ -184,17 +189,17 @@ sudo make install-system
 sudo make uninstall-system
 ```
 
-Installing over a running Glyph is safe: open windows keep the old
-binary until restarted. The desktop entry adds Glyph to the launcher and
+Installing over a running Querion is safe: open windows keep the old
+binary until restarted. The desktop entry adds Querion to the launcher and
 to "Open with" for text and source files. Install never changes default
-applications; to open text files in Glyph by default:
+applications; to open text files in Querion by default:
 
 ```sh
-xdg-mime default glyph.desktop text/plain
+xdg-mime default querion.desktop text/plain
 ```
 
-Uninstall keeps your files: config in `~/.config/glyph`, sessions,
-state and logs in `~/.local/state/glyph`.
+Uninstall keeps your files: config in `~/.config/querion`, sessions,
+state and logs in `~/.local/state/querion`.
 
 ## Build
 
@@ -229,10 +234,10 @@ version. Rules: [docs/process.md](docs/process.md). Docs index:
 
 Licensed under the [MIT license](LICENSE).
 
-Glyph bundles the JetBrains Mono font (Regular, 2.304), licensed under
-the [SIL Open Font License 1.1](crates/glyph-render/fonts/OFL.txt).
+Querion bundles the JetBrains Mono font (Regular, 2.304), licensed under
+the [SIL Open Font License 1.1](crates/querion-render/fonts/OFL.txt).
 
-The `glyph` binary includes the crate `nucleo-matcher` 0.3.1, unmodified,
+The `querion` binary includes the crate `nucleo-matcher` 0.3.1, unmodified,
 licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/);
 its source is at <https://github.com/helix-editor/nucleo> and
 <https://crates.io/crates/nucleo-matcher/0.3.1>.

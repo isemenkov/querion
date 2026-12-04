@@ -1,4 +1,4 @@
-# Platform and rendering (`glyph-render`)
+# Platform and rendering (`querion-render`)
 
 Source: custom-drawn research, "GUI Rendering and Text Shaping
 Technology Stack". Target: Wayland only, on Arch Linux, under the
@@ -7,16 +7,16 @@ No X11 (no XWayland fallback either), no other OSes.
 
 ## Locus protocols
 
-What Locus offers decides what Glyph can use (checked against
+What Locus offers decides what Querion can use (checked against
 `locus-compositor` 0.5.28):
 
 | Need | Protocol | In Locus |
 |---|---|---|
 | Window | `xdg_shell` | yes |
-| Decorations | `xdg-decoration` | server side always; Glyph draws no titlebar |
+| Decorations | `xdg-decoration` | server side always; Querion draws no titlebar |
 | HiDPI | `wp_fractional_scale_v1` + `wp_viewporter` | yes |
 | Cursor | `wp_cursor_shape_v1` | yes; no cursor theme loading needed |
-| Clipboard, primary selection | `ext_data_control_v1` (Glyph's choice, change 023); also `wl_data_device`, `zwp_primary_selection_v1`, `zwlr_data_control_v1` | yes; data-control open to every client (`handlers/selection.rs`, read in research for 0.5.22; Locus check of change 023 pending) |
+| Clipboard, primary selection | `ext_data_control_v1` (Querion's choice, change 023); also `wl_data_device`, `zwp_primary_selection_v1`, `zwlr_data_control_v1` | yes; data-control open to every client (`handlers/selection.rs`, read in research for 0.5.22; Locus check of change 023 pending) |
 | Focus requests | `xdg_activation_v1` | yes |
 | Frame timing | `wp_presentation` | yes |
 | FIFO present | `wp_fifo_v1` + `wp_commit_timing_v1` | yes, always on (0.5.28); Mesa's Wayland WSI uses both for Vulkan `FIFO` from Mesa 24.3. Barriers of a hidden surface clear on a timer at its last output's refresh, or 1 s without one |
@@ -27,16 +27,16 @@ What Locus offers decides what Glyph can use (checked against
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Window, input | `winit` 0.30.13 | Features `wayland`, `wayland-dlopen`, `rwh_06` only (no `x11`, no client-side decorations). Used by the `glyph` binary only |
-| GPU | `wgpu` 30.0.2 | Features `std`, `vulkan`, `wgsl` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
+| Window, input | `winit` 0.30.13 | Features `wayland`, `wayland-dlopen`, `rwh_06` only (no `x11`, no client-side decorations). Used by the `querion` binary only |
+| GPU | `wgpu` 30.0.2 | Features `std`, `vulkan`, `wgsl` only. `querion-render` takes any `wgpu` window handle, so it has no `winit` dependency |
 | Text | `cosmic-text` 0.19.0 | Features `std`, `swash`, `fontconfig` (`fontconfig-parser`). Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
-| Glyph drawing | Own text pass, `etagere` 0.3.0 | Since change [166](../plans/changes/166-text-prepare-kept.md): mask and color glyph textures packed with `etagere`, rasterized by `cosmic-text`'s `SwashCache`, glyph instances kept per shaped line, one instanced draw per layer ([Drawing](#drawing)). `glyphon` 0.12.0 drew text from change 013 to 165 |
+| Querion drawing | Own text pass, `etagere` 0.3.0 | Since change [166](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/166-text-prepare-kept.md): mask and color glyph textures packed with `etagere`, rasterized by `cosmic-text`'s `SwashCache`, glyph instances kept per shaped line, one instanced draw per layer ([Drawing](#drawing)). `glyphon` 0.12.0 drew text from change 013 to 165 |
 
 ### `wgpu` and `glyphon` churn
 
 Change 025 (spike K4). What a bump can break, by `grep` over
-`crates/glyph-render` and `crates/glyph` (7 files, all in
-`glyph-render` except `PresentMode` in the binary):
+`crates/querion-render` and `crates/querion` (7 files, all in
+`querion-render` except `PresentMode` in the binary):
 
 - `wgpu`: `Instance` (`InstanceDescriptor::new_with_display_handle` /
   `new_without_display_handle`, `InstanceFlags`, `Backends`),
@@ -61,7 +61,7 @@ History, release dates from crates.io; call sites are those of
 today's code that each major's breaking entries in the `wgpu`
 changelog would have changed (read, not compiled):
 
-| `wgpu` major | Released | Breaking entries touching Glyph | Call sites | `glyphon` | Lag |
+| `wgpu` major | Released | Breaking entries touching Querion | Call sites | `glyphon` | Lag |
 |---|---|---|---|---|---|
 | 22 | 2024-07-18 | `RenderPass` lifetime loosened (no edit) | 0 | 0.6.0, 2024-09-17 | 61 days |
 | 23 | 2024-10-30 | `entry_point` became `Option` | 2 | 0.7.0, 2024-11-05 | 6 days |
@@ -74,20 +74,20 @@ changelog would have changed (read, not compiled):
 | 30 | 2026-07-01 | optional vertex buffer slots; `color_space`; `apply_limit_buckets`; `get_mapped_range` returns `Result` | 4 | 0.12.0, 2026-07-09 | 8 days |
 
 - Nine majors in two years, about one every 13 weeks; 6 of 9 broke
-  something Glyph uses, 2 to 4 call sites each, 16 in all, all inside
-  `glyph-render`. `glyphon` supported 7 of 9, usually within a week
+  something Querion uses, 2 to 4 call sites each, 16 in all, all inside
+  `querion-render`. `glyphon` supported 7 of 9, usually within a week
   (median 6 days), but skipped 26 and 27; each `glyphon` release also
   moved `cosmic-text` (0.12 to 0.19 over the period).
 - No `wgpu` major after 30.0.1 existed on 2026-11-04, so no trial
   bump was run.
 - Cadence ([risks](risks.md)): until change 166, `wgpu` was bumped
-  only together with the `glyphon` release for it. Since Glyph draws
+  only together with the `glyphon` release for it. Since Querion draws
   its own text, a `wgpu` bump is a planned change like any other,
   at most once per major.
 
 `wgpu` provides no 2D renderer. Text was drawn with `glyphon` from
-change 013 to 165 and by Glyph's own text pass since change 166 (see
-[Drawing](#drawing)); Glyph also owns a quad pipeline for rectangles
+change 013 to 165 and by Querion's own text pass since change 166 (see
+[Drawing](#drawing)); Querion also owns a quad pipeline for rectangles
 (selections, cursors, panels), since change 014 (S09, see
 [Renderer](#renderer)).
 
@@ -107,7 +107,7 @@ change 013 to 165 and by Glyph's own text pass since change 166 (see
 
 ## Frame pacing
 
-Since change 011 (spike K2) the `glyph` binary opens one window; since
+Since change 011 (spike K2) the `querion` binary opens one window; since
 change 013 (spike K3) it draws a compiled-in sample text, `j` / `k`
 scroll it one line; since change 014 (S09) it draws a `Scene` with the
 top visible line highlighted and a blinking block cursor over its first
@@ -119,7 +119,7 @@ mode types text; since change 016 (S11) keys go through the keymap
 presses. Since change 054 the sample is gone: a bare start shows the
 dashboard over an empty scratch.
 
-Since change [115](../plans/changes/115-linked-windows.md) one Glyph
+Since change [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) one Querion
 can own several OS windows ([editing-model.md](editing-model.md#windows)).
 The process has one `Gpu` (instance, adapter, device, queue), made with
 the first window's surface by `WindowSurface::open`, and one
@@ -146,18 +146,18 @@ first one failing fails the start as before.
 - `Window::pre_present_notify()` right before each present: `winit`
   asks Locus for a frame callback and holds the next `RedrawRequested`
   until it arrives. Locus sends no frame callbacks to hidden surfaces,
-  so a hidden Glyph draws nothing in either present mode, and a redraw
+  so a hidden Querion draws nothing in either present mode, and a redraw
   requested while hidden is delivered on return.
-- Present mode `Fifo` by default. `GLYPH_PRESENT_MODE=mailbox` or
+- Present mode `Fifo` by default. `QUERION_PRESENT_MODE=mailbox` or
   `fifo` forces one; a mode the surface does not offer is a warning
   and `Fifo`. On Locus 0.5.28 Mesa paces `Fifo` with `wp_fifo_v1` and
   `wp_commit_timing_v1` (one `set_timestamp`, `set_barrier`, two
   `wait_barrier` + commit per frame), and Locus clears the barriers of
   hidden surfaces on a timer, so `present` never stalls. With the
-  frame-callback gate Glyph submits at most one frame per refresh, so
+  frame-callback gate Querion submits at most one frame per refresh, so
   `Fifo` costs no latency over `Mailbox` (measured below). On a Locus
   before 0.5.28, `Fifo` may stall on a hidden workspace:
-  `GLYPH_PRESENT_MODE=mailbox` is the workaround.
+  `QUERION_PRESENT_MODE=mailbox` is the workaround.
 - `desired_maximum_frame_latency = 1`; sRGB surface format preferred.
 - Surface results (`wgpu` 30 `CurrentSurfaceTexture`): `Outdated`
   reconfigures and redraws; `Lost` creates the surface again and
@@ -207,7 +207,7 @@ Findings:
 - A visible blink costs about 3 UI-thread wake-ups per phase (timer,
   frame callback, presentation feedback), 6.5/s, not 2/s; hidden, only
   the timer (2/s). lavapipe adds its 20 `llvmpipe` worker threads and
-  a second `glyph` thread (driver side) per frame. Without input or animation nothing wakes,
+  a second `querion` thread (driver side) per frame. Without input or animation nothing wakes,
   visible or hidden.
 - `WindowEvent::Occluded` never fired on Wayland with `winit` 0.30.13;
   the frame-callback gate alone keeps a hidden window from drawing.
@@ -216,18 +216,18 @@ Findings:
 
 ## Renderer
 
-Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
+Since change 014 (S09). Modules `querion_render::scene`, `quad`, `shape`,
 `renderer`; `text_draw` draws the text runs.
 
 - A frame is a `Scene { background, layers }` in logical pixels. Each
   `Layer` holds a `base` (since change
-  [167](../plans/changes/167-code-block-opaque-fill.md)), `under` quads, `images` (since change
-  [053](../plans/changes/053-start-dashboard.md)), `shapes` (since
-  change [057](../plans/changes/057-shape-pipeline.md)), `text` runs
+  [167](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/167-code-block-opaque-fill.md)), `under` quads, `images` (since change
+  [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md)), `shapes` (since
+  change [057](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/057-shape-pipeline.md)), `text` runs
   and `over` quads, drawn in that order; later layers cover earlier ones. No z-index sort:
   selections and the current line go under text, a bar cursor over it,
   popups and pickers are later layers. The types are plain data with no
-  GPU types, so `glyph-ui` builds and snapshots scenes without a
+  GPU types, so `querion-ui` builds and snapshots scenes without a
   device.
 - `Rgba` is sRGB with straight alpha. On an sRGB target (the surface K2
   picked, the PNG tests) quads and the background are converted to
@@ -249,7 +249,7 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   premultiplied-alpha blending, a viewport uniform. One instance
   buffer for the frame, grown by doubling and never shrunk; one draw
   per non-empty group.
-- Base quads (change [167](../plans/changes/167-code-block-opaque-fill.md)):
+- Base quads (change [167](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/167-code-block-opaque-fill.md)):
   `Layer::base` is a `Base { color, quads }`, translucent quads meant
   to be blended in order over `color`, which must be what lies under
   them (the scene's background where no earlier layer or quad draws).
@@ -275,7 +275,7 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
 - Rounded corners (change 146): a `Quad` may carry a `Corner`
   (`CornerAt`, its `square` in logical px, outside color). The quad
   may be any part of the square (change
-  [152](../plans/changes/152-code-block-corners.md)), so one arc can
+  [152](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/152-code-block-corners.md)), so one arc can
   span several quads. The encoder snaps the square like a rect; the
   radius is its shorter physical side and the arc's center lies one
   radius in from its `at` corner on both axes; the
@@ -296,14 +296,14 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   `shape_visible`, an origin, a clip rectangle and a color; its lines
   are one line height apart, so the UI splits a view's text at the
   gaps between rows into runs of their own (change
-  [147](../plans/changes/147-code-block-vertical-padding.md)). One
+  [147](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/147-code-block-vertical-padding.md)). One
   text area per line of a run over that line's own `Buffer` in the
   line cache; every layer's glyphs share one atlas and one instance
   buffer, a draw range per layer. Since change
-  [109](../plans/changes/109-kept-line-buffers.md) `prepare` borrows
+  [109](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/109-kept-line-buffers.md) `prepare` borrows
   the lines in place; a line in two runs, or shown twice, is one
   buffer in two areas.
-- Images (change [053](../plans/changes/053-start-dashboard.md), the
+- Images (change [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md), the
   dashboard's logo): `Image` is width, height and straight-alpha sRGB
   RGBA8 pixels, no file format, so the crate stays format-free and the
   binary decodes. `Renderer::add_image(gpu, &Image) -> ImageId` makes
@@ -323,7 +323,7 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   bind group per image, a linear sampler with linear mipmaps,
   premultiplied blending), the rect snapped to physical pixels like a
   quad. No clip: the UI fits the rect.
-- Shapes (change [057](../plans/changes/057-shape-pipeline.md), for
+- Shapes (change [057](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/057-shape-pipeline.md), for
   the git log graph): `Shape::Segment { from, to, width, color }` (round
   caps), `Curve { from, c1, c2, to, width, color }` (a cubic Bézier),
   `Circle { center, radius, ring: Option<f32>, color }` (a disc, or a
@@ -352,15 +352,15 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   value that is not finite, a disc of no radius and a box of no area
   are left out. No clip, as images: the UI keeps shapes inside its
   area.
-- The logo assets: `assets/glyph_logo_on_dark.png` (light letters) and
-  `assets/glyph_logo_on_light.png` (dark letters) are the source art,
-  1228 × 1281 RGBA on transparent, named by the background they suit.
-  The binary compiles in only the on-dark one as it is (about 512 KiB),
-  the theme being dark, so the logo stays sharp up to 1281 physical
+- The logo assets: `assets/querion_logo_on_dark.png` (light letters) and
+  `assets/querion_logo_on_light.png` (dark letters) are the source art,
+  1402 × 1122 RGBA on transparent, named by the background they suit.
+  The binary compiles in only the on-dark one as it is (about 500 KiB),
+  the theme being dark, so the logo stays sharp up to 1122 physical
   pixels high (change
-  [210](../plans/changes/210-sharp-dashboard-logo.md); before it a
+  [210](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/210-sharp-dashboard-logo.md); before it a
   512 px high copy). The on-light art waits for a light theme.
-- Resizing (change [210](../plans/changes/210-sharp-dashboard-logo.md)):
+- Resizing (change [210](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/210-sharp-dashboard-logo.md)):
   `resize(&Image, width, height) -> Image` resamples on the CPU with a
   separable Lanczos3 filter (`sinc(x) · sinc(x / 3)`, its support
   widened by the shrink factor when downscaling, weights normalized
@@ -371,20 +371,20 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   draws the dashboard's logo from a copy of exactly the physical
   pixels it covers: drawn 1:1 the sampler reads level 0 at texel
   centres, so the mip chain's box filter never softens it.
-- Tests: `crates/glyph-render/tests/png.rs` renders scenes on lavapipe
+- Tests: `crates/querion-render/tests/png.rs` renders scenes on lavapipe
   into an `Rgba8UnormSrgb` target and compares with PNGs in
   `tests/png/` ([testing](testing.md#png-references)).
 
 ## Text
 
-Decided by spike K3 (change 013). Module `glyph_render::text`
-(`TextSystem`, `Carets`) and `glyph_render::text_draw` (`TextPass`).
+Decided by spike K3 (change 013). Module `querion_render::text`
+(`TextSystem`, `Carets`) and `querion_render::text_draw` (`TextPass`).
 
 ### Layout: shape the visible lines only (option B)
 
 - The text lives once, in the rope. Each frame the caller passes the
   visible lines as `(line index, &str)` or `(line index, &str,
-  &[ColorSpan])` to `TextSystem::shape_visible`; `glyph-render` has no
+  &[ColorSpan])` to `TextSystem::shape_visible`; `querion-render` has no
   rope type.
 - Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
   distinct line text and spans, the only line of its own `Buffer`
@@ -393,7 +393,7 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   spans plus family, size, line height, tab width and ligatures; a hit
   also compares the text and the spans.
 - Syntax colors (change
-  [032](../plans/changes/032-tree-sitter-highlighting.md)): each
+  [032](../plans/glyph/032-tree-sitter-highlighting.md)): each
   `ColorSpan { bytes, color, face }` becomes an `Attrs::color` span in
   the line's `AttrsList`; the text pass draws a glyph in its
   `color_opt` and the rest in the run's color. Color does not split shaping runs
@@ -401,7 +401,7 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   only), so a ligature across a color change stays one glyph in the
   first char's color. A recolored line (a new parse) misses the cache
   and is shaped again.
-- Faces (change [149](../plans/changes/149-theme-font-styles.md)):
+- Faces (change [149](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/149-theme-font-styles.md)):
   `Face` is `Regular` (default), `Bold`, `Italic` or `BoldItalic`;
   the span's attrs get `Weight::BOLD` and `Style::Italic` to match.
   Weight and style do split shaping runs, so a ligature across a style
@@ -431,11 +431,11 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 
 ### Drawing
 
-Since change [166](../plans/changes/166-text-prepare-kept.md) Glyph
-draws text with its own pass in `glyph-render`; `glyphon` 0.12 did
+Since change [166](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/166-text-prepare-kept.md) Querion
+draws text with its own pass in `querion-render`; `glyphon` 0.12 did
 from change 013 to 165, redoing every glyph of every visible line each
 frame (352 µs of text `prepare` for a typed char at 4K on RADV, change
-[165](../plans/changes/165-text-prepare-research.md)).
+[165](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/165-text-prepare-research.md)).
 
 - Areas: `TextPass::prepare` takes the font system and the visible
   lines from `TextSystem` at once and makes one area per line of each
@@ -443,8 +443,8 @@ frame (352 µs of text `prepare` for a typed char at 4K on RADV, change
   lines before it (each layout line's `line_height_opt`, else the
   buffer's line height), as they would stack in one buffer, with the
   run's clip and color. Nothing is reshaped, moved or cloned (change
-  [109](../plans/changes/109-kept-line-buffers.md)).
-- Glyph atlas (`glyph_atlas.rs`): a mask texture (`R8Unorm`) and a
+  [109](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/109-kept-line-buffers.md)).
+- Querion atlas (`glyph_atlas.rs`): a mask texture (`R8Unorm`) and a
   color texture (`Rgba8UnormSrgb`, color emoji, which `swash` reads
   from Noto Color Emoji's CBDT), packed with `etagere`'s bucketed
   allocator, rasterized by `cosmic-text`'s `SwashCache`, keyed by its
@@ -491,7 +491,7 @@ frame (352 µs of text `prepare` for a typed char at 4K on RADV, change
   no `Renderer::trim` (since change 166); `Renderer::render` keeps its
   `Result` though nothing in it fails any more.
 - Costs (change 165): own code for what `glyphon` maintained, and its
-  glyph rasterization bugs are Glyph's; in return a `wgpu` bump no
+  glyph rasterization bugs are Querion's; in return a `wgpu` bump no
   longer waits for a `glyphon` release ([risks](risks.md)). Line cache
   entries grow by their instances, under 1 MiB at 4K.
 
@@ -500,7 +500,7 @@ frame (352 µs of text `prepare` for a typed char at 4K on RADV, change
 Built per line from `LayoutGlyph` `start` / `end` (byte offsets of the
 glyph's cluster), `x`, `w` and bidi `level`, the first time a frame asks
 for them, and kept with the shaped line in the line cache until it is
-evicted (change [097](../plans/changes/097-frame-hot-paths.md)): the
+evicted (change [097](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/097-frame-hot-paths.md)): the
 layout is made once when the line is shaped, so they cannot go stale.
 
 - Glyphs with the same `start..end` form one cluster (left edge to
@@ -556,16 +556,16 @@ What the fonts did (dev image, JetBrains Mono 14 px):
 - Bundled font (change 014): JetBrains Mono Regular 2.304, the
   upstream release's `fonts/ttf/JetBrainsMono-Regular.ttf` (SHA-256
   `a0bf60ef…898d138f`, 273 900 bytes) with its `OFL.txt`, in
-  `crates/glyph-render/fonts/`, compiled in with `include_bytes!`.
+  `crates/querion-render/fonts/`, compiled in with `include_bytes!`.
   `TextSystem::new` loads it after the system fonts, so the default
   family exists on any system. Debian's `fonts-jetbrains-mono` is a
   rebuild from source with a different hash, so it is not the copy
   bundled. `TextSystem::bundled_only` loads only it: unit and PNG tests
   use it, so they do not depend on the image's font packages. Only
   Regular is bundled; bold and italic theme styles are deferred (change
-  [032](../plans/changes/032-tree-sitter-highlighting.md)).
+  [032](../plans/glyph/032-tree-sitter-highlighting.md)).
 - Bold, Italic and Bold Italic faces (change
-  [149](../plans/changes/149-theme-font-styles.md)): JetBrains Mono
+  [149](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/149-theme-font-styles.md)): JetBrains Mono
   2.304 `fonts/ttf/JetBrainsMono-Bold.ttf` (277 828 bytes, SHA-256
   `5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb`),
   `-Italic.ttf` (276 840 bytes,
@@ -586,9 +586,9 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   regular weight (no synthetic bold). A bold face wider than the
   regular one would break the cell grid; common coding fonts keep one
   advance, and nothing enforces it.
-- Icon face (change [075](../plans/changes/075-nerd-font-icons.md),
+- Icon face (change [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md),
   file type blocks since change
-  [160](../plans/changes/160-file-type-icons.md)): three blocks of
+  [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)): three blocks of
   `SymbolsNerdFontMono-Regular.ttf` from the Nerd Fonts v3.5.1
   `NerdFontsSymbolsOnly.tar.xz` (archive SHA-256 `01172f37…23a69996`,
   font `fe471e53…0df0e749`): Seti-UI and Nerd Fonts' custom icons
@@ -596,7 +596,7 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   codicons U+EA60–U+EC84 (`cod-add` to `cod-new_session`, 540 glyphs).
   `docker/icons-subset.sh` cuts them with `pyftsubset` (fonttools
   4.60.1, in a throwaway `python:3.13-slim` container) into
-  `crates/glyph-render/fonts/SymbolsNerdFontMono-Icons.ttf` (SHA-256
+  `crates/querion-render/fonts/SymbolsNerdFontMono-Icons.ttf` (SHA-256
   `aba02fcf…31ea4c1bc2`, 550 648 bytes; the codicon block alone was
   154 752, the Seti block adds about 63 KB and Devicons about 330 KB),
   compiled in with `include_bytes!` and loaded after JetBrains Mono by
@@ -652,7 +652,7 @@ What the fonts did (dev image, JetBrains Mono 14 px):
 
 ### Grapheme advances
 
-Since change [125](../plans/changes/125-soft-wrap.md)
+Since change [125](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/125-soft-wrap.md)
 `TextSystem::advances()` gives `Advances`: each grapheme's advance in
 logical pixels as the system shapes it alone (same family, size,
 ligature setting and icon size), cached per grapheme (started over
@@ -683,9 +683,9 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | Startup to first frame with text | recorded | debug: RADV 496 ms, lavapipe 757 ms; release: RADV 127 ms, lavapipe 332 ms |
 | Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
 | 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
-| Code block tints at 4K (changes 132, 142): `glyph-bench`'s nested Rust screen (six deep, 184 `under` quads) through the editor's compositor and `Renderer`, `render` + submit + `poll(Wait)` after one `prepare`, medians over 40 frames, three runs | blocks add under 0.5 ms on RADV | 2026-11-15, RADV (R7 240, Oland): off 0.17–0.25 ms; boxes to the text area's edge (132) 1.72–1.81 ms; boxes ending two cells past the widest row, at least 100 cells (142), 0.61–0.64 ms |
+| Code block tints at 4K (changes 132, 142): `querion-bench`'s nested Rust screen (six deep, 184 `under` quads) through the editor's compositor and `Renderer`, `render` + submit + `poll(Wait)` after one `prepare`, medians over 40 frames, three runs | blocks add under 0.5 ms on RADV | 2026-11-15, RADV (R7 240, Oland): off 0.17–0.25 ms; boxes to the text area's edge (132) 1.72–1.81 ms; boxes ending two cells past the widest row, at least 100 cells (142), 0.61–0.64 ms |
 | Code block tints at 4K, full width (change 146): the same screen and timing, headless, and with a 1×1 copy out of the target after each frame, which makes RADV resolve the fast clear as a present does; 200 warm-up frames, medians over 60 | full width adds under 0.8 ms on RADV | 2026-11-18, RADV (R7 240, Oland), clocks on `auto`: headless alone, off 0.22–0.28 ms, 142's edge 0.66–0.75 ms, full width 1.79–1.88 ms (opaque fills 1.69–1.80 ms); with the copy, off 1.74 ms, 142's edge 1.82 ms, full width 1.97 ms (opaque 1.91 ms) at high clock and +0.45–0.50 ms at low clock. In the editor, presented frames at 1906×1042: off 0.93 ms, 142's edge 1.01 ms, full width 0.95–0.98 ms (high clock); 1.72–1.76, 1.93–1.97 and 1.94 ms (low clock) |
-| Base quads at 4K and 1080p (change [167](../plans/changes/167-code-block-opaque-fill.md)): `typing` `full_4k` / `full_1080p`, headless and with `GLYPH_BENCH_RESOLVE=1` (a 1×1 copy after each frame), before (0.11.5) and after, two runs each | 4K `type_char` draw at or below 1.7 ms headless | 2026-11-19, RADV (R7 240, Oland): 4K `type_char` draw headless 2412 → 1634 / 1595 µs, `move_cursor` 2363 → 1681 / 1586, `scroll_line` 2453 → 1684 / 1609; resolved 2828 / 2821 → 2045 / 2007 µs; 1080p `type_char` headless 779 → 588 / 558, resolved 842 / 845 → 642 / 646 µs. Quad `prepare` 150 → 201–213 µs (747 base quads flattened). lavapipe 4K `type_char` draw 12.2 ms (change 164's product: 16.6–17.4 ms) |
+| Base quads at 4K and 1080p (change [167](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/167-code-block-opaque-fill.md)): `typing` `full_4k` / `full_1080p`, headless and with `QUERION_BENCH_RESOLVE=1` (a 1×1 copy after each frame), before (0.11.5) and after, two runs each | 4K `type_char` draw at or below 1.7 ms headless | 2026-11-19, RADV (R7 240, Oland): 4K `type_char` draw headless 2412 → 1634 / 1595 µs, `move_cursor` 2363 → 1681 / 1586, `scroll_line` 2453 → 1684 / 1609; resolved 2828 / 2821 → 2045 / 2007 µs; 1080p `type_char` headless 779 → 588 / 558, resolved 842 / 845 → 642 / 646 µs. Quad `prepare` 150 → 201–213 µs (747 base quads flattened). lavapipe 4K `type_char` draw 12.2 ms (change 164's product: 16.6–17.4 ms) |
 | 10 000 shapes at 4K, no text (change 057, `shapes_4k`): lane segments, fork curves, dots, rings and 36 × 16 px badges in turn, 40 px cells in rows 8 px apart (about 5 × overdraw), alpha 220 | recorded | 2026-11-13: RADV 3.7 ms median, of which `prepare` 1.9 ms; lavapipe 31 ms, `prepare` 2.6 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
@@ -746,7 +746,7 @@ Findings:
 
 Change 025 (spike K4), 2026-11-04, `make bench ARGS="--bench typing"`
 (release) in the dev image (Mesa 25.0.7); RADV (R7 240, Oland) with
-`GLYPH_BENCH_GPU=hardware` in the `gui` container. One editor with
+`QUERION_BENCH_GPU=hardware` in the `gui` container. One editor with
 100 000 lines of this repository's sources, the binary's components
 (pane, status bar, minibuffer), default theme, JetBrains Mono 14 px,
 20 px lines, scale 1, `Rgba8UnormSrgb` offscreen target. Each
@@ -803,7 +803,7 @@ Findings:
   frame above (24 000 glyphs against about 3 000 here).
 - lavapipe misses 4 ms at 4K (6.0 ms), as it did for the frames
   above; RADV is the target.
-- Locus gets whole-buffer damage whatever Glyph draws: `wgpu` 30 has
+- Locus gets whole-buffer damage whatever Querion draws: `wgpu` 30 has
   no partial present (no `PresentRegions` / `incremental_present` in
   `wgpu`, `wgpu-hal` or `wgpu-types`), so Mesa damages the whole
   surface on each present. Both drivers' surfaces offer `COPY_DST`,
@@ -812,11 +812,11 @@ Findings:
 
 ### Profiling
 
-Change [029](../plans/changes/029-profiling.md) (S35).
+Change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/029-profiling.md) (S35).
 
 - **Frame phases, always on.** `redraw` in the binary stamps five
   points with `Instant::now` and pushes one `FrameSample` per presented
-  frame into a ring of the last 1024 (`crates/glyph/src/profile.rs`):
+  frame into a ring of the last 1024 (`crates/querion/src/profile.rs`):
   key to frame start (when a key caused the frame), layout (dock and
   view sizes, picker and popup room, `Compositor::frame`), `prepare`,
   draw (render, submit, present notify, present) and key to present.
@@ -834,7 +834,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   first frame) to the log at `info`, then clears the rings. Latency is
   judged on release builds; the build kind keeps a debug number from
   reading as a regression.
-- **`make profile ARGS="<file>"`** builds `glyph` with the `profiling`
+- **`make profile ARGS="<file>"`** builds `querion` with the `profiling`
   profile (release plus line tables, not stripped, in
   `profiling/` of the target directory) and runs it under
   `perf record -e cycles:u --user-callchains -F 999 --call-graph dwarf`
@@ -848,11 +848,11 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   Mesa and Vulkan libraries have no frame pointers, so frame-pointer
   stacks would stop inside `wgpu`'s driver calls.
 - **Budgets.** `make bench-check` runs the `typing` bench's full-redraw
-  cases with `GLYPH_BENCH_BUDGET=1`: each case's median sum (key, frame,
+  cases with `QUERION_BENCH_BUDGET=1`: each case's median sum (key, frame,
   `prepare`, draw) is checked against twice the slowest change 025
   median for its backend and size, rounded up to 0.5 ms, and the run
   exits non-zero after all cases if any missed. Run in `make gui-shell`
-  with `GLYPH_BENCH_GPU=hardware` for RADV. The budgets are for the
+  with `QUERION_BENCH_GPU=hardware` for RADV. The budgets are for the
   maintainer's machine; other hardware edits the constants in
   `typing.rs` or leaves the variable unset.
 
@@ -862,7 +862,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 | lavapipe (dev image) | 6.0 ms | 13 ms |
 
 - **Frame hot paths** (change
-  [097](../plans/changes/097-frame-hot-paths.md)). Bench target
+  [097](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/097-frame-hot-paths.md)). Bench target
   `frames`: a 4K compositor frame of parsed Rust (20 000 lines) as a
   blink redraws it, medians in the dev container:
 
@@ -881,7 +881,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   the shaped line. What is left above one cursor is drawing the cursors
   on screen.
 - **One rope walk per pane** (change
-  [102](../plans/changes/102-pane-rope-walks.md)). `EditorPane` reads
+  [102](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/102-pane-rope-walks.md)). `EditorPane` reads
   the visible lines' char and byte offsets and text from a `LineTable`
   built by one pass over the rope's chunks from the first visible
   line; a line inside one chunk borrows its text from it. Search hits,
@@ -900,7 +900,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   About half of what is left in panes `lines` is the gutter and the
   status bar.
 - **No fixed cost in `prepare`** (change
-  [105](../plans/changes/105-prepare-fixed-cost.md)). An empty scene
+  [105](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/105-prepare-fixed-cost.md)). An empty scene
   prepares in under 1 µs on RADV and one quad, image or shape in about
   5 µs (one `write_buffer`, 3 µs). What change 098 took for a fixed
   110 µs is `TextPass::prepare` moving every line of the last
@@ -909,7 +909,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   490 µs `prepare` (215 lines). Quads, images and shapes add nothing
   measurable; the rest is `glyphon`'s per-glyph `prepare`.
 - **Shaped lines drawn in place** (change
-  [109](../plans/changes/109-kept-line-buffers.md)): each cache entry
+  [109](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/109-kept-line-buffers.md)): each cache entry
   keeps its line in a one-line `Buffer` and `prepare` hands `glyphon`
   one text area per run line over it, looking up only the lines a run
   names. Medians, `typing` bench, 4K, two runs each:
@@ -924,8 +924,8 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
   What is left of `prepare` is `glyphon`'s per-glyph work; one run
   per line now costs the same as the runs of the frame.
-- **Glyph instances kept per line** (change
-  [166](../plans/changes/166-text-prepare-kept.md)): Glyph's own text
+- **Querion instances kept per line** (change
+  [166](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/166-text-prepare-kept.md)): Querion's own text
   pass replaces `glyphon`. Text-only `prepare` at 4K on RADV, two
   runs: a typed char 383–415 → 54–86 µs, a cursor move 430–452 →
   29–33 µs, a blink 386–497 → 16 µs, a one-line scroll 455–492 →
@@ -935,7 +935,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   char, 3.02 → 2.60–2.63 ms for a scroll. All cases and lavapipe in
   the plan.
 - **A pane's rows built once per frame** (change
-  [162](../plans/changes/162-screen-rows-once.md)). Each pane's
+  [162](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/162-screen-rows-once.md)). Each pane's
   `Screen` was built nine times per frame, and each build asked the
   rope's tree for every drawn row's line and, with soft wrap on, hashed
   every visible line's text two or more times for the wrap cache.
@@ -962,10 +962,10 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
   The 4K typing frame on RADV still misses its 2.5 ms budget (sum
   3.8–4.2 ms): the draw (2.3–2.4 ms) is changes
-  [163](../plans/changes/163-code-block-edges-across-edits.md) and
-  [164](../plans/changes/164-code-block-fill-research.md), `prepare`
-  [165](../plans/changes/165-text-prepare-research.md).
-  Since change [168](../plans/changes/168-code-block-edges-kept.md)
+  [163](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/163-code-block-edges-across-edits.md) and
+  [164](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/164-code-block-fill-research.md), `prepare`
+  [165](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/165-text-prepare-research.md).
+  Since change [168](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/168-code-block-edges-kept.md)
   documents keep their code block edges across edits: in the dev
   image `typing full_4k type_char`'s key went from 195 to 93 µs and
   its frame from 627 to 415 µs, `frames code_blocks_key_4k true`
@@ -975,8 +975,8 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
 | Area | Plan |
 |---|---|
-| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Glyph needs nothing more from Locus. The `winit` IME is allowed in insert mode (change 016), in a picker, the explorer's and a panel's filter, and in the text prompts: `:`, search, surround tag, rename (change 096), branch name and git's answer prompt. It stays off in normal mode, where it would route command keys through the input method; in the one-key prompts (quit, recover, file question), where it would hold the key in preedit; and in the secret prompt, since an input method sees and may store what is typed (prediction, history), so a password must not reach it. `ime_prompt` in `app.rs` decides each prompt kind in an exhaustive `match`. `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
-| Clipboard | `winit` has no clipboard API and does not hand out its connection safely. Since change 023 the `glyph` binary's `clipboard` module is a client of its own on a second Wayland connection: it binds `wl_seat` and `ext_data_control_manager_v1` (v1) and gets a data device, so neither window focus nor an input serial is needed. A `glyph-clipboard` thread runs `blocking_dispatch` and tracks the current clipboard and primary offers with their MIME types; the UI thread creates sources, calls `set_selection` / `receive` and flushes, never dispatches (a full socket is flushed again from a job). Glyph offers `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` and accepts the first of them offered (charset compared ignoring case). An app pasting Glyph's text gets it written chunk by chunk on a blocking job; a paste is read from a std pipe on a blocking job, at most 256 MiB, UTF-8 only. `cancelled` of the current source ends Glyph's ownership. Without the global or the connection, `+` and `*` stay registers inside Glyph. No `unsafe`, no new package in the runtime tree (`smithay-clipboard` needed an `unsafe` display pointer, `wl-clipboard-rs` more crates). |
+| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Querion needs nothing more from Locus. The `winit` IME is allowed in insert mode (change 016), in a picker, the explorer's and a panel's filter, and in the text prompts: `:`, search, surround tag, rename (change 096), branch name and git's answer prompt. It stays off in normal mode, where it would route command keys through the input method; in the one-key prompts (quit, recover, file question), where it would hold the key in preedit; and in the secret prompt, since an input method sees and may store what is typed (prediction, history), so a password must not reach it. `ime_prompt` in `app.rs` decides each prompt kind in an exhaustive `match`. `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
+| Clipboard | `winit` has no clipboard API and does not hand out its connection safely. Since change 023 the `querion` binary's `clipboard` module is a client of its own on a second Wayland connection: it binds `wl_seat` and `ext_data_control_manager_v1` (v1) and gets a data device, so neither window focus nor an input serial is needed. A `querion-clipboard` thread runs `blocking_dispatch` and tracks the current clipboard and primary offers with their MIME types; the UI thread creates sources, calls `set_selection` / `receive` and flushes, never dispatches (a full socket is flushed again from a job). Querion offers `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` and accepts the first of them offered (charset compared ignoring case). An app pasting Querion's text gets it written chunk by chunk on a blocking job; a paste is read from a std pipe on a blocking job, at most 256 MiB, UTF-8 only. `cancelled` of the current source ends Querion's ownership. Without the global or the connection, `+` and `*` stay registers inside Querion. No `unsafe`, no new package in the runtime tree (`smithay-clipboard` needed an `unsafe` display pointer, `wl-clipboard-rs` more crates). |
 | Decorations | None drawn; Locus draws borders. |
 | Accessibility | AccessKit (`accesskit_winit`) is the likely route; validate with a spike. |
 | File dialogs | None at first; the minibuffer and picker open files. |
@@ -1004,7 +1004,7 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   user aliases and fontconfig's fallback order are not honoured.
   Change 014 checked that nothing in the build links them: no crate in
   the tree links fontconfig or freetype (`fontconfig-parser` is pure
-  Rust) and the `glyph` binary does not load either library. Removing
+  Rust) and the `querion` binary does not load either library. Removing
   `libfontconfig-dev` / `libfreetype-dev` from the dev image is a
   config-only change that rebuilds the image.
 - Answered by K3, the three "to verify" items of the layout research:

@@ -1,19 +1,19 @@
-# LSP (`glyph-lsp`)
+# LSP (`querion-lsp`)
 
 Built-in client, sans-io. Source: custom-drawn research, "Advanced
 Tooling". Since change
-[034](../plans/changes/034-lsp-foundation.md): diagnostics; since
-change [050](../plans/changes/050-lsp-popups.md): hover, completion
+[034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md): diagnostics; since
+change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md): hover, completion
 and signature help; since change
-[051](../plans/changes/051-lsp-navigation.md): go to, references,
+[051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md): go to, references,
 rename, code actions, workspace edits and formatting; since change
-[122](../plans/changes/122-vue.md): several servers per document and
+[122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md): several servers per document and
 Volar's hybrid mode.
 
-## `glyph-lsp`
+## `querion-lsp`
 
 A state machine: bytes in, messages and events out. It spawns nothing,
-owns no sockets and depends on no Glyph crate; `serde` and
+owns no sockets and depends on no Querion crate; `serde` and
 `serde_json` (with `raw_value`) only.
 
 - `Framer`: `Content-Length` framing both ways. `feed(&[u8])` takes any
@@ -45,12 +45,12 @@ owns no sockets and depends on no Glyph crate; `serde` and
   capabilities `general.positionEncodings: ["utf-8", "utf-16"]`,
   `textDocument.synchronization.didSave`,
   `textDocument.publishDiagnostics.versionSupport` (and since change
-  [137](../plans/changes/137-diagnostic-docs.md)
+  [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)
   `codeDescriptionSupport`), and since change
   050 `hover.contentFormat` (markdown, plaintext), `completion` with
   `snippetSupport` from `Init::snippet_support` (true while the
   `snippets` experiment is on, change
-  [134](../plans/changes/134-snippet-tabstops.md); the server key holds
+  [134](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/134-snippet-tabstops.md); the server key holds
   it, so turning the experiment on or off restarts running servers on
   reload as a settings change does), documentation formats, deprecated, preselect
   and tag support, `insertReplaceSupport`, `labelDetailsSupport`,
@@ -99,7 +99,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   A code action answer mixes `Command`s and `CodeAction`s, told apart
   by `command` being a string; each item is decoded on its own, as
   `RawJson` cannot be read through an untagged enum.
-- Requests (change [079](../plans/changes/079-symbol-picker.md)):
+- Requests (change [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md)):
   `document_symbols(uri)` (`textDocument/documentSymbol`) and
   `workspace_symbols(query)` (`workspace/symbol`, the empty query too),
   only with `documentSymbolProvider` / `workspaceSymbolProvider`
@@ -118,7 +118,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   container_name }`, `range` `None` for a location naming only its
   file. Deprecated is tag `1` or `deprecated: true`; unknown kinds are
   kept. A recorded rust-analyzer answer for
-  `glyph-editor/src/editor.rs` is a test fixture
+  `querion-editor/src/editor.rs` is a test fixture
   (`tests/fixtures/rust-analyzer-symbols.json`): impls are `Object`
   (19) named `impl Trait for Type`, functions taking `self` `Method`
   (6), the others `Function` (12), details are signatures
@@ -131,9 +131,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `window/workDoneProgress/create` (its token is kept) and
   `client/registerCapability` with `null`, `workspace/configuration` with one `null` per item,
   `window/showMessageRequest` with `null`, nothing chosen (change
-  [194](../plans/changes/194-lsp-messages.md), its text an
+  [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md), its text an
   `Event::Message`), anything else with `MethodNotFound`.
-- Progress (change [193](../plans/changes/193-lsp-progress.md)):
+- Progress (change [193](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/193-lsp-progress.md)):
   `initialize` offers `window.workDoneProgress`, without which servers
   send none. `$/progress` of a created token becomes `Event::Progress {
   token, progress }` with `WorkDoneProgress::{Begin, Report, End}`
@@ -146,7 +146,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
 - Events: `Ready { encoding, sync, server, features }`, `Diagnostics {
   uri, version, items }`, `Log { level, text }` (`window/logMessage` and what
   the client says itself, such as a message that does not decode),
-  since change [194](../plans/changes/194-lsp-messages.md) `Message
+  since change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md) `Message
   { level, text }` (`window/showMessage`, `showMessageRequest`), `Failed(reason)` (initialize refused),
   `Exited` (`exit` sent). `Features { hover, completion: { triggers,
   resolve }, signature: { triggers, retriggers } }` comes from the
@@ -164,7 +164,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `Diagnostics` also carries each item's raw JSON;
   `Resolved { id, item }`, `SignatureHelp { id, help }` (`None` for no
   signatures) and `RequestFailed { id, failure, message }`. Since change
-  [194](../plans/changes/194-lsp-messages.md) every answer gives an event:
+  [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md) every answer gives an event:
   `failure` is `ContentModified` (-32801), `Cancelled` (-32800 and
   -32802, given up by the server) or `Failed`; only a request the
   client cancelled itself gives none. `TsserverAnswer { id, result }`
@@ -177,11 +177,11 @@ owns no sockets and depends on no Glyph crate; `serde` and
 
 ## Servers in the binary
 
-`crates/glyph/src/lsp.rs`.
+`crates/querion/src/lsp.rs`.
 
 - One server per (server settings, root): `ServerKey { command, args,
   options, root }`, the options as JSON with object keys sorted. Since
-  change [120](../plans/changes/120-go-python-lua-php-js-ts.md) the
+  change [120](../plans/glyph/120-go-python-lua-php-js-ts.md) the
   language is not part of it, so languages with equal settings share
   one process in a root (`javascript`, `javascriptreact`, `typescript`
   and `typescriptreact` share one `typescript-language-server`, and
@@ -192,7 +192,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   one `rust-analyzer` serves a whole Cargo workspace. The search stats
   files, so it is a blocking job. Languages with equal settings but
   different `roots` can find different roots and then run apart.
-  Since change [172](../plans/changes/172-server-roots.md) a server
+  Since change [172](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/172-server-roots.md) a server
   entry with its own `roots` gets its root by the same rule from its
   markers, the language's root when none is found; the same job finds
   the language root and one root per distinct marker list
@@ -215,14 +215,14 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `pyright-langserver --stdio`, `lua-language-server`,
   `typescript-language-server --stdio` (needs `typescript` installed;
   without it the server fails with its own message), `intelephense
-  --stdio` and since change [123](../plans/changes/123-markdown.md)
+  --stdio` and since change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)
   `marksman server`, besides `rust-analyzer`. None runs in the dev container or
   `make ci`; the script servers of the process tests cover the client.
   Intelephense reads its licence key from `licence.txt` in its global
   storage directory (`~/intelephense/licence.txt` by default) or from
   `initializationOptions.licenceKey`; the built-in entry sets no key, so
-  it stays on the host and out of Glyph's files and repository. It asks
-  `workspace/configuration` for `intelephense`, which Glyph answers
+  it stays on the host and out of Querion's files and repository. It asks
+  `workspace/configuration` for `intelephense`, which Querion answers
   with `null` (its defaults).
 - Started on the first `Request::LanguageServer` for its key:
   `std::process::Command` in the root with `process_group(0)`, turned
@@ -255,7 +255,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `codeDescription.href` becomes the diagnostic's `docs` link; a
   missing or malformed `codeDescription` leaves it `None` and keeps
   the diagnostic (change
-  [137](../plans/changes/137-diagnostic-docs.md)). The binary's
+  [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)). The binary's
   `link::open` starts `xdg-open <url>` for `Request::OpenUrl` on a
   blocking job, without input or output, in its own process group,
   never waited on by the editor (a thread reaps it, since some setups
@@ -265,12 +265,12 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `Editor::set_diagnostics` raises a diagnostics counter (also raised
   when a document closes, reopens, changes path or loses its server),
   which the Problems panel rebuilds from at most once per key or frame
-  (change [080](../plans/changes/080-panels.md),
+  (change [080](../plans/glyph/080-panels.md),
   [editing-model.md](editing-model.md#panels)). Each set also shows
   inside the text at once, on rows under lines and after them (change
-  [136](../plans/changes/136-inline-diagnostics.md),
+  [136](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/136-inline-diagnostics.md),
   [editing-model.md](editing-model.md#editor-state)).
-- Document colors (change [139](../plans/changes/139-color-preview.md)):
+- Document colors (change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md)):
   `document_colors(uri)` (`textDocument/documentColor`), only with
   `colorProvider` (`Features::document_colors`); the client declares
   `textDocument.colorProvider: {}`. Each `ColorInformation`'s channels
@@ -297,16 +297,16 @@ owns no sockets and depends on no Glyph crate; `serde` and
   which sends the item as the server gave it, `data` byte for byte) and the last signature help (sent
   back as `activeSignatureHelp` on a retrigger). A failed request is
   logged at `warn` and answered with its failure (change
-  [194](../plans/changes/194-lsp-messages.md), [below](#failures-messages-and-states)).
+  [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md), [below](#failures-messages-and-states)).
   On `Ready` the server's
   `Features` reach the editor with `Editor::set_server_features`
   next to `sync`, with the server's command (`ServerFeatures::server`),
   which picks the rules its completion items are shown by. The completion menu has sources (change
-  [133](../plans/changes/133-buffer-words.md)): the server's items
+  [133](../plans/glyph/133-buffer-words.md)): the server's items
   (`Source::Server`) come first, then words of the open documents
   (`Source::Words`), never sent to the server; an empty answer keeps
   the words ([editing-model.md](editing-model.md#popups)).
-- Shown text (change [141](../plans/changes/141-syntax-completion.md),
+- Shown text (change [141](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/141-syntax-completion.md),
   `completion_style`): when an answer lands each item gets a `Shown`
   (string work only): its row text, where its label sits in it, the
   parameters to cut first, the detail left for the right, its kind's
@@ -344,14 +344,14 @@ owns no sockets and depends on no Glyph crate; `serde` and
   request, and keeps the last code action list: choosing an action
   without an edit resolves it first. Formatting edits become a
   `ChangeSet` on the task against the request's rope: a single edit of
-  the whole text is diffed (`glyph_core::diff`), others applied as
+  the whole text is diffed (`querion_core::diff`), others applied as
   given (overlapping ones refused); a range format sends one request
   per range and answers once all are in. Locations in open documents
   are converted on the UI thread when the answer lands
   (`Location::from_units`, the line read once); closed files are read
   by one blocking job, each file once, a file that cannot be read or
   is over `WHOLE_FILE_LIMIT` giving its places by line alone.
-- Symbols (change [079](../plans/changes/079-symbol-picker.md)):
+- Symbols (change [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md)):
   `Request::DocumentSymbols` and `Request::WorkspaceSymbols` become
   task commands, each kind in a slot of its own, so a newer request
   cancels the unanswered older one. A document's symbols are converted
@@ -365,9 +365,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   feature, is answered at once with the server's state, else `the
   language server has not started yet` / `the language server has no
   document symbols`, so the outline falls back to the tree. `Request::SyntaxSymbols` is a
-  worker job (`glyph_syntax::symbols`), answered with
+  worker job (`querion_syntax::symbols`), answered with
   `Editor::syntax_symbols_result`. Since change
-  [140](../plans/changes/140-breadcrumbs.md) the documents' symbol
+  [140](../plans/glyph/140-breadcrumbs.md) the documents' symbol
   caches for the breadcrumbs ask through the same two requests;
   `Editor` routes an answer by its `seq` to the document that asked,
   else to the outline ([editing-model.md](editing-model.md#breadcrumbs)).
@@ -383,7 +383,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   server's `applyEdit` or runs the code action's command
   (`workspace/executeCommand` when the server lists it, else `<command>
   is not supported`).
-- External formatters (`crates/glyph/src/format.rs`): a blocking job
+- External formatters (`crates/querion/src/format.rs`): a blocking job
   runs the command in the document's directory with `process_group(0)`
   (its group joins `Groups`), the text on stdin from a thread, stdout
   read up to 64 MiB on another; no output within 5 s kills the group
@@ -398,14 +398,14 @@ owns no sockets and depends on no Glyph crate; `serde` and
   command logs once and shows `<command> not found`; a refused
   `initialize` shows `<name> failed to start: <reason>`. Neither
   restarts.
-- Config reload (change [117](../plans/changes/117-config-reload.md)):
+- Config reload (change [117](../plans/glyph/117-config-reload.md)):
   after `languages.toml` changes, `Lsp::reconfigure` moves each
   document whose language's `[language.language-server]` (`command`,
   `args`, `initialization-options`) changed to a server with the new
   settings, opened again there, forgets documents whose language is
   gone or has no server any more, and shuts down for good a server left
   without documents (since change
-  [120](../plans/changes/120-go-python-lua-php-js-ts.md), see the server
+  [120](../plans/glyph/120-go-python-lua-php-js-ts.md), see the server
   key above); others are untouched. A server task whose command channel closes (restart or
   stop) shuts the server down and stops reading the channel, so the
   server's output keeps being read until it exits.
@@ -414,10 +414,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
   their children (rust-analyzer's `cargo check`, the proc-macro
   server). Each task kills its group when its server ends. The panic
   hook kills the live groups on a UI-thread panic (list read with
-  `try_lock`). Glyph killed with `SIGKILL` runs no hook: servers see
+  `try_lock`). Querion killed with `SIGKILL` runs no hook: servers see
   end of input on stdin ([risks](risks.md)).
 
-- **Shown** (change [192](../plans/changes/192-activity-loader.md),
+- **Shown** (change [192](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/192-activity-loader.md),
   [ui.md](ui.md#loader)): a starting server is `starting <server>` until
   it is ready, fails or ends, those started together for one document
   one entry. A hover, go-to, references, rename, code actions and
@@ -427,7 +427,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   drop it. Several servers asked are one activity named by the first in
   priority order still out; a newer ask of the kind and the decided
   answer end it, whatever its servers still do.
-- **Progress** (change [193](../plans/changes/193-lsp-progress.md),
+- **Progress** (change [193](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/193-lsp-progress.md),
   `lsp/progress.rs`): the server's task holds a guard per token, so
   `end`, a crash and a stopped or restarted server end its work; a
   second `begin` replaces it. The label is title, message and
@@ -443,13 +443,13 @@ owns no sockets and depends on no Glyph crate; `serde` and
 
 ## Failures, messages and states
 
-Change [194](../plans/changes/194-lsp-messages.md). What fails is shown
+Change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md). What fails is shown
 where the user looks, and kept.
 
 - **Every ask is answered.** The answers of `lsp.rs` carry
   `Result<_, Fault>` (`lsp/fault.rs`): what was asked and `Why`
   (`Failed` with the server's error, `Modified`, `Cancelled`, `Ended`,
-  `Own` for Glyph's reason). As a server ends, is restarted or stopped,
+  `Own` for Querion's reason). As a server ends, is restarted or stopped,
   its task answers everything still waiting and every command still in
   its channel with `Ended` before it waits for the process
   (`LspDone::Answer { ended: true }`, taken also after another process
@@ -495,7 +495,7 @@ where the user looks, and kept.
 
 ## Several servers per document
 
-Change [122](../plans/changes/122-vue.md). A language lists its
+Change [122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md). A language lists its
 servers in priority order (`[[language.language-server]]`,
 [config.md](config.md#languagestoml)); a document gets those whose
 package conditions hold, each the one process of its key, so Vue,
@@ -524,7 +524,7 @@ TypeScript and JavaScript files of a root share one
   prepare, document and workspace symbols and document colors take the
   first answer, in priority order, that is not empty, waiting only for
   the servers before it; with nothing found the first failure stands
-  (change [194](../plans/changes/194-lsp-messages.md)), which says why, else the
+  (change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md)), which says why, else the
   first server's empty answer; a merged list without rows is the first
   failure. Formatting goes to the first server with the feature. A
   request a server cannot be asked (not ready, no such feature) is
@@ -552,7 +552,7 @@ TypeScript and JavaScript files of a root share one
   Volar answers template features itself and asks a TypeScript server
   for everything about script, with the notification `tsserver/request`
   `[[id, command, args]]` (`_vue:projectInfo`, `_vue:getComponentNames`,
-  `_vue:quickinfo`, …). `glyph-lsp` decodes it as
+  `_vue:quickinfo`, …). `querion-lsp` decodes it as
   `Event::TsserverRequest`; the binary sends it to another server of a
   document Volar has that lists `typescript.tsserverRequest`
   (`typescript-language-server` with `@vue/typescript-plugin`), whose
@@ -565,7 +565,7 @@ TypeScript and JavaScript files of a root share one
   unanswered, Volar gets `null` at once, since it waits for every
   answer.
 - Required roots, root options and raw requests (change
-  [203](../plans/changes/203-laravel-experiment.md)): `ServerRoots`
+  [203](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/203-laravel-experiment.md)): `ServerRoots`
   maps each marker list to its root or `None`; an entry with
   `roots-required` whose markers are not found gets no server. A
   `RootOptions` hook (`Lsp::set_root_options`) gives the entries it
@@ -583,9 +583,9 @@ TypeScript and JavaScript files of a root share one
   takes, and hands the answer or the failure line, with the server's
   root, to a callback on the UI thread.
 - Laravel (experiment `laravel`, change
-  [203](../plans/changes/203-laravel-experiment.md)): with the
-  experiment on, `crates/glyph/src/laravel.rs` appends
-  `glyph_laravel::server_entry()` (`laravel-lsp`, `roots =
+  [203](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/203-laravel-experiment.md)): with the
+  experiment on, `crates/querion/src/laravel.rs` appends
+  `querion_laravel::server_entry()` (`laravel-lsp`, `roots =
   ["artisan"]`, `roots-required = true`) after the `php` servers,
   unless one already runs `laravel-lsp`, so it is a second server
   behind Intelephense in Laravel projects only. Its hook runs
@@ -605,11 +605,11 @@ TypeScript and JavaScript files of a root share one
 
 ## File operations
 
-Change [074](../plans/changes/074-file-operations.md). The client
+Change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md). The client
 announces `workspace.fileOperations` (`willRename`, `didRename`,
 `didCreate`, `didDelete`, no dynamic registration). A server's
 `workspace.fileOperations` filters become `Features::file_operations`
-(`glyph_lsp::file_ops`): scheme `file` or none, a `globset` glob over
+(`querion_lsp::file_ops`): scheme `file` or none, a `globset` glob over
 the absolute path with `/` literal (`**`, `{a,b}`, `[!x]`), `matches`
 `file` / `folder`, `ignoreCase`; a glob that does not parse takes
 nothing.
@@ -641,17 +641,17 @@ document colors (change 139, color swatches) are done;
 `workspaceSymbol/resolve`, call and type hierarchy, inlay hints and
 code lens are not done.
 Pull diagnostics, `window/workDoneProgress/cancel`, progress of
-Glyph's own requests, `relatedInformation`, diagnostic tags,
+Querion's own requests, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`
 are not read yet.
 
-Since change [174](../plans/changes/174-vue-component-definition.md),
+Since change [174](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/174-vue-component-definition.md),
 a go-to, references or workspace symbol place in a file that is
 neither open nor on disk is dropped, for every server (Vetur's
 `/vue-temp/vue-editor-bridge.ts`); a file that exists but cannot be
 read keeps its place by line. In a document whose grammar is `vue`,
 a definition the server answers with nothing, an error or only the
-document's own import bindings is looked up by Glyph on the workers
+document's own import bindings is looked up by Querion on the workers
 (`lsp/component.rs`): the cursor's component tag in `<template>`
 (through the `components:` keys, else an import binding, names alike
 in PascalCase, camelCase and kebab-case), import binding or import
@@ -670,7 +670,7 @@ answers are unchanged.
 
 ## Tests
 
-`glyph-lsp` against scripted JSON in-process (framing at every split,
+`querion-lsp` against scripted JSON in-process (framing at every split,
 protocol types against the specification's shapes and captured
 `rust-analyzer` output, the client's lifecycle); no real server in unit
 tests. The binary's process tests run `sh` scripts as servers: spawn,
@@ -694,7 +694,7 @@ shutdown; a second one hovers a function (markdown with a highlighted
 ` ```rust ` fence) and completes `len` on a `String`; a third (change 051)
 goes to a definition in another file of the crate, renames it in both
 files and formats one through rustfmt (in every `make ci` since change
-[036](../plans/changes/036-run-the-rust-analyzer-test.md)). Since
+[036](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/036-run-the-rust-analyzer-test.md)). Since
 change 174 scripts answer places in missing files (dropped, with `no
 definition found`), and a Vetur stand-in answers a component tag with
 its virtual file, a `components:` name with its import binding, an

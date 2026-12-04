@@ -1,14 +1,14 @@
 # Remote projects over SSH
 
-Since change [076](../plans/changes/076-ssh-remote.md), core since
-change [197](../plans/changes/197-hex-ssh-core.md). A Glyph
+Since change [076](../plans/glyph/076-ssh-remote.md), core since
+change [197](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/197-hex-ssh-core.md). A Querion
 started on `ssh://[user@]host[:port][/path]` works on that host's files
-over SFTP, through the system's OpenSSH client. One Glyph serves one target, local or one host, for its whole life. Nothing is
-installed on the server, and Glyph stores no secrets.
+over SFTP, through the system's OpenSSH client. One Querion serves one target, local or one host, for its whole life. Nothing is
+installed on the server, and Querion stores no secrets.
 
 ## Targets
 
-`glyph-remote` (pure, `target.rs`) parses and prints targets. `host`
+`querion-remote` (pure, `target.rs`) parses and prints targets. `host`
 may be an `ssh_config` alias, and an IPv6 host goes in brackets. The
 user and the path are percent-decoded. `/~` and `/~/…` are relative to
 the remote home, and no path means the home. `user@` and `:port`
@@ -18,9 +18,9 @@ recovery entries and the instance socket.
 
 Starting:
 
-- `glyph [--] ssh://…` ([files.md](files.md#command-line)).
+- `querion [--] ssh://…` ([files.md](files.md#command-line)).
 - `ssh_connect` (`space O`): a prompt with `ssh://` already typed and
-  its own history (picker history list `ssh`). It starts a new Glyph on the
+  its own history (picker history list `ssh`). It starts a new Querion on the
   target the way the project picker starts one (activation token, the
   `--` argument). `tab` completes the host (see
   [Host completion](#host-completion)).
@@ -32,7 +32,7 @@ come after it (see [Start-up](#start-up)).
 
 ## Connection
 
-`crates/glyph/src/remote/client.rs`. The process is
+`crates/querion/src/remote/client.rs`. The process is
 `ssh -s -T -o ConnectTimeout=15 -o ServerAliveInterval=15
 -o ServerAliveCountMax=3 [-l user] [-p port] -- host sftp`, with piped
 stdin, stdout and stderr and its own process group (in the LSP
@@ -46,11 +46,11 @@ the program and its arguments; the tests use it to run a plain
   packet holds (`MAX_PACKET`, 4 MiB, which the framer also refuses
   above), and 32 KiB without the extension. The home is
   `realpath(".")`.
-- `Session`: any thread sends, and the `glyph-sftp` reader thread hands
+- `Session`: any thread sends, and the `querion-sftp` reader thread hands
   each reply to its request by id. At most `IN_FLIGHT` (64) requests
   are out per connection, and a sender waits for a free slot. Every
   call blocks, so callers are blocking jobs.
-  `glyph-ssh-stderr` logs ssh's stderr at `debug` and keeps its last
+  `querion-ssh-stderr` logs ssh's stderr at `debug` and keeps its last
   line.
 - **Loss**: ssh exits, a write fails, or the stream breaks. Every
   waiting request fails with `connection to <host> lost`, once, and the
@@ -63,7 +63,7 @@ the program and its arguments; the tests use it to run a plain
   `allow_retry`).
   Retrying once, not in a loop, keeps a password login from asking
   over and over.
-- **Not answering** (change [192](../plans/changes/192-activity-loader.md)):
+- **Not answering** (change [192](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/192-activity-loader.md)):
   `Session` keeps since when requests are out and when bytes last came
   (atomics). Requests out and nothing received for 5 s (`SILENCE`) makes
   `Client::silent_since` answer, read on the loader's tick only: no
@@ -77,8 +77,8 @@ the program and its arguments; the tests use it to run a plain
 
 **Askpass**: each connect attempt starts an askpass `Server` of
 [git sync](git.md#push-pull-and-fetch) (`askpass.rs`, unchanged
-protocol) on `askpass-ssh-<pid>-<n>`. ssh gets `SSH_ASKPASS` (Glyph's
-own binary), `SSH_ASKPASS_REQUIRE=force` and `GLYPH_ASKPASS`. The
+protocol) on `askpass-ssh-<pid>-<n>`. ssh gets `SSH_ASKPASS` (Querion's
+own binary), `SSH_ASKPASS_REQUIRE=force` and `QUERION_ASKPASS`. The
 server is dropped, and its socket removed, once the hello is over.
 Questions reach the editor as `Editor::ssh_ask` and are queued with
 git sync's: secret ones (password, passphrase, PIN) as
@@ -89,23 +89,23 @@ still waiting and closes the open one. Answers are never kept, so a
 reconnect asks again unless the agent or a key without a passphrase
 covers it.
 
-Database tunnels (change [188](../plans/changes/188-database-ssh-tunnel.md),
+Database tunnels (change [188](../plans/glyph/188-database-ssh-tunnel.md),
 [database.md](database.md#ssh-tunnels)) share `ask_through`,
 `read_stderr` and `ssh_failure` with this client, but run a master of
 their own: this connection has no `ControlMaster` to forward through.
-In a remote Glyph a connection's tunnel starts from this machine, as in
+In a remote Querion a connection's tunnel starts from this machine, as in
 a local one; its `ssh` is the connection's own.
 
 ## Backend
 
-`crates/glyph/src/remote.rs`: `Backend::Local` or `Backend::Remote`,
+`crates/querion/src/remote.rs`: `Backend::Local` or `Backend::Remote`,
 fixed per process and cloned into every file job. Document paths stay
-plain `PathBuf`s. In a remote Glyph they are paths on the host.
+plain `PathBuf`s. In a remote Querion they are paths on the host.
 
 | Operation | Remote |
 |---|---|
 | Read (`Open`, `Reread`, hex, restore, preview) | `stat` (a non-regular file is `not a regular file`), `open`, `fstat`, pipelined `read`s into memory, then `file::decode`, the decoder local reads use (BOM, binary by NUL in the head, invalid UTF-8 read-only, hex cap). A missing file is `NotFound`, which opens empty as locally. No stale-temp scan |
-| Save | The local steps over SFTP: `realpath` (symlinks followed; a new file is its parent's realpath plus the name), stamp compare (`SaveError::Changed`), temp `.<name>.glyph-<pid>-<n>` with `CREAT\|EXCL` (`0600` for an existing file, `0666` for a new one, the server's umask applying), BOM and chunks pipelined, `fsetstat` owner and group, then the group alone, then the mode, `fsync@openssh.com`, close, `posix-rename@openssh.com`, `stat` for the new stamp. An error before the rename removes the temp. A directory that refuses the temp (`PermissionDenied`), or a server without or refusing `posix-rename`, gets the file written in place (`TRUNC`), the text written to a temp copy first when the directory allows one, as locally |
+| Save | The local steps over SFTP: `realpath` (symlinks followed; a new file is its parent's realpath plus the name), stamp compare (`SaveError::Changed`), temp `.<name>.querion-<pid>-<n>` with `CREAT\|EXCL` (`0600` for an existing file, `0666` for a new one, the server's umask applying), BOM and chunks pipelined, `fsetstat` owner and group, then the group alone, then the mode, `fsync@openssh.com`, close, `posix-rename@openssh.com`, `stat` for the new stamp. An error before the rename removes the temp. A directory that refuses the temp (`PermissionDenied`), or a server without or refusing `posix-rename`, gets the file written in place (`TRUNC`), the text written to a temp copy first when the directory allows one, as locally |
 | Stamp | `Stamp::Remote { len, mtime, uid_gid, mode }` from SFTP v3 attrs, whole-second mtime. Never equal to a local stamp |
 | Focus check | `Backend::stamps`: one pipelined `stat` per open document, then the local reload rules ([files.md](files.md#changes-on-disk)) |
 | File picker | `remote/walk.rs`: `readdir` with up to `DIRS` (16) directories listed at once, the local walk's rules (hidden entries left out, symlinked directories not followed, `.gitignore`, `.ignore`, `.git/info/exclude` and `~/.config/git/ignore` of the host, read over SFTP and matched with `ignore::gitignore`). `FILE_CAP`, batches, `BATCH_TIME` and the stop flag as locally. Each directory is in name order, and directories come in the order their listings arrive |
@@ -120,9 +120,9 @@ the local workspace. `app::ssh` then:
 1. `Backend::place` on a worker (this connects): the target path
    against the home, a directory as the working directory, a file
    (existing or not) opened in its directory, and the project root.
-2. `instance::claim_on` with the authority: a Glyph already running on
+2. `instance::claim_on` with the authority: a Querion already running on
    the same target and root takes the file and this one quits.
-   Local and remote Glyphs of the same path never join.
+   Local and remote Querions of the same path never join.
 3. The editor's directories set, the session files switched to the
    root on the target (`Files::on_target`), and the workspace restored
    or the file opened.
@@ -166,34 +166,34 @@ The editor refuses first where it can (`Editor::refused_remotely`):
 `global_search`, `grep`, `format*` and `database_open` give the
 messages above, so no
 empty picker opens. `OpenProject` of a local project always starts a
-new local Glyph in a remote one, since the backend cannot change in
+new local Querion in a remote one, since the backend cannot change in
 place. File visits are not counted (`note_visit`), so the shared
 history never mixes a remote path with the same local one. `SshHosts`
-reads the local ssh config, as in a local Glyph.
+reads the local ssh config, as in a local Querion.
 
 ## Recent remote projects
 
-Since change [177](../plans/changes/177-recent-remote-projects.md).
-A remote Glyph records its project in the shared recent projects
+Since change [177](../plans/glyph/177-recent-remote-projects.md).
+A remote Querion records its project in the shared recent projects
 ([files.md](files.md#sessions)) as a local one does, keyed by
 `ProjectAt { target: Some(authority), root }`: a local `/srv/app` and
 `/srv/app` on two hosts are three entries. It records when a document
 with a path opens under the place's root (`Backend::place` already
 found `.git` on the host), the root being neither empty, `/` nor the
-remote home (`project::under_root`). A Glyph on a host's home with no
+remote home (`project::under_root`). A Querion on a host's home with no
 project records nothing.
 
 - **Shown**: in the project picker (`space o`) and the dashboard's
   recent projects, mixed with local ones by time, labelled with the
-  target `glyph` takes (`Target::with_path(Absolute(root))`, so
+  target `querion` takes (`Target::with_path(Absolute(root))`, so
   `ssh://me@box:2222/srv/a%20b`) after `Icon::Remote`
-  ([ui.md](ui.md#icons)). A remote Glyph leaves out its own entry
+  ([ui.md](ui.md#icons)). A remote Querion leaves out its own entry
   (`Editor::current_project_at`), not the local one of the same path.
-- **Opening** (`project::remote_opening`): a Glyph's own entry, same
-  authority and root, behaves as a local Glyph's own project (`ret`
+- **Opening** (`project::remote_opening`): a Querion's own entry, same
+  authority and root, behaves as a local Querion's own project (`ret`
   closes the dashboard, `C-o` opens a linked window). Any other remote
   entry goes through `ssh_connect` with its target, for `ret` and
-  `C-o` alike, and the Glyph it was picked in stays. A Glyph already
+  `C-o` alike, and the Querion it was picked in stays. A Querion already
   running on that target and root takes the start over and the new
   one quits (see [Start-up](#start-up)).
 - **Never checked**: remote entries are not hidden at start or dropped
@@ -214,12 +214,12 @@ the hosts of the recent remote projects shown and those of the
 prompt's history, IPv6 addresses left out. Opening the prompt pushes
 `Request::SshHosts { seq }`; a blocking job (`app/ssh.rs`
 `read_ssh_hosts`) reads `~/.ssh/config`, then `/etc/ssh/ssh_config`
-(`crates/glyph/src/remote/ssh_config.rs`), and answers
+(`crates/querion/src/remote/ssh_config.rs`), and answers
 `Editor::set_ssh_hosts`, which keeps only the newest answer while its
 prompt is open. Before the answer `tab` completes from recent and
 typed hosts.
 
-`glyph_remote::ssh_config::parse` reads one file as `ssh_config(5)`:
+`querion_remote::ssh_config::parse` reads one file as `ssh_config(5)`:
 keywords case-insensitive, arguments after whitespace or one `=`,
 double quotes, `#` comments. `Host` patterns without `*`, `?` or a
 leading `!` are hosts, inside `Match` blocks too. `Include` arguments
@@ -236,10 +236,10 @@ skipped, with no message.
   (`status-inactive-foreground`); `connecting to <host>…` while
   connecting, `<host> disconnected` in `diagnostic-error` while down,
   `<host> is not answering  12s` in `diagnostic-warning`
-  ([ui.md](ui.md#components)). The window title is `<project> — Glyph — <host>`,
-  `Glyph — <host>` until the project is known or when the root is the
+  ([ui.md](ui.md#components)). The window title is `<project> — Querion — <host>`,
+  `Querion — <host>` until the project is known or when the root is the
   host's home directory; every window is retitled once the root is
-  found (change [218](../plans/changes/218-project-name-in-status-bar.md)).
+  found (change [218](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/218-project-name-in-status-bar.md)).
   After a reconnect the message is `connected to <host>` and a focus
   check runs.
 - Sessions: `session::key_in(Some(authority), root)` hashes the
@@ -248,10 +248,10 @@ skipped, with no message.
   ([files.md](files.md#sessions)). History and recent projects stay
   shared and local; recent projects key remote entries by authority
   (see [Recent remote projects](#recent-remote-projects)).
-- Crash recovery: entries of a remote Glyph are written as
-  `glyph-recovery 2` with a `target ssh://…` line after `path`
+- Crash recovery: entries of a remote Querion are written as
+  `querion-recovery 2` with a `target ssh://…` line after `path`
   ([files.md](files.md#crash-recovery)). Local ones stay version 1, so
-  older builds still read them. `scan_on` offers each Glyph only the
+  older builds still read them. `scan_on` offers each Querion only the
   entries of its own target, and an unknown version is refused and
   left alone. Restoring reads the base from the remote path.
 

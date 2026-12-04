@@ -1,50 +1,48 @@
 # Scope
 
-Glyph is a custom-drawn desktop editor: own window (`winit`), GPU
-rendering (`wgpu`), own text pipeline (`cosmic-text`). It does not run
-in a terminal. Wayland only, Linux only; the compositor it is built for
-and tested on is [Locus](https://github.com/isemenkov/locus) (protocol
-list in [render.md](render.md#locus-protocols)). Research mentions of
-X11, macOS, Windows, Hyprland and Sway do not apply.
+Querion is a graphical database client for PostgreSQL, MySQL / MariaDB
+and SQLite: connections local, over SSH and in Docker, an SQL console,
+result grids, a schema tree, schema-aware completion, export and cell
+editing. It is a custom-drawn desktop application: own window
+(`winit`), GPU rendering (`wgpu`), own text pipeline (`cosmic-text`).
+It does not run in a terminal or a browser. Wayland only, Linux only;
+the compositor it is built for and tested on is
+[Locus](https://github.com/isemenkov/locus) (protocol list in
+[render.md](render.md#locus-protocols)).
 
-Editing model: Helix-style selection-first modal editing
-(select, then act; multiple selections native), with Emacs-inspired
-concepts from the [custom-drawn research](../research/Architecting%20a%20Stable%2C%20Low-Maintenance%20Custom-Drawn%20Editor_%20A%20Synthesis%20of%20Emacs%20Concepts%20and%20Helix%27s%20Modal%20Model%20in%20Rust.markdown).
-
-## Taken from the terminal blueprint
-
-The [terminal blueprint](../research/A%20Solo%20Developer%27s%20Guide%20to%20Building%20a%20Stable%2C%20Maintainable%20Terminal%20Editor_%20An%20Architectural%20Blueprint%20in%20Rust.markdown) is used only for its editing model,
-feature priorities and phasing. Overridden there:
-
-| Terminal blueprint | Glyph | Why |
-|---|---|---|
-| `ratatui` + `crossterm` rendering | `winit` + `wgpu` + `cosmic-text` | Not a terminal editor |
-| `tokio` runtime | `smol` workers, UI thread owns state | Custom-drawn research; one small runtime |
-| GUI / GPU backend is an anti-pattern | GUI / GPU is the core | Opposite requirement |
-| Single crate, modules | Workspace of crates | Pure crates testable in isolation |
-| `config-rs` | `toml` + `serde` | Fewer layers; see [config.md](config.md) |
+Querion starts as the code of Glyph, a modal text editor, at 0.12.30
+(change [001](../plans/changes/001-import-from-glyph.md)). The editor
+core stays: the SQL console, `.sql` scripts, scratch documents for
+long values and the config files are edited with Helix-style
+selection-first modal editing. What only a code editor needs leaves in
+change [002](../plans/changes/002-database-client-trim.md).
 
 ## Feature priorities
 
-- **Must:** modal editing (normal, select, insert), rope buffer,
-  selection-first keymap, multiple selections, undo tree, search and
-  replace, Tree-sitter highlighting, fuzzy file picker, splits.
-- **Should:** LSP (diagnostics, hover, go-to-definition, completion),
-  auto-pairs, surround, marks, sessions.
-- **Could:** DAP, file tree panel, embedded terminal, snippets, pipe
-  selection through shell commands, recent projects (change
-  [052](../plans/changes/052-recent-projects.md); switched to in place
-  since change [157](../plans/changes/157-switch-project-in-place.md)),
-  a start dashboard
-  (changes [053](../plans/changes/053-start-dashboard.md),
-  [054](../plans/changes/054-dashboard-core.md)), Git (diff signs and
-  hunks, changed files, diff viewer, read-only branch log; change
-  [055](../plans/changes/055-phase-5-git.md)), database tools
-  (connections local and over SSH, SQL console, result grid, schema
-  tree; change [078](../plans/changes/078-phase-6-databases.md)).
-- **Not:** scripting/plugin runtime, embedded AI tools, review mode
-  with line annotations for AI agents, a separate database client
-  application.
+- **Must:** saved connections (`databases.toml`, bound to projects or
+  global), credentials outside the config (`~/.pgpass`, `~/.my.cnf`,
+  keyring, prompt), PostgreSQL, MySQL / MariaDB and SQLite, TLS,
+  read-only connections, SQL console with manual commit and questions
+  before dangerous statements, result grids, schema tree.
+- **Should:** SSH tunnels, servers in Docker containers (also over
+  ssh), schema-aware completion, export to CSV, TSV, JSON and SQL, cell
+  editing reviewed and applied in one transaction (change
+  [003](../plans/changes/003-grid-editing.md)), external SQL
+  formatters.
+- **Could:** a layout made for a database client (connections at the
+  start, schema and results first), more engines.
+- **Not:** a code editor's tools (git, language servers, global
+  search, remote projects over SFTP), scripting or plugin runtime,
+  embedded AI tools, ER diagrams, user and permission management.
 
-Settled: no scripting; both research docs agree (custom-drawn research,
-"Configuration and Extensibility Decision"). See [config.md](config.md).
+## Drivers in a helper process
+
+Database drivers run in `querion-db`, a process of their own spoken to
+over its pipes ([database.md](database.md)): a driver that blocks or
+crashes does not take the window with it, and the async runtime the
+drivers need (`tokio`) stays out of the UI process, which keeps `smol`
+workers and one thread owning the state
+([concurrency.md](concurrency.md)).
+
+Settled: no scripting; configuration is static TOML
+([config.md](config.md)).

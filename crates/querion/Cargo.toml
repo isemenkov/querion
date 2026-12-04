@@ -1,0 +1,48 @@
+[package]
+name = "querion"
+description = "Graphical database client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+querion-core.workspace = true
+querion-editor.workspace = true
+querion-config.workspace = true
+querion-db-protocol.workspace = true
+querion-syntax.workspace = true
+querion-git.workspace = true
+querion-lsp.workspace = true
+querion-laravel.workspace = true
+querion-remote.workspace = true
+querion-render.workspace = true
+querion-ui.workspace = true
+globset.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+ignore.workspace = true
+log.workspace = true
+png.workspace = true
+rustix.workspace = true
+serde.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+smol.workspace = true
+trash.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+wayland-protocols = { workspace = true, features = ["server"] }
+wayland-server.workspace = true

@@ -45,22 +45,22 @@ check() {
     days_of 2026-11 >/dev/null
     check "short date refused" 1 $?
 
-    check "paths to pure crates" "glyph-core
-glyph-editor" "$(printf '%s\n' crates/glyph-editor/src/state.rs crates/glyph/src/main.rs \
-        crates/glyph-core/Cargo.toml crates/glyph-editor/tests/main.rs docs/roadmap.md \
-        crates/glyph-editorx/src/lib.rs | crates_of_paths)"
+    check "paths to pure crates" "querion-core
+querion-editor" "$(printf '%s\n' crates/querion-editor/src/state.rs crates/querion/src/main.rs \
+        crates/querion-core/Cargo.toml crates/querion-editor/tests/main.rs docs/roadmap.md \
+        crates/querion-editorx/src/lib.rs | crates_of_paths)"
     check "no pure crate in paths" "" "$(echo Cargo.lock | crates_of_paths)"
 
-    decide 14 abc glyph-editor >/dev/null
+    decide 14 abc querion-editor >/dev/null
     check "due at 14 days with a change" 0 $?
-    decide 13 abc glyph-editor >/dev/null
+    decide 13 abc querion-editor >/dev/null
     check "not due at 13 days" 1 $?
     decide 30 abc >/dev/null
     check "not due without a change" 1 $?
     decide 3 - "${crates[@]}" >/dev/null
     check "not due young, commit unknown" 1 $?
-    check "due reason" "due: the last run is 20 days old and glyph-core, glyph-editor changed since" \
-        "$(decide 20 abc glyph-core glyph-editor)"
+    check "due reason" "due: the last run is 20 days old and querion-core, querion-editor changed since" \
+        "$(decide 20 abc querion-core querion-editor)"
     check "due reason, commit unknown" \
         "due: the last run is 14 days old and its commit is not recorded, so every pure crate counts as changed" \
         "$(decide 14 - "${crates[@]}")"
@@ -69,12 +69,12 @@ glyph-editor" "$(printf '%s\n' crates/glyph-editor/src/state.rs crates/glyph/src
 
 | Crate | Missed | Timed out | Caught | Unviable |
 |---|---|---|---|---|
-| glyph-core | 0 | 0 | 1 | 1 |
-| glyph-editor | 1 | 0 | 1 | 0 |
+| querion-core | 0 | 0 | 1 | 1 |
+| querion-editor | 1 | 0 | 1 | 0 |
 
-### Missed in glyph-editor
+### Missed in querion-editor
 
-- `crates/glyph-editor/src/state.rs:10:5: replace State::x -> bool with true`' "$(summary "$fixtures/mutants")"
+- `crates/querion-editor/src/state.rs:10:5: replace State::x -> bool with true`' "$(summary "$fixtures/mutants")"
     check "summary of nothing" '## Mutants
 
 No mutants were tested.' "$(summary "$work/none")"
@@ -82,21 +82,21 @@ No mutants were tested.' "$(summary "$work/none")"
     repo=$work/repo
     git init -q "$repo"
     g() { git -C "$repo" -c user.name=t -c user.email=t@t "$@"; }
-    mkdir -p "$repo/crates/glyph-core" "$repo/crates/glyph-editor" "$repo/crates/glyph" "$repo/docs/architecture"
-    echo 1 >"$repo/crates/glyph-core/a"
+    mkdir -p "$repo/crates/querion-core" "$repo/crates/querion-editor" "$repo/crates/querion" "$repo/docs/architecture"
+    echo 1 >"$repo/crates/querion-core/a"
     g add -A && g commit -qm one
     first=$(g rev-parse --short HEAD)
-    echo 1 >"$repo/crates/glyph-editor/b"
-    echo 1 >"$repo/crates/glyph/c"
+    echo 1 >"$repo/crates/querion-editor/b"
+    echo 1 >"$repo/crates/querion/c"
     g add -A && g commit -qm two
     testing_md=$repo/docs/architecture/testing.md
     today() { echo 2026-11-29; }
 
     echo "Last run: 2026-11-01 ($first)" >"$testing_md"
     check "due end to end" "last run: 2026-11-01 at $first (28 days ago)
-changed crates: glyph-editor
-due: the last run is 28 days old and glyph-editor changed since" "$(cmd_due)"
-    check "changed since last" glyph-editor "$(cmd_changed last 2>/dev/null)"
+changed crates: querion-editor
+due: the last run is 28 days old and querion-editor changed since" "$(cmd_due)"
+    check "changed since last" querion-editor "$(cmd_changed last 2>/dev/null)"
     check "changed since HEAD" "" "$(cmd_changed HEAD 2>/dev/null)"
 
     echo "Last run: 2026-11-20 ($first)" >"$testing_md"
@@ -172,8 +172,8 @@ scroll/100	50000.000000" "$(divan_medians "$fixtures/divan.txt")"
 
 | Share | Self | Function |
 |---|---|---|
-| 50.0% | 50 | `glyph_core::rope::insert` |
-| 25.0% | 25 | `glyph_render::prepare` |
+| 50.0% | 50 | `querion_core::rope::insert` |
+| 25.0% | 25 | `querion_render::prepare` |
 | 15.0% | 15 | `draw` |' "$(hot_table typing "$fixtures/stacks.folded" 3)"
     printf 'main;[perf-123.map] 3\nmain;[perf-456.map] 1\nmain;run 4\n' >"$work/jit.folded"
     check "hot table labels JIT code" '| 50.0% | 4 | `[JIT code]` |
@@ -306,11 +306,11 @@ hetzner: CI on abc123 did not finish within 0 minutes" \
     check "mutants overrides refused" 1 $?
     check "this repo's mutants limit is read" 0 "$( (mutants_limit "$top/.config/nextest.toml" >/dev/null) && echo 0)"
 
-    check "slow tests of pure crates" "12.262 glyph-editor::editor database_grid::rows_stop_at_the_cap
-10.500 glyph-core rope::tests::kept_edges_match_fresh_ones_with_a_tree" \
-        "$(slow_tests "$fixtures/junit.xml" 10 glyph-core glyph-editor)"
-    check "no slow tests under a high budget" "" "$(slow_tests "$fixtures/junit.xml" 13 glyph-core glyph-editor)"
-    check "a crate name is matched whole" "" "$(slow_tests "$fixtures/junit.xml" 10 glyph-edito glyph)"
+    check "slow tests of pure crates" "12.262 querion-editor::editor database_grid::rows_stop_at_the_cap
+10.500 querion-core rope::tests::kept_edges_match_fresh_ones_with_a_tree" \
+        "$(slow_tests "$fixtures/junit.xml" 10 querion-core querion-editor)"
+    check "no slow tests under a high budget" "" "$(slow_tests "$fixtures/junit.xml" 13 querion-core querion-editor)"
+    check "a crate name is matched whole" "" "$(slow_tests "$fixtures/junit.xml" 10 querion-edito querion)"
 
 ) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
 

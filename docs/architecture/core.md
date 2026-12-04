@@ -1,9 +1,9 @@
-# Text core (`glyph-core`)
+# Text core (`querion-core`)
 
 Pure crate: no I/O, no threads. Holds rope, positions, selections,
 change sets and history: everything a transaction needs, nothing about
 modes or commands. Documents, views, modes and commands live in
-`glyph-editor` ([editing model](editing-model.md),
+`querion-editor` ([editing model](editing-model.md),
 [workspace](workspace.md)). Source: custom-drawn research, "Core
 Editing Engine and Undo Architecture".
 
@@ -13,7 +13,7 @@ Editing Engine and Undo Architecture".
   clones for snapshots, line index built in. Chosen over gap buffer (slow
   with many cursors far apart) and piece table. Kept on 1.x: 2.x is
   still beta, and `regex-cursor` (search) needs `^1.6.1`. Other crates
-  name it through `glyph_core::{Rope, RopeSlice}` (`text` module), never
+  name it through `querion_core::{Rope, RopeSlice}` (`text` module), never
   `ropey` directly, so a move to 2.x touches one manifest.
 - Line breaks are `\n`, `\r\n` and a lone `\r`, the LSP set: `ropey` is
   built with `cr_lines` and without `unicode_lines`, so NEL, U+2028,
@@ -22,7 +22,7 @@ Editing Engine and Undo Architecture".
   points are Tree-sitter's, taken from the tree
   ([syntax.md](syntax.md#parsing)).
 - An edit never joins a lone `\r` with a `\n` into one `\r\n`
-  (change [026](../plans/changes/026-lone-cr-joined-by-edits.md)):
+  (change [026](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/026-lone-cr-joined-by-edits.md)):
   `change::keep_breaks` gives the change, on the edited text, that
   turns such a `\r` into the document's line ending (with an LF
   ending, the lone `\r`s right before it too), and `map_kept` maps a
@@ -51,7 +51,7 @@ checked and returns `PositionError` instead of panicking.
   continuation byte or between surrogates) is an error; LSP clamping
   rules are layered on top in S22.
 - `clamped_char(text, line, col, encoding)` (change
-  [051](../plans/changes/051-lsp-navigation.md)): the forgiving LSP
+  [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)): the forgiving LSP
   reading, a line past the end the text end, a column past the line's
   end its end, a column inside a char that char's start. Columns up to
   256 units are found by walking the line, faster than the rope's
@@ -60,8 +60,8 @@ checked and returns `PositionError` instead of panicking.
 ## Line tables
 
 `line_table` module (change
-[162](../plans/changes/162-screen-rows-once.md), moved from
-`glyph-ui`, where change [102](../plans/changes/102-pane-rope-walks.md)
+[162](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/162-screen-rows-once.md), moved from
+`querion-ui`, where change [102](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/102-pane-rope-walks.md)
 added it). `LineTable::new(text, lines)` reads a run of lines in one
 pass over the rope's chunks from the first one: each line's char
 offsets of its start, content end and break end, its byte offsets, and
@@ -76,21 +76,21 @@ text of many chunks.
 ## Diff
 
 `diff::diff(old, new)` (change
-[051](../plans/changes/051-lsp-navigation.md)): the change from one
+[051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)): the change from one
 text to another for formatting results, so cursors and marks stay on
 their text and the undo step is small. `similar` (Myers) compares lines
 first; each changed run of at most `CHAR_DIFF_LINES` (200) lines is
 compared again by chars, a longer one replaced whole. `DIFF_DEADLINE`
 (500 ms) caps the work, after which the runs found so far are replaced
 whole. `similar` 3.2.1 (change
-[108](../plans/changes/108-similar-3.md)) gives ops that each start
+[108](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/108-similar-3.md)) gives ops that each start
 where the one before ends, in line, char and word diffs; 2.7.0 did not,
 and a property test now holds that. Property test: the old text with
 the changes is the new one. A 10 000-line file with 100 changed lines
-diffs in about 3.4 ms (`glyph-bench`, `navigation`; 4.9 ms on 2.7.0).
+diffs in about 3.4 ms (`querion-bench`, `navigation`; 4.9 ms on 2.7.0).
 
 `diff::lines(base, current) -> Vec<LineHunk>` (change
-[060](../plans/changes/060-diff-hunks.md)): the changed lines of the
+[060](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/060-diff-hunks.md)): the changed lines of the
 git signs, `LineHunk { base, current }` in rope lines, sorted.
 `imara-diff` 0.2: lines with their breaks are the tokens (borrowed
 `&str` when in one chunk), Myers, then `postprocess_with_heuristic`
@@ -103,7 +103,7 @@ picks one of the last 100 positions, scoring 20 lines around each):
 when the first or last hunk lands within `SLIDE_REACH` (122) lines of
 a trimmed edge, that end is diffed again with four times the context,
 until none does (change
-[233](../plans/changes/233-diff-trim-slide-edge.md)). Beyond that
+[233](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/233-diff-trim-slide-edge.md)). Beyond that
 reach the trimmed hunks are the whole diff's; a group aligned with a
 removal lands as over the whole texts. `line_count` leaves out the
 empty line ropey counts after a final break, as git does.
@@ -124,7 +124,7 @@ equal lines, the case of change 227 pinned to `git diff`'s lines, and
 indices in and out, clamped at `0` and `len_chars`. A
 `GraphemeCursor` is fed `ropey` chunks directly, no copy of the line.
 `graphemes(slice)` (change
-[225](../plans/changes/225-inline-diagnostics-placement.md)) walks a
+[225](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/225-inline-diagnostics-placement.md)) walks a
 slice's graphemes in order, split exactly where
 `next_grapheme_boundary` steps (cap points included), looking a chunk
 up once per chunk rather than once per grapheme; each item is a
@@ -139,7 +139,7 @@ there. Tests use `ropey`'s `small_chunks` (9-byte chunks) so this path
 runs on every generated text.
 
 Every step scans at most about `3 * SCAN_CAP` bytes (`SCAN_CAP` = 4 096,
-change [104](../plans/changes/104-grapheme-scan-cap.md)). Two kinds of
+change [104](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/104-grapheme-scan-cap.md)). Two kinds of
 position count as boundaries beyond UAX #29, both decided by the text
 alone, so a step always lands where `is_grapheme_boundary` holds and
 snapping keeps it there:
@@ -161,7 +161,7 @@ position adds a modulo test.
 ## Search
 
 `search` module (change
-[031](../plans/changes/031-search-and-replace.md)), over
+[031](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/031-search-and-replace.md)), over
 `regex-cursor` ([workspace](workspace.md#dependencies)), which runs the
 `regex-automata` meta engine over the rope's chunks with no copy.
 `Query::new(pattern)` compiles multi-line, CRLF-aware (`^` / `$` at
@@ -175,7 +175,7 @@ itself: each search runs on a fresh `Input` from the previous match's
 end (one char on after an empty match), since `regex-cursor` 0.1.5's
 `find_iter` / `captures_iter` reuse one cursor and lose a match that
 starts right at the previous one's end in some texts (change
-[048](../plans/changes/048-adjacent-search-matches.md)); a cost of
+[048](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/048-adjacent-search-matches.md)); a cost of
 under 10 % on `find_all` over 100 MB of dense hits.
 
 - `find_next(text, query, from, bound)`: the first match starting at
@@ -203,7 +203,7 @@ under 10 % on `find_all` over 100 MB of dense hits.
 Until the worker's next answer the editor keeps the edits since the
 last one next to its hits (`Hits::push`, a change set clone, O(1) per
 key at any hit count) and maps them on read (change
-[101](../plans/changes/101-hits-mapped-on-read.md)):
+[101](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/101-hits-mapped-on-read.md)):
 `Hits::overlapping(from, to)` takes the window back through the kept
 edits, widened over replaced text, maps the last answer's hits in it
 forward edit by edit, dropping those an edit deleted from or inserted
@@ -224,7 +224,7 @@ rejects a selection past the new length.
 
 - `Range { anchor, head }`: gap indices, may be empty (a plain cursor);
   `from()` / `to()` are min / max. The core is neutral on cursor shape;
-  the block and gap cursors of the modes are `glyph-editor`'s
+  the block and gap cursors of the modes are `querion-editor`'s
   [cursor model](editing-model.md#cursor-model).
 - `Selection`: non-empty `Vec<Range>` plus a primary index, private
   fields; `point`, `single`, `new(ranges, primary)` (`SelectionError`
@@ -277,7 +277,7 @@ rejects a selection past the new length.
 
 ## History
 
-`glyph-core::history` (change [005](../plans/changes/005-undo-tree.md)).
+`querion-core::history` (change [005](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/005-undo-tree.md)).
 
 - Undo is a tree, not a stack: an edit after undo starts a new branch;
   older branches stay reachable.
@@ -324,8 +324,8 @@ The rope holds the whole file in memory. `mmap` speeds up reading but
 does not make the rope lazy. Load fully; past a size limit, turn off
 whole-file features (highlighting, LSP sync, whole-file search) and say
 so in the status bar. Change
-[006](../plans/changes/006-large-file-benchmark.md) measured this
-(`make bench`, crate `glyph-bench`) and holds: a 1 GB file opens in
+[006](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/006-large-file-benchmark.md) measured this
+(`make bench`, crate `querion-bench`) and holds: a 1 GB file opens in
 about 2.2 s on a worker, the rope takes 1.15× the file, and every
 UI-thread operation stays in the microseconds at 1 GB.
 
@@ -337,7 +337,7 @@ UI-thread operation stays in the microseconds at 1 GB.
 | Long lines | none from the core | Position conversion, grapheme stepping and slicing on a 1 GB line stay under 2 µs. Shaping and rendering (K2, K3) set their own per-line limit; highlighting stops at 4 KiB per line (`HIGHLIGHT_LINE_LIMIT`, [syntax.md](syntax.md#highlighting)) |
 | Grapheme scanning | none yet | One cluster of 10 MB takes 91 ms to step over; a cap is a follow-up change (below) |
 
-`glyph-editor` applies the whole-file limit: `WHOLE_FILE_LIMIT` (bytes,
+`querion-editor` applies the whole-file limit: `WHOLE_FILE_LIMIT` (bytes,
 inclusive) sets `Document::whole_file_features` once when the document
 is opened, so features do not flip while editing near the limit; S13
 opens files through it. S08 makes it a config key. S20 and S22 may lower
@@ -375,7 +375,7 @@ worker.
 | 10 | 200 lines from the middle, chunks walked | 123 µs | 72 µs | 89 µs | — | — | 1 ms |
 | 11 | 10 000 chars of a line, chunks walked | — | — | — | 0.8 µs | 1.0 µs | 1 ms |
 
-Row 9 is from change [104](../plans/changes/104-grapheme-scan-cap.md)
+Row 9 is from change [104](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/104-grapheme-scan-cap.md)
 (Rust 1.100.0, otherwise the same setup); before it the 10 MB cluster
 took 102 ms and 31 ms.
 
@@ -415,7 +415,7 @@ and 13 ns back, so stepping forward crosses 1 ms at a cluster of about
 27 000 chars (54 KB of combining marks). Real text never has clusters
 that long; fuzzed or hostile input can. A cap on how far stepping scans
 is a follow-up change; change
-[098](../plans/changes/098-profiling-research.md) measured one: at a
+[098](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/098-profiling-research.md) measured one: at a
 cap of 1 000 chars a step in the 10 MB cluster takes 36 µs forward and
 14 µs back (10 000: 339 / 117 µs), and recommends 1 000. 10 000 cursors take 43 ms at 1 GB, mostly
 building and mapping one change set over a long rope; recorded, no

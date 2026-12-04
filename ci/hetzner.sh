@@ -7,12 +7,12 @@ set -Eeuo pipefail
 HCLOUD_VERSION=v1.71.0
 RUNNER_VERSION=v2.338.2
 
-LABEL=glyph-ci
+LABEL=querion-ci
 RUNNER_UID=1001
 # Hetzner mails a root password for a server created without an SSH key.
 # Nobody holds the private half of this one, and the firewall drops all
 # inbound traffic anyway.
-SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKW8YGqIO6o1bUShBiOWKMn52N9tQztyt4Yow5uN0we9 glyph-ci-no-private-key"
+SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKW8YGqIO6o1bUShBiOWKMn52N9tQztyt4Yow5uN0we9 querion-ci-no-private-key"
 
 usage() {
     cat <<'EOF'
@@ -32,7 +32,7 @@ usage: ci/hetzner.sh <command>
   cost <name> <hourly>        print the billed hours and net EUR of the
                               server so far
   down <name>                 delete the server and its runner registration
-  reap [--dry-run]            delete glyph-ci servers past their deadline
+  reap [--dry-run]            delete querion-ci servers past their deadline
 
 kind: mutants (lowest price per vCPU-hour, at least 1 GiB per vCPU, 8 or
 more vCPUs) or profile (dedicated vCPUs, 4 of them, cheapest); any other

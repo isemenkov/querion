@@ -1,0 +1,25 @@
+[package]
+name = "querion-db-protocol"
+description = "Messages between Querion and its database helper, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "protocol"
+path = "tests/main.rs"

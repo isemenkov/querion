@@ -7,7 +7,7 @@ exclude_re = [
     # The short-column scan and the unit conversion find the same char; only speed differs.
     'replace <= with > in clamped_char$',
     # BACK_WINDOW is only the first window size: a smaller one doubles more often.
-    'glyph-core/src/search\.rs:\d+:\d+: replace \* with [/+]$',
+    'querion-core/src/search\.rs:\d+:\d+: replace \* with [/+]$',
     # Ranges come sorted, so `from` equals the other's `to` only when both are one point, which `==` merges.
     'selection\.rs:\d+:22: replace < with <= in Range::merges_with$',
     # A selection always has a range; is_empty exists for clippy's len_without_is_empty.
@@ -59,18 +59,18 @@ exclude_re = [
     # Statements never touch: a cursor at one's end has no next one starting there, and the one before is returned.
     'replace < with <= in statement_at$',
     # Compacting the framer's buffer more often reads the same packets and keeps it as small.
-    'glyph-remote/src/framer\.rs:\d+:23: replace > with >= in Framer::next_packet$',
-    'glyph-remote/src/framer\.rs:\d+:\d+: replace / with % in Framer::next_packet$',
-    'glyph-db-protocol/src/framer\.rs:\d+:23: replace > with >= in Framer::next_frame$',
+    'querion-remote/src/framer\.rs:\d+:23: replace > with >= in Framer::next_packet$',
+    'querion-remote/src/framer\.rs:\d+:\d+: replace / with % in Framer::next_packet$',
+    'querion-db-protocol/src/framer\.rs:\d+:23: replace > with >= in Framer::next_frame$',
     # The two halves of an SFTP u64 share no bits.
-    'glyph-remote/src/sftp\.rs:\d+:\d+: replace \| with \^ in Reader<.a>::u64$',
+    'querion-remote/src/sftp\.rs:\d+:\d+: replace \| with \^ in Reader<.a>::u64$',
     # The two hex digits of an answer byte share no bits.
-    'glyph-db-protocol/src/answer\.rs:\d+:\d+: replace \| with \^ in .*for Hex>::visit_str$',
+    'querion-db-protocol/src/answer\.rs:\d+:\d+: replace \| with \^ in .*for Hex>::visit_str$',
     # Growing or dropping a wiping framer only zeroes memory being freed, which nothing can read.
-    'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace && with \|\| in Framer::feed$',
-    'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace \+ with \* in Framer::feed$',
-    'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace > with (<|==|>=) in Framer::feed$',
-    'glyph-db-protocol/src/framer\.rs:\d+:\d+: replace <impl Drop for Framer>::drop with \(\)$',
+    'querion-db-protocol/src/framer\.rs:\d+:\d+: replace && with \|\| in Framer::feed$',
+    'querion-db-protocol/src/framer\.rs:\d+:\d+: replace \+ with \* in Framer::feed$',
+    'querion-db-protocol/src/framer\.rs:\d+:\d+: replace > with (<|==|>=) in Framer::feed$',
+    'querion-db-protocol/src/framer\.rs:\d+:\d+: replace <impl Drop for Framer>::drop with \(\)$',
     # The walk reaches only nodes ending past the range's start: goto_first_child_for_byte skips those ending at it, and siblings start past it.
     'block\.rs:\d+:69: replace < with <= in code_blocks$',
     'block\.rs:\d+:75: replace \+ with \* in code_blocks$',

@@ -1,32 +1,32 @@
-# Syntax (`glyph-syntax`)
+# Syntax (`querion-syntax`)
 
 Tree-sitter, compiled in, since change
-[032](../plans/changes/032-tree-sitter-highlighting.md). Source:
+[032](../plans/glyph/032-tree-sitter-highlighting.md). Source:
 custom-drawn research, "Advanced Tooling", and the research note
-[Search, picker, grammars and LSP crates](../research/Search%2C%20picker%2C%20grammars%20and%20LSP%20crates.md).
+[Search, picker, grammars and LSP crates](https://github.com/isemenkov/glyph/blob/master/docs/research/Search%2C%20picker%2C%20grammars%20and%20LSP%20crates.md).
 Pure: no threads, no I/O; the binary runs parses on workers.
 
 ## Grammars
 
 | Grammar | Crate | ABI | Highlight query | Other queries |
 |---|---|---|---|---|
-| `css` | `tree-sitter-css` 0.25.0 | 15 | the crate's, then Glyph's | Glyph's own |
-| `go` | `tree-sitter-go` 0.25.0 | 15 | Glyph's own | Glyph's own |
-| `html` | `tree-sitter-html` 0.23.2 | 14 | the crate's, then Glyph's | Glyph's own, injections after the crate's |
-| `javascript` | `tree-sitter-javascript` 0.25.0 | 15 | the crate's, its JSX query, then Glyph's | Glyph's own |
-| `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own | Glyph's own |
-| `lua` | `tree-sitter-lua` 0.5.0 | 15 | Glyph's own | Glyph's own |
-| `markdown` | `tree-sitter-md` 0.5.4 (`LANGUAGE`) | 15 | Glyph's own | Glyph's own; no indents |
-| `markdown_inline` | `tree-sitter-md` 0.5.4 (`INLINE_LANGUAGE`) | 15 | Glyph's own | injections only |
-| `php` | `tree-sitter-php` 0.25.1 (`LANGUAGE_PHP`) | 15 | the crate's, then Glyph's | Glyph's own |
-| `python` | `tree-sitter-python` 0.25.0 | 15 | Glyph's own | Glyph's own |
-| `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
-| `scss` | `tree-sitter-scss` 1.0.0 (`language()`) | 14 | CSS's crate query, then Glyph's | CSS's files, then SCSS's |
-| `sql` | `tree-sitter-sequel` 0.3.13 (`LANGUAGE`) | 15 | Glyph's own | Glyph's own |
-| `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
-| `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Glyph's | as `typescript`, with the JSX parts |
-| `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Glyph's | Glyph's own |
-| `vue` | `tree-sitter-vue-next` 0.1.0 | 15 | Glyph's own | Glyph's own |
+| `css` | `tree-sitter-css` 0.25.0 | 15 | the crate's, then Querion's | Querion's own |
+| `go` | `tree-sitter-go` 0.25.0 | 15 | Querion's own | Querion's own |
+| `html` | `tree-sitter-html` 0.23.2 | 14 | the crate's, then Querion's | Querion's own, injections after the crate's |
+| `javascript` | `tree-sitter-javascript` 0.25.0 | 15 | the crate's, its JSX query, then Querion's | Querion's own |
+| `json` | `tree-sitter-json` 0.24.8 | 14 | Querion's own | Querion's own |
+| `lua` | `tree-sitter-lua` 0.5.0 | 15 | Querion's own | Querion's own |
+| `markdown` | `tree-sitter-md` 0.5.4 (`LANGUAGE`) | 15 | Querion's own | Querion's own; no indents |
+| `markdown_inline` | `tree-sitter-md` 0.5.4 (`INLINE_LANGUAGE`) | 15 | Querion's own | injections only |
+| `php` | `tree-sitter-php` 0.25.1 (`LANGUAGE_PHP`) | 15 | the crate's, then Querion's | Querion's own |
+| `python` | `tree-sitter-python` 0.25.0 | 15 | Querion's own | Querion's own |
+| `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Querion's own |
+| `scss` | `tree-sitter-scss` 1.0.0 (`language()`) | 14 | CSS's crate query, then Querion's | CSS's files, then SCSS's |
+| `sql` | `tree-sitter-sequel` 0.3.13 (`LANGUAGE`) | 15 | Querion's own | Querion's own |
+| `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Querion's own | Querion's own |
+| `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Querion's | as `typescript`, with the JSX parts |
+| `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Querion's | Querion's own |
+| `vue` | `tree-sitter-vue-next` 0.1.0 | 15 | Querion's own | Querion's own |
 
 - Runtime `tree-sitter` 0.27.2 loads ABI 13 to 15; a test loads every
   grammar and compiles its queries, so a refused ABI fails `make ci`,
@@ -37,33 +37,33 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   ever injected. Each query is compiled
   once, on first use, from its parts joined in order (`Queries` in
   `grammar.rs`): a part is a crate's query or a file under
-  `crates/glyph-syntax/queries/<dir>/`. In a highlight query a later
-  part wins over an earlier one (below), so Glyph's part after a
+  `crates/querion-syntax/queries/<dir>/`. In a highlight query a later
+  part wins over an earlier one (below), so Querion's part after a
   crate's corrects it. `ecma/` holds the highlight, text object,
   indent and block patterns JavaScript, TypeScript and TSX share, `jsx/` the JSX ones
   of JavaScript and TSX (the TypeScript grammar has no JSX nodes);
   TSX takes TypeScript's files.
 - Highlight queries (change
-  [120](../plans/changes/120-go-python-lua-php-js-ts.md)): the grammar
+  [120](../plans/glyph/120-go-python-lua-php-js-ts.md)): the grammar
   crates' MIT queries where they work under the precedence below,
-  Glyph's own (MIT) where they do not. The JSON crate's lists its key
+  Querion's own (MIT) where they do not. The JSON crate's lists its key
   pattern before `(string)`, so keys would lose their color; the TOML
   crate's colors whole `pair` nodes and table keys as types. The Go
   and Python crates' end with `(identifier) @variable` and
   `(attribute) @property`, so function names and method calls lost
   their color; the Lua crate's uses capture names no theme knows
   (`@field`, `@parameter`, `@repeat`, `@conditional`). The PHP and
-  JavaScript crates' work and get a Glyph part: declaration names of
+  JavaScript crates' work and get a Querion part: declaration names of
   classes, interfaces, traits and enums as `type` (PHP left them plain,
   JavaScript made class names `constructor`), parameters as
   `variable.parameter`, attributes. TypeScript's crate query is written
   to follow JavaScript's, as its `tree-sitter.json` lists; its
   `^[A-Z]` identifiers as `type` would turn `LIMIT` and `const View =
-  () =>` into types, which Glyph's TypeScript part sets back to
+  () =>` into types, which Querion's TypeScript part sets back to
   `constant` and `function`. A test per grammar checks keywords,
   strings, comments, function definitions and calls, methods, types,
   properties, numbers, constants, parameters and (JSX, TSX) tags on
-  the fixtures in `crates/glyph-syntax/tests/fixtures/`. Helix's
+  the fixtures in `crates/querion-syntax/tests/fixtures/`. Helix's
   MPL-2.0 queries and nvim-treesitter's Apache-2.0 ones are not used,
   so the repo and `deny.toml` stay MIT-compatible without exceptions.
 - Capture names the bundled themes do not color, on purpose:
@@ -72,14 +72,14 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   test checks every other capture name of every grammar has a theme
   key by dotted prefix; change 120 added `module` and `tag`.
 - Calls apart from definitions (change
-  [150](../plans/changes/150-call-highlights.md)), after
+  [150](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/150-call-highlights.md)), after
   nvim-treesitter's names: a called function is `function.call`, a
   called method `function.method.call`; definitions and signatures
   keep `function` and `function.method`. A theme without the call keys
   colors them by prefix as before. Rust, Go, Python, Lua, PHP,
   JavaScript, TypeScript, TSX, CSS and SCSS emit them. Rust's crate
   query and the JavaScript and TypeScript ones capture calls as
-  `function`, so a Glyph part after them takes the call nodes back
+  `function`, so a Querion part after them takes the call nodes back
   (`rust/highlights.scm`, `ecma/highlights.scm` before the language's
   own part); Go, Python, Lua, PHP and the style sheets write them in
   their own part. Kept as before: `function.builtin` calls (Go's
@@ -90,17 +90,17 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   values (`rgb(…)`) and SCSS `@include` targets and function calls are
   `function.call`; SCSS `@mixin` and `@function` names stay `function`.
 - The grammar crates ship no text object, indent, symbol or block
-  queries; Glyph writes its own `textobjects.scm`, `indents.scm`,
+  queries; Querion writes its own `textobjects.scm`, `indents.scm`,
   `symbols.scm` and `blocks.scm` for each (changes
-  [033](../plans/changes/033-syntax-text-objects.md), 079, 132, 120).
-- Change [121](../plans/changes/121-injections.md) added `css`,
+  [033](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/033-syntax-text-objects.md), 079, 132, 120).
+- Change [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md) added `css`,
   `html` and `scss`. The SCSS crate's own query uses capture names no
   theme knows (`@spell`, `@keyword.repeat` beside plain ones) and
   leaves the CSS tokens to CSS's query, so SCSS takes CSS's crate
-  query and a Glyph part with the SCSS keywords, mixins, functions and
+  query and a Querion part with the SCSS keywords, mixins, functions and
   placeholders; both CSS parts are written again for custom properties
   (`--gap` as `variable`), which the crate's lists before `property`.
-- Change [122](../plans/changes/122-vue.md) added `vue`, from
+- Change [122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md) added `vue`, from
   `tree-sitter-vue-next` (a 2026 fork of tree-sitter-grammars'
   `tree-sitter-vue`, which publishes no crate). It parsed 1171 of 1173
   `.vue` files of a Vue 2.6 project without an error (one malformed
@@ -109,7 +109,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   `style_element`) plus `template_element`, `interpolation` and
   `directive_attribute` (`directive_name` for `v-if`, `directive_value`
   for `class` in `:class`, `click` in `@click` and `footer` in
-  `#footer`, `directive_modifier` for `.prevent`). Glyph's highlight
+  `#footer`, `directive_modifier` for `.prevent`). Querion's highlight
   query colors tags and attributes as HTML's does, directive names,
   arguments and modifiers as `attribute`, `:`, `@`, `#`, `.`, `{{` and
   `}}` as `punctuation.special`, and plain attribute values only as
@@ -121,18 +121,18 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   symbols inside; indentation indents `<template>` content but keeps
   `<script>` and `<style>` content flush left, as single-file
   components are written.
-- Change [123](../plans/changes/123-markdown.md) added `markdown` and
+- Change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md) added `markdown` and
   `markdown_inline` from `tree-sitter-md` (tree-sitter-grammars): the
   block grammar leaves the text of paragraphs, headings and table
   cells as `inline` nodes for the inline grammar, injected per node.
   Their upstream queries are nvim-treesitter's (`@text.*` names no
-  theme knows) and are not used. Glyph's highlight queries: headings
+  theme knows) and are not used. Querion's highlight queries: headings
   as `markup.heading.1` to `.6` by level (ATX and setext, marker
   included), table header cells `markup.heading`, block quotes
   `markup.quote`, list markers `markup.list`, task boxes
   `markup.list.unchecked` / `.checked`, indented code and fences
   without an info string `markup.raw.block` (a fence with one takes its
-  language, or stays plain when it names none Glyph has), the info
+  language, or stays plain when it names none Querion has), the info
   string `label`, link labels `markup.link.label`, destinations and
   autolinks `markup.link.url`, link and image text `markup.link.text`,
   titles `string`, emphasis `markup.italic`, strong `markup.strong`,
@@ -142,13 +142,13 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   Capture names may hold digits after the first part. Indentation has
   no query: a line break keeps the line's indentation, as without a
   tree.
-- Change [185](../plans/changes/185-sql-language.md) added `sql` from
+- Change [185](../plans/glyph/185-sql-language.md) added `sql` from
   `tree-sitter-sequel` (derekstride's `tree-sitter-sql`, MIT): one
   permissive grammar for the PostgreSQL, MySQL, SQLite and T-SQL
   syntax it knows, keywords case-insensitive, each a named
   `keyword_*` node. The crate's highlight query uses capture names no
   theme knows (`@field`, `@float`, `@parameter`, `@conditional`,
-  `@storageclass`) and colors every table name `@type`, so Glyph has
+  `@storageclass`) and colors every table name `@type`, so Querion has
   its own: every `keyword_*` as `keyword`, the keywords of type nodes
   and the bare type keywords (`text`, `boolean`, `uuid`, `jsonb`, …)
   as `type.builtin`, `TRUE`, `FALSE` and `NULL` as
@@ -177,10 +177,10 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 - `parse_until(grammar, &Rope, stop)` parses without an old tree and
   asks `stop` through Tree-sitter's progress callback, about every
   0.02 ms; `None` once it says true, within about 5 ms at 1 MiB
-  (change [087](../plans/changes/087-preview-parse-cap-research.md)).
+  (change [087](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/087-preview-parse-cap-research.md)).
   The picker preview's parse uses it, stopping once a newer preview is
   asked or the picker closes (change
-  [089](../plans/changes/089-preview-plain-first-cancel.md)).
+  [089](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/089-preview-plain-first-cancel.md)).
 - Every parse runs on a worker
   ([concurrency.md](concurrency.md)): `Editor::take_requests` yields a
   `Request::Parse { document, version, grammar, text, old }` once per
@@ -195,7 +195,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   bytes), taken from `tree`, the tree of the text before: from the start
   of the token holding the byte or the end of the one just before it,
   on over the bytes between (change
-  [144](../plans/changes/144-lone-cr-tree-points.md)). Rope rows, which
+  [144](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/144-lone-cr-tree-points.md)). Rope rows, which
   also break at a lone `\r`, mixed with the nodes' own points: an edited
   node could end at `(0, 0)` while spanning bytes, and Tree-sitter's
   query cursor skips such a node, so highlights, text objects and
@@ -221,7 +221,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 
 ## Injections
 
-Since change [121](../plans/changes/121-injections.md): code of one
+Since change [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md): code of one
 language inside another parses as a layer of its own.
 
 - A grammar's `injections.scm` (the sixth query kind) names ranges of
@@ -233,7 +233,7 @@ language inside another parses as a layer of its own.
   `#set! injection.include-children`. Without it a content node's
   children are cut out of its ranges; with
   `#set! injection.include-unnamed-children` (Helix's name, change
-  [123](../plans/changes/123-markdown.md)) only its named ones are,
+  [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)) only its named ones are,
   since the block grammar's anonymous tokens are the paragraph's text
   and the named ones the `>` and indentation of the lines after the
   first. The ranges are cut to the host
@@ -249,7 +249,7 @@ language inside another parses as a layer of its own.
   one or `module` plain (`text/x-template`); `<style>` as `css`,
   `lang="scss"` as `scss`; `style="…"` attributes as `scss`, since
   the CSS grammar has no declarations outside a block and SCSS's
-  accepts them. Since change [122](../plans/changes/122-vue.md) `vue`:
+  accepts them. Since change [122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md) `vue`:
   `<script>` as `javascript` whatever its `type`
   (`text/ecmascript-6` in Vue 2 projects), `lang="ts"` / `typescript`
   as `typescript`, `lang="tsx"` as `tsx`, `lang="jsx"` stays
@@ -261,7 +261,7 @@ language inside another parses as a layer of its own.
   cannot see the script's `lang` from inside the template, and
   `v-for`'s `item in items` and `v-slot`'s `{ close }` parse as
   expressions); `style="…"` as `scss`; `<template lang="pug">` content
-  stays plain. Since change [123](../plans/changes/123-markdown.md)
+  stays plain. Since change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)
   `markdown`: each `inline` node and table cell as its own
   `markdown_inline` layer, so emphasis and code spans end with their
   block (one combined layer let an unclosed `*` in a heading pair with
@@ -287,7 +287,7 @@ language inside another parses as a layer of its own.
   pair emphasis delimiters otherwise than a fresh parse (`*b***b*`),
   which the proptest below found; a layer is one paragraph. `Tree::edit` records
   the bytes each edit wrote and moves the layers lazily (change
-  [175](../plans/changes/175-lazy-layer-moves.md), `layers.rs`): at
+  [175](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/175-lazy-layer-moves.md), `layers.rs`): at
   once only those the edit reaches (one starting before the edit's end
   whose ranges or tree reach its start), which may change shape; the
   rest it logs, those wholly before the edit staying and those wholly
@@ -328,7 +328,7 @@ language inside another parses as a layer of its own.
 - Tree-sitter does not lex again a token just before a range the old
   tree lacked, nor drop one in a range the edits emptied, though the
   token now changes; before reparsing a layer whose ranges changed,
-  Glyph edits the old tree's copy over the gap before each such range
+  Querion edits the old tree's copy over the gap before each such range
   without changing a byte, which makes it do so.
 - `parse_until`'s stop also stops the layers (it is asked before each
   layer too); a stopped parse gives the document's tree without
@@ -351,7 +351,7 @@ language inside another parses as a layer of its own.
   query wins. Tree-sitter's grammar queries are written for that. The
   captures are ordered by their whole nodes, not their cut bounds, so
   a byte's color does not depend on where the range starts (change
-  [099](../plans/changes/099-highlight-precedence.md)).
+  [099](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/099-highlight-precedence.md)).
 - Each layer whose ranges overlap the bytes runs its grammar's query
   over them, painted only inside its ranges and after its host, so a
   deeper layer wins where it has a capture and its host's color stays
@@ -363,7 +363,7 @@ language inside another parses as a layer of its own.
   `Highlight::name()` is the capture name (`function.method`); the UI
   maps it to a theme color and face by its longest dotted prefix
   ([ui.md](ui.md#theme)); bold and italic since change
-  [149](../plans/changes/149-theme-font-styles.md).
+  [149](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/149-theme-font-styles.md).
 - `Editor::highlights(view, lines)` covers the visible lines; a line
   over `HIGHLIGHT_LINE_LIMIT` bytes (4 KiB) gets none. The query costs
   about 0.4 µs per byte of one dense line (below), so 4 KiB costs about
@@ -371,7 +371,7 @@ language inside another parses as a layer of its own.
   milliseconds (K3).
 - Each document keeps its highlights per line (`LineSpans` in
   `Document`, change
-  [100](../plans/changes/100-highlights-per-line.md)): spans in bytes
+  [100](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/100-highlights-per-line.md)): spans in bytes
   from the line start with the line's length. `Editor::highlights`
   queries only the lines it lacks, consecutive ones as one query, and
   joins the cached lines into the answer. `Document::edited` drops the
@@ -392,11 +392,11 @@ language inside another parses as a layer of its own.
   so the last copy of a replaced tree is freed off the UI thread (see
   [concurrency.md](concurrency.md)). Answers of closed views are
   dropped when an answer is kept (change
-  [097](../plans/changes/097-frame-hot-paths.md)).
+  [097](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/097-frame-hot-paths.md)).
 
 ## Text objects and indentation
 
-Since change [033](../plans/changes/033-syntax-text-objects.md); byte
+Since change [033](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/033-syntax-text-objects.md); byte
 ranges in and out, the editor converts to chars
 ([editing-model.md](editing-model.md#text-objects)).
 
@@ -404,7 +404,7 @@ ranges in and out, the editor converts to chars
   `bytes`; `None` past the root. `shrink(syntax, bytes)`: the first
   named child inside `bytes` of the smallest named node covering them.
   Anonymous nodes (`(`, `,`) are never returned.
-- Layers (change [121](../plans/changes/121-injections.md)): the
+- Layers (change [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md)): the
   innermost layer one of whose ranges holds `bytes` answers; `expand`
   past its root goes on in its host, `shrink` without a child goes into
   the first layer inside `bytes`, a text object without a match in the
@@ -423,7 +423,7 @@ ranges in and out, the editor converts to chars
   `@value.around` on the pair or assignment around both; a test checks
   no other name is used.
   - Key and value (change
-    [128](../plans/changes/128-more-text-objects.md)): each pattern
+    [128](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/128-more-text-objects.md)): each pattern
     captures both, and the pair node decides between matches, so a
     cursor on the value finds its key and the innermost assignment
     wins. Around is computed: the key up to the value's start, the
@@ -431,7 +431,7 @@ ranges in and out, the editor converts to chars
     the pair's). Queries: Rust `let`, assignments and compound
     assignments, `const` / `static`, field initializers and field
     declarations (name / type); JSON and TOML pairs; since change
-    [120](../plans/changes/120-go-python-lua-php-js-ts.md) Go `:=`,
+    [120](../plans/glyph/120-go-python-lua-php-js-ts.md) Go `:=`,
     assignments, `var` / `const` specs, keyed elements and struct
     fields; Python assignments (and annotated ones, name / type),
     augmented assignments, dictionary pairs, keyword arguments; Lua
@@ -472,7 +472,7 @@ ranges in and out, the editor converts to chars
     selectors and function arguments as arguments, declarations as
     key (the property) and value (the first value); SCSS mixins and
     functions as functions, their parameters as arguments.
-  - SQL (change [185](../plans/changes/185-sql-language.md)): a
+  - SQL (change [185](../plans/glyph/185-sql-language.md)): a
     statement as a function, its around without the `;` (the grammar
     keeps `;` outside the statement), also top-level `BEGIN … END`
     blocks and transactions; inside: a created function's or
@@ -481,7 +481,7 @@ ranges in and out, the editor converts to chars
     arguments, value lists, column lists, index fields, select terms
     and enum values as arguments; `SET a = 1` and a column's name and
     type as key and value; `--` and `/* */` comments.
-  - Markdown (change [123](../plans/changes/123-markdown.md)): an ATX
+  - Markdown (change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)): an ATX
     heading's section (heading and body) as a function, around only;
     HTML comments as comments, from the HTML layer of the block or
     tag; `markdown_inline` has no objects.
@@ -503,20 +503,20 @@ ranges in and out, the editor converts to chars
   (an anonymous first and last child): Lua's `function` … `end`,
   `if` … `end`, `for`, `while` and `do` blocks indent as braces do, and
   `function f()|end` splits the `end` onto its own line.
-- `@indent.tag` (change [121](../plans/changes/121-injections.md)):
+- `@indent.tag` (change [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md)):
   an indent node whose delimiters are its first and last children,
   named nodes, so an HTML element indents between its start and end
   tags as braces do (`<div>|</div>` splits). HTML: elements with both
   tags, scripts, styles; `@indent.ignore` on comments and quoted
   attribute values. CSS and SCSS: blocks, keyframe lists, arguments,
   parenthesized values, SCSS parameters and `#{…}`. SQL (change
-  [185](../plans/changes/185-sql-language.md)): `CASE … END`,
+  [185](../plans/glyph/185-sql-language.md)): `CASE … END`,
   top-level `BEGIN … END` blocks and `BEGIN ATOMIC … END` procedure
   bodies as `@indent.tag` (its keywords are named nodes); column
   lists and definitions, subqueries, value and argument lists, index
   fields, enum values and window specifications as `@indent`.
 - `@indent.after` (change
-  [120](../plans/changes/120-go-python-lua-php-js-ts.md)) is for
+  [120](../plans/glyph/120-go-python-lua-php-js-ts.md)) is for
   blocks without a closing delimiter and blocks not closed yet: a line
   break after a captured node, with only spaces and tabs between it and
   `byte` and nothing but them or a comment after `byte` on the line,
@@ -537,7 +537,7 @@ ranges in and out, the editor converts to chars
   Python dedent after `return` or on a typed `else` is change 033's
   deferral.
 - `indent_for_line(syntax, text, byte) -> Option<LineIndent>` (change
-  [131](../plans/changes/131-move-text.md)) is the same walk for a
+  [131](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/131-move-text.md)) is the same walk for a
   whole line placed after the one holding `byte`, asked at that line's
   content end: `LineIndent::In { base_line, levels, closer }` inside an
   indent node or after a header, `closer` the text of the node's
@@ -553,15 +553,15 @@ ranges in and out, the editor converts to chars
 
 ## Symbols
 
-Since change [079](../plans/changes/079-symbol-picker.md), the outline
+Since change [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), the outline
 the symbol picker falls back to without a language server
 ([editing-model.md](editing-model.md#pickers)); since change
-[140](../plans/changes/140-breadcrumbs.md) also the symbols the
+[140](../plans/glyph/140-breadcrumbs.md) also the symbols the
 [breadcrumbs](editing-model.md#breadcrumbs) of every shown document
 keep, asked 300 ms after the last edit.
 `symbols(grammar, tree, text) -> Vec<SyntaxSymbol { name, kind,
 detail, range, selection, children }>` runs the grammar's
-`symbols.scm` (written for Glyph, MIT) over the whole tree; byte
+`symbols.scm` (written for Querion, MIT) over the whole tree; byte
 ranges in and out, run on a worker on a copy of the document's tree
 and text. Captures are `@symbol.<kind>` on a definition, `<kind>` an
 LSP `SymbolKind` in snake case (`SYMBOL_KINDS`, `symbol_kind`), and
@@ -576,7 +576,7 @@ definitions that parsed.
   functions and signatures (`method` when they take `self`, else
   `function`), consts and statics (`constant`), type aliases and
   associated types (`type_parameter`), `macro_rules!` (`function`).
-  On `glyph-editor/src/editor.rs` the outline is rust-analyzer's: 388
+  On `querion-editor/src/editor.rs` the outline is rust-analyzer's: 388
   symbols, the same names, kinds and nesting.
 - `json`: every pair, named by its key without the quotes, kind by
   the value (object, array, string, number, boolean, null).
@@ -584,7 +584,7 @@ definitions that parsed.
   key as written, and pairs by their key, kind by the value as for
   JSON, an inline table `object`, dates `string`; tables are siblings
   holding their pairs.
-- Since change [120](../plans/changes/120-go-python-lua-php-js-ts.md),
+- Since change [120](../plans/glyph/120-go-python-lua-php-js-ts.md),
   kinds as the servers give them (gopls, Pyright,
   lua-language-server, Intelephense, tsserver), checked on the
   fixtures, not against the servers (none runs in the dev container):
@@ -611,7 +611,7 @@ definitions that parsed.
     and members, namespaces (`module`).
   - Two patterns giving one definition: the later one in the query
     wins (the general pattern first, the special case after it).
-  - Since change [121](../plans/changes/121-injections.md), each layer
+  - Since change [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md), each layer
     adds its own grammar's outline, nested by range (a PHP file's
     functions beside its HTML script's, a script's functions under
     it), a deeper layer winning one range: `html` elements with an
@@ -621,14 +621,14 @@ definitions that parsed.
     `scss` rule sets (`class`, named by the selectors), keyframes
     (`module`), SCSS mixins and functions (`function`). Captures
     starting with `_` serve predicates.
-  - `sql` (change [185](../plans/changes/185-sql-language.md)), with
+  - `sql` (change [185](../plans/glyph/185-sql-language.md)), with
     no server to match: tables (`struct`) holding their column
     definitions (`field`), views and materialized views
     (`interface`), functions and procedures (`function`), triggers
     (`event`), indexes (`key`), each named as written (backquotes
     kept); the name is the object after `TABLE`, `FUNCTION` … or `IF
     NOT EXISTS`, not a custom return type or a trigger's table.
-  - `markdown` (change [123](../plans/changes/123-markdown.md)): ATX
+  - `markdown` (change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)): ATX
     headings by their text, each over its section, so `##` nests
     under `#`; setext headings, which open no section in the grammar,
     over themselves; kind `string`, as marksman gives them. The
@@ -651,7 +651,7 @@ definitions that parsed.
 
 ## Imports and component tags
 
-Since change [174](../plans/changes/174-vue-component-definition.md),
+Since change [174](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/174-vue-component-definition.md),
 for go to definition on a Vue component
 ([lsp.md](lsp.md#features)): `script(tree, text) -> Script { imports,
 components }` reads the top-level `import` statements (binding,
@@ -673,9 +673,9 @@ does. Tests on `tests/fixtures/vue/components.vue` and
 
 ## Code blocks
 
-Since change [132](../plans/changes/132-code-blocks.md), the boxes a
+Since change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md), the boxes a
 document view tints by depth ([ui.md](ui.md#panes)). Each grammar's
-`blocks.scm` (written for Glyph, MIT) lists the named node kinds that
+`blocks.scm` (written for Querion, MIT) lists the named node kinds that
 make a block, captured as `@block`; a test checks no other capture
 name is used. Rust: blocks, declaration and field lists, enum
 variants, field initializers, arguments, parameters, type parameters
@@ -683,7 +683,7 @@ and arguments, arrays, tuples (expression, type, pattern), struct
 patterns, match blocks, `use` lists, token trees; JSON: objects and
 arrays; TOML: tables and arrays of tables (header to last key),
 arrays, inline tables. Every grammar that lands later ships one.
-Since change [120](../plans/changes/120-go-python-lua-php-js-ts.md):
+Since change [120](../plans/glyph/120-go-python-lua-php-js-ts.md):
 Go blocks, field lists, interface types, composite literals,
 parameter, argument and type parameter lists, `switch` and `select`
 statements, `import`, `var` and `const` groups; Python compound
@@ -698,11 +698,11 @@ bodies, objects, arrays and their patterns, argument and parameter
 lists, import and export lists, TypeScript interface bodies, object
 types, enum bodies, type parameter and argument lists and tuple
 types, JSX elements and expressions. Since change
-[121](../plans/changes/121-injections.md): HTML elements, scripts and
+[121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md): HTML elements, scripts and
 styles; CSS blocks, keyframe lists and arguments, SCSS parameters too.
-Since change [123](../plans/changes/123-markdown.md): Markdown fenced
+Since change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md): Markdown fenced
 code, block quotes, tables and HTML blocks. Since change
-[185](../plans/changes/185-sql-language.md): SQL column lists,
+[185](../plans/glyph/185-sql-language.md): SQL column lists,
 argument lists, function and procedure bodies, `BEGIN … END` blocks,
 `CASE`, subqueries, value lists and parenthesized expressions.
 Code blocks come from the document's own tree only, not its layers
@@ -726,10 +726,10 @@ Code blocks come from the document's own tree only, not its layers
 
 ## Measurements
 
-`make bench ARGS="--bench syntax"`, target `syntax` of `glyph-bench`
+`make bench ARGS="--bench syntax"`, target `syntax` of `querion-bench`
 (change 032), release build in the dev container on the development
-machine (Xeon E5-2630 v4, 20 threads), medians. Input: Glyph's
-`glyph-editor/src/editor.rs` repeated to 1 MB and 100 MB (valid Rust,
+machine (Xeon E5-2630 v4, 20 threads), medians. Input: Querion's
+`querion-editor/src/editor.rs` repeated to 1 MB and 100 MB (valid Rust,
 no `ERROR` nodes).
 
 | Bench | 1 MB | 100 MB |
@@ -752,11 +752,11 @@ no `ERROR` nodes).
 - The highlight query over 200 lines is above 1 ms, the threshold the
   plan set for a cache, hence the kept answers above. Typing paid it
   twice per key: change
-  [098](../plans/changes/098-profiling-research.md) measured 1.3 ms
+  [098](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/098-profiling-research.md) measured 1.3 ms
   for the edited tree in the key's frame and 1.4 ms again when the
   reparse lands (100 000 lines), against 26 µs for the edited line
   alone. With the per-line cache (change
-  [100](../plans/changes/100-highlights-per-line.md),
+  [100](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/100-highlights-per-line.md),
   `highlight_type_char`, the parse on its own thread as in the app)
   the two frames take 88–167 µs each, 94 and 88 µs on the quietest
   run: one line queried (20–40 µs), the 200 lines joined (about
@@ -772,7 +772,7 @@ no `ERROR` nodes).
   the documents and the parse jobs.
 
 PHP and injections (change
-[121](../plans/changes/121-injections.md), `--bench syntax -- php`):
+[121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md), `--bench syntax -- php`):
 `php_1m` is PHP code alone to 1 MB, `php_html_1m` a template piece
 (markup with `<?= ?>` tags and a loop, a `<style>`, a `<script>`, a
 PHP function) repeated to 1 MB: one combined HTML layer of 14 820
@@ -800,10 +800,10 @@ ranges and 2 965 CSS and JavaScript layers.
   change 175 it moves the layers the edit reaches alone; what is left
   is the combined HTML layer, which every edit reaches: Tree-sitter's
   copy and edit of its tree (0.14 ms, it copies and moves its
-  included ranges too), the copy of Glyph's ranges and the move of
+  included ranges too), the copy of Querion's ranges and the move of
   those from the edit on (0.11 ms).
 
-Markdown (change [123](../plans/changes/123-markdown.md),
+Markdown (change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md),
 `--bench syntax -- markdown`): `CHANGELOG.md` with a piece of fenced
 Rust and TypeScript and a table after each copy, to 1 MB: about 9 300
 inline layers, a few dozen fence and table cell layers. The char goes
@@ -824,13 +824,13 @@ into a list item in the middle.
 - `Syntax::edit` moved the thousands of layers after the edit, about
   2 µs each: 20 ms per key at 1 MB, 0.75 ms in `CHANGELOG.md` itself
   (82 KB). Since change
-  [175](../plans/changes/175-lazy-layer-moves.md) it moves the list
+  [175](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/175-lazy-layer-moves.md) it moves the list
   item's layer alone, and the key's frame brings up the layers it
   shows: the edit and the highlights take what the highlights alone
   took (1.48 ms against 1.48 ms in that run).
 
 Picker preview (change
-[087](../plans/changes/087-preview-parse-cap-research.md),
+[087](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/087-preview-parse-cap-research.md),
 `make bench ARGS="--bench preview_walk"`, and `--bench picker --
 preview`): a closed file's parse is the whole preview job (decode and
 rope under 1 %), linear at 4–7 MB/s: at 1 MiB 275 ms (Rust), 198 ms
@@ -840,11 +840,11 @@ tables, the walk replay and the survey of file sizes are in the plan's
 Status.
 
 Binary size and build time of the grammars of change
-[120](../plans/changes/120-go-python-lua-php-js-ts.md): release binary
+[120](../plans/glyph/120-go-python-lua-php-js-ts.md): release binary
 25.8 MB to 31.0 MB, clean `make build` unchanged at about 100 s
 ([workspace.md](workspace.md#dependencies)).
 
-SQL (change [185](../plans/changes/185-sql-language.md), `--bench
+SQL (change [185](../plans/glyph/185-sql-language.md), `--bench
 syntax -- sql`), 1 MiB each: a dump (a table, then one `INSERT` per
 row), one `INSERT` of every row on a single line, and the statements
 of `gaps.sql` that do not parse, repeated. The char goes into the
@@ -871,14 +871,14 @@ middle statement, or the middle row of the long line.
 - Release binary 37 429 264 to 50 837 832 bytes (+12.8 MiB; the
   grammar's static library is 13.4 MB, nearly all parse tables, more
   than the other 15 grammars together); 723 KB more zstd-compressed,
-  as the package ships it. A clean `glyph-syntax` build: 20 s to 21 s
+  as the package ships it. A clean `querion-syntax` build: 20 s to 21 s
   (the parser's C compiles beside the others). The plan's gate was
   8 MiB; the maintainer kept the grammar after comparing grammars
   loaded at run time as `.so` files: the same tables on disk, the same
   lazily mapped pages, plus `unsafe` loading, ABI checks and
   packaging, for no smaller download or install.
 
-Symbols (change [079](../plans/changes/079-symbol-picker.md),
+Symbols (change [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md),
 `make bench ARGS="--bench symbols"`): the outline of `editor.rs`
 repeated to 10 000 lines (about 900 symbols) takes 57 ms on a worker
 after the parse, nearly all of it the query cursor's walk of the tree

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# glyph-bench's divan benches recorded with perf, run by `make
+# querion-bench's divan benches recorded with perf, run by `make
 # bench-profile` in the bench-profile compose service and by the Profile
 # workflow. Per bench into profile/: collapsed stacks (.folded) and a
 # flamegraph (.svg), with --hot the functions with the most self time
@@ -10,7 +10,7 @@ set -euo pipefail
 shopt -s inherit_errexit
 
 out=profile
-bench_dir=crates/glyph-bench
+bench_dir=crates/querion-bench
 hot_rows=15
 hot_chars=160
 no_perf_events=3
@@ -90,11 +90,11 @@ executable_of() {
 
 build() {
     local bench=$1 exe
-    echo "\$ cargo bench -p glyph-bench --bench $bench --no-run" >&2
+    echo "\$ cargo bench -p querion-bench --bench $bench --no-run" >&2
     # rust-lld packs code and read-only data into shared pages, which
     # perf's libdw unwinder rejects as overlapping maps (no stacks).
     exe=$(CARGO_PROFILE_BENCH_DEBUG=line-tables-only RUSTFLAGS=-Clink-arg=-Wl,-z,separate-code \
-        cargo bench --locked -p glyph-bench --bench "$bench" --no-run \
+        cargo bench --locked -p querion-bench --bench "$bench" --no-run \
         --message-format=json-render-diagnostics | executable_of "$bench")
     [ -n "$exe" ] || die "cargo built no executable for bench $bench"
     echo "$exe"
