@@ -1,7 +1,7 @@
 //! The file explorer: one directory at a
 //! time over the panes, `/` to filter it, `tab` to search every file
-//! below it, the picker's preview beside it, each entry's git state and
-//! marks for open documents and their diagnostics.
+//! below it, the picker's preview beside it, and marks for open
+//! documents and their diagnostics.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -11,10 +11,8 @@ use querion_config::{Key, KeyCode, Modifiers};
 
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::explorer_git::{GitMark, GitMarks};
 use crate::file_icon::FileIcon;
 use crate::file_ops::{FileOp, Plan, check_name, extension_start, free_name};
-use crate::git::Repo;
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::layout::Axis;
 use crate::line::LineInput;
@@ -67,9 +65,9 @@ pub const EXPLORER_KEYS: &[(&str, &str)] = &[
 ];
 
 /// The cells of a row: the entry's type icon (`▸` for a directory with
-/// icons off), the name, a symlink's target, the git state, `●` open or
-/// `●+` modified, errors and warnings counted.
-pub const EXPLORER_COLUMNS: [Column; 7] = [
+/// icons off), the name, a symlink's target, `●` open or `●+` modified,
+/// errors and warnings counted.
+pub const EXPLORER_COLUMNS: [Column; 6] = [
     Column {
         max: Some(1),
         cut: Cut::Right,
@@ -91,15 +89,6 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
     Column {
         max: Some(32),
         cut: Cut::Left,
-        fill: false,
-        align: Align::Left,
-        inline: false,
-        icon: false,
-        name: None,
-    },
-    Column {
-        max: Some(1),
-        cut: Cut::Right,
         fill: false,
         align: Align::Left,
         inline: false,
@@ -135,8 +124,6 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
     },
 ];
 
-const NAME_COLUMN: usize = 1;
-const GIT_COLUMN: usize = 3;
 const LINK_ARROW: &str = "→ ";
 
 /// What a directory entry is; a symlink is what it points to, `Other`
@@ -331,10 +318,6 @@ pub struct Explorer {
     edit: Option<RowEdit>,
     /// The question the next key answers, shown in the hint row.
     question: Option<String>,
-    /// The git state of the repository holding the directory.
-    git: Option<GitMarks>,
-    /// The generation of the newest `Request::ExplorerGitStatus`.
-    git_read: u64,
     opened: Opened,
 }
 
@@ -374,61 +357,7 @@ impl Explorer {
             marks: BTreeMap::new(),
             edit: None,
             question: None,
-            git: None,
-            git_read: 0,
             opened: Opened::Dir,
-        }
-    }
-
-    /// The request reading the git state for the rows.
-    pub(crate) fn read_git(&mut self) -> Request {
-        self.git_read += 1;
-        Request::ExplorerGitStatus {
-            explorer: self.id,
-            generation: self.git_read,
-            dir: self.dir.clone(),
-        }
-    }
-
-    /// Whether the git state read covers the directory listed.
-    fn git_covers(&self) -> bool {
-        self.git
-            .as_ref()
-            .is_some_and(|git| self.dir.starts_with(git.root()))
-    }
-
-    fn git_mark(&self, path: &Path) -> Option<GitMark> {
-        self.git.as_ref()?.get(path)
-    }
-
-    /// Takes the git state read and marks the rows shown with it.
-    fn set_git(&mut self, git: Option<GitMarks>) {
-        self.git = git;
-        let mut n = 0;
-        let items = self.items.map(|item| {
-            let dir = self.is_dir(n);
-            n += 1;
-            let mark = match &item.target {
-                Target::Path(path) => self.git_mark(path),
-                _ => None,
-            };
-            let mut item = item.clone();
-            if let Some(name) = item.cells.get_mut(NAME_COLUMN) {
-                name.style = name_style(dir, mark);
-            }
-            if let Some(cell) = item.cells.get_mut(GIT_COLUMN) {
-                *cell = git_cell(mark);
-            }
-            item
-        });
-        self.items = items;
-        self.widths.clear();
-        for item in self.items.iter() {
-            crate::picker::widen(
-                &mut self.widths,
-                &EXPLORER_COLUMNS,
-                std::slice::from_ref(item),
-            );
         }
     }
 
@@ -1201,20 +1130,12 @@ struct Marks {
     warnings: usize,
 }
 
-fn name_style(dir: bool, mark: Option<GitMark>) -> CellStyle {
-    let plain = if dir {
+const fn name_style(dir: bool) -> CellStyle {
+    if dir {
         CellStyle::Dir
     } else {
         CellStyle::Normal
-    };
-    mark.map_or(plain, GitMark::name_style)
-}
-
-fn git_cell(mark: Option<GitMark>) -> Cell {
-    mark.map_or_else(
-        || Cell::styled("", CellStyle::Normal),
-        |mark| Cell::styled(mark.letter(), CellStyle::Git(mark)),
-    )
+    }
 }
 
 fn counted(letter: char, n: usize, style: CellStyle) -> Cell {
@@ -1336,10 +1257,8 @@ impl Editor {
         );
         explorer.keep = keep;
         let request = explorer.list();
-        let git = explorer.read_git();
         self.window.explorer = Some(explorer);
         self.requests.push(request);
-        self.requests.push(git);
         self.window.message = None;
         self.window.pending.clear();
     }
@@ -1356,35 +1275,6 @@ impl Editor {
         self.open_explorer(dir, keep);
         if let Some(explorer) = &mut self.window.explorer {
             explorer.opened = opened;
-        }
-    }
-
-    /// Lists what the explorer waited for until the directories of a
-    /// remote Querion were known: one opened on a directory not known then
-    /// opens on it now.
-    pub(crate) fn list_placed_explorer(&mut self) {
-        let Some(explorer) = &mut self.window.explorer else {
-            return;
-        };
-        if explorer.dir.as_os_str().is_empty() {
-            if explorer.opened == Opened::Working {
-                self.explorer_here();
-            } else {
-                self.explorer_root();
-            }
-        } else if explorer.listing != Listing::Done {
-            let request = explorer.list();
-            self.requests.push(request);
-        }
-    }
-
-    /// Ends the explorer's wait for a directory that will not be known.
-    pub(crate) fn fail_placed_explorer(&mut self, message: &str) {
-        if let Some(explorer) = &self.window.explorer
-            && explorer.listing != Listing::Done
-        {
-            let (id, listed) = (explorer.id, explorer.listed);
-            self.explorer_list_failed_here(id, listed, message);
         }
     }
 
@@ -1480,64 +1370,6 @@ impl Editor {
         explorer.reset(dir, keep);
         let request = explorer.list();
         self.requests.push(request);
-        if !explorer.git_covers() {
-            explorer.git = None;
-            let git = explorer.read_git();
-            self.requests.push(git);
-        }
-    }
-
-    /// Reads the git state of the explorer's rows again.
-    pub fn refresh_explorer_git(&mut self) {
-        self.in_every_window(Self::refresh_explorer_git_here);
-    }
-
-    pub(crate) fn refresh_explorer_git_here(&mut self) {
-        if let Some(explorer) = &mut self.window.explorer {
-            let request = explorer.read_git();
-            self.requests.push(request);
-        }
-    }
-
-    /// Reads the explorer's git state again when `path` can be in its
-    /// repository.
-    pub(crate) fn refresh_explorer_git_for(&mut self, path: &Path) {
-        self.in_every_window(|editor| {
-            let covers = editor.window.explorer.as_ref().is_some_and(|explorer| {
-                explorer
-                    .git
-                    .as_ref()
-                    .is_none_or(|git| path.starts_with(git.root()))
-            });
-            if covers {
-                editor.refresh_explorer_git_here();
-            }
-        });
-    }
-
-    /// The repository whose git state the explorer shows.
-    #[must_use]
-    pub fn explorer_repo(&self) -> Option<&Repo> {
-        Some(self.window.explorer.as_ref()?.git.as_ref()?.repo())
-    }
-
-    /// The answer to `Request::ExplorerGitStatus`: the repository and its
-    /// status, `None` outside one or when it could not be read. Dropped
-    /// unless it is the open explorer's newest read. True when taken.
-    pub(crate) fn explorer_git_status_here(
-        &mut self,
-        explorer: PickerId,
-        generation: u64,
-        status: Option<(Repo, querion_git::Status)>,
-    ) -> bool {
-        let Some(open) = &mut self.window.explorer else {
-            return false;
-        };
-        if open.id != explorer || open.git_read != generation {
-            return false;
-        }
-        open.set_git(status.map(|(repo, status)| GitMarks::new(repo, &status.entries)));
-        true
     }
 
     /// The marks of the open documents at or below each entry of `dir`
@@ -1573,10 +1405,6 @@ impl Editor {
         marks
     }
 
-    fn explorer_git_mark(&self, path: &Path) -> Option<GitMark> {
-        self.window.explorer.as_ref()?.git_mark(path)
-    }
-
     fn entry_items(&self, dir: &Path, entries: Vec<DirEntry>) -> (Vec<Item>, Vec<bool>) {
         let marks = self.explorer_marks(dir, false);
         entries
@@ -1584,7 +1412,6 @@ impl Editor {
             .map(|entry| {
                 let is_dir = entry.kind == EntryKind::Dir;
                 let path = dir.join(&entry.name);
-                let mark = self.explorer_git_mark(&path);
                 let icon = FileIcon::for_name(&entry.name, is_dir);
                 let link = entry
                     .link
@@ -1594,9 +1421,8 @@ impl Editor {
                 let item = Item::new(
                     [
                         Cell::icon(icon),
-                        Cell::new(entry.name, name_style(is_dir, mark), true),
+                        Cell::new(entry.name, name_style(is_dir), true),
                         Cell::styled(link, CellStyle::Dim),
-                        git_cell(mark),
                         open,
                         errors,
                         warnings,
@@ -1672,13 +1498,11 @@ impl Editor {
             .map(|label| {
                 let [open, errors, warnings] = mark_cells(marks.get(&label).copied());
                 let path = dir.join(&label);
-                let mark = self.explorer_git_mark(&path);
                 Item::new(
                     [
                         Cell::file_icon(&label),
-                        Cell::new(label, name_style(false, mark), true),
+                        Cell::new(label, name_style(false), true),
                         Cell::styled("", CellStyle::Dim),
-                        git_cell(mark),
                         open,
                         errors,
                         warnings,

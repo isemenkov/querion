@@ -8,7 +8,6 @@ use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use querion_core::{ChangeSet, Edit, Rope};
-use querion_editor::hex::{self, HEX_LIMIT};
 use querion_editor::{Encoding, FileText, ReadOnly};
 
 pub(crate) const BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -17,54 +16,27 @@ pub(crate) const HEAD: usize = 8 * 1024;
 const WRITE_BUFFER: usize = 64 * 1024;
 const TEMP_TRIES: u32 = 100;
 
-/// What identifies one state of a file. Locally `ctime` cannot be set
-/// from user space, so it catches rewrites that restore size and mtime;
-/// `ino` catches a file renamed over the old one. Over SFTP v3 only the
-/// size, whole-second mtime, owner and mode are known. A local stamp never
-/// equals a remote one.
+/// What identifies one state of a file. `ctime` cannot be set from user
+/// space, so it catches rewrites that restore size and mtime; `ino`
+/// catches a file renamed over the old one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Stamp {
-    Local {
-        dev: u64,
-        ino: u64,
-        len: u64,
-        mtime: i128,
-        ctime: i128,
-    },
-    Remote {
-        len: u64,
-        mtime: u32,
-        uid_gid: Option<(u32, u32)>,
-        mode: u32,
-    },
+pub(crate) struct Stamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i128,
+    ctime: i128,
 }
 
 impl Stamp {
-    /// The file's size in bytes.
-    pub(crate) const fn len(&self) -> u64 {
-        match self {
-            Self::Local { len, .. } | Self::Remote { len, .. } => *len,
-        }
-    }
-
     pub(crate) fn of(meta: &Metadata) -> Self {
         let nanos = |secs: i64, nsecs: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsecs);
-        Self::Local {
+        Self {
             dev: meta.dev(),
             ino: meta.ino(),
             len: meta.size(),
             mtime: nanos(meta.mtime(), meta.mtime_nsec()),
             ctime: nanos(meta.ctime(), meta.ctime_nsec()),
-        }
-    }
-
-    /// The stamp of a file's SFTP attributes.
-    pub(crate) fn of_attrs(attrs: &querion_remote::Attrs) -> Self {
-        Self::Remote {
-            len: attrs.size.unwrap_or(0),
-            mtime: attrs.times.map_or(0, |(_, mtime)| mtime),
-            uid_gid: attrs.uid_gid,
-            mode: attrs.permissions.unwrap_or(0),
         }
     }
 }
@@ -75,95 +47,33 @@ pub(crate) struct Loaded {
     pub(crate) stamp: Stamp,
     /// Names of temp files an interrupted save left beside the file.
     pub(crate) stale: Vec<String>,
-    /// The file was to be shown as its hex dump but is over the limit,
-    /// so it is text.
-    pub(crate) too_large: bool,
 }
 
-/// How a read shows the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReadAs {
-    Text,
-    /// The hex dump for a file a NUL in the head marks binary, else text.
-    BinaryAsHex,
-    Hex,
-}
-
-impl ReadAs {
-    /// For reading a document's file again: as it shows it now.
-    pub(crate) fn again(read_only: Option<ReadOnly>) -> Self {
-        if read_only == Some(ReadOnly::Hex) {
-            Self::Hex
-        } else {
-            Self::Text
-        }
-    }
-}
-
-/// Reads a regular file. As text it loses its byte order mark; invalid
-/// UTF-8 is decoded lossily and a NUL in the head marks the file binary,
-/// both read-only. As a hex dump, up to `HEX_LIMIT` bytes, it is
-/// read-only `Hex`; a larger file is text with `too_large`.
+/// Reads a regular file. It loses its byte order mark; invalid UTF-8
+/// is decoded lossily and a NUL in the head marks the file binary, both
+/// read-only.
 ///
 /// # Errors
 ///
 /// As the file system reports them; `InvalidInput` for anything but a
 /// regular file, checked before opening so a FIFO cannot block.
-pub(crate) fn read(path: &Path, read_as: ReadAs) -> io::Result<Loaded> {
-    read_limited(path, read_as, HEX_LIMIT)
-}
-
-fn read_limited(path: &Path, read_as: ReadAs, limit: u64) -> io::Result<Loaded> {
+pub(crate) fn read(path: &Path) -> io::Result<Loaded> {
     regular(&fs::metadata(path)?)?;
     let file = File::open(path)?;
     let meta = file.metadata()?;
     regular(&meta)?;
-    let (file, too_large) = decode(file, meta.len(), read_as, limit)?;
     Ok(Loaded {
-        file,
+        file: decode(file)?,
         stamp: Stamp::of(&meta),
         stale: stale_temps(path),
-        too_large,
     })
 }
 
-/// The text of a file of `len` bytes read from `file`, as `read` shows
-/// it, and whether it was too large for the dump.
-pub(crate) fn decode<R: Read + Seek>(
-    mut file: R,
-    len: u64,
-    read_as: ReadAs,
-    limit: u64,
-) -> io::Result<(FileText, bool)> {
+/// The text of the file read from `file`, as `read` shows it.
+fn decode<R: Read + Seek>(mut file: R) -> io::Result<FileText> {
     let mut head = Vec::with_capacity(HEAD);
     (&mut file).take(HEAD as u64).read_to_end(&mut head)?;
     let binary = head.contains(&0);
-    let hex = match read_as {
-        ReadAs::Text => false,
-        ReadAs::BinaryAsHex => binary,
-        ReadAs::Hex => true,
-    };
-    let mut too_large = hex && len > limit;
-    if hex && !too_large {
-        let mut bytes = head;
-        let rest = (limit + 1).saturating_sub(bytes.len() as u64);
-        (&mut file).take(rest).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 <= limit {
-            return Ok((
-                FileText {
-                    text: hex::dump(&bytes),
-                    encoding: Encoding::Utf8,
-                    read_only: Some(ReadOnly::Hex),
-                },
-                false,
-            ));
-        }
-        too_large = true;
-        bytes.truncate(HEAD);
-        bytes.shrink_to_fit();
-        head = bytes;
-        file.seek(SeekFrom::Start(head.len() as u64))?;
-    }
     let bom = head.starts_with(BOM);
     let skip = if bom { BOM.len() } else { 0 };
     let (text, valid) = match Rope::from_reader((&head[skip..]).chain(&mut file)) {
@@ -185,7 +95,7 @@ pub(crate) fn decode<R: Read + Seek>(
         },
         read_only,
     };
-    Ok((file, too_large))
+    Ok(file)
 }
 
 /// The temp files `.<name>.querion-<pid>-<n>` beside the file at `path`
@@ -587,9 +497,7 @@ mod tests {
     fn load(dir: &TestDir, bytes: &[u8]) -> FileText {
         let path = dir.path().join("f");
         write(&path, bytes);
-        read(&path, ReadAs::Text)
-            .unwrap_or_else(|err| panic!("{err}"))
-            .file
+        read(&path).unwrap_or_else(|err| panic!("{err}")).file
     }
 
     fn stamp(path: &Path) -> Stamp {
@@ -704,90 +612,15 @@ mod tests {
         }
     }
 
-    fn load_as(dir: &TestDir, bytes: &[u8], read_as: ReadAs, limit: u64) -> Loaded {
-        let path = dir.path().join("f");
-        write(&path, bytes);
-        read_limited(&path, read_as, limit).unwrap_or_else(|err| panic!("{err}"))
-    }
-
     #[test]
-    fn binary_files_open_as_their_dump_when_asked() {
-        let dir = TestDir::new("read");
-        let elf = b"\x7fELF\0\x01";
-        let loaded = load_as(&dir, elf, ReadAs::BinaryAsHex, HEX_LIMIT);
-        assert_eq!(loaded.file.read_only, Some(ReadOnly::Hex));
-        assert_eq!(loaded.file.text, hex::dump(elf));
-        assert!(!loaded.too_large);
-        assert_eq!(loaded.stamp, stamp(&dir.path().join("f")));
-        let text = load_as(&dir, elf, ReadAs::Text, HEX_LIMIT);
-        assert_eq!(text.file.read_only, Some(ReadOnly::Binary));
-        assert_eq!(text.file.text, "\u{7f}ELF\0\u{1}");
-    }
-
-    #[test]
-    fn only_a_nul_makes_a_dump_on_open() {
-        let dir = TestDir::new("read");
-        let invalid = load_as(&dir, b"a\xffb", ReadAs::BinaryAsHex, HEX_LIMIT);
-        assert_eq!(invalid.file.read_only, Some(ReadOnly::InvalidUtf8));
-        assert_eq!(invalid.file.text, "a\u{fffd}b");
-        let text = load_as(&dir, b"abc\n", ReadAs::BinaryAsHex, HEX_LIMIT);
-        assert_eq!(text.file.read_only, None);
-        assert_eq!(text.file.text, "abc\n");
-    }
-
-    #[test]
-    fn files_over_the_limit_are_text() {
-        let dir = TestDir::new("read");
-        let at = vec![0; 100];
-        let dumped = load_as(&dir, &at, ReadAs::BinaryAsHex, 100);
-        assert_eq!(dumped.file.read_only, Some(ReadOnly::Hex));
-        assert_eq!(dumped.file.text.len_lines(), 8);
-        let over = vec![0; 101];
-        for read_as in [ReadAs::BinaryAsHex, ReadAs::Hex] {
-            let text = load_as(&dir, &over, read_as, 100);
-            assert!(text.too_large);
-            assert_eq!(text.file.read_only, Some(ReadOnly::Binary));
-            assert_eq!(text.file.text, "\0".repeat(101));
-        }
-        let mut long = vec![b'a'; HEAD + 50];
-        long[0] = 0;
-        let text = load_as(&dir, &long, ReadAs::Hex, 100);
-        assert!(text.too_large);
-        assert_eq!(text.file.text.len_bytes(), HEAD + 50);
-    }
-
-    #[test]
-    fn a_text_file_is_dumped_when_forced() {
-        let dir = TestDir::new("read");
-        let text = load_as(&dir, b"abc\n", ReadAs::Hex, HEX_LIMIT);
-        assert_eq!(text.file.read_only, Some(ReadOnly::Hex));
-        assert_eq!(text.file.text, hex::dump(b"abc\n"));
-        let bom = load_as(&dir, b"\xEF\xBB\xBFa", ReadAs::Hex, HEX_LIMIT);
-        assert_eq!(bom.file.text, hex::dump(b"\xEF\xBB\xBFa"));
-        assert_eq!(bom.file.encoding, Encoding::Utf8);
-        let empty = load_as(&dir, b"", ReadAs::Hex, HEX_LIMIT);
-        assert_eq!(empty.file.text, "");
-        assert_eq!(empty.file.read_only, Some(ReadOnly::Hex));
-    }
-
-    #[test]
-    fn a_file_over_hex_limit_is_text() {
+    fn a_binary_file_is_read_only_text() {
         let dir = TestDir::new("read");
         let path = dir.path().join("f");
-        let file = File::create(&path).unwrap_or_else(|err| panic!("{err}"));
-        file.set_len(HEX_LIMIT + 1)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let over = read(&path, ReadAs::BinaryAsHex).unwrap_or_else(|err| panic!("{err}"));
-        assert!(over.too_large);
-        assert_eq!(over.file.read_only, Some(ReadOnly::Binary));
-    }
-
-    #[test]
-    fn read_as_follows_the_document() {
-        assert_eq!(ReadAs::again(Some(ReadOnly::Hex)), ReadAs::Hex);
-        for read_only in [None, Some(ReadOnly::Binary), Some(ReadOnly::InvalidUtf8)] {
-            assert_eq!(ReadAs::again(read_only), ReadAs::Text);
-        }
+        write(&path, b"\x7fELF\0\x01");
+        let loaded = read(&path).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(loaded.file.read_only, Some(ReadOnly::Binary));
+        assert_eq!(loaded.file.text, "\u{7f}ELF\0\u{1}");
+        assert_eq!(loaded.stamp, stamp(&path));
     }
 
     #[test]
@@ -795,21 +628,21 @@ mod tests {
         let dir = TestDir::new("read");
         let path = dir.path().join("f");
         write(&path, b"abc");
-        let loaded = read(&path, ReadAs::Text).unwrap_or_else(|err| panic!("{err}"));
+        let loaded = read(&path).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(loaded.stamp, stamp(&path));
     }
 
     #[test]
     fn refuses_what_is_not_a_regular_file() {
         let dir = TestDir::new("read");
-        let err = read(dir.path(), ReadAs::Text).err().map(|err| err.kind());
+        let err = read(dir.path()).err().map(|err| err.kind());
         assert_eq!(err, Some(io::ErrorKind::InvalidInput));
         let fifo = dir.path().join("fifo");
         let made = Command::new("mkfifo").arg(&fifo).status();
         assert!(made.is_ok_and(|status| status.success()));
-        let err = read(&fifo, ReadAs::Text).err().map(|err| err.to_string());
+        let err = read(&fifo).err().map(|err| err.to_string());
         assert_eq!(err.as_deref(), Some("not a regular file"));
-        let missing = read(&dir.path().join("missing"), ReadAs::Text)
+        let missing = read(&dir.path().join("missing"))
             .err()
             .map(|err| err.kind());
         assert_eq!(missing, Some(io::ErrorKind::NotFound));
@@ -864,7 +697,7 @@ mod tests {
         }
         let stale_name = format!(".a.txt.querion-{dead}-3");
         assert_eq!(stale_temps(&path), std::slice::from_ref(&stale_name));
-        let loaded = read(&path, ReadAs::Text).unwrap_or_else(|err| panic!("{err}"));
+        let loaded = read(&path).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(loaded.stale, [stale_name]);
         assert_eq!(
             stale_temps(&dir.path().join("missing")),
@@ -1156,7 +989,7 @@ mod tests {
             }
             bytes.extend_from_slice(body.as_bytes());
             write(&path, &bytes);
-            let loaded = read(&path, ReadAs::Text).map_err(|err| TestCaseError::fail(err.to_string()))?;
+            let loaded = read(&path).map_err(|err| TestCaseError::fail(err.to_string()))?;
             prop_assert_eq!(loaded.file.read_only, None);
             let saved = save(&path, &loaded.file.text, loaded.file.encoding, Some(loaded.stamp));
             prop_assert!(saved.is_ok());

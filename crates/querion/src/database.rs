@@ -33,8 +33,8 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::activity::{Guard, Loader};
 use crate::database::docker::{DockerDone, Dockers};
 use crate::database::tunnel::{Deliver, Effect, Route, TunnelDone, Tunnels};
-use crate::git::kill;
-use crate::lsp::Groups;
+use crate::groups::Groups;
+use crate::groups::kill;
 use crate::paths;
 use crate::workers::{Spawner, Workers};
 

@@ -310,9 +310,9 @@ fn the_language_follows_the_path() {
     };
     assert_eq!(language(&editor), Ok(None));
     editor
-        .set_path(a, PathBuf::from("/t/a.rs"))
+        .set_path(a, PathBuf::from("/t/a.sql"))
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(language(&editor), Ok(Some("rust".to_owned())));
+    assert_eq!(language(&editor), Ok(Some("sql".to_owned())));
     editor
         .set_path(a, PathBuf::from("/t/a.toml"))
         .unwrap_or_else(|err| panic!("{err}"));

@@ -52,10 +52,9 @@ pub(crate) enum Changed<K> {
 
 enum Command<K> {
     Watch(K, Spec),
-    Unwatch(K),
 }
 
-/// The side the UI thread keeps: watches are added and removed through
+/// The side the UI thread keeps: watches are added through
 /// it. Dropping it stops the watcher.
 pub(crate) struct Watcher<K> {
     commands: Sender<Command<K>>,
@@ -90,10 +89,6 @@ impl<K: Ord + Clone + fmt::Debug + Send + 'static> Watcher<K> {
     /// Watches `spec` for `key`, in place of what it watched before.
     pub(crate) fn watch(&self, key: K, spec: Spec) {
         self.commands.try_send(Command::Watch(key, spec)).ok();
-    }
-
-    pub(crate) fn unwatch(&self, key: K) {
-        self.commands.try_send(Command::Unwatch(key)).ok();
     }
 }
 
@@ -137,10 +132,6 @@ async fn run<K: Ord + Clone + fmt::Debug>(
                 } else {
                     failed.remove(&key);
                 }
-            }
-            Wake::Command(Some(Command::Unwatch(key))) => {
-                pending.remove(&key);
-                watches.unwatch(fd.get_ref().as_fd(), &key);
             }
             Wake::Readable(Err(err)) => {
                 warn!("cannot wait for file changes: {err}");
@@ -502,7 +493,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn keys_sharing_a_directory_each_hear_of_it_until_unwatched() {
+    fn keys_sharing_a_directory_each_hear_of_it() {
         let dir = TestDir::new("watch-shared");
         let (watcher, received) = started();
         watcher.watch(1, spec(&[(dir.path(), false)]));
@@ -516,15 +507,6 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(keys, BTreeSet::from([1, 2]));
-        watcher.unwatch(1);
-        settle();
-        write(&dir.path().join("b"), "1");
-        assert!(matches!(next(&received), Some(Changed::Paths(2, _))));
-        assert!(quiet(&received));
-        watcher.unwatch(2);
-        settle();
-        write(&dir.path().join("c"), "1");
-        assert!(quiet(&received));
     }
 
     #[test]

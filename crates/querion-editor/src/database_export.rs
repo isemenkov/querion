@@ -200,11 +200,7 @@ impl Editor {
         let Some(source) = self.database.export.picking.take() else {
             return;
         };
-        let label = if self.remote.is_some() {
-            "local path: "
-        } else {
-            "export to: "
-        };
+        let label = "export to: ";
         let suggested = format!("{}.{}", file_stem(&source.name), format.extension());
         self.database.export.asking = Some(Asked { source, format });
         self.open_prompt(Prompt::with_input(PromptKind::ExportPath, label, suggested));
@@ -224,11 +220,8 @@ impl Editor {
         state.next_check += 1;
         let id = state.next_check;
         state.checks.insert(id, asked);
-        let base = self
-            .remote
-            .is_none()
-            .then(|| self.project_root().to_path_buf())
-            .filter(|root| !root.as_os_str().is_empty());
+        let base =
+            Some(self.project_root().to_path_buf()).filter(|root| !root.as_os_str().is_empty());
         self.requests.push(Request::DatabaseExportPath {
             id,
             path: PathBuf::from(typed),

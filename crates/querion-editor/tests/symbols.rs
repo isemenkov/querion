@@ -1,15 +1,12 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use querion_config::keymap::{self, KeymapFile};
 use querion_config::{KeyCode, KeySequence, Modifiers};
-use querion_core::position::Encoding;
 use querion_core::{ChangeSet, Edit, Rope, Selection, Transaction};
-use querion_editor::symbols::{SymbolNode, SymbolSource, WORKSPACE_PAUSE, WorkspaceSymbolRow};
 use querion_editor::{
-    DocumentId, Editor, EditorError, KeyPress, Keymap, Location, Mode, PickerKind, PreviewBody,
-    Request, ServerFeatures, Where,
+    DocumentId, Editor, EditorError, KeyPress, Keymap, Mode, PickerKind, PreviewBody, Request,
 };
 
 use crate::common::parse_trees;
@@ -37,27 +34,22 @@ fn parse_keeping(editor: &mut Editor) -> Vec<Request> {
 }
 
 fn symbols_in(requests: Vec<Request>) -> Option<Request> {
-    requests.into_iter().find(|request| {
-        matches!(
-            request,
-            Request::DocumentSymbols { .. }
-                | Request::SyntaxSymbols { .. }
-                | Request::WorkspaceSymbols { .. }
-        )
-    })
+    requests
+        .into_iter()
+        .find(|request| matches!(request, Request::SyntaxSymbols { .. }))
 }
 
-const PATH: &str = "/w/a.rs";
+const PATH: &str = "/w/a.json";
 const KEYS: &str = "[select]\n\"space s\" = \"symbol_picker\"\n";
 
 fn source() -> String {
     let mut text = String::from(
-        "mod a {\n    struct S {\n        f: u8,\n    }\n    impl S {\n        fn new() -> Self {\n            S { f: 0 }\n        }\n        fn run(&self) {}\n    }\n}\n",
+        "{\n  \"a\": {\n    \"S\": {\n      \"f\": 8\n    },\n    \"impl S\": {\n      \"new\": [\n        0\n      ],\n      \"run\": 0\n    }},\n",
     );
     for n in 0..60 {
         let _ = writeln!(text, "// filler {n}");
     }
-    text.push_str("fn main() {}\n");
+    text.push_str("  \"main\": {}\n}\n");
     text
 }
 
@@ -88,24 +80,6 @@ fn editor_at(text: &str, path: &str, cursor: usize) -> (Editor, DocumentId) {
 
 fn editor(cursor: usize) -> (Editor, DocumentId) {
     editor_at(&source(), PATH, cursor)
-}
-
-fn served(editor: &mut Editor, doc: DocumentId, features: ServerFeatures) {
-    editor
-        .sync(doc, Encoding::Utf16)
-        .unwrap_or_else(|err| panic!("{err}"));
-    editor
-        .set_server_features(doc, features)
-        .unwrap_or_else(|err| panic!("{err}"));
-    editor.take_requests();
-}
-
-fn symbol_features() -> ServerFeatures {
-    ServerFeatures {
-        document_symbols: true,
-        workspace_symbols: true,
-        ..ServerFeatures::default()
-    }
 }
 
 fn press(editor: &mut Editor, keys: &str) -> Result<(), EditorError> {
@@ -143,56 +117,6 @@ fn at(text: &str, needle: &str, n: usize) -> usize {
     text[..byte].chars().count()
 }
 
-/// What a language server would answer for `source()`.
-fn server_nodes(text: &str) -> Vec<SymbolNode> {
-    let node = |name: &str, kind, start: usize, end: usize, children| SymbolNode {
-        name: name.to_owned(),
-        kind,
-        detail: None,
-        deprecated: false,
-        range: (start, end),
-        selection: (at(text, name, 0), at(text, name, 0) + name.chars().count()),
-        children,
-    };
-    let new = at(text, "fn new", 0);
-    let run = at(text, "fn run", 0);
-    let main = at(text, "fn main", 0);
-    vec![
-        node(
-            "a",
-            2,
-            0,
-            at(text, "}\n// filler 0", 0) + 1,
-            vec![
-                node(
-                    "S",
-                    23,
-                    at(text, "struct", 0),
-                    at(text, "    }\n    impl", 0) + 5,
-                    vec![],
-                ),
-                node(
-                    "impl S",
-                    19,
-                    at(text, "impl", 0),
-                    at(text, "    }\n}", 0) + 5,
-                    vec![
-                        node(
-                            "new",
-                            12,
-                            new,
-                            at(text, "        }\n        fn run", 0) + 9,
-                            vec![],
-                        ),
-                        node("run", 6, run, run + 16, vec![]),
-                    ],
-                ),
-            ],
-        ),
-        node("main", 12, main, main + 12, vec![]),
-    ]
-}
-
 /// The one symbols request among those asked since the last call.
 fn symbol_request(editor: &mut Editor) -> Option<Request> {
     let requests = editor.take_requests();
@@ -212,13 +136,6 @@ fn answer_syntax(editor: &mut Editor, request: Option<Request>) -> bool {
         panic!("no syntax request: {request:?}");
     };
     editor.syntax_symbols_result(seq, querion_syntax::symbols(grammar, &tree, &text))
-}
-
-fn answer_server(editor: &mut Editor, request: Option<&Request>) -> bool {
-    let Some(&Request::DocumentSymbols { seq, .. }) = request else {
-        panic!("no document symbols request: {request:?}");
-    };
-    editor.document_symbols_result(seq, Ok(server_nodes(&source())))
 }
 
 fn selected_name(editor: &Editor) -> Option<String> {
@@ -244,20 +161,16 @@ fn primary(editor: &Editor) -> (usize, usize) {
 }
 
 #[test]
-fn a_file_without_a_server_or_a_grammar_has_no_symbols() {
+fn a_file_without_a_grammar_has_no_symbols() {
     let (mut editor, _) = editor_at("plain words\n", "/w/notes.txt", 0);
     keys(&mut editor, "space s");
     assert!(editor.picker().is_none());
     assert_eq!(editor.message(), Some("no symbols for this file"));
-    keys(&mut editor, "space S");
-    assert!(editor.picker().is_none());
-    assert_eq!(editor.message(), Some("no language server for this file"));
 }
 
 #[test]
-fn the_servers_symbols_show_once_they_land() {
-    let (mut editor, doc) = editor(at(&source(), "S {", 0));
-    served(&mut editor, doc, symbol_features());
+fn the_tree_lists_the_symbols_and_answers_again_after_an_edit() {
+    let (mut editor, doc) = editor(0);
     keys(&mut editor, "space s");
     let picker = editor.picker();
     assert_eq!(
@@ -266,42 +179,13 @@ fn the_servers_symbols_show_once_they_land() {
     );
     assert!(picker.is_some_and(|picker| picker.is_stale() && picker.is_empty()));
     let request = symbol_request(&mut editor);
-    assert!(answer_server(&mut editor, request.as_ref()));
-    let picker = editor.picker();
-    assert!(picker.is_some_and(|picker| !picker.is_stale()));
-    assert_eq!(
-        picker.and_then(|picker| picker.outline()?.source()),
-        Some(SymbolSource::Lsp)
-    );
-    assert_eq!(names(&editor), ["a", "S", "impl S", "new", "run", "main"]);
-    assert_eq!(selected_name(&editor).as_deref(), Some("S"));
-}
-
-#[test]
-fn the_tree_answers_without_a_server_that_lists_symbols() {
-    let (mut editor, doc) = editor(0);
-    keys(&mut editor, "space s");
-    let request = symbol_request(&mut editor);
     assert!(answer_syntax(&mut editor, request));
-    assert_eq!(
-        editor
-            .picker()
-            .and_then(|picker| picker.outline()?.source()),
-        Some(SymbolSource::Syntax)
-    );
+    assert!(editor.picker().is_some_and(|picker| !picker.is_stale()));
     assert_eq!(
         names(&editor),
         ["a", "S", "f", "impl S", "new", "run", "main"]
     );
     editor.close_picker();
-    served(
-        &mut editor,
-        doc,
-        ServerFeatures {
-            hover: true,
-            ..ServerFeatures::default()
-        },
-    );
     keys(&mut editor, "space s");
     assert!(symbol_request(&mut editor).is_none());
     assert_eq!(names(&editor).len(), 7);
@@ -323,21 +207,6 @@ fn edit_top(editor: &mut Editor, doc: DocumentId) {
     editor
         .apply(view, &Transaction::new(changes), Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
-}
-
-#[test]
-fn a_failing_server_hands_over_to_the_tree() {
-    let (mut editor, doc) = editor(0);
-    served(&mut editor, doc, symbol_features());
-    keys(&mut editor, "space s");
-    let Some(Request::DocumentSymbols { seq, .. }) = symbol_request(&mut editor) else {
-        panic!("no request");
-    };
-    assert!(editor.document_symbols_result(seq, Err("broken".into())));
-    assert!(!editor.document_symbols_result(seq, Ok(Vec::new())));
-    let request = symbol_request(&mut editor);
-    assert!(answer_syntax(&mut editor, request));
-    assert_eq!(names(&editor).len(), 7);
 }
 
 #[test]
@@ -387,8 +256,8 @@ fn moving_leaves_the_view_alone_and_the_preview_shows_the_symbol() {
     let pane = editor
         .picker_preview()
         .unwrap_or_else(|| panic!("no preview"));
-    assert_eq!(pane.title, "a.rs:72");
-    let main = at(&source(), "main", 0);
+    assert_eq!(pane.title, "a.json:72");
+    let main = at(&source(), "\"main\"", 0);
     let PreviewBody::Text {
         text, line, range, ..
     } = pane.body
@@ -403,7 +272,7 @@ fn moving_leaves_the_view_alone_and_the_preview_shows_the_symbol() {
             .map(querion_editor::Document::text)
     );
     assert_eq!(line, 71);
-    assert_eq!(range, Some(main..main + 4));
+    assert_eq!(range, Some(main..main + 6));
     keys(&mut editor, "esc");
     assert!(editor.picker().is_none());
     assert_eq!(primary(&editor), before);
@@ -435,8 +304,8 @@ fn ret_selects_the_symbol_and_pushes_one_jump_back() {
     answer_syntax(&mut editor, request);
     keys(&mut editor, "m a i n ret");
     assert!(editor.picker().is_none());
-    let main = at(&source(), "main", 0);
-    assert_eq!(primary(&editor), (main, main + 4));
+    let main = at(&source(), "\"main\"", 0);
+    assert_eq!(primary(&editor), (main, main + 6));
     assert_eq!(editor.focused_view().jumps().entries().len(), jumps + 1);
     keys(&mut editor, "C-o");
     assert_eq!(primary(&editor).0, before.0);
@@ -454,8 +323,8 @@ fn a_split_puts_the_view_back_and_opens_the_symbol_beside_it() {
     keys(&mut editor, "C-p C-v");
     assert!(editor.picker().is_none());
     assert_ne!(editor.focused(), first);
-    let main = at(&source(), "main", 0);
-    assert_eq!(primary(&editor), (main, main + 4));
+    let main = at(&source(), "\"main\"", 0);
+    assert_eq!(primary(&editor), (main, main + 6));
     let old = editor
         .view(first)
         .map(|view| view.selection().primary())
@@ -514,12 +383,12 @@ fn a_change_while_open_asks_again_and_keeps_the_selection() {
     let request = symbols_in(parse_keeping(&mut editor));
     assert!(answer_syntax(&mut editor, request));
     assert_eq!(selected_name(&editor).as_deref(), Some("new"));
-    let new = at(&source(), "new", 0) + "// top\n".len();
+    let new = at(&source(), "\"new\"", 0) + "// top\n".len();
     let range = editor.picker_preview().and_then(|pane| match pane.body {
         PreviewBody::Text { range, .. } => range,
         _ => None,
     });
-    assert_eq!(range, Some(new..new + 3));
+    assert_eq!(range, Some(new..new + 5));
 }
 
 #[test]
@@ -530,8 +399,8 @@ fn select_mode_keeps_the_symbols_name_selected() {
     let request = symbol_request(&mut editor);
     answer_syntax(&mut editor, request);
     keys(&mut editor, "C-p ret");
-    let main = at(&source(), "main", 0);
-    assert_eq!(primary(&editor), (main, main + 4));
+    let main = at(&source(), "\"main\"", 0);
+    assert_eq!(primary(&editor), (main, main + 6));
 }
 
 #[test]
@@ -545,117 +414,6 @@ fn insert_mode_opens_nothing() {
         )
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_none());
-}
-
-fn workspace_row(
-    name: &str,
-    path: &str,
-    line: usize,
-    document: Option<DocumentId>,
-) -> WorkspaceSymbolRow {
-    WorkspaceSymbolRow {
-        name: name.to_owned(),
-        kind: 12,
-        deprecated: false,
-        container: Some("a".to_owned()),
-        location: Location {
-            path: PathBuf::from(path),
-            document,
-            range: None,
-            line,
-            column: 0,
-            text: None,
-        },
-    }
-}
-
-#[test]
-fn the_workspace_picker_asks_again_after_a_pause_and_drops_older_answers() {
-    let (mut editor, doc) = editor(0);
-    served(&mut editor, doc, symbol_features());
-    keys(&mut editor, "space S");
-    let Some(Request::WorkspaceSymbols {
-        seq: first, query, ..
-    }) = symbol_request(&mut editor)
-    else {
-        panic!("no workspace request");
-    };
-    assert_eq!(query, "");
-    let now = Instant::now();
-    keys(&mut editor, "r u");
-    assert!(symbol_request(&mut editor).is_none());
-    let due = editor.deadline();
-    assert!(due.is_some_and(|due| due <= now + WORKSPACE_PAUSE + Duration::from_secs(1)));
-    editor.tick(now + Duration::from_secs(1));
-    let Some(Request::WorkspaceSymbols {
-        seq: second, query, ..
-    }) = symbol_request(&mut editor)
-    else {
-        panic!("no second request");
-    };
-    assert_eq!(query, "ru");
-    assert!(
-        editor.workspace_symbols_result(second, Ok(vec![workspace_row("run", "/w/b.rs", 4, None)]))
-    );
-    assert!(
-        !editor.workspace_symbols_result(first, Ok(vec![workspace_row("old", "/w/c.rs", 1, None)]))
-    );
-    let picker = editor.picker();
-    assert_eq!(picker.map(|picker| picker.items().len()), Some(1));
-    assert!(picker.is_some_and(|picker| !picker.walking()));
-    let cells: Vec<String> = picker
-        .and_then(|picker| picker.items().get(0))
-        .map_or_default(|item| {
-            item.cells
-                .iter()
-                .map(|cell| cell.text.to_string())
-                .collect()
-        });
-    assert_eq!(cells, ["fn ", "run", "a", "b.rs:5"]);
-}
-
-#[test]
-fn ret_on_a_workspace_symbol_in_a_closed_file_opens_it() {
-    let (mut editor, doc) = editor(0);
-    served(&mut editor, doc, symbol_features());
-    keys(&mut editor, "space S");
-    let Some(Request::WorkspaceSymbols { seq, .. }) = symbol_request(&mut editor) else {
-        panic!("no workspace request");
-    };
-    editor.workspace_symbols_result(seq, Ok(vec![workspace_row("run", "/w/b.rs", 4, None)]));
-    let jumps = editor.focused_view().jumps().entries().len();
-    keys(&mut editor, "ret");
-    assert!(editor.picker().is_none());
-    assert!(editor.take_requests().iter().any(
-        |request| matches!(request, Request::Open { path, .. } if path == Path::new("/w/b.rs"))
-    ));
-    assert_eq!(editor.focused_view().jumps().entries().len(), jumps + 1);
-    let spot = editor
-        .focused_view()
-        .jumps()
-        .entries()
-        .last()
-        .map(|spot| spot.at().clone());
-    assert_eq!(spot, Some(Where::Open(doc)));
-}
-
-#[test]
-fn the_workspace_picker_needs_a_server_that_searches() {
-    let (mut editor, doc) = editor(0);
-    served(
-        &mut editor,
-        doc,
-        ServerFeatures {
-            document_symbols: true,
-            ..ServerFeatures::default()
-        },
-    );
-    keys(&mut editor, "space S");
-    assert!(editor.picker().is_none());
-    assert_eq!(
-        editor.message(),
-        Some("the language server has no workspace symbols")
-    );
 }
 
 proptest::proptest! {

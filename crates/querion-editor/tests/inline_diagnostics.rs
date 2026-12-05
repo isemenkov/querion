@@ -15,7 +15,6 @@ fn item(start: usize, severity: Severity, message: &str) -> Diagnostic {
         message: message.to_owned(),
         source: None,
         code: None,
-        docs: None,
         server: 0,
     }
 }
@@ -145,7 +144,7 @@ fn other_lines_give_every_line_rows() {
 }
 
 #[test]
-fn rows_sit_above_a_git_diff_block_on_the_same_line() {
+fn rows_sit_above_other_blocks_on_the_same_line() {
     let mut editor = shown(TEXT, vec![item(4, Severity::Error, "bad")]);
     let view = editor.focused();
     let old = Block {
@@ -156,7 +155,7 @@ fn rows_sit_above_a_git_diff_block_on_the_same_line() {
         }],
     };
     assert_eq!(
-        editor.set_blocks(view, BlockSource::GitDiff, vec![old]),
+        editor.set_blocks(view, BlockSource::Test, vec![old]),
         Ok(())
     );
     assert_eq!(blocks(&editor), [(1, texts(&["    └─ bad", "old"]))]);

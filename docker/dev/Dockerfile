@@ -23,7 +23,6 @@ RUN apt-get update \
       netcat-openbsd \
       openssh-client \
       openssh-server \
-      openssh-sftp-server \
       openssl \
       postgresql-common \
       jq \

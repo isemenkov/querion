@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use querion_editor::{Editor, Invocation, KeyPress};
 
 use super::super::{Database, DatabaseDone};
-use crate::lsp::Groups;
+use crate::groups::Groups;
 use crate::test_dir::TestDir;
 use crate::workers::Workers;
 

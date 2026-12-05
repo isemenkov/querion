@@ -66,13 +66,12 @@ impl Default for Options {
 }
 
 /// Where the panes drew the popups' anchors in this frame, for the
-/// components after them: the hover anchor, the start of the word being
-/// completed, the primary cursor. `None` for an anchor out of view.
+/// components after them: the hover anchor and the start of the word
+/// being completed. `None` for an anchor out of view.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Places {
     pub hover: Option<Rect>,
     pub menu: Option<Rect>,
-    pub cursor: Option<Rect>,
 }
 
 /// What every component sees of the frame being built.

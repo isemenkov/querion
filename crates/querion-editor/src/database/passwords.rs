@@ -7,10 +7,10 @@ use querion_db_protocol::{FromHelper, KeyringItem, Of, SessionId};
 
 use super::{error_text, identity, one_line, same_account};
 use crate::editor::Editor;
-use crate::git_sync::Answer;
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::picker::PickerKind;
 use crate::prompt::{FormSecret, Prompt, PromptKind};
+use crate::question::Answer;
 use crate::request::Request;
 use crate::window::WindowId;
 
@@ -205,15 +205,7 @@ impl Editor {
             let fill = read.and_then(|text| parse_env(text.as_str()));
             let message = match fill {
                 Ok(fill) => {
-                    let mut message = editor.fill_form(&fill, ".env");
-                    let target = editor.current_project_at().target;
-                    if let (Some(target), Some(form)) = (target, &mut editor.window.form)
-                        && form.is_server()
-                    {
-                        form.set_ssh(&target);
-                        message.push_str("; reached through ");
-                        message.push_str(&target);
-                    }
+                    let message = editor.fill_form(&fill, ".env");
                     if let Some(form) = editor.window.form.as_ref().filter(|form| form.is_server())
                     {
                         let host = form.host().to_owned();

@@ -268,11 +268,11 @@ mod tests {
 
     use super::*;
 
-    const SAMPLE: &str = "fn a() {\n    let s = \"x\";\n}\n\nfn b() { 1 }\n";
+    const SAMPLE: &str = "select a,\n    'x'\nfrom t;\n\nselect 1;\n";
 
     fn syntax(text: &Rope) -> Syntax {
-        let mut syntax = Syntax::new(Grammar::Rust);
-        if let Some(tree) = parse(Grammar::Rust, text, None) {
+        let mut syntax = Syntax::new(Grammar::Sql);
+        if let Some(tree) = parse(Grammar::Sql, text, None) {
             syntax.set_tree(tree);
         }
         syntax
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn spans_crossing_lines_are_cut_and_joined_again() {
-        let text = Rope::from_str("/* a\nb\nc */ fn f() {}\n");
+        let text = Rope::from_str("/* a\nb\nc */ select 1;\n");
         let (syntax, cache) = filled(&text);
         assert_eq!(cache.get(1).map(<[Span]>::len), Some(1));
         let whole = querion_syntax::highlights(&syntax, &text, 0..text.len_bytes());
@@ -376,8 +376,8 @@ mod tests {
 
     #[test]
     fn long_lines_are_kept_empty() {
-        let long = format!("// {}\n", "x".repeat(HIGHLIGHT_LINE_LIMIT));
-        let text = Rope::from_str(&format!("fn a() {{}}\n{long}fn b() {{}}\n"));
+        let long = format!("-- {}\n", "x".repeat(HIGHLIGHT_LINE_LIMIT));
+        let text = Rope::from_str(&format!("select a;\n{long}select b;\n"));
         let (_, cache) = filled(&text);
         assert_eq!(cache.get(1), Some(&[][..]));
         assert_eq!(cache.queried, 3);
@@ -388,7 +388,7 @@ mod tests {
     fn another_line_count_starts_over() {
         let text = Rope::from_str(SAMPLE);
         let (syntax, mut cache) = filled(&text);
-        let other = Rope::from_str("fn a() {}\n");
+        let other = Rope::from_str("select a;\n");
         cache.fill(&syntax, &other, 0..1);
         assert_eq!(cache.cached(), [0]);
         let mut cache = filled(&text).1;
@@ -418,7 +418,8 @@ mod tests {
 
     fn piece() -> impl Strategy<Value = &'static str> {
         prop::sample::select(vec![
-            "a", "fn ", "x()", " ", "\n", "\r", "\r\n", "\"", "/*", "*/", "{", "}", ";", "//", "1",
+            "a", "select ", "x()", " ", "\n", "\r", "\r\n", "'", "/*", "*/", "(", ")", ";", "--",
+            "1",
         ])
     }
 
@@ -468,7 +469,7 @@ mod tests {
 
     #[test]
     fn kept_lines_after_a_lone_cr_equal_a_fresh_query() {
-        kept_lines_match("\r*/\"fn fn */\n\" ", vec![(112, 2, None)])
+        kept_lines_match("\r*/'select select */\n' ", vec![(112, 2, None)])
             .unwrap_or_else(|err| panic!("{err}"));
     }
 

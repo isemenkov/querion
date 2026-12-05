@@ -31,9 +31,9 @@ use zeroize::Zeroizing;
 use super::relay::Relay;
 use super::tunnel::{Holder, Route, Tunnels};
 use crate::activity::{Guard, Loader};
-use crate::git::kill;
-use crate::lsp::Groups;
-use crate::remote::client::{self, Asker};
+use crate::groups::Groups;
+use crate::groups::kill;
+use crate::ssh::{self, Asker};
 
 /// How long a lookup may take.
 pub(crate) const LOOKUP_WAIT: Duration = Duration::from_secs(15);
@@ -172,7 +172,7 @@ impl Runner {
             .stderr(Stdio::piped())
             .process_group(0);
         let askpass = match (&self.asker, &self.remote) {
-            (Some(asker), None) => client::ask_through(asker, &mut command),
+            (Some(asker), None) => ssh::ask_through(asker, &mut command),
             _ => None,
         };
         let mut child = command.spawn().map_err(|err| match err.kind() {

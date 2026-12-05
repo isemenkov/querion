@@ -116,27 +116,18 @@ fn the_lower_half_of_a_tall_line_hits_that_line() {
 
 #[test]
 fn each_part_of_the_gutter_is_gutter() {
-    let hunk = querion_editor::Hunk {
-        base: 0..0,
-        current: 1..2,
-        kind: querion_editor::HunkKind::Added,
-        stage: querion_editor::Stage::Unstaged,
-        words: None,
-    };
-    let mut case = Case::new("one\ntwo\nthree", None).hunks(vec![hunk]);
+    let mut case = Case::new("one\ntwo\nthree", None);
     case.scene(true);
     let view = case.editor.focused();
     let area = case.text_area(view);
     let row = area.y + 4.0 + 20.0 + 10.0;
-    let cell = (area.x - 12.0) / 7.0;
+    let cell = (area.x - 8.0) / 6.0;
     let parts = [
         4.0,
         8.0 + cell * 0.5,
         8.0 + cell * 1.5,
         8.0 + cell * 3.5,
         8.0 + cell * 5.5,
-        8.0 + cell * 6.0 + 2.0,
-        8.0 + cell * 6.5 + 4.0,
         area.x - 0.5,
     ];
     for x in parts {
@@ -365,10 +356,7 @@ fn dashboard_space_between_rows_hits_no_row() {
 
 #[test]
 fn dashboard_rows_under_the_project_line_take_the_pointer_one_line_lower() {
-    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]).project(
-        "/w/querion",
-        Some(querion_editor::GitHead::Branch("main".to_owned())),
-    );
+    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]).project("/w/querion");
     case.scene(true);
     for (n, row) in [
         (1, None),

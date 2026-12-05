@@ -85,10 +85,7 @@ commands. It builds on `querion-core` for text and transactions,
 - **Message.** `Editor::set_message` / `message()`: one line of text in
   the minibuffer, cleared by the next key and by opening a prompt. The
   binary sets it for file outcomes, quit outcomes, the first startup
-  config problem and errors returned by `key` and `insert_text`. Since
-  change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md) `say_of_server` sets one
-  of a language server: it replaces another server's, not one a
-  command set since the last key.
+  config problem and errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
   visible line; since change 064 a `Top`, see virtual rows) and
   `height` (visible rows, 0 until the UI sets it),
@@ -152,7 +149,7 @@ commands. It builds on `querion-core` for text and transactions,
   wrap off`. A view wraps when it is on, the binary gave a `Measure`
   (`Editor::set_measure`: a grapheme's advance in logical pixels, the
   tab stop and the line break's cell, from its fonts) and the UI gave
-  the text width (`Editor::set_view_width`); the git log never wraps.
+  the text width (`Editor::set_view_width`).
   A line breaks where the next grapheme would cross the width less 1
   px of slack: after the last space or tab on the row, else at that
   grapheme; tabs reach the next stop from the row's start; the line
@@ -181,8 +178,8 @@ commands. It builds on `querion-core` for text and transactions,
   unit per code block whose last row is the row before and one per
   block whose first line starts on it (after its virtual rows), at most
   two (`MAX_GAP`), at least one of each kind when both meet
-  (`ViewRows::gap`). No gaps inside a wrapped line, with code blocks
-  off, or in the git log. A block whose last line is the first line of
+  (`ViewRows::gap`). No gaps inside a wrapped line or with code blocks
+  off. A block whose last line is the first line of
   a block no deeper (`} else {`) ends on the line above, with its end
   unit; one whose last line is a deeper block's first leaves no gap
   below. Since change
@@ -209,7 +206,8 @@ commands. It builds on `querion-core` for text and transactions,
   ranges meet and those holding a block whose ends differ over those
   ranges, old against new, as tree-sitter's changed ranges can miss a
   block whose end moved; changed ranges over 512 lines drop all. A
-  version change outside an edit (the git log's text) starts over.
+  version change outside an edit (a generated document's text) starts
+  over.
   Documents blocked by indentation also keep each line's indent and
   closing (4 bytes a line, in leaves of up to 1024 lines, measured on
   first read and spliced on each edit), read by the chunks and by the
@@ -238,7 +236,7 @@ commands. It builds on `querion-core` for text and transactions,
   `BlockSource::Diagnostics` block above `L + 1` (after the last line
   for the last) for each line `L` with diagnostics starting on it that
   pass the threshold: `cursor_line` for its primary cursor's line,
-  `other_lines` for the rest. Rows follow lsp_lines: diagnostics laid
+  `other_lines` for the rest. Rows follow Neovim's lsp_lines: diagnostics laid
   out rightmost first, a `Guide::Last` connector at the diagnostic's
   column, `Guide::Middle` over another at the same column, a
   `Guide::Through` down from each column still to come, each over
@@ -278,8 +276,7 @@ commands. It builds on `querion-core` for text and transactions,
   cursor }` gives the blocks of two or more lines overlapping the
   drawn lines, each `CodeBlock { lines, depth, indent }`: from the
   grammar's `blocks.scm` ([syntax.md](syntax.md#code-blocks)) once its
-  first tree is there, else by indentation. None with it off or in
-  the git log.
+  first tree is there, else by indentation. None with it off.
   - Blocks on the same lines are one level (`foo(|x| { … })` is one
     box); depth 1 is the outermost, top-level code has none. `indent`
     is the first line's leading whitespace in cells, tabs to the next
@@ -308,11 +305,9 @@ commands. It builds on `querion-core` for text and transactions,
   `Editor::set_blocks(view, BlockSource, blocks)` replacing that
   source's: `BlockSource::Test` for tests and benchmarks,
   `BlockSource::Diagnostics` for the [inline diagnostics](#editor-state)
-  (change [136](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/136-inline-diagnostics.md)), ordered
-  before `GitDiff` so its rows touch their line,
-  `BlockSource::GitDiff` for the inline changes (change
-  [065](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/065-inline-changes.md),
-  [git.md](git.md#inline-changes)). `Editor::blocks(view)` and `View::rows()` give them
+  (change [136](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/136-inline-diagnostics.md)); Glyph's
+  `GitDiff` source of inline changes left in change
+  [002](../plans/changes/002-database-client-trim.md). `Editor::blocks(view)` and `View::rows()` give them
   merged per line, sorted, empty ones dropped. A `RowMap` over them
   answers in `O(log blocks)` for any line count, so an edit needs no
   rebuild: `total`, `row_of(line)` (after its block), `block_start`,
@@ -364,7 +359,7 @@ commands. It builds on `querion-core` for text and transactions,
   module `colors`). `InlaySource::Colors` puts a `Swatch` with `After`
   affinity before each color on a view's lines and 64 lines around
   them, rebuilt in `take_requests` when the version, the lines, the
-  server colors, the language's formats or the frozen line changed.
+  language's formats or the frozen line changed.
   The scanner (`scan_colors`, pure) finds candidates by the language's
   `color-formats` ([config.md](config.md#languagestoml)): `#` with 6
   or 8 hex digits (`hex`) or 3 or 4 (`hex-short`), no word char or
@@ -376,17 +371,13 @@ commands. It builds on `querion-core` for text and transactions,
   clamped to 8-bit sRGB; one it refuses gets no swatch. Lines over
   `HIGHLIGHT_LINE_LIMIT` bytes are skipped. Each line's colors are
   kept until the formats change; an edit drops the lines it touches
-  and renumbers the rest. The language server's colors
-  ([lsp.md](lsp.md#servers-in-the-binary)) are kept per document, moved through
-  edits until its next answer, and win over a scanned color at the
-  same char. In insert mode the focused view's primary cursor line
+  and renumbers the rest. In insert mode the focused view's primary cursor line
   keeps the swatches it had, moved by edits, until insert mode ends
   or the cursor leaves the line, so typing a color never makes
   swatches blink in. `color-preview` (`set_color_preview`) and
   `toggle_color_preview` (`space t c`, `color preview shown` /
   `color preview hidden`, for the run, not in sessions) both have to
-  be on; off, no swatch shows and no server is asked. Documents Querion
-  generates get none.
+  be on; off, no swatch shows. Documents Querion generates get none.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
   line break on open or reload is `\r\n`, else `Lf` (also without a
   break). `insert_newline` and `open_below` insert it (change 021);
@@ -425,7 +416,6 @@ commands. It builds on `querion-core` for text and transactions,
   path the document takes on success). `Quit { force }` and `OpenLog`
   since change 022; `SetSelection { target, text }` and `Paste {
   target, seq }` since change 023 ([registers](#registers)); the
-  language server requests since change 034 ([below](#language-servers));
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
   `OpenProject { root }` since change
   [052](../plans/glyph/052-recent-projects.md) ([pickers](#pickers)),
@@ -440,7 +430,7 @@ Change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
 `Editor::tabs()` lists the documents the [tab bar](ui.md#tab-bar)
 shows, in open order (`DocumentId`): every open document but one
 without a path, unmodified and in no view, which holds nothing to go
-back to; a generated document (the [git log](#git-log)) stays a tab.
+back to; a generated document (a definition, a result) stays a tab.
 Showing a document in a view keeps the one it replaces open
 (only an unmodified document without a path in no other view, and
 not generated, closes), and the document keeps where its last view left it
@@ -455,8 +445,7 @@ view's document; every view showing it shows the most recently shown
 other tab instead (a new scratch when there is none), and spots on it
 close as with any closed document ([jumps](#jumps-and-marks)). When a
 close the user asked for (`:bc` / `:bc!`, `buffer_close`, a middle
-click on a tab, the buffer picker's close, a commit closing its
-message) leaves only that new scratch, the window that ran it shows
+click on a tab, the buffer picker's close) leaves only that new scratch, the window that ran it shows
 the [dashboard](#dashboard) over it unless `dashboard-on-last-close`
 is `false` (change
 [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); other linked
@@ -531,14 +520,14 @@ project; all of them share one `Editor`. What is about the project and
 its files is shared: documents (text, undo, saved state), the
 registry, keymap, registers, the `:`, search and command histories,
 marks, languages, recent projects, working dir and root, file
-operations, diagnostics and problems, locations, git state, the last
+operations, diagnostics and problems, locations, the last
 search pattern, settings, and the explorer's cut or copied entries.
 What is about what the user looks at or types is per window
 (`WindowState`): layout and its views, focus, mode, pending keys,
 message, prompt, picker, explorer (with its hidden-files toggle and
 last directory per root), docks, panels and panel focus, popups,
 preview state, pending jump, drag, dashboard, search hits, a paste
-waiting, the recovery offer and the git log.
+waiting and the recovery offer.
 
 - **Active window.** `Editor` keeps the active window's state inline
   (`self.window`) and parks the others in a `BTreeMap<WindowId,
@@ -571,12 +560,12 @@ waiting, the recovery offer and the git log.
   is the quit of before; `:quit-all` quits everything from any window.
 - **Results.** A worker result acts in the window that asked for it:
   the window holding the view, the picker or explorer
-  (`window_of_view`, `window_of_picker`), the popup, the git log load,
+  (`window_of_view`, `window_of_picker`), the popup,
   the paste or the search generation (module `route`: each public
   `*_result` finds the window and runs the old `*_here` body inside it
   with `in_window`). A result for a closed window is dropped.
-  Process-wide news without an owner (a file changed on disk, a server
-  or git message) lands in the active window, which the binary keeps
+  Process-wide news without an owner (a file changed on disk, a
+  database session's news) lands in the active window, which the binary keeps
   on the window focused last.
 - **Explorers.** A file operation refreshes the explorers of every
   window (`in_every_window`); entries cut or copied in one paste in
@@ -639,18 +628,18 @@ Locations, both in the bottom dock by default.
   file name, parent directory dimmed, counts `E2 W1`; item: `●` in the
   severity's color, the message's first line, `source code` dimmed,
   `line:column` (one-based, grapheme column). Rebuilt when the
-  diagnostics counter moved ([lsp.md](lsp.md)), at most once per key
+  diagnostics counter moved ([diagnostics](#diagnostics)), at most once per key
   or frame (`settle_panels`); a document's group is built again only
   when its diagnostics or path changed, so a publish over 10 000
   diagnostics in 200 files costs about 0.3 ms (`querion-bench`
   `panels::problems_rebuild_10k`). Tab count: `E3 W4`; empty: `No
   problems in open files`.
-- **Locations.** `C-q` in the jumps, marks and LSP locations pickers
+- **Locations.** `C-q` in the jumps and marks pickers
   (`ActionId::SendToList`) keeps the marked rows in item order, else
   every matched row in rank order: the list is replaced, grouped by
   file in the order files first come, the picker closes and the panel
   opens, active, the first item selected, focus staying in the view.
-  The panel takes the picker's title (`References`), the tab the item
+  The panel takes the picker's title (`jumps`), the tab the item
   count. Places in open documents map through every edit as jump
   entries do; in a closed file they keep line and column and the line
   text they were sent with. `next_location` / `prev_location` (`] l` /
@@ -788,12 +777,12 @@ of keeping and restoring them.
 ### Switching project
 
 Change [157](../plans/glyph/157-switch-project-in-place.md). A
-process has one project root (picker, language server roots, session
+process has one project root (picker, database bindings, session
 key, instance socket), so a switch changes the whole Querion, in the
 focused window.
 
 - **Waiting** (`switch::Switch` in the binary). The pick waits as a
-  quit does: for running saves and a commit; any modified document
+  quit does: for running saves; any modified document
   cancels it with `not switched: <name> not saved` (`… and N more`),
   the names from `Disk::quit_step`. A later pick replaces a waiting
   one; picking this project or a quit drops it.
@@ -802,14 +791,14 @@ focused window.
   When another Querion owns it (`Claim::Joined`), that one opens a
   linked window with the token and this one quits as `:quit-all` with
   nothing unsaved. An answer for a root no longer wanted is dropped;
-  one arriving after a save or commit started claims again later, one
+  one arriving after a save started claims again later, one
   after a document was modified cancels.
 - **Leaving.** `Editor::leave_project` closes every document (through
-  `remove_document`, so servers, git and the git log hear of it), every
+  `remove_document`, so the database consoles hear of it), every
   window but the active one (`Request::CloseWindow`) and, in that
   one, its views, popups, picker, panels and explorer; marks, jump
   lists, locations, a pending restore, the asks waiting for answers,
-  the file operation and git states (each `leave()` keeping its
+  the file operation state (its `leave()` keeping its
   sequence) go too. The window keeps its id with a fresh
   `WindowState` holding one view on a new empty scratch. History,
   registers, settings, the theme, the recent projects, the explorer's
@@ -826,172 +815,39 @@ focused window.
   to restore, the dashboard shows. The status bar says `switched to
   <root>`.
 
-## Language servers
+## Diagnostics
 
-Change [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md); the binary's side
-is in [lsp.md](lsp.md).
+Since Glyph's change [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md);
+since change [002](../plans/changes/002-database-client-trim.md) the
+database console is their only source ([database.md](database.md#consoles)).
 
-- **Asking.** A document of a language with a
-  `[language.language-server]`, a path and whole-file features queues
-  `Request::LanguageServer { document, path, language }` when it opens
-  or its path or language changes, after `Request::DidClose` for the
-  old one. `Document::has_language_server()` is true from then on,
-  also before the server runs and after it stopped. Closing the
-  document (also the unmodified one `open_file` replaces) queues
-  `DidClose`; `mark_saved` queues `DidSave`, after the changes made
-  before it.
-- **Sync.** `Editor::sync(document, encoding)` starts it: from then on
-  every applied transaction (edit, undo, redo, reload, restore) is
-  turned, at apply time while the text before it is at hand, into
-  `TextChange { start, end, text }`s with columns in code units of
-  `encoding` (`querion_core::position::Encoding`). One change per run of
-  deletes and inserts, last run first, so each one's positions in the
-  old text are still right in the text the earlier ones left, as LSP
-  wants; lines break at `\n`, `\r\n` and `\r` like the rope.
-  `take_requests` queues one `Request::DidChange { document, version,
-  changes, text }` per document with changes. `unsync` drops them.
-- **Diagnostics.** `Editor::set_diagnostics(document, Vec<Diagnostic>)`
+- **Store.** `Editor::set_diagnostics(document, Vec<Diagnostic>)`
   replaces the list (char ranges, `Severity` error, warning, info,
-  hint, message, source, code, `docs` link since change
-  [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)), cut to the text and
-  sorted by start.
-  Every later transaction maps them (`map_positions`; text inserted at
-  a range's ends stays outside it, deleted text shrinks it) until the
-  server sends new ones. `Document::diagnostics()` for the pane and
+  hint, message, source, code, the source's number in `server`), cut
+  to the text and sorted by start; `set_server_diagnostics(document,
+  source, items)` replaces only one source's, the console's being
+  `DATABASE_DIAGNOSTICS`. Every later transaction maps them
+  (`map_positions`; text inserted at a range's ends stays outside it,
+  deleted text shrinks it); an edit of the statement a console error
+  marks drops the console's. `Document::diagnostics()` for the pane and
   gutter, `Editor::diagnostic_at_cursor()` (the most severe one
   covering the primary cursor) for the minibuffer.
 - **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic`,
-  `open_diagnostic_docs` / `copy_diagnostic` (change
-  [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md), table below) and
-  `:lsp-restart` (below); `hover`, `completion` and `signature_help`
-  ([popups](#popups)); the go-to, rename, code action and format
-  commands ([navigation and workspace edits](#navigation-and-workspace-edits),
-  [formatting](#formatting)).
-
-## Server messages
-
-Change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md), `server_messages`; what
-the binary puts here is in
-[lsp.md](lsp.md#failures-messages-and-states).
-
-- **Store.** `ServerMessages`, kept while Querion runs: per server
-  command name and root the newest 200 messages (`MESSAGES_KEPT`) with
-  level, text, count and time; one equal to the server's newest is
-  counted with it. Texts are cleaned (`cleaned`: escape sequences and
-  control characters but line breaks gone, a tab as a space) and cut
-  after 16 KiB; rows and the minibuffer show the first line that is
-  not blank.
-- **Failures.** `ServerFailure { text, message }` is why a command got
-  no answer; showing it (`show_failure`) marks its message.
-  `hover_failed`, `completion_failed` and `signature_failed` take those
-  of popups; completion and signature help say them only when the user
-  asked with the command. A failed completion keeps the words and
-  paths; failed document symbols fall back to the tree and are said
-  without one.
-- **States.** `set_server_states(document, Vec<ServerStatus>)`, in
-  priority order, and `set_servers` for all. Without a running server
-  go to, rename, code actions, hover, signature help, symbols and
-  formatting say the first one's state, a starting one before the
-  others: `<name> is starting`, `<command> not found`, `<name> failed to
-  start: <reason>`, `<name> crashed, starting again in 4 s`, `<name>
-  stopped after 5 crashes, :lsp-restart starts it`.
-- **Mark.** `server_trouble(document)`: a server of it is missing,
-  failed, crashed (until it runs again) or stopped, or has a marked
-  message. The status bar shows it ([ui.md](ui.md#component-trait)).
-- **List.** `lsp_messages` (`space L`, `:lsp-messages`), a picker
-  (`PickerKind::ServerMessages`, `Target::ServerMessage { title, text
-  }`): the servers with state and root, then the messages, newest
-  first: local time, severity, server, first line, `×N`. The preview
-  shows the whole text, `ret` copies it to `+` (`copied message`).
-  Opening it clears the marks of messages; without rows it says `no
-  language server messages`.
-
-## Navigation and workspace edits
-
-Change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md); the binary's
-side is in [lsp.md](lsp.md).
-
-- **Features.** `ServerFeatures` gains `definition`, `declaration`,
-  `type_definition`, `implementation`, `references`, `rename:
-  Option<bool>` (whether it prepares), `code_action`, `formatting`,
-  `range_formatting`. A command on a document without a synced server
-  says what its servers do ([server messages](#server-messages)), or
-  `no language server for this file` without one; one whose server
-  lacks the feature `the language server has no <feature>`.
-- **Asks.** Each request flushes the document's changes and carries a
-  sequence number; the editor keeps the ask (document, version,
-  focused view, primary range). An answer is dropped unless it is the
-  latest of its kind and the user is still there: same text, same
-  focused view, same primary range.
-- **Go to** (`goto_definition` `g d`, `goto_declaration` `g D`,
-  `goto_type_definition` `g y`, `goto_implementation` `g i`,
-  `goto_references` `g r`; normal and select mode).
-  `Request::Goto { kind: GotoKind }` at the primary cursor; the answer
-  is `Editor::goto_result(seq, Result<Vec<Location>, ServerFailure>,
-  now)`; one that comes 1 s or more after it was asked, the cursor
-  moved, says `the definition came after the cursor moved` and does not
-  jump (change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md)), one that failed or
-  found nothing says so.
-  `Location { path, document, range, line, column, text }` comes from
-  `Location::in_text` / `from_units`, or `line_only` for a file that
-  could not be read. One place (not references): a jump is pushed and
-  the focused view goes there as `go_to_spot` does (a closed file
-  opens through the pending jump; a line-only place lands at the start
-  of its line). Several, and references always: a `Locations { title
-  }` picker, rows `<name>:<line>:<column>  <line text>` or
-  `<name>:<line>`, `Target::Spot`. None: `no <feature> found`, `no
-  references found`; a server error is shown as its message.
-- **Rename** (`rename_symbol`, `space r`). With `prepare`,
-  `Request::PrepareRename` first: `prepare_rename_result(seq,
-  Result<Option<Prepared>, ServerFailure>)`; `None` is `cannot rename here`.
-  The prompt `rename to: ` (`PromptKind::Rename`) opens with the
-  placeholder, else the prepared range's text, else the word under the
-  cursor, the cursor at its end; `ret` sends `Request::Rename` unless
-  the name is empty or unchanged (and `not renamed: the document
-  changed` after a reload). `rename_result` applies the edit,
-  `nothing to rename` for null, a server error as its message.
-- **Code actions** (`code_action`, `space a`). `Request::CodeActions`
-  for the primary range; `code_actions_result(seq, rows)` opens a
-  `CodeActions` picker of `ActionRow { title, preferred, disabled }`,
-  preferred first, a disabled one as `<title> (<reason>)`; empty: `no
-  code actions here`. Choosing (`Target::Action`) a disabled row shows
-  its reason, an enabled one sends `Request::ChooseAction`; its edit
-  comes back through `action_edit(seq, ..)`.
-- **Workspace edits.** `WorkspaceEdit { token, encoding, files:
-  Vec<FileEdit { path, edits: Vec<LspEdit> }> }`, from rename, code
-  actions or the server (`apply_edit`). One waits at a time (`another
-  edit is being applied`); an edit answering a request whose document
-  changed since is refused (`not applied: the document changed`).
-  Files not open are opened with `Request::Open { place:
-  Place::Hidden }` (a document in no view); one that cannot be opened
-  (`hidden_open_failed`) refuses the edit with `cannot open <name>:
-  <reason>` and the documents opened for it close again. Then every
-  document is checked (read-only, overlapping edits: `the server sent
-  overlapping edits for <name>`) before any is changed, and each gets
-  one sealed transaction of its own, positions converted with
-  `clamped_char` in the edit's encoding; views, spots, marks and
-  diagnostics map through it as for any edit. Message `changed <n>
-  file(s)` with `, <m> unsaved` when more than the focused document
-  changed. Every edit with a token ends in `Request::EditDone { token,
-  result }`.
-- **`:write-all` / `:wa`** saves every modified document with a file
-  as `write` does each (formatting first where on); the others are
-  named: `<n> documents not saved: <name> …`.
+  `copy_diagnostic` (table below), `hover` ([popups](#popups)) and
+  the problems panel ([panels](#panels)).
 
 ## Formatting
 
-Change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md).
+Glyph's change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md).
 
-- **Source.** `format` (`:format` / `:fmt`, no key) formats the
+- **Source.** `format` (`:format` / `:fmt`, `space =`) formats the
   focused document with its language's `formatter`
-  ([config.md](config.md#languagestoml)), else the server, else `no
-  formatter for this file`; `format_selections` (`=`) asks the server
-  for each range (`the language server cannot format a range`).
-  `Request::Format { document, version, seq, text, source:
-  FormatSource }`, `Server { ranges, tab_size, insert_spaces }` from
-  the indent unit, or `External { command, args, dir }` with `%{path}`
-  replaced (`the formatter needs a file path` without one).
-- **Result.** `format_result(document, seq, Result<ChangeSet, ServerFailure>,
+  ([config.md](config.md#languagestoml)), else says `no formatter for
+  this file`. `Request::Format { document, version, seq, text, source:
+  FormatSource }`, `External { command, args, dir }` with `%{path}`
+  replaced (`the formatter needs a file path` without one); the binary
+  runs it on a worker (`crates/querion/src/format.rs`).
+- **Result.** `format_result(document, seq, Result<ChangeSet, String>,
   now)`: applied as one sealed undo step while the document is at the
   request's version, else `not formatted: the document changed`; an
   identity change makes no step; an error is shown.
@@ -1004,22 +860,19 @@ Change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
   otherwise, on an error, or after `FORMAT_SAVE_WAIT` (5 s, through
   `tick`) the held save goes out as prepared with the reason as
   message. A quit asked meanwhile waits for the held saves.
+- **`:write-all` / `:wa`** saves every modified document with a file
+  as `write` does each (formatting first where on); the others are
+  named: `<n> documents not saved: <name> …`.
 
 ## Popups
 
-Change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md); the server side is
-in [lsp.md](lsp.md), the boxes in [ui.md](ui.md#popup). The editor
-keeps every popup's state (`Editor::popups()`), so keys, stale answers
-and wrapping are tested without a window.
+Glyph's change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md); the boxes
+are in [ui.md](ui.md#popup). The editor keeps every popup's state
+(`Editor::popups()`), so keys and wrapping are tested without a
+window. Since change [002](../plans/changes/002-database-client-trim.md)
+no language server feeds them: hover shows diagnostics, completion
+paths, the database's names and words.
 
-- **Requests.** `Request::Hover`, `Completion`, `Resolve` and
-  `SignatureHelp` carry the document, its version, a sequence number,
-  the primary cursor as an LSP position in the synced encoding and the
-  rope it was made on; a `DidChange` for edits before it goes first.
-  Only a synced document whose server has the feature asks
-  (`Editor::set_server_features`, cleared by `unsync`). An answer
-  whose sequence is not the latest of its kind is dropped; hover and
-  signature answers also when the document changed since.
 - **Markup** (`querion_editor::markup`). Markdown (`pulldown-cmark`, with
   tables) or plain text, parsed once per answer into blocks: paragraphs,
   headings, nested lists hanging under their text, quotes behind `│ `,
@@ -1031,35 +884,29 @@ and wrapping are tested without a window.
   wider than the row is cut by grapheme, code is cut with `…`, a rule
   is as wide as the widest other row; the rows of the last width are
   cached. Rows carry role spans (heading, code, link, emphasis, dim,
-  severity, active parameter, highlight name); the UI picks colors.
+  severity, highlight name); the UI picks colors. It lays out the
+  database items' documentation.
   `Editor::set_popup_size(columns, rows)` gives the room.
 - **Hover** (`hover`, `space k`, normal and select mode). The popup
   shows the diagnostics covering the primary cursor at once, most
-  severe first, each its severity, full message and `(source code)`,
-  and under it the server's documentation link in `Role::Link` when
-  the diagnostic has one (change
-  [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)); the server's
-  documentation comes after a rule when it arrives.
-  Without diagnostics it opens with the answer; with neither the
-  message `no hover information`. `C-d` / `C-u` scroll half a box; any
+  severe first, each its severity, full message and `(source code)`;
+  without diagnostics the message `no hover information`. `C-d` / `C-u` scroll half a box; any
   other key closes it and then does what it does; an edit closes it.
-- **Completion** (insert mode). With `auto-completion` on, typing a
-  server trigger character asks at once; a word char with at least
-  `completion-trigger-len` word chars before the cursor asks after
-  `completion-delay` without another key (`Editor::deadline` /
-  `tick`); `completion` (`C-x`) asks at once. Only the primary cursor
-  asks. The answer's items are ranked against the text from the first
-  item's edit start (else the word start) to the cursor with
-  `nucleo-matcher` (fuzzy atoms), by source (path entries, the
-  database's, the server's, then words), folders before files among path entries, then
-  score, then sort text (an order computed once per
-  answer; words keep the order they were picked in), then server
-  order, preselected items first while the filter is empty; no match
-  closes the menu.
+- **Completion** (insert mode). With `auto-completion` on, a word
+  char with at least `completion-trigger-len` word chars before the
+  cursor opens the menu after `completion-delay` without another key
+  (`Editor::deadline` / `tick`), and so does `.` in a document bound
+  to a connection; `completion` (`C-x`) opens it at once. Only the
+  primary cursor counts. The items are ranked against the text from
+  the word start to the cursor with `nucleo-matcher` (fuzzy atoms), by
+  source (path entries, the database's, then words), the database's
+  tier, folders before files among path entries, preselected items
+  first while the filter is empty, then score, then their order; no
+  match closes the menu.
 - **Words** (change [133](../plans/glyph/133-buffer-words.md),
   module `words`, `word-completion` in `config.toml`, on by default).
-  The menu holds items of two sources (`completion::Source`): the
-  server's, then words of the open documents. A word is a maximal run
+  The menu's last source (`completion::Source`) is the words of the
+  open documents. A word is a maximal run
   of word chars (`class_of`, as `w` uses) of at least 3 chars not
   starting with a digit. Each document keeps a `WordSet` (its distinct
   words in one buffer with their counts, at most 50 000) built on a
@@ -1070,17 +917,14 @@ and wrapping are tested without a window.
   ago is offered at once; the candidates are those lines, the focused
   document, then the others, the last shown first, each word once, a
   word from another document showing that document's name as its
-  detail. A word equal to a server item's label or inserted text is
+  detail. A word equal to a database item's label or inserted text is
   left out, and so is the word under the cursor while it occurs once.
   The best 200 by the matcher's greedy score become items (`tx`, no
   documentation, no resolve); typing on filters those, a shorter word
-  picks them again. With a server words join the menu its answer opens
-  (an empty answer keeps them, an incomplete list asked again keeps
-  them); without one the same triggers open a menu of words at once,
-  with no request. Accepting a word replaces the word before the
-  cursor, at the other cursors as a server item does. With
-  `word-completion = false` nothing is indexed and the menu is the
-  server's alone. Measured (`querion-bench`, `popups`): 50 000 words for
+  picks them again. Accepting a word replaces the word before the
+  cursor, and at the other cursors as any item does. With
+  `word-completion = false` nothing is indexed and words are left
+  out. Measured (`querion-bench`, `popups`): 50 000 words for
   a two-char query 0.1–1.8 ms, the visible lines of a 160-row pane
   0.12 ms (0.33 ms with every row 400 chars full), a 100 000-line file
   indexed in 25 ms on a worker.
@@ -1107,94 +951,37 @@ and wrapping are tested without a window.
   `fo` (a label ending in `/`, filtered by the name) and `fi`, or their
   codicons with `icons`; dot entries only on a query starting with
   `.`. Accepting a folder inserts `name/` and lists it; a file inserts
-  its name, no escaping either way. On a path the menu holds no words;
-  a server asked there (`C-x`, its trigger characters) adds its items
-  after the path entries, whichever answers first. With
-  `path-completion = false` no directory is read. A list
-  marked incomplete is asked again on each typed word char, its rows
-  kept and filtered until the answer. Keys while the menu is open:
+  its name, no escaping either way. On a path the menu holds no words.
+  With `path-completion = false` no directory is read.
+- **Keys.** While the menu is open:
   `down` / `C-n`, `up` / `C-p` select (wrapping), `tab` accepts, `ret`
   accepts only after a row was chosen with a key (else it closes the
   menu and inserts the line break), `esc` closes it and leaves insert
   mode; other keys close or refilter it and do what they do. The
   cursor leaving the word (or path), leaving insert mode, an undo, a click or a
-  change from another view closes it. The selected item's detail and
-  documentation are asked with `completionItem/resolve` 100 ms after
-  the selection settles when it has none and the server resolves.
+  change from another view closes it.
 - **Database** (change [189](../plans/glyph/189-schema-completion.md),
   module `schema_complete`). In a document bound to a connection the
   menu offers the schema's names after path entries and before the
-  server's items, from the cache at once, at most 200
+  words, from the cache at once, at most 200
   ([database.md](database.md#schema-completion)); words repeating
   them are left out. A word char under the auto rules and `.` there
   open it as words do, with no request. A menu that finds nothing
   while the schema is read opens when it comes; an open one takes the
   new names.
-- **Late answers.** While a completion is asked or open, every
-  transaction from its view that edits only inside its word (typing,
-  `backspace`) is composed into a `ChangeSet` from the request's text
-  to the current one and the word start mapped through it; anything
-  else drops it. Item ranges are chars of the request's text, mapped
-  through that change set on accept.
+- **Typing on.** While the menu is open, every transaction from its
+  view that edits only inside its word (typing, `backspace`) maps the
+  word start through it; anything else closes the menu.
 - **Accept.** One transaction, in the insert's undo step: the item's
-  edit from its mapped start to the primary cursor (so chars typed
-  while the answer was on its way are replaced), else `insertText` or
-  the label over the word; the same at every other cursor whose text
-  before it equals the primary's replaced text (Helix); the additional
-  edits (imports) where they overlap none. Snippet text is made plain
-  (tabstops dropped, placeholders and variables by their default, a
-  choice by its first option, the cursor at `$0`, else at the end),
-  unless the `snippets` experiment is on (below).
-- **Snippets** (change [134](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/134-snippet-tabstops.md),
-  experiment `snippets`, module `snippet`). `snippet::parse` turns the
-  LSP snippet grammar into text with tabstops: each index has one or
-  more char ranges (its mirrors, in order) and maybe choice options;
-  the final stop (`$0`, else the end) comes last. A tabstop's text is
-  that of its first placeholder or choice; its other places mirror it,
-  and a mirror whose text cannot equal it (one nested in its own
-  placeholder) is dropped. Variables are read at the accept
-  (`Variables`): `TM_FILENAME`, `TM_FILENAME_BASE`, `TM_DIRECTORY`,
-  `TM_FILEPATH`, `TM_LINE_INDEX`, `TM_LINE_NUMBER`, `TM_CURRENT_LINE`,
-  `TM_CURRENT_WORD`, `TM_SELECTED_TEXT` (empty), `CLIPBOARD` (register
-  `+`), the `CURRENT_*` date and time fields in the local zone
-  (`jiff`), `UUID` (version 4). A known variable that is empty gives
-  its default; an unknown one its default, else a placeholder with its
-  name (numbered after the snippet's highest index). Transforms
-  (`${1/re/fmt/}`) insert their text untransformed, a transformed
-  tabstop as a mirror. `snippet::plain` (the experiment off) flattens
-  as before tabstops; a property test holds it to the old code. Each
-  copy's lines after the first start with the leading whitespace of
-  the line it is accepted on, and a tab of the snippet becomes the
-  document's indent unit. Accepting puts a copy at every cursor
-  `accept_edits` picks (variables and indentation per copy), then a
-  `SnippetSession` (one per window, in `WindowState`) selects the
-  lowest tabstop in every copy: one range per mirror, a placeholder
-  selected from its end back to its start so the cursor is where
-  typing goes. While those ranges are still selected, the first edit
-  replaces them: typing, `insert_newline`, `insert_tab`, the paste
-  commands and `insert_register` delete them first; `delete_char_backward` /
-  `_forward` delete them alone. A motion collapses the selection and
-  keeps the text. Every transaction maps the ranges (the active stop
-  and each copy grow with text inserted at their edges, the others do
-  not). `tab` / `S-tab` (the popup layer, after an open menu takes
-  `tab`) go to the next / previous stop; `tab` on the last one puts the
-  cursors at the final stop and ends the session; `exp_snippets_next`,
-  `_prev` and `_end` do the same from the keymap or the palette. The
-  session ends when the primary cursor leaves every copy, insert mode
-  is left, the focus leaves its view, an undo or redo runs, a change
-  from another view touches a tabstop, or another snippet is accepted
-  (it takes the place). A stop with choices opens the menu with them
-  (source `Choice`, in their order); accepting one replaces the stop's
-  text in every copy and leaves the cursors after it. `snippet_marks`
-  gives the UI the tabstop ranges, the final stop left out.
-- **Signature help** (insert mode). A server trigger character asks;
-  while shown, a retrigger character or any other edit asks again as a
-  retrigger. The box shows the active signature's label with the active
-  parameter (a string's first match, or offsets in code units of the
-  synced encoding), `n/m` with several, then the signature's and the
-  parameter's documentation. `A-n` / `A-p` step through signatures,
-  wrapping; `esc`, leaving insert mode or a null answer close it.
-  `signature_help` asks by hand (no default key).
+  inserted text, else its label, over the word from its start to the
+  primary cursor; the same at every other cursor whose text before it
+  equals the primary's replaced text (Helix). A function of the schema
+  inserts `name($0)`, snippet text made plain (`snippet::plain`:
+  tabstops dropped, placeholders and variables by their default, a
+  choice by its first option), the cursor at `$0`, else at the end.
+  Glyph's `snippets` experiment (tabstops, mirrors, choices) left in
+  change [002](../plans/changes/002-database-client-trim.md): nothing
+  gives snippets with more than `$0`.
 
 ## Mouse
 
@@ -1276,7 +1063,7 @@ row over each pane shows ([ui.md](ui.md#breadcrumbs)): `dirs`, the
 directories of the document's path, each with the directory it is,
 from the project root (none for a file in it), else from `~` under the
 home directory, else from `/`; `file`, the name (`[scratch]` without a
-path, `commit` for the commit message, a generated document's name);
+path, a generated document's name);
 `icon`, `FileIcon::for_name` of the path; `modified`, `read_only`; and
 `symbols`, the chain of `Crumb { name, kind }` whose ranges hold the
 view's primary cursor, outermost first: the innermost symbol holding
@@ -1294,22 +1081,17 @@ cursor.
   deleted is gone from the chain.
 - **Asking** (`queue_breadcrumb_symbols` in `take_requests`, only
   with `set_breadcrumbs(true)`, which the binary sets unless
-  `breadcrumbs = "off"`, and only for documents some view shows): the
-  server's `Request::DocumentSymbols` when it lists them, else
+  `breadcrumbs = "off"`, and only for documents some view shows):
   `Request::SyntaxSymbols` from the tree (none until it is parsed;
   [syntax.md](syntax.md#symbols)). Asked at once when never asked, or
-  after the server's features change (start, stop, restart) or a
-  reload from disk; after an edit when no edit came for 300 ms
+  after a reload from disk; after an edit when no edit came for 300 ms
   (`SYMBOLS_DEBOUNCE`, the editor's `deadline` / `tick`). Symbols the
   outline took for the text as it is count as asked. One request per
   document is out at a time; an answer for an older text is dropped
   and the text as it is asked for at once.
-- **Answers** route by `seq` (`document_symbols_result`,
-  `syntax_symbols_result`) to the document that asked before the
-  outline. An empty server answer for a document with a tree, or a
-  failed one, asks the tree, so a server still indexing (rust-analyzer
-  answers `[]` until loaded) does not blank the chain; the next refresh
-  asks the server again. An empty tree answer empties the chain.
+- **Answers** route by `seq` (`syntax_symbols_result`) to the
+  document that asked before the outline. An empty answer empties the
+  chain.
 - **Clicks** (`click_breadcrumb(view, part, now)`, [mouse](#mouse)):
   `BreadcrumbPart::Symbol(n)` opens the [outline](#pickers) with that
   symbol's name path selected; `File` the explorer in the file's
@@ -1471,13 +1253,9 @@ key bindings are in the [keymap](#keymap) section.
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_node_label` | Label each syntax node around the primary range; a label selects it with the expand history filled ([node labels](#node-labels)). Errors as `expand_selection` | |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
-| `open_diagnostic_docs` | Open the documentation link of the most severe diagnostic under the primary cursor that has one, else of the first on the cursor's line that has one, with `xdg-open` (`Request::OpenUrl`); only `http` and `https` links. Messages `opening <url>`, `no diagnostic here`, `this diagnostic has no docs link`, `not a web link: <url>`; the binary adds `xdg-open not found` and `xdg-open failed: <reason>` (change [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)) | |
-| `lsp_messages` | [The list of server messages](#server-messages) |
 | `copy_diagnostic` | Copy the most severe diagnostic under the primary cursor to `+`: its whole message, then ` (<source> <code>)` when it has them; message `copied diagnostic`, or `no diagnostic here` (change [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)) | |
-| `hover`, `completion`, `signature_help` | The hover popup at the primary cursor; ask for completion now; ask for signature help now (the last two in insert mode only; [popups](#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | |
-| `goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_implementation`, `goto_references` | Go to the symbol's definition and kin, or pick from its references ([navigation](#navigation-and-workspace-edits), change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)) | |
-| `rename_symbol`, `code_action` | Rename the symbol in every file; pick a code action (change 051) | |
-| `format`, `format_selections` | Format the document, or each range through the server ([formatting](#formatting), change 051) | |
+| `hover`, `completion` | The hover popup at the primary cursor; ask for completion now (insert mode only; [popups](#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | |
+| `format` | Format the document with its language's formatter ([formatting](#formatting)) | |
 | `surround_add`, `surround_delete`, `surround_replace` | Wait for a character (replace for two), then wrap each range in its pair, delete the pair around each range, or replace it with the second character's ([surround](#surround)) | delete, replace: the count-th pair |
 
 Split commands (change [039](../plans/glyph/039-splits.md),
@@ -1552,8 +1330,7 @@ most one label.
   the `Assigned` targets, the group shown and the place before an
   auto-jump), with the documents and versions they were found in;
   `Editor::jump_marks(view)` gives the UI each pair, its label and
-  whether it is a preview, nothing once a document changed. The git log
-  view has no targets. Changes [129](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/129-syntax-node-labels.md)
+  whether it is a preview, nothing once a document changed. Changes [129](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/129-syntax-node-labels.md)
   and [130](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/130-search-labels.md) reuse `LabelTarget`
   and `assign`.
 
@@ -1765,8 +1542,8 @@ multiple of the unit's width in display columns, counted from the line
 start with tabs stopping at multiples of the tab width and chars at
 their Unicode width; each cursor reaches its own stop. It is typing:
 refused on a read-only document, not sealed, so it joins the typing
-around it in one undo step. An open completion menu and a snippet
-session take `tab` first.
+around it in one undo step. An open completion menu takes `tab`
+first.
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after
@@ -1881,34 +1658,9 @@ returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
-left out of completion and the palette). Current: `exp_snippets_next`,
-`exp_snippets_prev`, `exp_snippets_end` (experiment `snippets`,
-[popups](#popups)).
-
-### Hex and ssh commands
-
-Experiments until change [197](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/197-hex-ssh-core.md),
-core since; a `keymap.toml` binding to an old `exp_` name is a warning.
-
-`hex_toggle` (`space t h`, change
-[072](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/072-hex-view.md)) reads the focused document's
-file again as its read-only hex dump, or from the dump back as text
-([files.md](files.md#reading-files)). Motions, search, selections, yank
-and the pickers work on a dump as on any read-only text.
-
-`ssh_connect` (`space O`) and `ssh_reconnect` (`space R`, change
-[076](../plans/glyph/076-ssh-remote.md),
-[remote.md](remote.md)): the first asks for an `ssh://` target
-(`PromptKind::SshTarget`, `ssh://` typed, `up`/`down` through its own
-history, `tab` completes the host,
-[remote.md](remote.md#host-completion)) and starts a Querion on it; the
-second lets a remote Querion whose connection was lost or failed connect
-again (`not connected over ssh` in a local Querion, `connected to <host>`
-while connected). In a remote Querion, `git_*` commands say `git is not
-available over ssh`, `global_search` and `:grep` `project search is
-not available over ssh`, and `format*` `formatting is not available
-over ssh`, before running; ssh's password, passphrase and host-key
-questions use git sync's question prompts.
+left out of completion and the palette). Current: none; Glyph's
+`snippets` experiment left in change
+[002](../plans/changes/002-database-client-trim.md).
 
 ### Database commands
 
@@ -1926,7 +1678,7 @@ questions use git sync's question prompts.
 marked in its document (`SqlMarks`, moved with every edit as
 diagnostics are), so a statement's error lands where it now is, or is
 dropped when an edit touched it; the error is a diagnostic of source
-`database` beside the servers' ones, gone once an edit touches its
+`database`, gone once an edit touches its
 statement or the console runs again.
 
 Change [191](../plans/glyph/191-database-export.md) adds
@@ -1938,21 +1690,19 @@ checked by `Request::DatabaseExportPath` and answered with
 messages stay out of the session messages
 ([database.md](database.md#export)).
 
-### Explorer, git and symbol commands
+### Explorer and symbol commands
 
 Experiments until change
 [112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md), core since,
 named as Helix names the same command, else without `exp_`. Every
-one has a default key since change
-[114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md): the explorer and
-symbols under `space`, git under `space g`, the git log's own
-commands in the `[git-log]` layer ([keymap](#keymap)); the keys are
-listed in [keymap.md](../keymap.md). The `:explorer-move`,
-`:explorer-copy`, `:explorer-delete`, `:explorer-new`
-([files.md](files.md#file-operations)), `:git-add` and
-`:git-unstage` ([git.md](git.md#status-picker)) lines have no key. A
-`keymap.toml` binding to an old `exp_` name is a warning (`no command
-named exp_git_status, ignored`) and the rest of the file applies.
+one has a default key under `space` since change
+[114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md), listed in
+[keymap.md](../keymap.md). The `:explorer-move`, `:explorer-copy`,
+`:explorer-delete` and `:explorer-new`
+([files.md](files.md#file-operations)) lines have no key. A
+`keymap.toml` binding to an `exp_` name no experiment has is a
+warning (`no command named exp_gone, ignored`) and the rest of the
+file applies.
 
 ## Dashboard
 
@@ -1986,9 +1736,7 @@ their code hiding it; this avoids that.
   name (`:qa`). Up
   to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
   as the project picker lists them (newest first, the current project
-  and roots gone at start left out, `~` for `$HOME`; remote ones by
-  their `ssh://` target, change
-  [177](../plans/glyph/177-recent-remote-projects.md)).
+  and roots gone at start left out, `~` for `$HOME`).
 - Keys: `dispatch_key` asks the dashboard after an open picker, prompt
   and popup, before the keymap, and only with no keys pending (so `f`
   after `space` is still `space f`). `j` / `down` / `tab` / `C-n` and
@@ -2104,17 +1852,8 @@ Change [022](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
 the `:` line, `Search(SearchKind)` for a [pattern](#search), `Quit {
 save }` for the quit question, `Recover` for the recovery offer,
 `SurroundTag(TagAction)` for the tag of a [surround](#surround),
-`Answer` and `Secret` for what git or ssh asks during a push, pull or
-fetch ([git.md](git.md#push-pull-and-fetch), change
-[069](../plans/glyph/069-git-sync.md)), `GitAbort` for whether to
-abort a merge, rebase, cherry-pick or revert
-([git.md](git.md#conflicts), change
-[071](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/071-git-conflicts.md)), `GitDetach { root, id }`
-for whether to detach `HEAD` at a git log row's commit
-([git.md](git.md#branches), change
-[199](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/199-git-log-switch.md)), `GitReword { repo, id
-}` for whether to rewrite a pushed commit ([git.md](git.md#reword),
-change [198](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/198-git-log-reword.md)), `DatabaseFile` and
+`Answer` and `Secret` for what ssh asks ([remote.md](remote.md#askpass)),
+`DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
 `DatabaseQuestion` before a dangerous statement and
 `DatabaseRollback(then)` before what would roll back an open
@@ -2144,8 +1883,10 @@ not used; the keys are fixed:
 
 **Paste** (change [179](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/179-prompt-paste.md)). Every
 prompt that takes text (`PromptKind::takes_text`: all but `Quit`,
-`Recover`, `FileQuestion`, `GitAbort`, `GitDetach`, `KeepPassword`,
-`ForgetPassword`) takes `C-v` / `C-V` and `C-r`,
+`Recover`, `FileQuestion`, the database's questions:
+`KeepPassword`, `ForgetPassword`, `BindOnly`, `KeepFormPassword`,
+`DiscardForm`, `RemoveConnection`, `DatabaseQuestion`,
+`DatabaseRollback`, `ExportReplace`) takes `C-v` / `C-V` and `C-r`,
 `Answer` and `Secret` too. `Prompt::insert_pasted` makes the text one
 line: one trailing line break is cut, every other break (`\r\n`, `\n`,
 lone `\r`) and tab becomes a space, other control characters are
@@ -2200,14 +1941,12 @@ unless the mode is insert.
 | `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On a window's last view with other windows open: close the window (change 115). On the last view of the last window: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
 | `quit-all` / `qa` | As `quit` on the last view of the last window, whatever the views and windows; closing the last window runs it (change 039); closing one of several closes only it (change 115) |
 | `write-quit` / `wq` | `write`, then as `quit`; `!` forces both |
-| `write-all` / `wa` | [Save every modified document](#navigation-and-workspace-edits) with a file; `!` sets `force` (change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)) |
+| `write-all` / `wa` | [Save every modified document](#formatting) with a file; `!` sets `force` (change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)) |
 | `format` / `fmt` | [Format](#formatting) the document (change 051) |
 | `log` | `Request::OpenLog` |
 | `profile` | `Request::ProfileReport`: the binary shows frame and job timings since the last report ([render.md](render.md#profiling), change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/029-profiling.md)) |
 | `recover` | `Request::ScanRecovery` (change [024](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
-| `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md)) |
-| `lsp-messages` | `lsp_messages`: the list of [server messages](#server-messages) (change [194](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/194-lsp-messages.md)) |
 | `config-reload` | `Request::ReloadConfig`: the binary reads the config files again and applies what changed ([config.md](config.md#reload), change [117](../plans/glyph/117-config-reload.md)) |
 | `theme` `[name]` | With a name `Request::SetTheme`: the binary uses that theme until the next config reload; without one the message `theme <name>` for `Editor::theme_name()` (change 117) |
 | `buffer-next` / `bn`, `buffer-previous` / `bp` | `buffer_next` / `buffer_previous` (change 046) |
@@ -2259,20 +1998,15 @@ do nothing.
   (change [038](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/038-command-palette.md)), `Jumps`,
   `Marks` (change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md)) or
   `Projects` (change [052](../plans/glyph/052-recent-projects.md)),
-  `Locations { title }` or `CodeActions` (change
-  [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md), with `Target::Action
-  { seq, index, disabled }`), `Refs { filter }` ([git log](#git-log))
-  or `GitStatus { root }` (change
-  [067](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/067-git-status-picker.md),
-  [git.md](git.md#status-picker)), `Symbols { document }` and
-  `WorkspaceSymbols { document }` (change
+  `Symbols { document }` (change
   [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), below, with
-  `Target::Symbol { symbol, spot }`), `Grep { root, options, frozen }`,
-  `Line { document }` and `Prefixes` (change
+  `Target::Symbol { symbol, spot }`), `Line { document }` and
+  `Prefixes` (change
   [082](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/082-picker-grep-and-prefixes.md), below, with
-  `Target::Prefix`), `ServerMessages` ([server
-  messages](#server-messages)) and `Passwords`
-  ([database.md](database.md#passwords), `Target::Password`).
+  `Target::Prefix`), `Passwords`
+  ([database.md](database.md#passwords), `Target::Password`), and the
+  database's `ExportFormat`, `Connections`, `Bind`, `Containers` and
+  `ConnectionForm` ([database.md](database.md)).
   `Item { cells, target, bonus }` (change
   [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
@@ -2283,18 +2017,14 @@ do nothing.
 - **Cells** (change 081, `picker/item.rs`). A row is `cells: Box<[Cell
   { text, style, matched }]>`, `CellStyle` `Normal`, `Dim` (status text
   color), `Modified` (`warning`), `Error`, `Warning`, `Info`, `Hint`,
-  `Mark`, `Dir` (`explorer-dir`), and since change 067 `Added`
-  (`diff-added`), `Changed` (`diff-changed`) and `Deleted`
-  (`diff-deleted`), and since change 079 `Kind { kind, dim }` (a symbol
-  kind's icon or tag), `Fold { open }`, `Folded` and `Struck`, and
-  since change 113 `Git(GitMark)` (an explorer entry's git icon or
-  letter), and since change
+  `Mark`, `Dir` (`explorer-dir`), and since change 079 `Kind { kind,
+  dim }` (a symbol kind's icon or tag), `Fold { open }`, `Folded` and
+  `Struck`, and since change
   [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md) `File(FileIcon)` (a
   file's type icon or a directory's folder with icons on, its text
   `▸` for a directory and empty for a file with icons off;
-  `Cell::file_icon(name)`, `Cell::icon(icon)`) ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
-  char ranges drawn in `picker-match` whatever the query (grep's
-  matched range), empty for every other kind. Each kind has fixed columns (`PickerKind::columns()`, `Column
+  `Cell::file_icon(name)`, `Cell::icon(icon)`) ([ui.md](ui.md#picker)),
+  and since change 202 `Guides { context }`. Each kind has fixed columns (`PickerKind::columns()`, `Column
   { max, cut, fill, align, inline, icon, name }`, `name` since change
   082 for field filters, below; `icon` since change 160 for the
   `File` cell's column (`Column::icon()`); an `inline` column's cell counts
@@ -2307,24 +2037,18 @@ do nothing.
   width with two spaces between, a column without `max` (a path)
   shrinks when they do not fit, the `fill` column takes the rest and
   is not shown without room. Since change 160 the rows naming a file
-  start with an icon column (not matched): files, buffers, jumps,
-  locations and grep first, marks after the letter, changed files
-  after the two letters. Rows per kind: files and projects one
+  start with an icon column (not matched): files, buffers and jumps
+  first, marks after the letter. Rows per kind: files and projects one
   path (cut left); buffers the name (cut left), `[+]` when modified,
   `E<n>` and `W<n>` counts of its error and warning diagnostics (at
   opening, empty when none); commands name (at most 32), keys (`Dim`, at
-  most 24) and doc (`Dim`, fill); jumps and locations
-  `<name>:<line>:<col>` and the line's text (`Dim`, fill, both
-  matched); marks the letter (`Mark`, not matched) before them; code
-  actions the title and `disabled: <reason>` (`Dim`); changed files
-  the index and work tree letters (at most one cell each, not matched)
-  and the path (cut left); grep the path (cut left), `<line>:<col>`
-  (`Dim`, at most 12) and the line's text (fill), path and text
-  matched; go to line one cell; prefixes the char (`Mark`), the
+  most 24) and doc (`Dim`, fill); jumps `<name>:<line>:<col>` and the
+  line's text (`Dim`, fill, both matched); marks the letter (`Mark`,
+  not matched) before them; go to line one cell; prefixes the char (`Mark`), the
   picker's name (at most 20) and what it opens (`Dim`).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
-  worker): `nucleo_matcher` with path bonuses for files, projects and
-  changed files, the default
+  worker): `nucleo_matcher` with path bonuses for files and projects,
+  the default
   config for the other kinds; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
   case and smart normalization. Every item is scored; the best
@@ -2351,8 +2075,7 @@ do nothing.
   Since change 082 a query's `%<column>:<text>` words are scored
   against that one cell (field filters, below), the other
   words against the haystack, the scores added; a file query's `\`
-  before a prefix char is dropped. A live kind (grep while searching)
-  is not ranked: its rows are the search's, in its order.
+  before a prefix char is dropped.
 - **Generations.** Editing the query, and items arriving while the
   query is not empty, raise the picker's generation. `take_requests`
   queues one `Request::RankPicker { picker, generation, query, kind,
@@ -2400,13 +2123,9 @@ do nothing.
 - **Projects** (`project_picker`, `space o`, change
   [052](../plans/glyph/052-recent-projects.md)). The recent projects
   ([files.md](files.md#sessions)) newest first, without the current
-  project (`Editor::current_project_at`: root, and authority in a
-  remote Querion) and without local ones whose directory was gone when
-  the list was read; label the root, `~` for `$HOME` given by
-  `Editor::set_home`. Projects on ssh hosts (change
-  [177](../plans/glyph/177-recent-remote-projects.md)) are labelled
-  with their `ssh://` target after the remote icon, and open as a new
-  Querion on that target for `ret` and `C-o` alike ([remote.md](remote.md#recent-remote-projects)).
+  project (`Editor::current_project_at`) and without those whose
+  directory was gone when the list was read; label the root, `~` for
+  `$HOME` given by `Editor::set_home`.
   `ret` closes the picker and queues
   `Request::OpenProject { project, how: ProjectOpen::Switch }`, `C-o`
   (hint `new window`, `ActionId::NewWindow`) the same with
@@ -2436,20 +2155,15 @@ do nothing.
   starts (`project::take_activation_token`, winit's
   `reset_activation_token_env`) and opens its window with it
   (`with_activation_token`), so a launcher's or a parent Querion's token
-  focuses the window and is not handed to language servers or later
-  children.
+  focuses the window and is not handed to later children.
 - **Symbols** (`symbol_picker`, `space s`, change
   [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), module
   `querion_editor::symbols`). The outline of the focused document as a
-  tree. Its symbols come from the document's language server when it
-  lists `documentSymbolProvider` (`Request::DocumentSymbols { document,
-  seq }`, the pending changes sent first), else from its Tree-sitter
-  tree (`Request::SyntaxSymbols { document, seq, grammar, tree, text }`,
-  [syntax.md](syntax.md#symbols)): without a server, before it is
-  ready, without the capability, or when its request fails. Neither:
-  `no symbols for this file`; an empty answer: `no symbols found`.
-  Answers (`Editor::document_symbols_result(seq, result)`,
-  `syntax_symbols_result(seq, symbols)`) are taken when their seq is
+  tree. Its symbols come from its Tree-sitter tree
+  (`Request::SyntaxSymbols { document, seq, grammar, tree, text }`,
+  [syntax.md](syntax.md#symbols)); without one `no symbols for this
+  file`, an empty answer `no symbols found`. Answers
+  (`Editor::syntax_symbols_result(seq, symbols)`) are taken when their seq is
   the one asked last, the outline is still open and the document's
   version is the one asked on. The picker holds an `Outline` (the
   symbols; folds by name path) on the shared picker tree
@@ -2458,11 +2172,9 @@ do nothing.
   order with parent, depth and subtree end, which are folded, the rows
   shown for a query with context rows and the best match, the guides
   and fold markers; the `Folds` trait folds by the owner's keys); its
-  items are those rows, built again on every query or fold change. The
-  git status picker's tree ([git.md](git.md#status-picker)), also the
-  commit files picker's ([git.md](git.md#commit-files), change
-  [207](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/207-commit-files-tree.md)), is the other
-  user, so they fold, search and skip context rows alike; the
+  items are those rows, built again on every query or fold change.
+  Glyph's git status and commit files trees, its other users, left in
+  change [002](../plans/changes/002-database-client-trim.md). The
   picker keeps a tree's marks by target, those folded away or not
   matched kept and counted. Until the symbols land the
   list is loading (`walking`, [ui.md](ui.md#loader)). The selection starts on the innermost
@@ -2473,10 +2185,9 @@ do nothing.
     `│ ` `├╴` `└╴`),
     fold marker `▾` (children shown) or `▸` (folded), the kind's tag
     (`symbols::kind_tag`, two letters, `??` unknown; drawn as its
-    icon), the name, ` …` on a folded row, the detail (the server's
-    `detail` or the tree's header text, its first line folded, at most
-    120 chars) and the one-based line of the name; a deprecated name is
-    `Struck`.
+    icon), the name, ` …` on a folded row, the detail (the tree's
+    header text, its first line folded, at most 120 chars) and the
+    one-based line of the name; a deprecated name is `Struck`.
   - **Query**: empty, the tree with folds. Otherwise every symbol whose
     name matches (`nucleo`, fzf atoms, smart case) and passes the kind
     filter, with each ancestor as a context row (name and icon dim,
@@ -2513,87 +2224,14 @@ do nothing.
     again, with the query and the selection by name path.
   - **From the breadcrumbs' symbols** (change
     [140](../plans/glyph/140-breadcrumbs.md)): when the document's
-    [symbol cache](#breadcrumbs) is of its version and from the source
-    the outline would ask, the outline (and its resume) fills from it
-    at once with no request; otherwise it asks as above. Every answer
-    the outline takes for the text as it is is kept in the cache too,
-    but an empty server answer for a document with a tree.
-- **Workspace symbols** (`workspace_symbol_picker`, `space S`, change 079). Needs a
-  server with `workspaceSymbolProvider` for the focused document (else
-  its servers' state, `no language server for this file` or `the
-  language server has no workspace symbols`). Opens with `Request::WorkspaceSymbols { document,
-  seq, query }` for the empty query; a query typed since the one asked
-  is asked once typing pauses 60 ms (`WORKSPACE_PAUSE`, the editor's
-  `deadline` / `tick`), the server's older request cancelled by its
-  slot. `Editor::workspace_symbols_result(seq, rows)` takes an answer
-  newer than the one shown, its `WorkspaceSymbolRow { name, kind,
-  deprecated, container, location }`s becoming rows: the kind's tag,
-  the name (the one matched cell, ranked locally), the container
-  (`Dim`) and `<path>:<line>` (`Dim`, right-aligned, path relative to
-  the working directory), targets `Target::Spot`. The preview pane
-  shows the place; `ret` pushes a jump and goes there, opening a
-  closed file. Resume searches the query again.
-- **Live sources** (change
-  [082](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/082-picker-grep-and-prefixes.md),
-  `picker/source.rs`). `PickerKind::source()` is `Static` (items given
-  once), `Streamed` (chunks appended: files, changed files, symbols,
-  frozen grep) or `Live { debounce }` (grep while searching: items
-  asked for again per query). In a live kind a query edit sets the
-  search due `debounce` later, again from each edit; the editor's
-  `deadline` / `tick` start it once due (`Picker::start_search`), which
-  raises the picker's search number, so answers of older searches are
-  dropped. The rows shown stay until the new search's first answer
-  replaces them (`replace_on_next_chunk`), selection and marks put back
-  by target; the list is loading (a spinner after the count) while a
-  search is due or running. The
-  query typed back to the one asked last searches nothing.
-- **Grep** (`global_search`, `space /`, palette, `:grep [text]` with the
-  text as query, change 082, `querion_editor::grep`). `PickerKind::Grep
-  { root, options, frozen }` over the project root, live with an 80 ms
-  pause (`GREP_PAUSE`). Each search is `Request::Grep { picker,
-  search, root, pattern, options, documents }`
-  ([concurrency.md](concurrency.md)); `documents` are the modified open
-  documents with a path, searched in their rope, so unsaved text is what
-  is found; scratch documents are not searched. An empty query asks
-  nothing, shows no rows and sends `Request::CancelGrep`, as freezing
-  and closing do.
-  - **Options** (`GrepOptions { regex, case, word }`): the query is
-    literal text with smart case by default; `A-r` toggles regex (the
-    `regex` crate syntax `/` uses), `A-c` case sensitive, `A-w` whole
-    word, each searching again at once. The options are kept for the
-    next grep while Querion runs. The title is `Grep .* Aa ab`, each tag
-    in `picker-match` when on, in the status text color when off. A
-    pattern that does not parse shows the error's last line in place of
-    the count and keeps the rows.
-  - **Answers** (`Editor::grep_result(picker, search, answer)`): taken
-    when `picker` is the open grep picker and `search` its newest.
-    `GrepAnswer::Matches { matches, done, capped }` appends rows as
-    found; once `done` they are sorted by path, then line and column,
-    the selection kept on its row. `GrepAnswer::Failed(message)` keeps
-    the rows and shows the message. The count reads `<matches> in
-    <files> files` (`file` for one), `+` after the matches when the
-    search stopped at `GREP_CAP` (10 000).
-  - **Rows**: the path relative to the root, `<line>:<col>` one-based,
-    the line from its first non-blank char, the match as the cell's
-    `hits`; a line over 300 chars shows 300 from 100 before the match,
-    after `…`. Targets are spots: in the open document of the path
-    when there is one, else `Where::Closed` with the match selected
-    when its char in the file is known (files read whole, up to 64 MiB).
-  - **Actions and preview**: `ret` goes to the match pushing a jump,
-    `C-v` / `C-s` in splits, marks open several, `C-q` sends the marked
-    or shown rows to Locations ([panels](#panels)). The preview shows
-    the file at the match with its range on `search-hit`: an open
-    document from its rope, a closed file through `Preview::File {
-    path, line, range }` (the range marked when it lies on `line`).
-  - **Freeze**: `A-f` with a query keeps the rows (sorted when the
-    search still ran, which is stopped), moves the search text to the
-    title (`Grep "fn rank"`) and empties the query, which then fuzzy
-    ranks the rows on path and text (`Streamed`, options keys off).
-    `A-f` again goes back to the live search with the text as query.
-  - **Resume and history**: `space .` opens grep with its options and
-    query and searches again (the frozen text when frozen, staying
-    frozen). The query history keeps grep's search text, frozen or not,
-    under `grep`, apart from the file queries.
+    [symbol cache](#breadcrumbs) is of its version, the outline (and
+    its resume) fills from it at once with no request; otherwise it
+    asks as above. Every answer the outline takes for the text as it
+    is is kept in the cache too.
+- **Sources** (`picker/source.rs`). `PickerKind::source()` is
+  `Static` (items given once) or `Streamed` (chunks appended: files,
+  symbols). Glyph's `Live` source, grep's, left in change
+  [002](../plans/changes/002-database-client-trim.md).
 - **Go to line** (`:` prefix, change 082). `PickerKind::Line {
   document }` on the focused document: the query `<line>`,
   `<line>:<col>` or `<line>,<col>` (one-based, the line clamped to the
@@ -2609,19 +2247,23 @@ do nothing.
   the start of a prefixed picker's query switches back to files with
   the query kept. `\` first finds a file whose name starts with a
   prefix char (`\>name`). The prefixes: `>` the command palette (no
-  count or register), `/` grep, `:` go to line, `@` the outline and
-  `#` workspace symbols, `?` the list of them
-  (`PickerKind::Prefixes`), where `ret` switches
-  as typing the prefix would. Resume keeps the prefix.
+  count or register), `:` go to line, `@` the outline, `?` the list
+  of them (`PickerKind::Prefixes`), where `ret` switches
+  as typing the prefix would. Resume keeps the prefix. Glyph's `/`
+  grep and `#` workspace symbols left in change
+  [002](../plans/changes/002-database-client-trim.md).
 - **Field filters** (change 082, `picker/filter.rs`). In every picker
   a query word `%<column>:<text>` matches `<text>` (fzf atoms: `'`,
   `^`, `$`) against that column's cell alone, matched cell or not, its
   chars marked; `!%<column>:<text>` drops the rows it matches; `\%`
-  keeps a plain word. Columns: files, projects, buffers and changed
-  files `path`; commands `name`, `keys`, `doc`; jumps, locations and
-  grep `path`, `text`; marks `letter`, `path`, `text`; branches and
-  tags, remotes and symbols `name`; workspace symbols `name`, `path`;
-  code actions `title`; prefixes `name`, `doc`; go to line none. A word naming no column of the kind matches
+  keeps a plain word. Columns: files, projects and buffers `path`;
+  commands `name`, `keys`, `doc`; jumps `path`, `text`; marks
+  `letter`, `path`, `text`; symbols `name`; prefixes `name`, `doc`;
+  passwords `name`, `engine`, `server`; containers `container`,
+  `engine`, `image`, `health`, `context`; export formats `format`,
+  `written as`; connections and bind `name`, `engine`, `server`,
+  `state` (`projects` too when all are listed); the connection form
+  `field`, `value`, `problem`; go to line none. A word naming no column of the kind matches
   nothing, and the count starts `unknown column %<name>, columns:
   <names> · `. A word without its `:` yet does not narrow the next
   ranking, since a longer name may follow.
@@ -2665,17 +2307,15 @@ do nothing.
 | Files | open (many) | open in splits (many) | — |
 | Buffers | show (many) | show in splits (many) | `A-d` close, `A-w` save (many) |
 | Commands | run | — | — |
-| Jumps | go to | go to in a split | `A-d` remove (many) |
-| Marks | go to | go to in a split | `A-d` delete (many) |
+| Jumps | go to | go to in a split | `C-q` to Locations (many), `A-d` remove (many) |
+| Marks | go to | go to in a split | `C-q` to Locations (many), `A-d` delete (many) |
 | Projects | switch to it | — | `C-o` new window, `A-d` forget |
-| Locations | go to | go to in splits (many) | `A-J` / `A-K` file (kind keys, not actions) |
-| Code actions | apply | — | — |
-| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many); `A-j` / `A-k` group, `A-J` / `A-K` file (kind keys, not actions) |
 | Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
-| Workspace symbols | go to | go to in a split | — |
-| Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze, `A-J` / `A-K` file (grep keys, not actions) |
 | Go to line | go to | — | — |
 | Prefixes | switch to the prefix's picker | — | — |
+| Passwords | forget | — | — |
+| Containers | connect | — | — |
+| Export formats | export | — | — |
 | Connections | connect, open the console, attach, edit or remove, as picked | — | `A-o` all / the project's, `A-b` bind, `A-n` add, `A-e` edit, `A-d` remove (change [196](../plans/glyph/196-project-connections.md)) |
 | Bind | bind / unbind | — | — |
 | Connection form | change the field | — | `A-s` save, `A-t` test, `A-k` password, `A-u` URL, `A-v` `.env` ([database.md](database.md#the-connection-form)) |
@@ -2703,8 +2343,9 @@ do nothing.
 - **Preview** (change 081, `picker/preview.rs`). `Editor::
   picker_preview()` is the selected row's `PreviewPane { title, body }`
   while the preview is on (`picker-preview`, toggled by `A-p` for the
-  run) and the kind has previews (all but projects, code actions,
-  branches and tags, and remotes). An open document (buffers, and paths
+  run) and the kind has previews (all but projects, prefixes and the
+  database pickers: passwords, containers, connections, bind and the
+  connection form). An open document (buffers, and paths
   and spots whose document is open) is read from its rope with its
   syntax, so unsaved text shows, at the spot's line with its primary
   range, else at the line of the focused view's cursor when it shows
@@ -2721,14 +2362,11 @@ do nothing.
   picker, generation and path are the ones awaited, and a stopped
   parse leaves it plain. Coming back to a kept plain entry that wants
   colors and is not awaited asks `Request::PreviewColors { picker,
-  generation, path, grammar, text }` with a new generation. A changed
-  file previews its diff (`Preview::Diff`, [git.md](git.md#status-picker)),
-  asked as `Request::PreviewDiff` through the same generation and cache.
+  generation, path, grammar, text }` with a new generation.
   Commands preview
-  their doc, then `keys: <keys>`. Since change 082 a grep or go-to-line
-  row previews its place, a closed file with the match's range. The body is `Text { text, syntax,
-  top, line, range, diff }` with `line` a third from the top (a diff's
-  first hunk), `Plain`,
+  their doc, then `keys: <keys>`. Since change 082 a go-to-line
+  row previews its place. The body is `Text { text, syntax,
+  top, line, range }` with `line` a third from the top, `Plain`,
   `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a
   line, `S-pageup` / `S-pagedown` its height, kept on the text's lines;
   a new selection resets the scroll.
@@ -2737,15 +2375,11 @@ do nothing.
   `picker_resume` (`space .`, `:picker-resume`) opens it again: files
   are listed again with the kept list shown until the first chunk
   replaces it; buffers, jumps, marks, projects and commands are built
-  again; locations come back as they were (the server is not asked);
-  changed files read `git status` again with the kept rows shown until
-  it answers.
-  Grep searches again, go to line and the prefix list are built again,
+  again; the outline asks for its symbols again (above).
+  Go to line and the prefix list are built again,
   and a picker a prefix opened keeps its prefix (change 082).
   The selection and the marks are put back by target, as the items
-  arrive, the selection only while the user has not moved. Code
-  actions are not resumed (`nothing to resume`, as with nothing
-  closed), since their edits are for the text they were asked for.
+  arrive, the selection only while the user has not moved.
   Kept for the run only.
 - **Query history** (change 081). Accepting a row (`ret`, `C-v`, `C-s`)
   with a non-empty query records it for the kind (`PickerKind::name()`),
@@ -2769,10 +2403,7 @@ do nothing.
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
 | `A-p` | Preview on / off for the run |
-| `A-h` `A-l`, `A-H` `A-L` | Outline and git status: fold / unfold the selected row, fold / unfold all |
-| `A-j` `A-k` | Git status only: next / previous group, wrapping, onto its header (with a query its first match) at the top of the list (change [201](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/201-git-status-groups.md)) |
-| `A-J` `A-K` | Git status, commit files, grep and Locations: next / previous file, wrapping. In the trees the next / previous file row, skipping group headers, folders and context rows, kept in view as `down`; in grep and Locations the first row of the next run of rows of one file, or of the run before the selected row's, at the top of the list as far as it allows (`KeyResult::File`: the editor tells rows' files apart, an open document by its path) (change [234](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/234-picker-next-file.md)) |
-| `A-r` `A-c` `A-w`, `A-f` | Grep only: regex, case sensitive, whole word on / off; freeze / search again |
+| `A-h` `A-l`, `A-H` `A-L` | Outline: fold / unfold the selected row, fold / unfold all |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
@@ -2811,32 +2442,10 @@ being a picker kind.
   (`CellStyle::File(FileIcon::for_name(name, is_dir))`, change 160:
   folder or file type icon with icons, `▸` on a directory and nothing
   on a file without; the deep search's rows too), the name (directories in `explorer-dir`), `→
-  target` dimmed for a symlink, the git state, `●` open or `●+`
+  target` dimmed for a symlink, `●` open or `●+`
   modified, `E<n>` `W<n>` diagnostics. On a directory the marks are
   rolled up from the open documents below it, computed once per
   listing.
-- Git state (change [113](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/113-explorer-git-status.md),
-  `explorer_git.rs`): `Request::ExplorerGitStatus { explorer,
-  generation, dir }` reads `git status` of the repository holding the
-  directory; `Editor::explorer_git_status` takes the answer (the
-  repository and its status, `None` outside one or when the read
-  failed) unless the explorer closed or a newer read was asked, and
-  fills the rows' git cells in place, selection, scroll and filter
-  kept. Rows are listed at once without marks. `GitMarks` holds a
-  `GitMark` per path: a file's own (conflicted → `Conflict`,
-  untracked → `Untracked`, a `D` on either side → `Deleted`, index `A`
-  → `Added`, `R` or `C` → `Renamed`, else `Changed`), a directory the
-  strongest of the files under it (conflict > deleted > changed =
-  renamed > added > untracked, a rename counting as a change), deleted
-  files included. The name takes the state's style (`Changed`,
-  `Added`, `Dim`, `Deleted`). Read again on opening, on a move to a
-  directory outside the repository shown (or with none shown; the old
-  marks dropped), after an explorer file operation, after a save in
-  the repository, on focus gained and on a change in its git dir
-  (`refresh_explorer_git`; [git.md](git.md#watcher)). No repository, a
-  missing `git` or a failed read show no marks and no message. Out of
-  scope: rows for deleted files, nested repositories and submodules,
-  an ignored mark, staged versus unstaged.
 - Listings are tagged with a generation; an older one is dropped. A
   listing asked again (`refresh_explorer`: window focus, a save into
   the directory, `.`) keeps the rows until its first answer, then the
@@ -2923,113 +2532,27 @@ being a picker kind.
 Mouse as the picker's: a click selects, a double click is `ret`, the
 wheel scrolls the list or the preview, a click outside closes.
 
-## Git log
+## Generated documents
 
-Change [059](../plans/glyph/059-git-log-view.md), module
-`querion_editor::git_log` and the binary's
-`git_log.rs`. The log is a **generated document**: `Document::generated`
-holds its name (`git log`, `git log: <ref>` while filtered), which
-`Document::name`, the tab bar and the status line show; it has no
-path, is `ReadOnly::Generated` (edits, undo and `:write` refuse with
-`the file is read-only: generated`), keeps no undo history (each
-batch resets `History` and marks the text saved, so it is never
-modified), is not written to sessions (views on documents without a
-path are dropped) or recovery (only modified, writable documents
-are), stays a tab when no view shows it, and closes like any document;
-closing it stops its load (`Request::GitLogStop`). Motions, `/`
-search, selections, mouse, scrolling and splits work unchanged.
+A **generated document** is text Querion makes: a result grid (change
+[184](../plans/glyph/184-result-grid.md),
+[database.md](database.md#result-grid)) is one. `Document::generated`
+holds its name, which `Document::name`, the tab bar and the status line
+show; it has no path, is `ReadOnly::Generated` (edits, undo and
+`:write` refuse with `the file is read-only: generated`), keeps no undo
+history (`append_generated` and `replace_generated` reset `History` and
+mark the text saved, so it is never modified), is not written to
+sessions (views on documents without a path are dropped) or recovery
+(only modified, writable documents are), stays a tab when no view
+shows it, and closes like any document. Motions, `/` search,
+selections, mouse, scrolling and splits work unchanged.
 
-- **Text.** One line per commit, line `n` row `n`, no final line
-  break: `<refs> <subject>` (refs by short name, `HEAD`'s branch
-  first as `git log` prints them), then two spaces and the author cut
-  to 20 chars, the date (`5 min`, `3 h`, `2 d` up to 30 days, then the
-  UTC date `2026-10-02`) and the short hash. Refs and subject are
-  padded, and cut with `…`, so the right columns end at the widest
-  view's width on the log; below 24 chars for them lines are not
-  padded. `fit_git_log` pads the whole text again when that width
-  changes (from `set_view_size`), cursors keeping line and column.
-  Dates are relative to the load's time and age until the next load.
-  `LineInfo` keeps each line's ref ranges and where the author column
-  starts, for the badges and the dim right columns.
-- **Loading.** `git_log` shows the log if open, else asks
-  `Request::GitLogLoad` with `LogStart::Discover` (the focused
-  document's path, else the working directory) and a `SharedGraph`
-  (the load's `querion_git::Graph` behind a mutex: the job pushes into
-  it, the editor asks it for ancestries). Batches come through
-  `git_log_batch(load, LogBatch)`; one of an older load is dropped.
-  The first batch of the first load opens the document in the focused
-  view; the first batch of a reload replaces the text, each view
-  keeping the commit it was on, else going to the first row; the
-  commit the log was left on without a view is kept too.
-  `take_requests` asks `Request::GitLogMore` once (until the batch
-  comes) when a view on the log has its primary cursor or its bottom
-  within `LOG_AHEAD` (1 000) rows of the end, or a jump waits.
-  `git_log_failed` shows the job's message (`not a git repository`,
-  `git not found`, `git log failed: <first stderr line>`); a log not
-  shown yet is dropped.
-- **Highlight.** `git_log_highlight(view)`: `Graph::ancestors` of the
-  primary cursor's row, cached per row and row count.
-- **Refresh.** `git_log_refresh`, focus gained and a change the
-  git-dir watcher reports for the log's repository call
-  `refresh_git_log`: `Request::GitLogRefs` with `RefsFor::Refresh`;
-  when the refs or `HEAD` differ from the load's (`RefsState`), the log
-  loads again with its ref and order.
-- **Ref picker.** `git_log_branches` (`RefsFor::Picker { filter:
-  false }`) and `git_log_filter` (`filter: true`) open the log if
-  needed, read the refs and open `PickerKind::Refs { filter }`: cells
-  `*` on the current branch (`Mark`), the kind (`branch`, `remote`,
-  `tag`, `Dim`), the name (matched, cut left) and `↑a ↓b` against the
-  upstream (`Dim`); the current branch first, then newest first; the
-  filter picker starts with `all refs` (`Target::AllRefs`). Only `ret`
-  acts (no marks, so `tab` moves; no preview); queries are kept as
-  `refs`; a resume lists the refs again. Jump: the cursor goes to the
-  ref's commit (`Target::Ref`, an annotated tag peeled), a jump pushed;
-  while it is not loaded, batches are asked for until it comes,
-  the loader says `loading history` ([ui.md](ui.md#loader)), `Esc`
-  stops it (`stopped loading`), and a log ending without it says
-  `<ref> is not in the log`. Filter: loads again over that ref, or over
-  every ref.
-- **Details.** `git_log_details` asks `Request::GitLogShow` for the
-  commit under the cursor; the answer opens the hover popup at the
-  row's subject when the cursor is still on that commit: full hash,
-  parents, author with mail, local date, message, then up to 50 changed
-  files `+a −d path` and `and N more`. It closes as hover does.
-- **Copy and order.** `git_log_copy_hash` copies the full hash of
-  the commit under each selection's cursor, one per line, to `+`
-  (`copied <hash7>`, `copied N hashes`); `git_log_order` switches
-  between topological and date order and loads again.
-- **Switch** (change [199](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/199-git-log-switch.md)):
-  `git_log_switch` switches to the refs of the commit under the
-  primary cursor ([git.md](git.md#branches)), its `Head` refs and
-  remote `HEAD`s left out.
-- **Files** (change [200](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/200-git-log-commit-files.md)):
-  `git_log_files` opens a picker of the files the commit under the
-  primary cursor changed against its first parent; `ret` opens one as
-  a generated read-only document `<path> @ <hash7>`, as it was in that
-  commit, its changes marked against the parent
-  ([git.md](git.md#commit-files)).
-- **Reword** (change [198](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/198-git-log-reword.md)):
-  `git_log_reword` opens the message of the commit under the primary
-  cursor; saving it rewrites the commit and those after it
-  ([git.md](git.md#reword)). Cursors on rewritten commits, and where
-  the log was left without a view, go to the new ones, whether the log
-  was loaded again before or after the outcome came.
-- **Keys** (change [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)):
-  the `[git-log]` layer ([keymap](#keymap)) binds `ret` details, `y`
-  copy hash, `r` refresh, `p` / `P` ref picker to go to / to filter,
-  `o` order, `c` switch (change 199), `d` files (change 200), `R`
-  reword (change 198); keys that only edit text otherwise, which the read-only log refuses anyway
-  ([keymap.md](../keymap.md#git-log-git-log)).
-- Commands outside an open log say `the git log is not open`; details,
-  copying, switching, files and rewording outside its view `not in the
-  git log`.
-
-A result grid (change [184](../plans/glyph/184-result-grid.md),
-[database.md](database.md#result-grid)) is a generated document of the
-same kind: one line per row, no soft wrap, pages appended as the log
-appends batches, its own key layer `[database-grid]` looked up as
-`[git-log]` (`KeyLayer::Grid`), and a width change laying the text out
-again with each cursor kept on its cell.
+A grid has one line per row and no soft wrap; pages are appended as
+they come, its own key layer `[database-grid]` is looked up before the
+mode's keys (`KeyLayer::Grid`), and a width change lays the text out
+again with each cursor kept on its cell. Glyph's git log, the first
+generated document, left in change
+[002](../plans/changes/002-database-client-trim.md).
 
 ## Search
 
@@ -3180,19 +2703,23 @@ panel`). A text command run by name from a panel (the palette) returns
 focus to the view first. `Keymap::lookup_panel` and `panel_bindings`
 read it; `Keymap::len` does not count it.
 
-**Git log keys** (change
-[114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)). A `[git-log]` table
-binds keys of the git log: while the focused view shows the log
-document in normal or select mode, `Pending::feed` looks the pending
-keys up in it first (`Keymap::lookup_git_log`) and, when it has
+**Result grid and schema tree keys** (change
+[114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)'s
+`[git-log]` layer, which Glyph's git log used, left in change
+[002](../plans/changes/002-database-client-trim.md)). A
+`[database-grid]` table binds keys of a result grid: while the focused
+view shows a grid in normal or select mode, `Pending::feed` looks the
+pending keys up in it first (`KeyLayer::Grid`) and, when it has
 neither a command nor a longer sequence for them, in the mode's map.
-So a `[git-log]` key hides a longer mode binding starting with it
-there, as `[panel]` does; keys it leaves free (`j`, `space f`) keep
-working. Any registered command may be bound; the digit and `"`
-checks apply (`5 is the count prefix in the git log`). The count and
-register prefixes work as in the mode. `git_log_bindings` reads it;
-the palette lists its keys after a command's mode keys, marked
-`(git log)`; `Keymap::len` does not count it.
+So a grid key hides a longer mode binding starting with it there, as
+`[panel]` does; keys it leaves free (`j`, `space f`) keep working.
+`[database-tree]` does the same before the `[panel]` keys while the
+Database panel is focused. Any registered command may be bound; the
+digit and `"` checks apply (`5 is the count prefix in the result
+grid`). The count and register prefixes work as in the mode.
+`grid_bindings` and `tree_bindings` read them; the palette lists a
+command's grid keys after its mode keys, marked `(result)`;
+`Keymap::len` does not count them.
 
 **Key dispatch** (`querion_editor::input`, change 016). The `Editor`
 holds the `Keymap` (`set_keymap`) and the pending input, a count, a

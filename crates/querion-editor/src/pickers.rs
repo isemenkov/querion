@@ -14,15 +14,14 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::explorer::Explorer;
 use crate::frecency::{self, Frecency};
-use crate::git_tree::ChangeTree;
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::jump::{Spot, Where};
 use crate::layout::Axis;
 use crate::mode::Mode;
 use crate::picker::{
-    ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, Kept, KeyResult, Marks, Picker,
-    PickerId, PickerKind, Prefix, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, RefsMode,
-    Run, Target, clamp_scroll, first_hunk, top, wants_colors,
+    ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
+    PickerId, PickerKind, Prefix, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, Run,
+    Target, clamp_scroll, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, ProjectOpen, Request};
@@ -49,12 +48,12 @@ pub(crate) struct PickerState {
     /// The rows of the preview pane when the box has room for it.
     pub(crate) preview_rows: Option<usize>,
     pub(crate) cache: Cache,
-    /// The closed file whose preview was asked for last, which preview of
-    /// it, and the generation it was asked with.
-    asked: Option<(PathBuf, Kept, u64)>,
-    /// The kept closed file whose colors were asked for last, which
-    /// preview of it, and the generation they were asked with.
-    coloring: Option<(PathBuf, Kept, u64)>,
+    /// The closed file whose preview was asked for last, and the
+    /// generation it was asked with.
+    asked: Option<(PathBuf, u64)>,
+    /// The kept closed file whose colors were asked for last, and the
+    /// generation they were asked with.
+    coloring: Option<(PathBuf, u64)>,
     generation: u64,
     last: Option<Resume>,
     /// The accepted queries of each kind, oldest first.
@@ -65,7 +64,6 @@ pub(crate) struct PickerState {
     /// Unix seconds now.
     pub(crate) clock: fn() -> u64,
     pub(crate) symbols: crate::symbols::SymbolState,
-    pub(crate) grep: crate::grep::GrepState,
 }
 
 impl Default for PickerState {
@@ -83,7 +81,6 @@ impl Default for PickerState {
             visited: None,
             clock: system_now,
             symbols: crate::symbols::SymbolState::default(),
-            grep: crate::grep::GrepState::default(),
         }
     }
 }
@@ -98,7 +95,6 @@ impl PickerState {
         self.last = None;
         self.visited = None;
         self.symbols = crate::symbols::SymbolState::default();
-        self.grep.leave();
     }
 }
 
@@ -116,8 +112,6 @@ struct Resume {
     /// The name path of the outline's selected symbol.
     symbol: Option<Vec<String>>,
     prefix: Option<Prefix>,
-    /// The commit files picker's tree.
-    changes: Option<ChangeTree>,
 }
 
 impl Editor {
@@ -180,18 +174,8 @@ impl Editor {
     /// view back where it was.
     pub(crate) fn take_picker(&mut self) -> Option<Picker> {
         let picker = self.window.picker.take()?;
-        if let PickerKind::Grep { .. } = picker.kind() {
-            self.requests.push(Request::CancelGrep {
-                picker: picker.id(),
-            });
-        }
         self.forget_previews();
         let symbol = self.close_outline(&picker);
-        self.close_status(&picker);
-        self.close_commit_files(&picker);
-        let changes = matches!(picker.kind(), PickerKind::CommitFiles { .. })
-            .then(|| picker.changes().cloned())
-            .flatten();
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -203,7 +187,6 @@ impl Editor {
             items: picker.items().clone(),
             symbol,
             prefix: picker.prefix(),
-            changes,
         });
         Some(picker)
     }
@@ -242,29 +225,6 @@ impl Editor {
         let kind = PickerKind::Files { root: root.clone() };
         if let Some(picker) = self.open_picker(kind, Items::default(), true) {
             self.requests.push(Request::ListFiles { picker, root });
-        }
-    }
-
-    /// Lists the file picker that waited until the directories of a
-    /// remote Querion were known.
-    pub(crate) fn list_placed_picker(&mut self) {
-        let root = self.project_root.clone();
-        if let Some(picker) = &mut self.window.picker
-            && picker.set_files_root(&root)
-        {
-            let picker = picker.id();
-            self.requests.push(Request::ListFiles { picker, root });
-        }
-    }
-
-    /// Ends the file picker's wait for a root that will not be known.
-    pub(crate) fn fail_placed_picker(&mut self, message: &str) {
-        if let Some(picker) = &self.window.picker
-            && matches!(picker.kind(), PickerKind::Files { .. })
-            && picker.walking()
-        {
-            let id = picker.id();
-            self.picker_error_here(id, message);
         }
     }
 
@@ -333,12 +293,6 @@ impl Editor {
         let mut bound: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
         for (keys, name) in self.keymap.bindings(self.window.mode) {
             bound.entry(name).or_default().push(keys.to_string());
-        }
-        for (keys, name) in self.keymap.git_log_bindings() {
-            bound
-                .entry(name)
-                .or_default()
-                .push(format!("{keys} (git log)"));
         }
         for (keys, name) in self.keymap.grid_bindings() {
             bound
@@ -500,13 +454,11 @@ impl Editor {
         self.shown_projects()
             .into_iter()
             .map(|at| {
-                let icon = if at.is_remote() {
-                    Cell::styled("", CellStyle::Remote)
-                } else {
-                    Cell::styled("", CellStyle::Normal)
-                };
                 Item::new(
-                    [icon, Cell::matched(self.project_label(&at))],
+                    [
+                        Cell::styled("", CellStyle::Normal),
+                        Cell::matched(self.project_label(&at)),
+                    ],
                     Target::Project(at),
                 )
             })
@@ -523,43 +475,29 @@ impl Editor {
             PickerKind::Marks => Some((self.mark_items(), Vec::new())),
             PickerKind::Projects => Some((self.project_items(), Vec::new())),
             PickerKind::Files { .. }
-            | PickerKind::Locations { .. }
-            | PickerKind::CodeActions
-            | PickerKind::Refs { .. }
-            | PickerKind::GitStatus { .. }
-            | PickerKind::Remotes { .. }
             | PickerKind::Symbols { .. }
-            | PickerKind::WorkspaceSymbols { .. }
-            | PickerKind::Grep { .. }
             | PickerKind::Line { .. }
             | PickerKind::Prefixes
             | PickerKind::Passwords
             | PickerKind::Containers { .. }
-            | PickerKind::ExportFormat
-            | PickerKind::CommitFiles { .. } => None,
+            | PickerKind::ExportFormat => None,
             PickerKind::Connections { all, .. } => Some((self.connection_rows(*all), Vec::new())),
             PickerKind::Bind => Some((self.connection_items(true), Vec::new())),
             PickerKind::ConnectionForm { .. } => Some((self.form_items(), Vec::new())),
-            PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
 
     /// Opens the last closed picker again with its query, selection,
-    /// scroll, marks and preview scroll, its items listed again; places a
-    /// language server named and the files of a commit (their tree and
-    /// folds) are kept as they were. Code actions are not
-    /// resumed: their edits are for the text they were asked for; nor are
-    /// remotes, which belong to one push, passwords, which may be gone,
-    /// and connections, whose states change.
+    /// scroll, marks and preview scroll, its items listed again.
+    /// Passwords, which may be gone, and connections, whose states
+    /// change, are not resumed.
     pub(crate) fn resume_picker(&mut self) {
         let Some(resume) = self.pickers.last.clone() else {
             self.set_message("nothing to resume");
             return;
         };
         let opened = match &resume.kind {
-            PickerKind::CodeActions
-            | PickerKind::Remotes { .. }
-            | PickerKind::Passwords
+            PickerKind::Passwords
             | PickerKind::Containers { .. }
             | PickerKind::ExportFormat
             | PickerKind::Connections { .. }
@@ -577,35 +515,8 @@ impl Editor {
                 }
                 id
             }
-            PickerKind::Locations { .. } => {
-                self.open_picker(resume.kind.clone(), resume.items.clone(), false)
-            }
-            PickerKind::CommitFiles { .. } => resume
-                .changes
-                .clone()
-                .and_then(|tree| self.open_commit_tree(resume.kind.clone(), tree)),
-            PickerKind::GitStatus { root } => {
-                let root = root.clone();
-                self.resume_git_status(&root)
-            }
             PickerKind::Commands { count, register } => {
                 self.command_palette(*count, *register);
-                self.window.picker.as_ref().map(Picker::id)
-            }
-            PickerKind::Refs {
-                mode: RefsMode::Switch { root, commit },
-            } => {
-                let (root, commit) = (root.clone(), commit.clone());
-                self.resume_switch_picker(root, commit)
-            }
-            PickerKind::Refs { mode } => {
-                let filter = *mode == RefsMode::Filter;
-                self.resume_refs_picker(filter)
-                    .then(|| self.window.picker.as_ref().map(Picker::id))
-                    .flatten()
-            }
-            PickerKind::ServerMessages => {
-                self.open_server_messages();
                 self.window.picker.as_ref().map(Picker::id)
             }
             PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
@@ -618,14 +529,6 @@ impl Editor {
                 self.open_outline(resume.symbol.clone(), &resume.query, resume.cursor);
                 self.resumed_prefix(resume.prefix);
                 return;
-            }
-            PickerKind::WorkspaceSymbols { .. } => {
-                self.open_workspace_symbols(&resume.query, resume.cursor);
-                self.resumed_prefix(resume.prefix);
-                return;
-            }
-            PickerKind::Grep { .. } => {
-                self.resume_grep(resume.kind.clone(), &resume.query, resume.cursor)
             }
             PickerKind::Line { .. } => {
                 self.line_picker(&resume.query, resume.cursor);
@@ -768,12 +671,8 @@ impl Editor {
     }
 
     /// Counts a visit of the focused document's file when it is not the
-    /// one counted last. A remote Querion counts none: the history is
-    /// shared with local ones, where the same path is another file.
+    /// one counted last.
     pub(crate) fn note_visit(&mut self) {
-        if self.remote.is_some() {
-            return;
-        }
         let Some(path) = self.focused_document().path() else {
             return;
         };
@@ -805,7 +704,6 @@ impl Editor {
             }
         }
         match result {
-            KeyResult::Grep(key) => self.grep_key(key),
             KeyResult::DropPrefix => self.drop_prefix(),
             KeyResult::Action(id) => return self.picker_action(id, now),
             KeyResult::Close if matches!(picker.kind(), PickerKind::ConnectionForm { .. }) => {
@@ -826,13 +724,6 @@ impl Editor {
                 let history = self.pickers.history.get(name).cloned().unwrap_or_default();
                 picker.browse(&history, back);
                 self.switch_typed_prefix();
-            }
-            KeyResult::File(forward) => {
-                let documents = &self.documents;
-                picker.jump_run(forward, |a, b| {
-                    let file = |target| row_file(documents, target);
-                    matches!((file(a), file(b)), (Some(a), Some(b)) if a == b)
-                });
             }
             KeyResult::Done => self.switch_typed_prefix(),
             KeyResult::Other => {}
@@ -869,15 +760,7 @@ impl Editor {
             self.send_picker_rows();
             return Ok(());
         }
-        let unmarked = picker.marked_count() == 0;
         if self.connections_action(id, &kind) {
-            return Ok(());
-        }
-        if id == ActionId::Accept
-            && unmarked
-            && let Some(open) = &mut self.window.picker
-            && open.toggle_selected_fold()
-        {
             return Ok(());
         }
         let targets = self.action_targets(action.marks);
@@ -893,7 +776,7 @@ impl Editor {
             return Ok(());
         }
         let selected = picker.target().cloned();
-        let query = history_query(picker);
+        let query = picker.query().to_owned();
         if !query.is_empty() {
             let history = self
                 .pickers
@@ -918,9 +801,6 @@ impl Editor {
             },
             _ => Place::Focused,
         };
-        if let PickerKind::GitStatus { .. } = kind {
-            return self.open_status_rows(&targets, selected, place);
-        }
         if let [target] = targets.as_slice() {
             return self.accept_target(&kind, target.clone(), place, now);
         }
@@ -948,10 +828,8 @@ impl Editor {
             return;
         };
         let title = match picker.kind() {
-            PickerKind::Locations { title } => *title,
             PickerKind::Jumps => "jumps",
             PickerKind::Marks => "marks",
-            PickerKind::Grep { .. } => "grep",
             _ => "locations",
         };
         let kept = |item: &Item| {
@@ -966,7 +844,7 @@ impl Editor {
                 .map(|(item, _)| kept(item))
                 .collect()
         };
-        let query = history_query(picker);
+        let query = picker.query().to_owned();
         let name = picker.kind().name().to_owned();
         if !query.is_empty() {
             prompt::remember(self.pickers.history.entry(name).or_default(), &query);
@@ -1033,21 +911,13 @@ impl Editor {
             }
             Target::Command(_)
             | Target::Project(_)
-            | Target::Action { .. }
-            | Target::Ref { .. }
-            | Target::AllRefs
-            | Target::Remote(_)
-            | Target::Change { .. }
             | Target::Prefix(_)
-            | Target::ServerMessage { .. }
             | Target::Password(_)
             | Target::Connection(_)
             | Target::NewConnection
             | Target::Container(_)
             | Target::ExportFormat(_)
-            | Target::FormField(_)
-            | Target::CommitFile(_)
-            | Target::CommitDir { .. } => Ok(()),
+            | Target::FormField(_) => Ok(()),
         }
     }
 
@@ -1071,7 +941,7 @@ impl Editor {
                 self.focus(from)?;
                 self.split_view(axis)?;
             }
-            Place::Focused | Place::Restored | Place::Hidden => {}
+            Place::Focused | Place::Restored => {}
         }
         self.push_jump(self.window.focused);
         self.go_to_spot(spot)
@@ -1100,20 +970,6 @@ impl Editor {
                 });
                 return Ok(());
             }
-            Target::Action {
-                seq,
-                index,
-                disabled,
-            } => {
-                self.close_picker();
-                self.choose_action(seq, index, disabled);
-                return Ok(());
-            }
-            Target::Remote(remote) => {
-                self.close_picker();
-                self.push_to_remote(kind, remote);
-                return Ok(());
-            }
             Target::Password(item) => {
                 self.close_picker();
                 self.ask_to_forget(item);
@@ -1133,30 +989,6 @@ impl Editor {
             }
             Target::Prefix(prefix) => {
                 self.open_prefix(prefix, "", 0);
-                return Ok(());
-            }
-            Target::ServerMessage { text, .. } => {
-                self.close_picker();
-                self.copy_server_message(&text);
-                return Ok(());
-            }
-            Target::Change { .. } | Target::CommitDir { .. } => return Ok(()),
-            Target::CommitFile(file) => {
-                self.close_picker();
-                self.open_commit_file(*file);
-                return Ok(());
-            }
-            target @ (Target::Ref { .. } | Target::AllRefs) => {
-                self.close_picker();
-                match kind {
-                    PickerKind::Refs {
-                        mode: RefsMode::Switch { root, .. },
-                    } => self.switch_to(root.clone(), &target),
-                    PickerKind::Refs { mode } => {
-                        self.accept_ref(&target, *mode == RefsMode::Filter);
-                    }
-                    _ => {}
-                }
                 return Ok(());
             }
             target @ (Target::Path(_)
@@ -1271,8 +1103,6 @@ impl Editor {
                     }
                 }
             }
-            ActionId::Stage => self.stage_rows(targets, false),
-            ActionId::Unstage => self.stage_rows(targets, true),
             ActionId::Bind => {
                 if let [Target::Connection(name)] = targets {
                     self.toggle_binding(name);
@@ -1326,8 +1156,7 @@ impl Editor {
         }
     }
 
-    /// A click on row `row` of those shown, the pinned group header in
-    /// the first; a double click accepts it.
+    /// A click on row `row` of those shown; a double click accepts it.
     ///
     /// # Errors
     ///
@@ -1341,7 +1170,7 @@ impl Editor {
         let Some(picker) = &mut self.window.picker else {
             return Ok(false);
         };
-        let n = picker.row_in_slot(row);
+        let n = picker.scroll() + row;
         if n >= picker.len() {
             return Ok(false);
         }
@@ -1447,25 +1276,14 @@ impl Editor {
                 }
                 Some(Preview::Text { title, text })
             }
-            Target::ServerMessage { title, text } => Some(Preview::Text {
-                title: title.clone(),
-                text: text.clone(),
-            }),
-            Target::CommitFile(file) => crate::git_commit_files::commit_preview(file),
             Target::Project(_)
-            | Target::Action { .. }
-            | Target::Ref { .. }
-            | Target::AllRefs
-            | Target::Remote(_)
-            | Target::Change { .. }
             | Target::Prefix(_)
             | Target::Password(_)
             | Target::Connection(_)
             | Target::NewConnection
             | Target::Container(_)
             | Target::ExportFormat(_)
-            | Target::FormField(_)
-            | Target::CommitDir { .. } => None,
+            | Target::FormField(_) => None,
         }
     }
 
@@ -1477,11 +1295,7 @@ impl Editor {
             if !picker.kind().previews() {
                 return None;
             }
-            let target = picker.target()?;
-            let preview = match picker.kind() {
-                PickerKind::GitStatus { root } => self.status_preview(root, target),
-                _ => self.preview_of(target),
-            }?;
+            let preview = self.preview_of(picker.target()?)?;
             return Some((preview, picker.preview_scroll(), picker.id()));
         }
         let explorer = self.window.explorer.as_ref()?;
@@ -1530,18 +1344,12 @@ impl Editor {
                         top: top(line, rows, scroll, doc.rope.len_lines()),
                         line,
                         range,
-                        diff: false,
                     },
                 }
             }
             Preview::File { path, line, range } => {
                 let name = self.relative(&path);
-                let body = match self
-                    .pickers
-                    .cache
-                    .get(&path, &Kept::File)
-                    .map(AsRef::as_ref)
-                {
+                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
                     None => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
@@ -1556,7 +1364,6 @@ impl Editor {
                             top: top(line, rows, scroll, text.len_lines()),
                             line,
                             range,
-                            diff: false,
                         }
                     }
                 };
@@ -1565,21 +1372,12 @@ impl Editor {
                     body,
                 }
             }
-            Preview::Diff { path, staged, .. } => self.diff_pane(&path, staged, rows, scroll),
-            Preview::Commit { root, path, at, .. } => {
-                self.commit_pane(&root, &path, at, rows, scroll)
-            }
             Preview::Text { title, text } => PreviewPane {
                 title,
                 body: PreviewBody::Plain(text),
             },
             Preview::Dir { path } => {
-                let body = match self
-                    .pickers
-                    .cache
-                    .get(&path, &Kept::File)
-                    .map(AsRef::as_ref)
-                {
+                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
                     None | Some(PreviewFile::Text { .. }) => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) if names.is_empty() => {
@@ -1595,60 +1393,6 @@ impl Editor {
         })
     }
 
-    /// The staged or work tree diff of `path`, at its first hunk.
-    fn diff_pane(&self, path: &Path, staged: bool, rows: usize, scroll: isize) -> PreviewPane<'_> {
-        let name = self.relative(path);
-        let kept = self.pickers.cache.get(path, &Kept::Diff { staged });
-        let body = match kept.map(AsRef::as_ref) {
-            None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
-            Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
-            Some(PreviewFile::Text { text, .. }) => {
-                let line = first_hunk(text);
-                PreviewBody::Text {
-                    text,
-                    syntax: None,
-                    top: top(line, rows, scroll, text.len_lines()),
-                    line,
-                    range: None,
-                    diff: true,
-                }
-            }
-        };
-        let title = if staged {
-            format!("{name} (staged)")
-        } else {
-            name
-        };
-        PreviewPane { title, body }
-    }
-
-    /// The preview of `path` as it is in commit `at`, from the top.
-    fn commit_pane(
-        &self,
-        root: &Path,
-        path: &Path,
-        at: crate::git::ObjectId,
-        rows: usize,
-        scroll: isize,
-    ) -> PreviewPane<'_> {
-        let shown = path.strip_prefix(root).unwrap_or(path).display();
-        let title = format!("{shown} @ {}", &at.as_str()[..7]);
-        let kept = self.pickers.cache.get(path, &Kept::Commit(at));
-        let body = match kept.map(AsRef::as_ref) {
-            None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
-            Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
-            Some(PreviewFile::Text { text, syntax }) => PreviewBody::Text {
-                text,
-                syntax: syntax.as_ref(),
-                top: top(0, rows, scroll, text.len_lines()),
-                line: 0,
-                range: None,
-                diff: false,
-            },
-        };
-        PreviewPane { title, body }
-    }
-
     /// Asks for the selected row's closed file when the preview shows and
     /// has room, the file is not kept and was not asked for last; for the
     /// colors of a kept plain file whose parse was stopped.
@@ -1659,42 +1403,16 @@ impl Editor {
         let (path, dir, id) = match self.overlay_preview() {
             Some((Preview::File { path, .. }, _, id)) => (path, false, id),
             Some((Preview::Dir { path }, _, id)) => (path, true, id),
-            Some((
-                Preview::Diff {
-                    root,
-                    path,
-                    old,
-                    staged,
-                },
-                _,
-                id,
-            )) => {
-                self.queue_diff(id, root, path, old, staged);
-                return;
-            }
-            Some((
-                Preview::Commit {
-                    root,
-                    path,
-                    at,
-                    blob,
-                },
-                _,
-                id,
-            )) => {
-                self.queue_commit_preview(id, root, path, at, blob);
-                return;
-            }
             _ => return,
         };
-        if let Some(file) = self.pickers.cache.get(&path, &Kept::File) {
+        if let Some(file) = self.pickers.cache.get(&path) {
             let text = match file.as_ref() {
                 PreviewFile::Text { text, syntax: None } if !dir => Some(text.clone()),
                 PreviewFile::Text { .. } | PreviewFile::Message(_) | PreviewFile::Listing(_) => {
                     None
                 }
             };
-            self.pickers.cache.touch(&path, &Kept::File);
+            self.pickers.cache.touch(&path);
             self.queue_colors(id, path, text);
             return;
         }
@@ -1702,13 +1420,13 @@ impl Editor {
             .pickers
             .asked
             .as_ref()
-            .is_some_and(|(asked, kept, _)| *asked == path && *kept == Kept::File)
+            .is_some_and(|(asked, _)| *asked == path)
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), Kept::File, generation));
+        self.pickers.asked = Some((path.clone(), generation));
         if dir {
             let hidden = self.window.explorer.as_ref().is_some_and(Explorer::hidden);
             self.requests.push(Request::PreviewDir {
@@ -1724,83 +1442,6 @@ impl Editor {
             picker: id,
             generation,
             path,
-            grammar,
-        });
-    }
-
-    /// Asks for the diff preview of `path` when it is not kept and was
-    /// not asked for last.
-    fn queue_diff(
-        &mut self,
-        picker: PickerId,
-        root: PathBuf,
-        path: PathBuf,
-        old: Option<PathBuf>,
-        staged: bool,
-    ) {
-        if self
-            .pickers
-            .cache
-            .get(&path, &Kept::Diff { staged })
-            .is_some()
-        {
-            self.pickers.cache.touch(&path, &Kept::Diff { staged });
-            return;
-        }
-        if self
-            .pickers
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, kept, _)| *asked == path && *kept == Kept::Diff { staged })
-        {
-            return;
-        }
-        self.pickers.generation += 1;
-        let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), Kept::Diff { staged }, generation));
-        self.requests.push(Request::PreviewDiff {
-            picker,
-            generation,
-            root,
-            path,
-            old,
-            staged,
-        });
-    }
-
-    /// Asks for the preview of `path` as it is in commit `at` when it is
-    /// not kept and was not asked for last.
-    fn queue_commit_preview(
-        &mut self,
-        picker: PickerId,
-        root: PathBuf,
-        path: PathBuf,
-        at: crate::git::ObjectId,
-        blob: Option<crate::git::ObjectId>,
-    ) {
-        let kept = Kept::Commit(at);
-        if self.pickers.cache.get(&path, &kept).is_some() {
-            self.pickers.cache.touch(&path, &kept);
-            return;
-        }
-        if self
-            .pickers
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, which, _)| *asked == path && *which == kept)
-        {
-            return;
-        }
-        self.pickers.generation += 1;
-        let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), kept, generation));
-        let grammar = self.preview_grammar(&path);
-        self.requests.push(Request::PreviewCommit {
-            picker,
-            generation,
-            root,
-            path,
-            blob,
             grammar,
         });
     }
@@ -1825,13 +1466,13 @@ impl Editor {
                 .pickers
                 .coloring
                 .as_ref()
-                .is_some_and(|(coloring, kept, _)| *coloring == path && *kept == Kept::File)
+                .is_some_and(|(coloring, _)| *coloring == path)
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.coloring = Some((path.clone(), Kept::File, generation));
+        self.pickers.coloring = Some((path.clone(), generation));
         self.requests.push(Request::PreviewColors {
             picker,
             generation,
@@ -1856,20 +1497,17 @@ impl Editor {
                 .pickers
                 .asked
                 .as_ref()
-                .is_none_or(|(_, _, asked)| *asked != generation)
+                .is_none_or(|(_, asked)| *asked != generation)
         {
             return false;
         }
-        let Some((_, kept, _)) = self.pickers.asked.take() else {
-            return false;
-        };
+        self.pickers.asked = None;
         if let PreviewFile::Text { text, syntax: None } = &file
-            && !matches!(kept, Kept::Diff { .. })
             && wants_colors(text, self.preview_grammar(&path))
         {
-            self.pickers.coloring = Some((path.clone(), kept.clone(), generation));
+            self.pickers.coloring = Some((path.clone(), generation));
         }
-        self.pickers.cache.put(path, kept, file);
+        self.pickers.cache.put(path, file);
         true
     }
 
@@ -1889,14 +1527,12 @@ impl Editor {
                 .pickers
                 .coloring
                 .as_ref()
-                .is_none_or(|(coloring, _, asked)| *asked != generation || coloring != path)
+                .is_none_or(|(coloring, asked)| *asked != generation || coloring != path)
         {
             return false;
         }
-        let Some((_, kept, _)) = self.pickers.coloring.take() else {
-            return false;
-        };
-        syntax.is_some_and(|syntax| self.pickers.cache.color(path, &kept, syntax))
+        self.pickers.coloring = None;
+        syntax.is_some_and(|syntax| self.pickers.cache.color(path, syntax))
     }
 
     /// Opens the `:` line with `name ` typed; a `:` command needing no
@@ -1943,41 +1579,4 @@ impl Editor {
             })
             .collect();
     }
-}
-
-/// The query a picker's history keeps: grep's search text, frozen or
-/// not; the typed query otherwise.
-fn history_query(picker: &Picker) -> String {
-    match picker.kind() {
-        PickerKind::Grep {
-            frozen: Some(text), ..
-        } => text.clone(),
-        _ => picker.query().to_owned(),
-    }
-}
-
-/// The file of a picker row, to tell rows of one file apart.
-#[derive(PartialEq, Eq)]
-enum RowFile<'a> {
-    Path(&'a Path),
-    /// A document without a path.
-    Document(DocumentId),
-}
-
-/// The file a row's spot is in: its open document's path, or its path
-/// when closed. `None` for rows that are no spot.
-fn row_file<'a>(
-    documents: &'a BTreeMap<DocumentId, Document>,
-    target: &'a Target,
-) -> Option<RowFile<'a>> {
-    let Target::Spot(spot) = target else {
-        return None;
-    };
-    Some(match &spot.at {
-        Where::Open(id) => documents
-            .get(id)
-            .and_then(Document::path)
-            .map_or(RowFile::Document(*id), RowFile::Path),
-        Where::Closed { path, .. } => RowFile::Path(path),
-    })
 }

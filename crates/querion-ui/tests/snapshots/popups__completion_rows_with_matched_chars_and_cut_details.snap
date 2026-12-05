@@ -24,14 +24,13 @@ layer 0
   under 3.80 49.00 7.00 3.00 #214283ff corner tl square 3.80 45.00 7.00 7.00 outside #00000000
   under 492.00 49.00 7.00 3.00 #214283ff corner tr square 492.00 45.00 7.00 7.00 outside #00000000
   text 10..13 at 7.80 49.00 clip 7.80 49.00 487.20 60.00 #bcbec4ff
-    0 "fn item_old"
-      0..2 #6f737aff
-      3..5 #548af7ff
-      5..11 #6f737aff
-    1 "md iter                           fn(&self) -> Iter<'_, T>"
+    0 "md iter                           fn(&self) -> Iter<'_, T>"
       0..2 #6f737aff
       3..5 #548af7ff
       34..58 #6f737aff
+    1 "fn item_old"
+      0..2 #6f737aff
+      3..5 #548af7ff
     2 "md into_iter fn(self) -> IntoIter<T, A> where A: Allocato…"
       0..2 #6f737aff
       8..10 #548af7ff

@@ -1,25 +1,26 @@
 ---
 source: crates/querion-ui/tests/popups.rs
+assertion_line: 211
 expression: case.layer(LAYER)
 ---
 background #1e1f22ff
 layer 0
-  under 107.40 60.00 111.60 94.00 #43454aff
-  under 99.40 68.00 8.00 78.00 #43454aff
-  under 219.00 68.00 8.00 78.00 #43454aff
-  under 99.40 60.00 8.00 8.00 #43454aff corner tl square 99.40 60.00 8.00 8.00 outside #00000000
-  under 219.00 60.00 8.00 8.00 #43454aff corner tr square 219.00 60.00 8.00 8.00 outside #00000000
-  under 99.40 146.00 8.00 8.00 #43454aff corner bl square 99.40 146.00 8.00 8.00 outside #00000000
-  under 219.00 146.00 8.00 8.00 #43454aff corner br square 219.00 146.00 8.00 8.00 outside #00000000
-  under 107.40 61.00 111.60 92.00 #2b2d30ff
-  under 100.40 68.00 7.00 78.00 #2b2d30ff
-  under 219.00 68.00 7.00 78.00 #2b2d30ff
-  under 100.40 61.00 7.00 7.00 #2b2d30ff corner tl square 100.40 61.00 7.00 7.00 outside #00000000
-  under 219.00 61.00 7.00 7.00 #2b2d30ff corner tr square 219.00 61.00 7.00 7.00 outside #00000000
-  under 100.40 146.00 7.00 7.00 #2b2d30ff corner bl square 100.40 146.00 7.00 7.00 outside #00000000
-  under 219.00 146.00 7.00 7.00 #2b2d30ff corner br square 219.00 146.00 7.00 7.00 outside #00000000
-  text 10..13 at 104.40 65.00 clip 104.40 65.00 117.60 84.00 #bcbec4ff
-    0 "fn body()"
+  under 95.00 60.00 120.00 94.00 #43454aff
+  under 87.00 68.00 8.00 78.00 #43454aff
+  under 215.00 68.00 8.00 78.00 #43454aff
+  under 87.00 60.00 8.00 8.00 #43454aff corner tl square 87.00 60.00 8.00 8.00 outside #00000000
+  under 215.00 60.00 8.00 8.00 #43454aff corner tr square 215.00 60.00 8.00 8.00 outside #00000000
+  under 87.00 146.00 8.00 8.00 #43454aff corner bl square 87.00 146.00 8.00 8.00 outside #00000000
+  under 215.00 146.00 8.00 8.00 #43454aff corner br square 215.00 146.00 8.00 8.00 outside #00000000
+  under 95.00 61.00 120.00 92.00 #2b2d30ff
+  under 88.00 68.00 7.00 78.00 #2b2d30ff
+  under 215.00 68.00 7.00 78.00 #2b2d30ff
+  under 88.00 61.00 7.00 7.00 #2b2d30ff corner tl square 88.00 61.00 7.00 7.00 outside #00000000
+  under 215.00 61.00 7.00 7.00 #2b2d30ff corner tr square 215.00 61.00 7.00 7.00 outside #00000000
+  under 88.00 146.00 7.00 7.00 #2b2d30ff corner bl square 88.00 146.00 7.00 7.00 outside #00000000
+  under 215.00 146.00 7.00 7.00 #2b2d30ff corner br square 215.00 146.00 7.00 7.00 outside #00000000
+  text 12..15 at 92.00 65.00 clip 92.00 65.00 126.00 84.00 #bcbec4ff
+    0 "info: fn body()"
+      0..4 #56a8f5ff
     1 ""
     2 "Runs the body."
-      9..13 #b189f5ff

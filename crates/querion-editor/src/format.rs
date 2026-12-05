@@ -1,38 +1,33 @@
-//! Formatting a document through its language's formatter or its
-//! language server, and formatting before a save. A format result lands
+//! Formatting a document through its language's formatter, and
+//! formatting before a save. A format result lands
 //! only on the text it was made for; a save waiting for one goes out
 //! unformatted when it fails, comes too late or the text changed.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use querion_config::PATH_PLACEHOLDER;
-use querion_core::ChangeSet;
-use querion_core::position::LineCol;
+use querion_core::change::{keep_breaks, map_kept};
+use querion_core::{ChangeSet, HistoryError, Range, Selection, Transaction};
 
 use crate::command::{Command, Context, Scope};
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::indent::IndentUnit;
 use crate::request::Request;
-use crate::server_messages::ServerFailure;
-use crate::sync;
+use crate::view::ViewId;
+use crate::window::WindowId;
 
-pub(crate) const BUILTIN: [Command; 2] = [
-    Command {
-        name: "format",
-        doc: "Format the document with its language's formatter or its language server.",
-        run: format,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "format_selections",
-        doc: "Format each selected range through the language server.",
-        run: format_selections,
-        scope: Scope::Text,
-    },
-];
+pub(crate) const BUILTIN: [Command; 1] = [Command {
+    name: "format",
+    doc: "Format the document with its language's formatter.",
+    run: format,
+    scope: Scope::Text,
+}];
+
+/// The asks whose window is remembered, for their answers.
+const ASKS_REMEMBERED: usize = 64;
 
 /// How long a save waits for its formatting.
 pub const FORMAT_SAVE_WAIT: Duration = Duration::from_secs(5);
@@ -40,13 +35,6 @@ pub const FORMAT_SAVE_WAIT: Duration = Duration::from_secs(5);
 /// Who formats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatSource {
-    /// The document's language server: the whole text, or each range,
-    /// columns in code units of the synced encoding.
-    Server {
-        ranges: Option<Vec<(LineCol, LineCol)>>,
-        tab_size: u32,
-        insert_spaces: bool,
-    },
     /// A program given the text on stdin, run in `dir`, writing the
     /// formatted text to stdout; `%{path}` is replaced in `args`.
     External {
@@ -73,23 +61,53 @@ pub(crate) struct FormatAsk {
     held: Option<HeldSave>,
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn format(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().format_focused(false);
-    Ok(())
+/// The format and symbols requests waiting for answers, and the window
+/// each came from.
+#[derive(Debug, Default)]
+pub(crate) struct Asks {
+    seq: u64,
+    /// The window each recent ask came from.
+    from: BTreeMap<u64, WindowId>,
+    formats: BTreeMap<DocumentId, FormatAsk>,
+    /// A quit asked for while saves wait for formatting; true when
+    /// forced.
+    quit: Option<bool>,
+}
+
+impl Asks {
+    /// Emptied for another project; the sequence goes on.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn next_seq(&mut self, window: WindowId) -> u64 {
+        self.seq += 1;
+        self.from.insert(self.seq, window);
+        if self.from.len() > ASKS_REMEMBERED {
+            self.from.pop_first();
+        }
+        self.seq
+    }
+
+    pub(crate) fn window_of(&self, seq: u64) -> Option<WindowId> {
+        self.from.get(&seq).copied()
+    }
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn format_selections(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().format_focused(true);
+fn format(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().format_focused();
     Ok(())
 }
 
 impl Editor {
-    /// Formats the focused document, whole or by its ranges.
-    pub(crate) fn format_focused(&mut self, ranges: bool) {
+    /// Formats the focused document.
+    pub(crate) fn format_focused(&mut self) {
         let document = self.focused_view().document();
-        if let Err(message) = self.start_format(document, ranges, None) {
+        if let Err(message) = self.start_format(document, None) {
             self.set_message(message);
         }
     }
@@ -110,97 +128,43 @@ impl Editor {
             .unwrap_or(self.auto_format)
     }
 
-    /// Who formats the document: its language's formatter, else its
-    /// server; the message to show without either.
-    fn format_source(&self, document: DocumentId, ranges: bool) -> Result<FormatSource, String> {
+    /// The document's language's formatter; the message to show without
+    /// one.
+    fn format_source(&self, document: DocumentId) -> Result<FormatSource, String> {
         let doc = &self.documents[&document];
         let formatter = doc
             .path()
             .and_then(|path| self.languages.language_for(path))
-            .and_then(|language| language.formatter.clone());
-        if !ranges && let Some(formatter) = formatter {
-            let needs_path = formatter
-                .args
-                .iter()
-                .any(|arg| arg.contains(PATH_PLACEHOLDER));
-            let path = doc.path().map(|path| path.display().to_string());
-            if needs_path && path.is_none() {
-                return Err("the formatter needs a file path".to_owned());
-            }
-            let args = formatter
-                .args
-                .iter()
-                .map(|arg| arg.replace(PATH_PLACEHOLDER, path.as_deref().unwrap_or_default()))
-                .collect();
-            let dir = doc
-                .path()
-                .and_then(|path| path.parent())
-                .map_or_else(|| self.working_dir.clone(), PathBuf::from);
-            return Ok(FormatSource::External {
-                command: formatter.command,
-                args,
-                dir,
-            });
+            .and_then(|language| language.formatter.clone())
+            .ok_or_else(|| "no formatter for this file".to_owned())?;
+        let needs_path = formatter
+            .args
+            .iter()
+            .any(|arg| arg.contains(PATH_PLACEHOLDER));
+        let path = doc.path().map(|path| path.display().to_string());
+        if needs_path && path.is_none() {
+            return Err("the formatter needs a file path".to_owned());
         }
-        let served = doc
-            .features
-            .as_ref()
-            .zip(doc.synced.as_ref().map(|synced| synced.encoding));
-        let (tab_size, insert_spaces) = match doc.indent_unit {
-            IndentUnit::Tab => (4, false),
-            IndentUnit::Spaces(n) => (u32::from(n), true),
-        };
-        match served {
-            Some((features, encoding)) if ranges => {
-                if !features.range_formatting {
-                    return Err("the language server cannot format a range".to_owned());
-                }
-                let text = doc.text().slice(..);
-                let view = self.views.values().find(|view| view.document == document);
-                let ranges = view.map_or_default(|view| {
-                    view.selection()
-                        .ranges()
-                        .iter()
-                        .map(|range| {
-                            (
-                                sync::position(text, range.from(), encoding),
-                                sync::position(text, range.to(), encoding),
-                            )
-                        })
-                        .collect()
-                });
-                Ok(FormatSource::Server {
-                    ranges: Some(ranges),
-                    tab_size,
-                    insert_spaces,
-                })
-            }
-            Some((features, _)) if features.formatting => Ok(FormatSource::Server {
-                ranges: None,
-                tab_size,
-                insert_spaces,
-            }),
-            None if ranges => Err(self
-                .no_server(document)
-                .unwrap_or_else(|| "no language server for this file".to_owned())),
-            None => Err(self
-                .no_server(document)
-                .unwrap_or_else(|| "no formatter for this file".to_owned())),
-            Some(_) => Err("no formatter for this file".to_owned()),
-        }
+        let args = formatter
+            .args
+            .iter()
+            .map(|arg| arg.replace(PATH_PLACEHOLDER, path.as_deref().unwrap_or_default()))
+            .collect();
+        let dir = doc
+            .path()
+            .and_then(|path| path.parent())
+            .map_or_else(|| self.working_dir.clone(), PathBuf::from);
+        Ok(FormatSource::External {
+            command: formatter.command,
+            args,
+            dir,
+        })
     }
 
-    /// Asks for the document formatted, whole or by the focused view's
-    /// ranges, with `held` sent once it lands. A newer format of the
-    /// document replaces the one waiting.
-    fn start_format(
-        &mut self,
-        document: DocumentId,
-        ranges: bool,
-        held: Option<HeldSave>,
-    ) -> Result<(), String> {
-        let source = self.format_source(document, ranges)?;
-        self.flush_changes(document);
+    /// Asks for the document formatted, with `held` sent once it lands.
+    /// A newer format of the document replaces the one waiting.
+    fn start_format(&mut self, document: DocumentId, held: Option<HeldSave>) -> Result<(), String> {
+        let source = self.format_source(document)?;
         let seq = self.asks.next_seq(self.window.id);
         let doc = &self.documents[&document];
         let version = doc.version();
@@ -242,7 +206,7 @@ impl Editor {
             deadline: now + FORMAT_SAVE_WAIT,
         };
         if let Err(held) = self
-            .start_format(document, false, Some(held.clone()))
+            .start_format(document, Some(held.clone()))
             .map_err(|_| held)
         {
             self.request(held.request);
@@ -257,7 +221,7 @@ impl Editor {
         &mut self,
         document: DocumentId,
         seq: u64,
-        result: Result<ChangeSet, ServerFailure>,
+        result: Result<ChangeSet, String>,
         now: Instant,
     ) -> bool {
         if self
@@ -278,14 +242,14 @@ impl Editor {
                     Ok(())
                 } else {
                     self.apply_to_document(document, &changes, now)
-                        .map_err(|err| err.to_string().into())
+                        .map_err(|err| err.to_string())
                 }
             }
-            Ok(_) => Err("not formatted: the document changed".into()),
+            Ok(_) => Err("not formatted: the document changed".to_owned()),
             Err(failure) => Err(failure),
         };
         if let Err(failure) = &outcome {
-            self.show_failure(failure.clone());
+            self.set_message(failure.clone());
         }
         if let Some(held) = ask.held {
             let fresh = outcome
@@ -368,5 +332,72 @@ impl Editor {
             1 => self.set_message(format!("1 document not saved: {}", skipped[0])),
             n => self.set_message(format!("{n} documents not saved: {}", skipped.join(" "))),
         }
+    }
+
+    /// Applies `changes` to the document as one sealed undo step, from
+    /// the focused view when it shows the document, else from a view on
+    /// it; every view and spot on it maps through the change.
+    ///
+    /// # Errors
+    ///
+    /// `ReadOnly`; `History` when the changes do not fit the text.
+    pub(crate) fn apply_to_document(
+        &mut self,
+        document: DocumentId,
+        changes: &ChangeSet,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let view: Option<ViewId> = if self.focused_view().document() == document {
+            Some(self.window.focused)
+        } else {
+            self.views
+                .iter()
+                .find(|(_, view)| view.document == document)
+                .map(|(&id, _)| id)
+        };
+        let before = view.map_or_else(
+            || {
+                self.documents
+                    .get(&document)
+                    .and_then(|doc| doc.left.as_ref())
+                    .map_or_else(|| Selection::point(0), |(selection, _)| selection.clone())
+            },
+            |id| self.views[&id].selection.clone(),
+        );
+        let doc = self.writable(document)?;
+        let fix = keep_breaks(&doc.rope, changes, doc.line_ending.as_str())
+            .map_err(HistoryError::from)?;
+        let changes = if fix.is_identity() {
+            changes.clone()
+        } else {
+            changes.compose(&fix).map_err(HistoryError::from)?
+        };
+        let mapped = before.map(&changes);
+        let after = if fix.is_identity() {
+            mapped
+        } else {
+            mapped.transform(|range| {
+                Range::new(map_kept(&fix, range.anchor), map_kept(&fix, range.head))
+            })
+        };
+        let tx = Transaction::new(changes.clone()).with_selection(after.clone());
+        doc.history.seal();
+        let text_before = doc.before_edit();
+        doc.history.apply(&tx, &before, &mut doc.rope, now)?;
+        doc.edited(text_before, &changes);
+        doc.history.seal();
+        self.close_popups();
+        if let Some(view) = view {
+            self.land(view, document, &changes, after);
+            self.settle_view(view);
+        } else {
+            self.map_spots(document, &changes);
+            if let Some(doc) = self.documents.get_mut(&document)
+                && !changes.is_identity()
+            {
+                doc.version += 1;
+            }
+        }
+        Ok(())
     }
 }

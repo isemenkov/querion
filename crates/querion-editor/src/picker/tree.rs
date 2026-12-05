@@ -1,13 +1,11 @@
 //! A picker's rows as a tree: nodes flattened in order with their
 //! parent, depth and subtree end, folds, the rows a query leaves with the
 //! ancestors of its matches as context rows, and the guide parts drawn
-//! before each row. The symbol outline and the git status picker are built on
-//! it.
+//! before each row. The symbol outline is built on it.
 
 use nucleo_matcher::Utf32Str;
 
 use super::{Cell, CellChar, CellStyle, Item, Target};
-use crate::git_tree::ChangeTree;
 use crate::rows::Guide;
 use crate::symbols::Outline;
 
@@ -352,50 +350,40 @@ pub(crate) trait Folds {
     }
 }
 
-/// What a tree picker's rows are: a document's outline or a repository's
-/// changes.
+/// What a tree picker's rows are: a document's outline.
 #[derive(Debug, Clone)]
 pub(crate) enum TreeView {
     Outline(Outline),
-    Changes(ChangeTree),
 }
 
 impl TreeView {
     pub(crate) fn tree(&self) -> &Tree {
         match self {
             Self::Outline(outline) => outline.tree(),
-            Self::Changes(changes) => changes.tree(),
         }
     }
 
     pub(crate) fn refresh(&mut self, query: &str) {
         match self {
             Self::Outline(outline) => outline.refresh(query),
-            Self::Changes(changes) => changes.refresh(query),
         }
     }
 
     pub(crate) fn items(&self) -> Vec<Item> {
         match self {
             Self::Outline(outline) => outline.items(),
-            Self::Changes(changes) => changes.items(),
         }
     }
 
-    /// The nodes the query matched: every symbol, or every file row,
-    /// while it is empty.
+    /// The nodes the query matched: every symbol while it is empty.
     pub(crate) fn matched(&self) -> usize {
-        match self {
-            Self::Changes(changes) if !changes.tree().searching() => changes.files(),
-            _ => self.tree().matched(),
-        }
+        self.tree().matched()
     }
 
     /// What the count is out of.
     pub(crate) fn total(&self) -> usize {
         match self {
             Self::Outline(outline) => outline.len(),
-            Self::Changes(changes) => changes.files(),
         }
     }
 
@@ -405,23 +393,13 @@ impl TreeView {
             (Self::Outline(outline), Target::Symbol { symbol, .. }) => {
                 (*symbol < outline.len()).then_some(*symbol)
             }
-            (Self::Changes(changes), target) => changes.node_of(target),
             (Self::Outline(_), _) => None,
-        }
-    }
-
-    /// Whether `ret` on node `n` toggles its fold rather than opening it.
-    pub(crate) fn toggles(&self, n: usize) -> bool {
-        match self {
-            Self::Outline(_) => false,
-            Self::Changes(changes) => changes.is_dir(n),
         }
     }
 
     fn folds(&mut self) -> &mut dyn Folds {
         match self {
             Self::Outline(outline) => outline,
-            Self::Changes(changes) => changes,
         }
     }
 

@@ -11,7 +11,6 @@ use querion_core::change::{keep_breaks, map_kept};
 use querion_core::grapheme::{
     next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev,
 };
-use querion_core::position::Encoding as PositionEncoding;
 use querion_core::search::Query;
 use querion_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
@@ -24,7 +23,7 @@ use crate::commands::{self, Placement};
 use crate::cursor;
 use crate::diagnostic::{self, Diagnostic};
 use crate::document::{
-    Document, DocumentId, Encoding, FileText, ReadOnly, WHOLE_FILE_LIMIT, detect_line_ending,
+    Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
@@ -39,7 +38,6 @@ use crate::label::Labels;
 use crate::layout::{Axis, Direction, Layout};
 use crate::locations::Locations;
 use crate::mode::Mode;
-use crate::navigate::Asks;
 use crate::pairs;
 use crate::panels::PanelSettings;
 use crate::pickers::PickerState;
@@ -49,10 +47,8 @@ use crate::register::{CLIPBOARD, ClipText, PRIMARY, Registers, SEARCH_REGISTER, 
 use crate::request::{PasteError, Place, Request};
 use crate::rows::{Block, BlockSource, ROW_UNITS, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
-use crate::server_messages::{ServerMessages, ServerStatus};
 use crate::session::Restoring;
 use crate::surround;
-use crate::sync::Synced;
 use crate::typed;
 use crate::view::{FollowX, View, ViewId};
 use crate::window::{WindowId, WindowState};
@@ -225,10 +221,8 @@ pub struct Editor {
     next_shown: u64,
     pub(crate) history: VecDeque<String>,
     pub(crate) search_history: VecDeque<String>,
-    /// The host and connection of a remote Querion.
-    pub(crate) remote: Option<crate::remote::Remote>,
-    /// The config's ssh hosts, read for the open `ssh_connect` prompt.
-    pub(crate) ssh_hosts: crate::remote::SshHosts,
+    /// The config's ssh hosts, read for the connection form's ssh field.
+    pub(crate) ssh_hosts: crate::ssh_hosts::SshHosts,
     /// Palette labels of the commands run from it, newest first.
     pub(crate) recent_commands: VecDeque<String>,
     /// The pattern compiled last.
@@ -273,8 +267,6 @@ pub struct Editor {
     pub(crate) color_preview: bool,
     /// Whether swatches show this run.
     pub(crate) colors_shown: bool,
-    /// The sequence number of the last `Request::DocumentColors`.
-    pub(crate) colors_serial: u64,
     /// Whether shown documents keep their symbols for the breadcrumbs.
     pub(crate) breadcrumbs: bool,
     /// The theme in use, and every theme `:theme` can switch to.
@@ -286,11 +278,7 @@ pub struct Editor {
     pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
     pub(crate) activities: Activities,
-    pub(crate) server_messages: ServerMessages,
-    /// Every language server, for the list of messages.
-    pub(crate) servers: Vec<ServerStatus>,
     pub(crate) loading: Loading,
-    pub(crate) asks: Asks,
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
     highlighted: RefCell<HashMap<ViewId, Highlighted>>,
@@ -306,17 +294,9 @@ pub struct Editor {
     pub(crate) problem_cache:
         BTreeMap<DocumentId, (u64, Option<PathBuf>, Arc<crate::panel::Group>)>,
     pub(crate) locations: Locations,
-    /// Loads of the git log asked for so far.
-    pub(crate) log_loads: u64,
-    pub(crate) git_status: crate::git_status::StatusState,
-    pub(crate) commit_files: crate::git_commit_files::CommitFilesState,
-    pub(crate) git_commit: crate::git_commit::CommitState,
-    pub(crate) git_reword: crate::git_reword::RewordState,
-    pub(crate) git_sync: crate::git_sync::SyncState,
+    pub(crate) questions: crate::question::Questions,
+    pub(crate) asks: crate::format::Asks,
     pub(crate) database: crate::database::DatabaseState,
-    pub(crate) git_branch: crate::git_branch::BranchState,
-    pub(crate) git_conflict: crate::git_conflict::ConflictState,
-    pub(crate) project_head: crate::dashboard::ProjectHead,
 }
 
 impl Default for Editor {
@@ -359,8 +339,7 @@ impl Editor {
             next_shown: 1,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
-            remote: None,
-            ssh_hosts: crate::remote::SshHosts::default(),
+            ssh_hosts: crate::ssh_hosts::SshHosts::default(),
             recent_commands: VecDeque::new(),
             query: None,
             generation: 0,
@@ -387,7 +366,6 @@ impl Editor {
             inline_shown: true,
             color_preview: true,
             colors_shown: true,
-            colors_serial: 0,
             breadcrumbs: false,
             theme_name: String::new(),
             theme_names: Vec::new(),
@@ -396,10 +374,7 @@ impl Editor {
             marks: Marks::default(),
             restoring: Restoring::default(),
             activities: Activities::default(),
-            server_messages: ServerMessages::default(),
-            servers: Vec::new(),
             loading: Loading::default(),
-            asks: Asks::default(),
             auto_format: false,
             highlighted: RefCell::new(HashMap::new()),
             inlaid: RefCell::new(HashMap::new()),
@@ -409,16 +384,9 @@ impl Editor {
             diagnostics_serial: 0,
             problem_cache: BTreeMap::new(),
             locations: Locations::default(),
-            git_status: crate::git_status::StatusState::default(),
-            commit_files: crate::git_commit_files::CommitFilesState::default(),
-            git_commit: crate::git_commit::CommitState::default(),
-            git_reword: crate::git_reword::RewordState::default(),
-            git_sync: crate::git_sync::SyncState::default(),
+            questions: crate::question::Questions::default(),
+            asks: crate::format::Asks::default(),
             database: crate::database::DatabaseState::default(),
-            git_branch: crate::git_branch::BranchState::default(),
-            git_conflict: crate::git_conflict::ConflictState::default(),
-            project_head: crate::dashboard::ProjectHead::default(),
-            log_loads: 0,
         }
         .with_panels_placed()
     }
@@ -514,13 +482,8 @@ impl Editor {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
-        if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
-            self.commit_message_opened(id, &path);
-            self.reword_message_opened(id, &path);
-        }
         self.pick_language(id);
         self.reopen_spots(id);
-        self.ask_git(id);
         id
     }
 
@@ -546,20 +509,11 @@ impl Editor {
                 .is_some();
         let id = DocumentId(self.next_document);
         self.next_document += 1;
-        self.commit_message_opened(id, &path);
-        self.reword_message_opened(id, &path);
         let console = self.console_opening(&path);
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
         self.reopen_spots(id);
-        self.ask_git(id);
-        if place == Place::Hidden {
-            if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
-                self.hidden_opened(id, &path, true);
-            }
-            return id;
-        }
         if place == Place::Restored {
             self.fill_restored(id);
             return id;
@@ -569,9 +523,6 @@ impl Editor {
         self.window.previewing = false;
         if let Err(err) = shown {
             self.set_message(err.to_string());
-        }
-        if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
-            self.show_status_changes(&path, place);
         }
         if previewed {
             self.replace_preview(id);
@@ -629,11 +580,6 @@ impl Editor {
             }
             Place::Restored => self.fill_restored(id),
             Place::Tab => {}
-            Place::Hidden => {
-                if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
-                    self.hidden_opened(id, &path, false);
-                }
-            }
         }
         Ok(())
     }
@@ -667,12 +613,9 @@ impl Editor {
     ///
     /// `UnknownDocument`.
     pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
-        let moved = self.document_mut(document)?.path.replace(path.clone()) != Some(path);
+        self.document_mut(document)?.path = Some(path);
         self.pick_language(document);
         self.reopen_spots(document);
-        if moved {
-            self.ask_git(document);
-        }
         Ok(())
     }
 
@@ -719,71 +662,24 @@ impl Editor {
         }
     }
 
-    /// The grammar and the language server of the document's language.
-    /// A server is asked for when the language or path changes, after
-    /// the old one is told the document closed.
+    /// The grammar of the document's language.
     pub(crate) fn pick_language(&mut self, id: DocumentId) {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        let commit = doc
+        let language = doc
             .path()
-            .filter(|path| self.is_commit_path(path) || self.is_reword_path(path))
-            .and_then(|_| {
-                self.languages
-                    .iter()
-                    .find(|language| language.name == crate::git_commit::COMMIT_LANGUAGE)
-            });
-        let named = doc
-            .path()
-            .or_else(|| doc.commit_file.as_ref().map(|commit| commit.path.as_path()));
-        let language = commit
-            .or_else(|| named.and_then(|path| self.languages.language_for(path)))
-            .filter(|_| doc.read_only != Some(ReadOnly::Hex))
+            .and_then(|path| self.languages.language_for(path))
             .cloned();
         let grammar = language
             .as_ref()
             .and_then(|language| Grammar::from_name(&language.grammar));
-        let name = language.as_ref().map(|language| language.name.clone());
-        let server = language
-            .filter(|language| !language.language_servers.is_empty())
-            .filter(|_| doc.whole_file_features())
-            .zip(doc.path().map(Path::to_path_buf));
-        let wanted = server
-            .as_ref()
-            .map(|(language, path)| (language.name.clone(), path.clone()));
-        let changed = doc.server != wanted;
-        if changed {
-            self.detach(id);
-        }
+        let name = language.map(|language| language.name);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
         doc.set_grammar(grammar);
         doc.language = name;
-        if changed && let Some((language, path)) = server {
-            doc.server = wanted;
-            self.requests.push(Request::LanguageServer {
-                document: id,
-                path,
-                language: Box::new(language),
-            });
-        }
-    }
-
-    /// Tells the document's server it closed; its diagnostics go.
-    fn detach(&mut self, id: DocumentId) {
-        let Some(doc) = self.documents.get_mut(&id) else {
-            return;
-        };
-        if doc.server.take().is_some() {
-            doc.synced = None;
-            doc.server_states.clear();
-            doc.diagnostics.clear();
-            self.requests.push(Request::DidClose { document: id });
-            self.diagnostics_serial += 1;
-            doc.diagnostics_stamp = self.diagnostics_serial;
-        }
     }
 
     /// Drops what was drawn or offered for views and documents.
@@ -794,21 +690,15 @@ impl Editor {
         self.offered = None;
     }
 
-    /// Removes the document, telling its server first. Spots on it keep
-    /// its path, or go with a document without one.
+    /// Removes the document. Spots on it keep its path, or go with a
+    /// document without one.
     pub(crate) fn remove_document(&mut self, id: DocumentId) {
-        self.detach(id);
-        self.forget_git(id);
-        self.git_log_closed(id);
         self.database_result_closed(id);
         self.forget_folds(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };
         self.close_spots(id, doc.path(), doc.rope.slice(..));
-        for view in self.views.values_mut() {
-            view.changes_shown.remove(&id);
-        }
         for window in self.all_windows_mut() {
             window.preview_document.take_if(|preview| *preview == id);
         }
@@ -836,86 +726,6 @@ impl Editor {
             self.locations.current = None;
             self.locations.touched();
         }
-    }
-
-    /// Asks to read the focused document's file again as its hex dump,
-    /// or as text when it shows the dump. Refused with a message for a
-    /// document without a file or with unsaved changes.
-    pub(crate) fn hex_toggle(&mut self) {
-        let document = self.focused_view().document;
-        let doc = self.focused_document();
-        let Some(path) = doc.path().map(Path::to_path_buf) else {
-            self.set_message("no file name");
-            return;
-        };
-        if doc.is_modified() {
-            self.set_message("save or undo the changes first");
-            return;
-        }
-        let request = Request::Reread {
-            document,
-            version: doc.version,
-            path,
-            hex: doc.read_only != Some(ReadOnly::Hex),
-        };
-        self.requests.push(request);
-    }
-
-    /// Replaces the document with `file` read again from its path, as if
-    /// it were closed and opened: a new history, unmodified, its language
-    /// and git state asked for again. Each view keeps its top line,
-    /// clamped, and gets a cursor at its start. False and no change when
-    /// the document is no longer at `version` or is modified.
-    ///
-    /// # Errors
-    ///
-    /// `UnknownDocument`.
-    pub fn replace_file(
-        &mut self,
-        document: DocumentId,
-        version: u64,
-        file: FileText,
-    ) -> Result<bool, EditorError> {
-        let doc = self.document(document)?;
-        if doc.version != version || doc.is_modified() {
-            return Ok(false);
-        }
-        self.detach(document);
-        self.forget_git(document);
-        self.forget_folds(document);
-        let doc = self.document_mut(document)?;
-        let mut fresh = Document::from_file(file, doc.path.clone());
-        fresh.version = doc.version + 1;
-        fresh.shown = doc.shown;
-        let old = std::mem::replace(doc, fresh);
-        self.close_spots(document, old.path(), old.rope.slice(..));
-        drop(old);
-        self.pick_language(document);
-        self.reopen_spots(document);
-        self.ask_git(document);
-        let text = self.document(document)?.rope.clone();
-        let last = text.len_lines() - 1;
-        for view in self.views.values_mut() {
-            if view.document == document {
-                let line = view.top.line.min(last);
-                view.top = Top::line(line);
-                view.selection = Selection::point(text.line_to_char(line));
-                view.sticky = None;
-                view.sticky_x = None;
-                view.expansions = None;
-            }
-        }
-        let ids: Vec<ViewId> = self
-            .views
-            .iter()
-            .filter(|(_, view)| view.document == document)
-            .map(|(&id, _)| id)
-            .collect();
-        for id in ids {
-            self.settle_view(id);
-        }
-        self.clear_hits();
-        Ok(true)
     }
 
     /// Points the spots on the document's path at it again.
@@ -1094,35 +904,6 @@ impl Editor {
         self.scroll_to_cursor(view);
     }
 
-    /// Keeps the document in step with its server from now on: every edit
-    /// becomes `TextChange`s with columns in `encoding`, sent as
-    /// `Request::DidChange`. The caller sends the text as it is now.
-    ///
-    /// # Errors
-    ///
-    /// `UnknownDocument`.
-    pub fn sync(
-        &mut self,
-        document: DocumentId,
-        encoding: PositionEncoding,
-    ) -> Result<(), EditorError> {
-        self.document_mut(document)?.synced = Some(Synced {
-            encoding,
-            pending: Vec::new(),
-        });
-        Ok(())
-    }
-
-    /// Stops `sync`; changes not taken yet are dropped. Nothing for a
-    /// closed document.
-    pub fn unsync(&mut self, document: DocumentId) {
-        if let Some(doc) = self.documents.get_mut(&document) {
-            doc.synced = None;
-            doc.features = None;
-            doc.symbols.ask_again();
-        }
-    }
-
     /// Replaces the document's diagnostics, their ranges cut to the
     /// text, and gives its views their inline rows again.
     ///
@@ -1144,8 +925,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Replaces the diagnostics one of the document's servers gave, as
-    /// `set_diagnostics` does, keeping the other servers' ones.
+    /// Replaces the diagnostics one source gave, as `set_diagnostics`
+    /// does, keeping the other sources' ones.
     ///
     /// # Errors
     ///
@@ -1179,25 +960,6 @@ impl Editor {
             .iter()
             .filter(|item| item.covers(pos))
             .min_by_key(|item| item.severity)
-    }
-
-    /// A `DidChange` with the document's pending changes, if any.
-    pub(crate) fn flush_changes(&mut self, document: DocumentId) {
-        let Some(doc) = self.documents.get_mut(&document) else {
-            return;
-        };
-        let Some(synced) = &mut doc.synced else {
-            return;
-        };
-        if synced.pending.is_empty() {
-            return;
-        }
-        self.requests.push(Request::DidChange {
-            document,
-            version: doc.version,
-            changes: std::mem::take(&mut synced.pending),
-            text: doc.rope.clone(),
-        });
     }
 
     /// The answer to `Request::Parse`; dropped unless the document is
@@ -1414,7 +1176,6 @@ impl Editor {
             width: v.width,
             focused_at: v.focused_at,
             jumps: std::mem::take(&mut v.jumps),
-            changes_shown: std::mem::take(&mut v.changes_shown),
             selection,
             top,
             ..View::new(id)
@@ -1585,13 +1346,8 @@ impl Editor {
         revision: Revision,
     ) -> Result<(), EditorError> {
         self.document_mut(document)?.saved = Some(revision);
-        if self.documents[&document].server.is_some() {
-            self.flush_changes(document);
-            self.requests.push(Request::DidSave { document });
-        }
         if let Some(path) = self.documents[&document].path().map(Path::to_path_buf) {
             self.refresh_explorer_for(&path);
-            self.refresh_explorer_git_for(&path);
         }
         Ok(())
     }
@@ -1633,16 +1389,10 @@ impl Editor {
         debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
         doc.saved = Some(doc.history.current());
         doc.encoding = file.encoding;
-        let hex_changed =
-            (doc.read_only == Some(ReadOnly::Hex)) != (file.read_only == Some(ReadOnly::Hex));
         doc.read_only = file.read_only;
         doc.line_ending = detect_line_ending(doc.rope.slice(..));
         doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
         self.map_spots(document, changes);
-        if hex_changed {
-            self.pick_language(document);
-            self.ask_git(document);
-        }
         self.map_views(document, changes);
         Ok(true)
     }
@@ -1714,7 +1464,6 @@ impl Editor {
 
     pub fn set_message(&mut self, message: impl Into<String>) {
         self.window.message = Some(message.into());
-        self.window.message_of_server = false;
     }
 
     pub(crate) fn clear_message(&mut self) {
@@ -2082,15 +1831,10 @@ impl Editor {
     }
 
     /// The directories pickers work from: buffer labels are relative to
-    /// `working`, the file picker lists `root`. Both empty until set. A
-    /// new root under a shown dashboard has its `HEAD` read.
+    /// `working`, the file picker lists `root`. Both empty until set.
     pub fn set_directories(&mut self, working: PathBuf, root: PathBuf) {
         self.working_dir = working;
-        let moved = self.project_root != root;
         self.project_root = root;
-        if moved {
-            self.refresh_project_head();
-        }
     }
 
     /// The working directory buffer labels are relative to; empty until
@@ -2113,14 +1857,10 @@ impl Editor {
 
     /// The project's name: the last component of its root, lossy as
     /// UTF-8; `None` without a root, for `/` and for the home directory
-    /// (the host's in a remote Querion), which are no project.
+    /// which are no project.
     #[must_use]
     pub fn project_name(&self) -> Option<String> {
-        let home = match &self.remote {
-            Some(remote) => remote.home.as_deref(),
-            None => self.home.as_deref(),
-        };
-        if home == Some(self.project_root.as_path()) {
+        if self.home.as_deref() == Some(self.project_root.as_path()) {
             return None;
         }
         self.project_root
@@ -2277,7 +2017,6 @@ impl Editor {
         to: Option<PathBuf>,
         force: bool,
     ) -> Result<Request, EditorError> {
-        self.commit_save_asked(document);
         let doc = self.writable(document)?;
         let (path, rename) = match to {
             Some(path) => (path, true),
@@ -2693,7 +2432,6 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
-        self.settle_snippet();
         self.settle_labels();
         self.settle_panels();
         self.settle_dashboard();
@@ -2720,9 +2458,6 @@ impl Editor {
             PromptKind::Command
             | PromptKind::Search(_)
             | PromptKind::SurroundTag(_)
-            | PromptKind::Rename
-            | PromptKind::Branch
-            | PromptKind::SshTarget
             | PromptKind::DatabaseFile
             | PromptKind::Statement(_)
             | PromptKind::ContainerUser
@@ -2735,23 +2470,6 @@ impl Editor {
             }
             PromptKind::FileQuestion => {
                 self.file_question_key(press);
-                Ok(())
-            }
-            PromptKind::GitAbort => {
-                self.window.prompt = None;
-                self.answer_git_abort(yes_key(press));
-                Ok(())
-            }
-            PromptKind::GitDetach { root, id } => {
-                let (root, id) = (root.clone(), id.clone());
-                self.window.prompt = None;
-                self.answer_git_detach(yes_key(press), root, id);
-                Ok(())
-            }
-            PromptKind::GitReword { repo, id } => {
-                let (repo, id) = (repo.clone(), id.clone());
-                self.window.prompt = None;
-                self.answer_git_reword(yes_key(press), repo, id);
                 Ok(())
             }
             PromptKind::Answer | PromptKind::Secret => {
@@ -2805,8 +2523,7 @@ impl Editor {
         if self.window.picker.is_some() {
             self.close_popups();
             let result = self.picker_key(press, now);
-            self.note_workspace_query(now);
-            self.note_live_query(now);
+            self.refresh_live_query();
             return result;
         }
         if self.window.explorer.is_some() {
@@ -2834,11 +2551,6 @@ impl Editor {
             return result;
         }
         if self.window.pending.is_empty()
-            && let Some(result) = self.log_key(press)
-        {
-            return result;
-        }
-        if self.window.pending.is_empty()
             && let Some(result) = self.grid_key(press)
         {
             return result;
@@ -2849,8 +2561,6 @@ impl Editor {
         );
         let layer = if self.window.mode == Mode::Insert {
             None
-        } else if self.git_log_document() == Some(before.0) {
-            Some(KeyLayer::GitLog)
         } else if self.database.grids.contains_key(&before.0) {
             Some(KeyLayer::Grid)
         } else {
@@ -3090,7 +2800,6 @@ impl Editor {
         if resized {
             self.sync_view_diagnostics(view);
         }
-        self.fit_git_log();
         Ok(())
     }
 
@@ -3138,15 +2847,8 @@ impl Editor {
             let experiment = self.experiments.of_command(command.name).unwrap_or(rest);
             return Err(EditorError::ExperimentOff(experiment.to_owned()));
         }
-        if let Some(why) = self.refused_remotely(command.name) {
-            self.set_message(why);
-            return Ok(());
-        }
         if command.scope == Scope::Text {
             self.leave_panel();
-        }
-        if self.window.mode == Mode::Insert && self.snippet_before(command.name, invocation.now)? {
-            return self.after_command(Ok(()));
         }
         let result = (command.run)(&mut Context::new(self, Some(command.name), invocation));
         self.after_command(result)
@@ -3291,9 +2993,7 @@ impl Editor {
 
     /// `None` when `key` is not a prompt key.
     fn prompt_key(&mut self, key: Key, now: Instant) -> Option<Result<(), EditorError>> {
-        let own_history = self
-            .ssh_prompt_history()
-            .or_else(|| self.database_prompt_history());
+        let own_history = self.database_prompt_history();
         let Self {
             window:
                 WindowState {
@@ -3312,10 +3012,7 @@ impl Editor {
         };
         let kind = prompt.kind().clone();
         let search = matches!(kind, PromptKind::Search(_));
-        let ssh = matches!(
-            kind,
-            PromptKind::SshTarget | PromptKind::FormField(crate::database::ConnectionField::Ssh)
-        );
+        let ssh = kind == PromptKind::FormField(crate::database::ConnectionField::Ssh);
         let database_file = kind == PromptKind::DatabaseFile;
         let statement = matches!(kind, PromptKind::Statement(_));
         let history: &VecDeque<String> = match &own_history {
@@ -3325,11 +3022,7 @@ impl Editor {
         };
         let unlisted = matches!(
             kind,
-            PromptKind::SurroundTag(_)
-                | PromptKind::Rename
-                | PromptKind::Branch
-                | PromptKind::ContainerUser
-                | PromptKind::FormField(_)
+            PromptKind::SurroundTag(_) | PromptKind::ContainerUser | PromptKind::FormField(_)
         );
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
@@ -3384,9 +3077,6 @@ impl Editor {
         now: Instant,
     ) -> Result<(), EditorError> {
         match kind {
-            PromptKind::Rename => self.accept_rename(line),
-            PromptKind::Branch => self.accept_branch_name(line),
-            PromptKind::SshTarget => self.accept_ssh_target(line),
             PromptKind::DatabaseFile => self.accept_database_file(line),
             PromptKind::Statement(session) => self.accept_statement(*session, line),
             PromptKind::FormField(field) => self.accept_field(*field, line),
@@ -3402,9 +3092,6 @@ impl Editor {
             | PromptKind::Quit { .. }
             | PromptKind::Recover
             | PromptKind::FileQuestion
-            | PromptKind::GitAbort
-            | PromptKind::GitDetach { .. }
-            | PromptKind::GitReword { .. }
             | PromptKind::Answer
             | PromptKind::Secret
             | PromptKind::KeepPassword
@@ -3587,7 +3274,6 @@ impl Editor {
                 .map(|()| true);
         }
         let typed = self.type_text(text, now);
-        self.settle_snippet();
         self.settle_popups();
         self.offer_primary();
         typed
@@ -3599,7 +3285,7 @@ impl Editor {
             if typed {
                 picker.insert(text);
                 self.switch_typed_prefix();
-                self.note_live_query(now);
+                self.refresh_live_query();
             }
             return Ok(typed);
         }
@@ -3612,9 +3298,6 @@ impl Editor {
                 PromptKind::Command
                     | PromptKind::Search(_)
                     | PromptKind::SurroundTag(_)
-                    | PromptKind::Rename
-                    | PromptKind::Branch
-                    | PromptKind::SshTarget
                     | PromptKind::DatabaseFile
                     | PromptKind::Statement(_)
                     | PromptKind::Answer
@@ -3636,7 +3319,6 @@ impl Editor {
             return Ok(false);
         }
         self.writable(self.focused_view().document)?;
-        self.take_placeholder(now)?;
         let view = self.window.focused;
         let doc = self.focused_document();
         let rope = doc.text().slice(..);
@@ -3737,8 +3419,7 @@ impl Editor {
     /// How `v` wraps its lines, when it does.
     pub(crate) fn wrap_of<'a>(&'a self, v: &'a View) -> Option<Wrap<'a>> {
         let (measure, generation) = self.measure.as_ref()?;
-        let log = self.git_log_document() == Some(v.document)
-            || self.database.grids.contains_key(&v.document);
+        let log = self.database.grids.contains_key(&v.document);
         let doc = self.documents.get(&v.document)?;
         (self.soft_wrap && !log && v.text_width > 0.0).then_some(Wrap {
             measure,
@@ -3985,38 +3666,21 @@ impl Editor {
     /// Then a parse for every document whose tree is behind its text, a
     /// find-all for the hits of the focused document when they are stale,
     /// a ranking for the open picker when its newest query or items are
-    /// not ranked yet, a `GitDiff` for every document whose git base
-    /// changed, an `IndexWords` for every document never indexed, a
-    /// `DocumentColors` for every served document never asked, and a
-    /// `DidChange` for every synced document edited since the last one.
-    /// Documents get the swatches of their shown colors.
+    /// not ranked yet and an `IndexWords` for every document never
+    /// indexed. Documents get the swatches of their shown colors.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
-        self.queue_git_diffs();
         self.queue_word_index();
-        self.sync_change_blocks();
         self.sync_diagnostic_blocks();
-        self.queue_document_colors();
         self.queue_breadcrumb_symbols();
         self.sync_colors();
-        self.sync_conflicts();
         self.queue_find_all();
         self.queue_outline();
         self.queue_ranking();
         self.queue_explorer_ranking();
         self.note_visit();
         self.queue_preview();
-        self.queue_log_more();
         self.queue_grid_more();
-        let synced: Vec<DocumentId> = self
-            .documents
-            .iter()
-            .filter(|(_, doc)| doc.synced.is_some())
-            .map(|(&id, _)| id)
-            .collect();
-        for document in synced {
-            self.flush_changes(document);
-        }
         std::mem::take(&mut self.requests)
     }
 
@@ -4324,7 +3988,6 @@ impl Editor {
         let Some(tx) = tx else {
             return false;
         };
-        self.snippet_undone(document);
         self.close_popups();
         let after = tx
             .selection()
@@ -4344,7 +4007,6 @@ impl Editor {
         changes: &ChangeSet,
         after: Selection,
     ) {
-        self.snippet_land(view, document, changes);
         self.popups_land(view, document, changes);
         let last = self
             .documents
@@ -5421,9 +5083,9 @@ mod tests {
             .is_some_and(Syntax::needs_parse)
     }
 
-    fn rust_view(text: &str) -> (Editor, DocumentId, ViewId) {
+    fn sql_view(text: &str) -> (Editor, DocumentId, ViewId) {
         let mut editor = Editor::new();
-        let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/a/main.rs")));
+        let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/a/main.sql")));
         let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
         (editor, doc, view)
     }
@@ -5431,10 +5093,10 @@ mod tests {
     #[test]
     fn documents_take_a_grammar_from_their_path() {
         let mut editor = Editor::new();
-        let rust = editor.open_document(Rope::new(), Some(PathBuf::from("a.rs")));
+        let sql = editor.open_document(Rope::new(), Some(PathBuf::from("a.sql")));
         let text = editor.open_document(Rope::new(), Some(PathBuf::from("a.txt")));
         let scratch = editor.open_document(Rope::new(), None);
-        assert_eq!(grammar(&editor, rust), Some(Grammar::Rust));
+        assert_eq!(grammar(&editor, sql), Some(Grammar::Sql));
         assert_eq!(grammar(&editor, text), None);
         assert_eq!(grammar(&editor, scratch), None);
         let file = editor.open_file(
@@ -5446,9 +5108,9 @@ mod tests {
         assert_eq!(editor.set_path(text, PathBuf::from("b.json")), Ok(()));
         assert_eq!(grammar(&editor, text), Some(Grammar::Json));
         editor.set_languages(Languages::default());
-        assert_eq!(grammar(&editor, rust), None);
+        assert_eq!(grammar(&editor, sql), None);
         editor.set_languages(Languages::builtin());
-        assert_eq!(grammar(&editor, rust), Some(Grammar::Rust));
+        assert_eq!(grammar(&editor, sql), Some(Grammar::Sql));
     }
 
     #[test]
@@ -5459,26 +5121,19 @@ mod tests {
             .collect();
         grammars.sort_unstable();
         grammars.dedup();
-        let files: Vec<Option<Grammar>> = querion_syntax::GRAMMARS
-            .into_iter()
-            .filter(|grammar| !grammar.injected_only())
-            .map(Some)
-            .collect();
+        let files: Vec<Option<Grammar>> = querion_syntax::GRAMMARS.into_iter().map(Some).collect();
         assert_eq!(grammars, files);
     }
 
     #[test]
     fn one_parse_per_version_and_stale_answers_are_dropped() {
-        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        let (mut editor, doc, view) = sql_view("select a;\n");
         let asked = parses(&mut editor);
         assert_eq!(asked.len(), 1);
-        assert_eq!(
-            (asked[0].0, asked[0].1, asked[0].2),
-            (doc, 0, Grammar::Rust)
-        );
+        assert_eq!((asked[0].0, asked[0].1, asked[0].2), (doc, 0, Grammar::Sql));
         assert!(asked[0].4.is_none());
         assert_eq!(parses(&mut editor).len(), 0);
-        let tree = querion_syntax::parse(Grammar::Rust, &asked[0].3, None);
+        let tree = querion_syntax::parse(Grammar::Sql, &asked[0].3, None);
         let tree = tree.unwrap_or_else(|| panic!("no tree"));
         assert_eq!(
             editor.apply(view, &insert(10, 0, "x"), Instant::now()),
@@ -5493,7 +5148,7 @@ mod tests {
 
     #[test]
     fn edits_move_the_tree_and_the_next_parse_reuses_it() {
-        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        let (mut editor, doc, view) = sql_view("select a;\n");
         assert!(parse_now(&mut editor));
         let parsed = editor
             .document(doc)
@@ -5501,7 +5156,7 @@ mod tests {
             .and_then(Document::syntax)
             .and_then(|syntax| syntax.tree().cloned());
         assert_eq!(
-            editor.apply(view, &insert(10, 9, "fn b() {}\n"), Instant::now()),
+            editor.apply(view, &insert(10, 9, "\nselect b;"), Instant::now()),
             Ok(())
         );
         let asked = parses(&mut editor);
@@ -5510,17 +5165,17 @@ mod tests {
         };
         assert_ne!(Some(old), parsed.as_ref());
         let reused =
-            querion_syntax::parse(Grammar::Rust, text, Some(old)).map(|tree| tree.to_sexp());
-        let fresh = querion_syntax::parse(Grammar::Rust, text, None).map(|tree| tree.to_sexp());
+            querion_syntax::parse(Grammar::Sql, text, Some(old)).map(|tree| tree.to_sexp());
+        let fresh = querion_syntax::parse(Grammar::Sql, text, None).map(|tree| tree.to_sexp());
         assert_eq!(reused, fresh);
     }
 
     #[test]
     fn undo_and_redo_edit_the_tree() {
-        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        let (mut editor, doc, view) = sql_view("select a;\n");
         assert!(parse_now(&mut editor));
         assert_eq!(
-            editor.apply(view, &insert(10, 3, "bc"), Instant::now()),
+            editor.apply(view, &insert(10, 7, "bc"), Instant::now()),
             Ok(())
         );
         assert!(parse_now(&mut editor));
@@ -5535,21 +5190,13 @@ mod tests {
             .iter()
             .map(|span| span.highlight.name())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "keyword",
-                "function",
-                "punctuation.bracket",
-                "punctuation.bracket"
-            ]
-        );
-        assert_eq!(text(&editor, doc), "fn bca() {}\n");
+        assert_eq!(names, ["keyword", "property", "punctuation.delimiter"]);
+        assert_eq!(text(&editor, doc), "select bca;\n");
     }
 
     #[test]
     fn highlights_are_kept_until_text_tree_or_lines_change() {
-        let (mut editor, _, view) = rust_view("fn a() {}\nfn b() {}\n");
+        let (mut editor, _, view) = sql_view("select a;\nselect b;\n");
         let unparsed = editor.highlights(view, 0..2);
         assert_eq!(unparsed.len(), 0);
         assert!(parse_now(&mut editor));
@@ -5565,16 +5212,16 @@ mod tests {
         );
         let edited = editor.highlights(view, 0..1);
         assert!(!Arc::ptr_eq(&one_line, &edited));
-        assert_eq!(edited[0].bytes, 1..3);
+        assert_eq!(edited[0].bytes, 1..7);
         assert!(parse_now(&mut editor));
         let reparsed = editor.highlights(view, 0..1);
         assert!(!Arc::ptr_eq(&edited, &reparsed));
-        assert_eq!(reparsed[0].highlight.name(), "function.call");
+        assert_eq!(reparsed[0].highlight.name(), "punctuation.delimiter");
     }
 
     #[test]
     fn each_view_keeps_its_own_highlights_until_it_closes() {
-        let (mut editor, _, first) = rust_view("fn a() {}\nfn b() {}\nfn c() {}\n");
+        let (mut editor, _, first) = sql_view("select a;\nselect b;\nselect c;\n");
         assert!(parse_now(&mut editor));
         let second = editor
             .split_view(Axis::Vertical)
@@ -5613,9 +5260,9 @@ mod tests {
 
     type Step = (&'static str, Box<dyn Fn(&Editor) -> Edit>);
 
-    fn numbered_fns(count: usize) -> String {
+    fn numbered_selects(count: usize) -> String {
         (0..count)
-            .map(|n| format!("fn a{n}() {{}}\n"))
+            .map(|n| format!("select a{n};\n"))
             .collect::<Vec<_>>()
             .concat()
     }
@@ -5631,8 +5278,9 @@ mod tests {
 
     #[test]
     fn kept_line_highlights_match_a_fresh_query_through_edits_and_parses() {
-        let source = "/// Doc.\nfn a() {\n    let s = \"x\ny\";\n    /* c */ 1\n}\n\n#[derive(Debug)]\nstruct S { x: i32 }\n";
-        let (mut editor, doc, view) = rust_view(source);
+        let source =
+            "-- Doc.\nselect a,\n    'x\ny',\n    /* c */ 1\nfrom t;\n\ncreate table s (x int);\n";
+        let (mut editor, doc, view) = sql_view(source);
         assert!(parse_now(&mut editor));
         assert_fresh(&editor, doc, view, "parsed");
         let steps: Vec<Step> = vec![
@@ -5660,7 +5308,7 @@ mod tests {
             ),
             (
                 "opened string",
-                Box::new(move |e| Edit::insert(line_start(e, doc, 0), "\"")),
+                Box::new(move |e| Edit::insert(line_start(e, doc, 0), "'")),
             ),
         ];
         for (step, make) in &steps {
@@ -5684,77 +5332,33 @@ mod tests {
     }
 
     #[test]
-    fn kept_line_highlights_match_a_fresh_query_with_injected_layers() {
-        let source = "<p>\n<?php echo 1; ?>\n<script>\nlet a = \"x\";\nf(a);\n</script>\n<style>\n.b { c: d; }\n</style>\n</p>\n";
-        let mut editor = Editor::new();
-        let doc = editor.open_document(Rope::from_str(source), Some(PathBuf::from("/a/page.php")));
-        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
-        assert!(parse_now(&mut editor));
-        assert_fresh(&editor, doc, view, "parsed");
-        let script = source.find("<script>").unwrap_or_default();
-        let steps: Vec<Step> = vec![
-            (
-                "typed in the script",
-                Box::new(move |e| Edit::insert(line_start(e, doc, 3) + 9, "y")),
-            ),
-            (
-                "opened a string in the script",
-                Box::new(move |e| Edit::insert(line_start(e, doc, 4), "\"")),
-            ),
-            (
-                "typed before the script",
-                Box::new(move |e| Edit::insert(line_start(e, doc, 1), "<b>")),
-            ),
-            (
-                "removed the script tag",
-                Box::new(move |_| Edit::delete(script + 3, script + 3 + "<script>".len())),
-            ),
-            (
-                "typed in the style",
-                Box::new(move |e| Edit::insert(line_start(e, doc, 7) + 3, "x")),
-            ),
-        ];
-        for (step, make) in &steps {
-            let tx = edit(&editor, doc, make(&editor));
-            assert_eq!(editor.apply(view, &tx, Instant::now()), Ok(()), "{step}");
-            assert!(parse_now(&mut editor), "{step}");
-            assert_fresh(&editor, doc, view, &format!("{step}, parsed"));
-        }
-        while editor.undo(view) == Ok(true) {
-            assert!(parse_now(&mut editor));
-            assert_fresh(&editor, doc, view, "undo, parsed");
-        }
-        assert_eq!(text(&editor, doc), source);
-    }
-
-    #[test]
-    fn injected_languages_resolve_through_the_language_table() {
+    fn language_names_resolve_through_the_language_table() {
         let mut editor = Editor::new();
         let names = editor.language_names();
-        assert_eq!(names.grammar("javascript"), Some(Grammar::Javascript));
-        assert_eq!(names.grammar("htm"), Some(Grammar::Html));
-        assert_eq!(names.grammar("typescriptreact"), Some(Grammar::Tsx));
+        assert_eq!(names.grammar("sql"), Some(Grammar::Sql));
+        assert_eq!(names.grammar("pgsql"), Some(Grammar::Sql));
+        assert_eq!(names.grammar("json"), Some(Grammar::Json));
         let user = Languages::parse(
-            "[[language]]\nname = \"css\"\ngrammar = \"scss\"\nfile-types = [\"css\"]\n",
+            "[[language]]\nname = \"conf\"\ngrammar = \"toml\"\nfile-types = [\"conf\"]\n",
             std::path::Path::new("languages.toml"),
             &querion_syntax::GRAMMARS.map(Grammar::name),
         )
         .unwrap_or_else(|errors| panic!("{errors:?}"));
         editor.set_languages(Languages::builtin().merged(&user));
-        assert_eq!(editor.language_names().grammar("css"), Some(Grammar::Scss));
+        assert_eq!(editor.language_names().grammar("conf"), Some(Grammar::Toml));
     }
 
     #[test]
     fn a_typed_char_queries_its_line_only() {
-        let source = numbered_fns(50);
-        let (mut editor, doc, view) = rust_view(&source);
+        let source = numbered_selects(50);
+        let (mut editor, doc, view) = sql_view(&source);
         assert!(parse_now(&mut editor));
         let _ = editor.highlights(view, 0..50);
         let before = queried(&editor, doc);
         let tx = edit(
             &editor,
             doc,
-            Edit::insert(line_start(&editor, doc, 10) + 4, "x"),
+            Edit::insert(line_start(&editor, doc, 10) + 7, "x"),
         );
         assert_eq!(editor.apply(view, &tx, Instant::now()), Ok(()));
         let _ = editor.highlights(view, 0..50);
@@ -5766,8 +5370,8 @@ mod tests {
 
     #[test]
     fn split_views_far_apart_keep_their_lines() {
-        let source = numbered_fns(300);
-        let (mut editor, doc, first) = rust_view(&source);
+        let source = numbered_selects(300);
+        let (mut editor, doc, first) = sql_view(&source);
         assert!(parse_now(&mut editor));
         let second = editor
             .split_view(Axis::Vertical)
@@ -5779,7 +5383,7 @@ mod tests {
         let tx = edit(
             &editor,
             doc,
-            Edit::insert(line_start(&editor, doc, 5) + 4, "x"),
+            Edit::insert(line_start(&editor, doc, 5) + 7, "x"),
         );
         assert_eq!(editor.apply(first, &tx, Instant::now()), Ok(()));
         let _ = editor.highlights(first, 0..20);
@@ -5797,7 +5401,7 @@ mod tests {
 
     #[test]
     fn a_grammar_change_starts_the_highlights_over() {
-        let (mut editor, doc, view) = rust_view("a = 1\n");
+        let (mut editor, doc, view) = sql_view("a = 1\n");
         assert!(parse_now(&mut editor));
         let _ = editor.highlights(view, 0..2);
         assert_ne!(cached(&editor, doc), Vec::<usize>::new());
@@ -5807,7 +5411,7 @@ mod tests {
 
     #[test]
     fn writing_to_a_new_path_switches_the_grammar() {
-        let (mut editor, doc, _) = rust_view("a = 1\n");
+        let (mut editor, doc, _) = sql_view("a = 1\n");
         assert!(parse_now(&mut editor));
         assert_eq!(editor.set_path(doc, PathBuf::from("/a/x.toml")), Ok(()));
         assert_eq!(grammar(&editor, doc), Some(Grammar::Toml));
@@ -5819,8 +5423,8 @@ mod tests {
 
     #[test]
     fn highlights_skip_long_lines_and_lines_past_the_end() {
-        let long = format!("// {}\n", "x".repeat(HIGHLIGHT_LINE_LIMIT));
-        let (mut editor, _, view) = rust_view(&format!("fn a() {{}}\n{long}// c\n"));
+        let long = format!("-- {}\n", "x".repeat(HIGHLIGHT_LINE_LIMIT));
+        let (mut editor, _, view) = sql_view(&format!("select a;\n{long}-- c\n"));
         assert_eq!(editor.highlights(view, 0..3).len(), 0);
         assert!(parse_now(&mut editor));
         let spans: Vec<(usize, &str)> = editor
@@ -5833,9 +5437,8 @@ mod tests {
             spans,
             [
                 (0, "keyword"),
-                (3, "function"),
-                (4, "punctuation.bracket"),
-                (7, "punctuation.bracket"),
+                (7, "property"),
+                (8, "punctuation.delimiter"),
                 (third, "comment"),
             ]
         );
@@ -5881,19 +5484,5 @@ mod tests {
         let root = Path::new("/p").join(OsStr::from_bytes(b"gl\xffph"));
         editor.set_directories(root.clone(), root);
         assert_eq!(editor.project_name(), Some("gl\u{fffd}ph".to_owned()));
-    }
-
-    #[test]
-    fn project_name_of_a_remote_querion_leaves_out_the_hosts_home() {
-        let target =
-            querion_remote::Target::parse(b"ssh://host/~").unwrap_or_else(|err| panic!("{err}"));
-        let mut editor = Editor::new();
-        editor.set_home(Some(PathBuf::from("/home/local")));
-        editor.set_remote(Some(&target));
-        editor.set_remote_home(Some(PathBuf::from("/home/far")));
-        editor.set_directories(PathBuf::from("/home/far"), PathBuf::from("/home/far"));
-        assert_eq!(editor.project_name(), None);
-        editor.set_directories(PathBuf::from("/home/local"), PathBuf::from("/home/local"));
-        assert_eq!(editor.project_name(), Some("local".to_owned()));
     }
 }

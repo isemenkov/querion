@@ -88,8 +88,8 @@ impl Editor {
     }
 
     /// The blocks of the view's document overlapping `lines` and the
-    /// block holding its primary cursor; none with code blocks off, in
-    /// the git log or before a grammar's first tree. Each view's last
+    /// block holding its primary cursor; none with code blocks off or
+    /// before a grammar's first tree. Each view's last
     /// blocks are kept while its document, version, tree and lines stay
     /// the same, so moving the cursor on screen finds them again; a
     /// cursor off `lines` looks its block up on its own line.
@@ -158,7 +158,7 @@ impl Editor {
     /// leaves there and the blocks it tints; `None` when it draws no
     /// blocks.
     pub(crate) fn block_edges<'a>(&'a self, view: &View) -> Option<BlockEdges<'a>> {
-        if !self.code_blocks || self.git_log_document() == Some(view.document) {
+        if !self.code_blocks {
             return None;
         }
         let doc = self.documents.get(&view.document)?;
@@ -1408,9 +1408,9 @@ mod tests {
         fn new(source: &str, tree: bool) -> Self {
             let text = Rope::from_str(source);
             let syntax = tree.then(|| {
-                let mut syntax = Syntax::new(Grammar::Rust);
+                let mut syntax = Syntax::new(Grammar::Sql);
                 syntax.set_tree(
-                    querion_syntax::parse(Grammar::Rust, &text, None)
+                    querion_syntax::parse(Grammar::Sql, &text, None)
                         .unwrap_or_else(|| panic!("a tree")),
                 );
                 syntax
@@ -1507,7 +1507,7 @@ mod tests {
                 return;
             };
             let old = syntax.tree().cloned().unwrap_or_else(|| panic!("a tree"));
-            let new = querion_syntax::parse(Grammar::Rust, &self.text, Some(&old))
+            let new = querion_syntax::parse(Grammar::Sql, &self.text, Some(&old))
                 .unwrap_or_else(|| panic!("a tree"));
             let changed = querion_syntax::changed_bytes(&old, &new);
             syntax.set_tree(new);
@@ -1526,18 +1526,18 @@ mod tests {
         }
     }
 
-    fn functions(count: usize) -> String {
-        let body = "    call(1, 2);\n".repeat(20);
+    fn tables(count: usize) -> String {
+        let body = "    c int null,\n".repeat(19);
         let mut out = String::new();
         for n in 0..count {
-            let _ = write!(out, "fn f{n}() {{\n{body}}}\n");
+            let _ = write!(out, "create table f{n} (\n{body}    c int null\n);\n");
         }
         out
     }
 
     #[test]
     fn chunks_around_an_edit_are_kept_and_the_ones_it_reads_dropped() {
-        let mut fixture = Fixture::new(&functions(14), true);
+        let mut fixture = Fixture::new(&tables(14), true);
         fixture.touch(0..300);
         assert_eq!(fixture.kept(), 5);
         let at = fixture.line_end(130);
@@ -1560,7 +1560,7 @@ mod tests {
 
     #[test]
     fn a_new_tree_drops_the_chunks_whose_blocks_it_moved() {
-        let mut fixture = Fixture::new(&functions(14), true);
+        let mut fixture = Fixture::new(&tables(14), true);
         fixture.touch(0..300);
         let at = fixture.line_end(44);
         fixture.edit(vec![Edit::insert(at, " {")]);
@@ -1623,11 +1623,11 @@ mod tests {
     }
 
     #[test]
-    fn else_siblings_across_a_chunk_edge_stay_siblings() {
+    fn sibling_blocks_across_a_chunk_edge_stay_siblings() {
         let source = format!(
-            "fn f() {{\n    if a {{\n{}    }} else {{\n{}    }}\n}}\n",
-            "        x();\n".repeat(62),
-            "        y();\n".repeat(6)
+            "select f(\n    (0\n{}    ), (0\n{}    )\n);\n",
+            "        + 1\n".repeat(62),
+            "        + 2\n".repeat(6)
         );
         for tree in [true, false] {
             let mut fixture = Fixture::new(&source, tree);
@@ -1636,11 +1636,11 @@ mod tests {
             let at = fixture.line_end(66);
             fixture.edit(vec![Edit::insert(at, "x")]);
             fixture.reparse();
-            fixture.assert_fresh("a char below the else");
+            fixture.assert_fresh("a char below the sibling");
             let at = fixture.line_end(10);
-            fixture.edit(vec![Edit::insert(at, "\n        z();")]);
+            fixture.edit(vec![Edit::insert(at, "\n        + 3")]);
             fixture.reparse();
-            fixture.assert_fresh("a line above the else");
+            fixture.assert_fresh("a line above the sibling");
             assert!(fixture.edges().at(65).1, "siblings at line 65, tree {tree}");
         }
     }
@@ -1648,7 +1648,7 @@ mod tests {
     #[test]
     fn several_regions_map_from_the_last() {
         for tree in [true, false] {
-            let mut fixture = Fixture::new(&functions(14), tree);
+            let mut fixture = Fixture::new(&tables(14), tree);
             fixture.touch(0..300);
             let edits = vec![
                 Edit::insert(fixture.line_end(30), "\n    call(4);"),
@@ -1708,7 +1708,7 @@ mod tests {
     #[test]
     fn edges_survive_a_key_through_the_editor() {
         let text = format!("a:\n{}c\n", "    b\n".repeat(2000));
-        for path in ["/p/a.txt", "/p/a.rs"] {
+        for path in ["/p/a.txt", "/p/a.sql"] {
             let mut editor = Editor::new();
             let doc = editor.open_document(Rope::from_str(&text), Some(path.into()));
             let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
@@ -1838,7 +1838,7 @@ mod tests {
 
     #[test]
     fn a_chunk_is_built_once() {
-        let fixture = Fixture::new(&functions(14), true);
+        let fixture = Fixture::new(&tables(14), true);
         fixture.touch(0..64);
         assert_eq!(fixture.edges.borrow().built, 1);
         fixture.touch(0..64);
@@ -1883,7 +1883,7 @@ mod tests {
 
     #[test]
     fn kept_chunks_move_with_added_lines_and_new_ones_fill_the_gaps() {
-        let mut fixture = Fixture::new(&functions(14), true);
+        let mut fixture = Fixture::new(&tables(14), true);
         fixture.touch(0..192);
         let at = fixture.text.line_to_char(64);
         fixture.edit(vec![Edit::insert(at, "    a();\n    b();\n    c();\n")]);
@@ -1901,34 +1901,13 @@ mod tests {
         assert_eq!(depths, [1, 2]);
     }
 
-    #[test]
-    fn a_grammar_without_blocks_gets_them_by_indentation() {
-        let text = Rope::from_str("a\n    b\n    c\nd\n");
-        let mut syntax = Syntax::new(Grammar::MarkdownInline);
-        syntax.set_tree(
-            querion_syntax::parse(Grammar::MarkdownInline, &text, None)
-                .unwrap_or_else(|| panic!("a tree")),
-        );
-        let cache = RefCell::default();
-        let edges = BlockEdges {
-            edges: &cache,
-            syntax: Some(&syntax),
-            text: &text,
-            tab_width: 4,
-            version: 0,
-        };
-        let lines: Vec<_> = edges
-            .blocks(0..4)
-            .into_iter()
-            .map(|block| (*block.lines.start(), *block.lines.end()))
-            .collect();
-        assert_eq!(lines, [(0, 2)]);
-    }
-
-    /// Three functions, one of 700 lines from line 66 to 767, three more.
+    /// Three tables, one of 700 lines from line 66 to 767, three more.
     fn long_between_short() -> String {
-        let long = format!("fn long() {{\n{}}}\n", "    call(1, 2);\n".repeat(700));
-        [functions(3), long, functions(3)].concat()
+        let long = format!(
+            "create table big (\n{}    c int null\n);\n",
+            "    c int null,\n".repeat(699)
+        );
+        [tables(3), long, tables(3)].concat()
     }
 
     impl Fixture {
@@ -1944,7 +1923,7 @@ mod tests {
             let syntax = self.syntax.as_mut().unwrap_or_else(|| panic!("a tree"));
             let old = syntax.tree().map(Tree::id);
             syntax.set_tree(
-                querion_syntax::parse(Grammar::Rust, &self.text, None)
+                querion_syntax::parse(Grammar::Sql, &self.text, None)
                     .unwrap_or_else(|| panic!("a tree")),
             );
             self.edges
@@ -2006,7 +1985,7 @@ mod tests {
 
     #[test]
     fn a_new_tree_after_one_the_edges_never_saw_drops_every_chunk() {
-        let mut fixture = Fixture::new(&functions(14), true);
+        let mut fixture = Fixture::new(&tables(14), true);
         fixture.touch(0..300);
         let (kept, built) = (fixture.kept(), fixture.edges.borrow().built);
         fixture.reparse();

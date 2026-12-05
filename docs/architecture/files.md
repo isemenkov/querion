@@ -77,11 +77,9 @@ on start, after logging is up, and on each
 
 ## Command line
 
-`querion [--] [FILE | ssh://[USER@]HOST[:PORT][/PATH]]` (`parse_args` in
-`crates/querion/src/main.rs`). An argument starting with `ssh://` is a
-remote target ([remote.md](remote.md), change
-[076](../plans/glyph/076-ssh-remote.md)), and anything else is a
-local path, so `./ssh://x` is a file. A local file is one
+`querion [--] [FILE]` (`parse_args` in
+`crates/querion/src/main.rs`; Glyph's `ssh://` targets left in change
+[002](../plans/changes/002-database-client-trim.md)). The file is one
 optional path, made absolute with `std::path::absolute` (not
 canonicalized, so the status bar shows the name typed and a symlink
 stays a symlink). `--` ends options so a file may start with `-`; any
@@ -151,43 +149,6 @@ alone, as before.
   and the first save creates it; any other error is the message
   `cannot open <path>: <reason>` and the scratch stays. A read-only file says `<name> is read-only:
   <reason>`.
-- Hex view (change [072](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/072-hex-view.md), core since
-  change [197](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/197-hex-ssh-core.md)): `read` takes a
-  `ReadAs`. `Text` is the above, also for recovery and the places
-  language servers name; `BinaryAsHex`, used to open files, turns a file
-  a NUL in the head marks binary into its hex dump; `Hex` (`hex_toggle`,
-  and reloads of a dump) dumps any file. The dump
-  (`querion_editor::hex::dump`) has the layout of `hexdump -C`: 16 bytes a
-  row, offset as 8 lower-case hex digits, two groups of 8 bytes, the
-  ASCII column `|…|` with `0x20`–`0x7e` as themselves and `.` for every
-  other byte; every row is 78 chars and ends in `\n` (a short last row
-  is padded with spaces after its `|`), and an empty file gives an empty
-  text. The rope is built with `RopeBuilder` 1024 rows at a time from
-  the bytes, read once (head included, a BOM stays a byte); no lossy
-  text is built. The document is read-only `Hex` (`hex view`), so edits,
-  saves, recovery and formatting refuse it; it gets no language (no
-  highlighting, no language server) and no git changes, also for
-  `foo.rs` shown as hex. Message: `<name> is read-only: hex view, <N>
-  bytes`. Invalid UTF-8 without a NUL stays lossy text. `HEX_LIMIT` is
-  32 MiB of file (the dump is ~4.9 times that, well under the whole-file
-  limit); a binary file over it opens as lossy text as before with
-  `Loaded::too_large` and the message `<name> is too large for the hex
-  view (over 32 MiB)`. A 32 MiB random file opens as its dump in
-  0.42–0.67 s with a peak RSS of about 219 MiB (bench profile, dev
-  container).
-- `hex_toggle` (`space t h`) on the focused document with a path and no
-  changes queues `Request::Reread { document, version, path, hex }`; the
-  binary reads the file on a worker (as `Hex` with `hex`, else `Text`;
-  over `HEX_LIMIT` it only stats it) and `Disk::reread` hands it to
-  `Editor::replace_file`, which swaps the document as a close and open
-  in place: a fresh history and caches, unmodified, language, server
-  and git asked for again, spots closed against the old text and
-  reopened clamped; each view keeps its top line, clamped, with a
-  cursor at its start. Refusals: `no file name` without a path, `save
-  or undo the changes first` when modified, the size message over the
-  limit (the document unchanged), `cannot read <name>: <reason>`. Back
-  to text says `<name> as text` (or why it is read-only). A result
-  for a document edited since is dropped.
 - Stale save temps (change 024): `read` also lists the
   `.<name>.querion-<pid>-<n>` files beside the file (the target of a
   symlink) whose `/proc/<pid>` is gone, not counting Querion's own pid.
@@ -300,14 +261,6 @@ save started on since:
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
 
-A dump is read again as a dump (`ReadAs::again` of its read-only
-state), so it never flips to text on reload; only a file grown over
-`HEX_LIMIT` reloads as text, with the size message.
-
-The same focus gain also reads the
-`HEAD` and index text of every document in a repository again, after
-the disk check is started ([git.md](git.md#refresh)).
-
 ## File operations
 
 Change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md). The explorer's
@@ -321,9 +274,7 @@ runs at a time (`another file operation is running`).
 - Its way: `Request::ResolveFileOps` (only for `:` commands: a target
   that is an existing directory, other than the source, takes the
   source's name inside it; looked up on a worker), then
-  `Request::WillRenameFiles` when it renames or moves (the servers'
-  edits are applied one after another before anything moves,
-  [lsp.md](lsp.md#file-operations)), then `Request::FileOp`, carried
+  `Request::FileOp`, carried
   out by `file_op::FileOpJob` on a blocking job and answered with
   `Editor::file_ops_done(op, FileOpsOutcome)`: the operations done in
   order, special files a copy left out, and the error that stopped the
@@ -347,8 +298,8 @@ runs at a time (`another file operation is running`).
 - Refused while a save of a document under a source runs (`a.rs is
   being saved`).
 - Open documents follow on the UI thread: a document at or below a
-  moved path takes its new path through `Editor::set_path` (language,
-  server closed and opened again under the new URI), unsaved text
+  moved path takes its new path through `Editor::set_path` (language
+  looked up again), unsaved text
   stays unsaved, jumps and marks follow (closed spots too); `Disk`
   takes the new file's stamp, stat on the worker after the move
   (renames change `ctime`); the recovery file is written again with the
@@ -391,8 +342,7 @@ entry and goes on with the rest. Restoring from the trash is not done.
 - A check result for a path a document left by `:write <path>` is
   dropped; the next focus checks the new path.
 - Only focus gain checks the disk; no `notify` watching of open
-  files. Git dirs are watched ([git.md](git.md#watcher)), work tree
-  files are not.
+  files. Only the config dir is watched ([config.md](config.md#reload)).
 - One changed region per reload: a reload with several changes moves
   cursors between them to the end of the replaced span.
 
@@ -424,12 +374,10 @@ written-ms 1762250103123
 
 The path is percent-encoded: bytes outside printable ASCII, `%`
 itself, and a lone `-` (which means no path), so non-UTF-8 paths are
-exact. A header that does not parse is refused. Since change
-[076](../plans/glyph/076-ssh-remote.md) a remote Querion writes
-`querion-recovery 2`, with a `target ssh://[user@]host[:port]` line after
-`path`; a scan offers each Querion only the entries of its own target
-(none of version 2 to a local one), and another `querion-recovery N` is
-refused and left ([remote.md](remote.md#status-sessions-recovery)).
+exact. A header that does not parse is refused; another
+`querion-recovery N` (Glyph's remote Querions wrote version 2, left in
+change [002](../plans/changes/002-database-client-trim.md)) is
+refused and left.
 
 **Snapshot.** `Shared` (one `Arc`, made in `main`) holds the session
 and an `Arc<Mutex<Vec<Entry>>>`: per modified, writable document its
@@ -521,10 +469,7 @@ restore and history merge, pure); the recent projects since change
   `<key>` the FNV-1a 64-bit hash (basis `0xcbf29ce484222325`, prime
   `0x100000001b3`; `std`'s `DefaultHasher` is not stable across
   releases) of the project root's bytes, the root `walk::project_root`
-  gives the file picker, in 16 hex digits. A remote root hashes its
-  `ssh://` authority and a NUL first (`key_in`, change
-  [076](../plans/glyph/076-ssh-remote.md)), so it never shares a key
-  with a local root of the same path. The file names the root
+  gives the file picker, in 16 hex digits. The file names the root
   again; another root reads as no workspace. Since change
   [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) it holds `windows`, a
   list in opening order of `{"layout", "focused", "docks",
@@ -558,22 +503,18 @@ restore and history merge, pure); the recent projects since change
 - **Recent projects**, one for every project: `<state dir>/projects.json`,
   `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
   first, each project once, at most 50, `last-used` in Unix seconds.
-  Since change [177](../plans/glyph/177-recent-remote-projects.md) an
-  entry is keyed by `ProjectAt { target, root }`: a project on an ssh
-  host also has `"target": "ssh://[user@]host[:port]"` (its authority),
-  local ones are written as before. Still version 1, with no reader
-  for an older shape: a build before 177 refuses a file holding a
-  remote entry and replaces it on its next write. A
+  An entry is keyed by `ProjectAt { root }`. Glyph's projects on ssh
+  hosts (change [177](../plans/glyph/177-recent-remote-projects.md),
+  an entry with `"target": "ssh://…"`) are left out when the file is
+  read and gone after its next write (change
+  [002](../plans/changes/002-database-client-trim.md)). A
   project is recorded when a document with a path opens (start-up
   file, `:open`, pickers, restored session; not a document that was
   already open, not recovery): the binary finds, on the read worker,
   the file's nearest ancestor holding `.git` (a dir or a worktree's
   file), else takes the session's project root when the file lies
   under it and the root is neither `/` nor `$HOME`
-  (`project::recorded_root`); a file outside both records nothing. A
-  remote Querion records its place's root under the same rule, with the
-  remote home for `$HOME` (`project::under_root`,
-  [remote.md](remote.md#recent-remote-projects)).
+  (`project::recorded_root`); a file outside both records nothing.
   `Editor::touch_project(at, now)` puts the project first; when another
   one's time is not older than `now`, one second past that, so the order
   survives a merge however the clock moved.
@@ -641,8 +582,8 @@ entry for it is newer than the time it had when dropped
 **Restoring.** `main` reads the files after the config, before the
 window. The history always seeds the editor (`seed_history`), so `up`
 in a prompt and `"ap` work from the first key. The recent projects
-seed it too (`seed_projects`), each local root checked with `is_dir`
-then (`gone_projects`; remote ones never are); the gone ones stay in
+seed it too (`seed_projects`), each root checked with `is_dir`
+then (`gone_projects`); the gone ones stay in
 the list and the file but out of the picker until a document of theirs
 opens again. The workspace is read
 only when Querion starts without a file and `restore-session` is on

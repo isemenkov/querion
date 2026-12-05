@@ -13,7 +13,7 @@ change of its own.
 Roadmap row: [change requests](../../roadmap.md#change-requests).
 Builds on [syntax.md](../../architecture/syntax.md) (grammars, queries,
 text objects, indentation, symbols), [config.md](../../architecture/config.md#languagestoml)
-(language table), [lsp.md](../../architecture/lsp.md) (servers in the
+(language table), [lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md) (servers in the
 binary) and [workspace.md](../../architecture/workspace.md) (dependencies).
 
 ## Scope recap

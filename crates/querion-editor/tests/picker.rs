@@ -640,8 +640,8 @@ fn typed_commands_run_at_once_or_open_the_line_for_their_argument() {
     ));
     keys(&mut editor, "space ?");
     assert_eq!(
-        choose(&mut editor, ":lsp-restart"),
-        Err(querion_editor::EditorError::NoLanguageServer)
+        choose(&mut editor, ":buffer-close"),
+        Err(querion_editor::EditorError::Unsaved)
     );
     assert!(editor.picker().is_none());
     assert_eq!(editor.history().count(), 0);
@@ -1019,11 +1019,10 @@ fn a_prefix_switches_the_file_picker_and_deleting_it_switches_back() {
             .any(|request| matches!(request, Request::ListFiles { .. }))
     );
     keys(&mut editor, "end C-u");
-    type_text(&mut editor, "/fn");
-    assert_eq!(kind_name(&editor), "grep");
-    assert_eq!(editor.picker().map(Picker::query), Some("fn"));
-    assert_eq!(title_text(&editor).as_deref(), Some("Grep .* Aa ab"));
-    keys(&mut editor, "backspace backspace backspace");
+    type_text(&mut editor, ":4");
+    assert_eq!(kind_name(&editor), "line");
+    assert_eq!(editor.picker().map(Picker::query), Some("4"));
+    keys(&mut editor, "backspace backspace");
     assert_eq!(kind_name(&editor), "files");
     assert_eq!(editor.picker().map(Picker::query), Some(""));
 }
@@ -1083,18 +1082,16 @@ fn question_mark_lists_the_prefixes_and_ret_types_one() {
         rows(&editor),
         [
             ">  Commands  Run a command",
-            "/  Grep  Search the text of the project's files",
             ":  Go to line  Go to a line of the focused file",
             "@  Outline  Go to a symbol of the focused file",
-            "#  Workspace symbols  Search the symbols of the workspace",
             "?  Prefixes  List the prefixes",
         ]
     );
     keys(&mut editor, "down ret");
-    assert_eq!(kind_name(&editor), "grep");
+    assert_eq!(kind_name(&editor), "line");
     assert_eq!(
         editor.picker().and_then(Picker::prefix),
-        Some(querion_editor::Prefix::Grep)
+        Some(querion_editor::Prefix::Line)
     );
 }
 

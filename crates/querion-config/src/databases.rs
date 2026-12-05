@@ -15,7 +15,7 @@ use crate::config::parse_toml;
 use crate::docker::{self, Container, Docker};
 use crate::error::{ConfigError, Location, line_of};
 
-pub use bind::{Belongs, EntryPlace, Here, PROJECTS_MAX, ProjectEntry};
+pub use bind::{Belongs, Here, PROJECTS_MAX, ProjectEntry};
 pub use dotenv::parse_env;
 pub use edit::{DatabaseEdit, EditError};
 pub use url::{Fill, FillEngine, parse_url};
@@ -1255,7 +1255,7 @@ mod tests {
     #[test]
     fn projects_bind_a_connection() {
         let databases = parse(&postgres(
-            "projects = [\"~/code/shop\", \"/srv/a\", \"ssh://deploy@example.com/srv/shop\"]\n\
+            "projects = [\"~/code/shop\", \"/srv/a\"]\n\
              [connections.none]\nengine = \"sqlite\"\npath = \"/a\"\nprojects = []",
         ));
         let written = |name: &str| {
@@ -1269,14 +1269,7 @@ mod tests {
                         .collect::<Vec<_>>()
                 })
         };
-        assert_eq!(
-            written("a"),
-            Some(vec![
-                "~/code/shop",
-                "/srv/a",
-                "ssh://deploy@example.com/srv/shop"
-            ])
-        );
+        assert_eq!(written("a"), Some(vec!["~/code/shop", "/srv/a"]));
         assert_eq!(written("none"), Some(Vec::new()));
         assert_eq!(
             parse(&postgres("")).get("a").map(|c| c.projects.is_none()),
@@ -1291,7 +1284,6 @@ mod tests {
             (path == Path::new("/home/me/shop")).then(|| PathBuf::from("/data/shop"))
         });
         let here = |root| Here {
-            authority: None,
             root: Path::new(root),
             home: None,
         };
@@ -1309,8 +1301,8 @@ mod tests {
                 "projects = [\n  \"/a\",\n  \"shop\",\n  \"ssh://h\",\n]"
             )),
             [
-                ":7: connections.a.projects: \"shop\" is not a directory from / or ~/, or an ssh:// target",
-                ":8: connections.a.projects: \"ssh://h\" is a target without a path",
+                ":7: connections.a.projects: \"shop\" is not a directory from / or ~/",
+                ":8: connections.a.projects: \"ssh://h\" is an ssh:// target; only local directories can be bound",
             ]
         );
         let many: Vec<String> = (0..=PROJECTS_MAX).map(|n| format!("\"/p{n}\"")).collect();

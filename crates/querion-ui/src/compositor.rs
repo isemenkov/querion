@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use querion_editor::{DockSide, Editor, FollowX, ViewId, cursor_position};
+use querion_editor::{DockSide, Editor, FollowX, ViewId};
 use querion_render::{ImageId, Layer, Rect, Scene, ShapeStats, TextSystem};
 
 use crate::component::{Component, Frame, Options, Over, Places, Size, Viewport};
@@ -206,13 +206,6 @@ impl Compositor {
                 .iter()
                 .find_map(|component| component.place(editor, text, view, pos))
         };
-        let cursor = editor.view(view).ok().and_then(|v| {
-            let doc = editor.document(v.document()).ok()?;
-            Some(cursor_position(
-                doc.text().slice(..),
-                v.selection().primary(),
-            ))
-        });
         Places {
             hover: popups
                 .hover()
@@ -222,11 +215,6 @@ impl Compositor {
                 .menu()
                 .filter(|menu| menu.view() == view)
                 .and_then(|menu| ask(menu.anchor())),
-            cursor: popups
-                .signature()
-                .filter(|signature| signature.view() == view)
-                .and(cursor)
-                .and_then(ask),
         }
     }
 

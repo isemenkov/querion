@@ -19,10 +19,18 @@ fn revisions(editor: &Editor) -> usize {
     editor.focused_document().history().revision_count()
 }
 
-fn rust(before: &str, command: &str, after: &str) {
-    let mut editor = file_editor(N, before, "/a/main.rs");
+fn moved(path: &str, before: &str, command: &str, after: &str) {
+    let mut editor = file_editor(N, before, path);
     run(&mut editor, command, 1, Instant::now());
     assert_eq!(state(&editor), after, "{command} on {before:?}");
+}
+
+fn sql(before: &str, command: &str, after: &str) {
+    moved("/a/main.sql", before, command, after);
+}
+
+fn json(before: &str, command: &str, after: &str) {
+    moved("/a/data.json", before, command, after);
 }
 
 #[test]
@@ -108,61 +116,57 @@ fn the_mode_and_select_ranges_stay() {
 
 #[test]
 fn lines_reindent_into_and_out_of_blocks() {
-    rust(
-        "fn f() {\n    a();\n}\n#[b|]#();\n",
+    sql(
+        "create table t (\n    a int,\n);\n#[b|]# int,\n",
         UP,
-        "fn f() {\n    a();\n    #[b|]#();\n}\n",
+        "create table t (\n    a int,\n    #[b|]# int,\n);\n",
     );
-    rust(
-        "fn f() {\n    #[a|]#();\n}\n",
-        DOWN,
-        "fn f() {\n}\n#[a|]#();\n",
-    );
-    rust(
-        "fn f() {\n    if a {\n        b();\n    }\n#[    if y {\n        z();\n    }\n|]#}\n",
+    json("[\n  #[1|]#\n]\n", DOWN, "[\n]\n#[1|]#\n");
+    json(
+        "{\n  \"a\": [\n    1\n  ],\n#[  \"b\": [\n    2\n  ]\n|]#}\n",
         UP,
-        "fn f() {\n    if a {\n        b();\n#[        if y {\n            z();\n        }\n|]#    }\n}\n",
+        "{\n  \"a\": [\n    1\n#[    \"b\": [\n      2\n    ]\n|]#  ],\n}\n",
     );
 }
 
 #[test]
 fn closing_lines_take_one_level_less_only_for_their_own_closer() {
-    rust(
-        "fn f() {\n    a();\n#[}|]#\n",
+    sql(
+        "create table t (\n    a int\n#[)|]#;\n",
         UP,
-        "fn f() {\n#[}|]#\n    a();\n",
+        "create table t (\n#[)|]#;\n    a int\n",
     );
-    rust(
-        "fn f() {\n    g(\n        a,\n    #[)|]#;\n    b();\n}\n",
+    json(
+        "{\n  \"a\": [\n    1\n  #[]|]#,\n  \"b\": 2\n}\n",
         DOWN,
-        "fn f() {\n    g(\n        a,\n    b();\n    #[)|]#;\n}\n",
+        "{\n  \"a\": [\n    1\n  \"b\": 2\n  #[]|]#,\n}\n",
     );
 }
 
 #[test]
 fn indentation_stays_without_a_tree() {
     case(N, "  #[a|]#\nb\n", DOWN, "b\n  #[a|]#\n");
-    rust(
-        "fn f() {\n    let s = \"x\n#[y|]#\nz\nw\";\n}\n",
+    sql(
+        "insert into t values (\n    'x\n#[y|]#\nz\nw'\n);\n",
         DOWN,
-        "fn f() {\n    let s = \"x\nz\n#[y|]#\nw\";\n}\n",
+        "insert into t values (\n    'x\nz\n#[y|]#\nw'\n);\n",
     );
 }
 
 #[test]
 fn tab_indented_files_indent_with_tabs() {
-    rust(
-        "fn f() {\n\ta();\n}\n#[b|]#();\n",
+    sql(
+        "create table t (\n\ta int,\n);\n#[b|]# int,\n",
         UP,
-        "fn f() {\n\ta();\n\t#[b|]#();\n}\n",
+        "create table t (\n\ta int,\n\t#[b|]# int,\n);\n",
     );
 }
 
 #[test]
 fn quick_moves_without_a_parse_reindent_as_with_one() {
-    let start = "#[x|]#();\nfn f() {\n    if a {\n        b();\n    }\n    c();\n}\nfn g() {}\n";
-    let mut quick = file_editor(N, start, "/a/main.rs");
-    let mut parsed = file_editor(N, start, "/a/main.rs");
+    let start = "#[x|]#\n{\n  \"a\": [\n    1\n  ],\n  \"c\": 3\n}\n{}\n";
+    let mut quick = file_editor(N, start, "/a/data.json");
+    let mut parsed = file_editor(N, start, "/a/data.json");
     let mut states = Vec::new();
     for _ in 0..10 {
         run(&mut quick, DOWN, 1, Instant::now());
@@ -173,15 +177,15 @@ fn quick_moves_without_a_parse_reindent_as_with_one() {
     }
     assert_eq!(
         states[2],
-        "fn f() {\n    if a {\n        b();\n        #[x|]#();\n    }\n    c();\n}\nfn g() {}\n"
+        "{\n  \"a\": [\n    1\n    #[x|]#\n  ],\n  \"c\": 3\n}\n{}\n"
     );
     assert_eq!(
         states[4],
-        "fn f() {\n    if a {\n        b();\n    }\n    c();\n    #[x|]#();\n}\nfn g() {}\n"
+        "{\n  \"a\": [\n    1\n  ],\n  \"c\": 3\n  #[x|]#\n}\n{}\n"
     );
     assert_eq!(
         states[9],
-        "fn f() {\n    if a {\n        b();\n    }\n    c();\n}\nfn g() {}\n#[x|]#();\n"
+        "{\n  \"a\": [\n    1\n  ],\n  \"c\": 3\n}\n{}\n#[x|]#\n"
     );
 }
 

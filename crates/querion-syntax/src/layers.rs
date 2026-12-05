@@ -120,16 +120,6 @@ impl Cells {
             .get(slot % CHUNK)?
             .get()
     }
-
-    #[cfg(test)]
-    fn filled(&self) -> usize {
-        self.chunks
-            .iter()
-            .filter_map(OnceLock::get)
-            .flat_map(|chunk| chunk.iter())
-            .filter(|cell| cell.get().is_some())
-            .count()
-    }
 }
 
 /// The first byte of a layer's ranges and the last byte any edit can
@@ -358,12 +348,6 @@ impl Inner {
         if old.used.load(Ordering::Relaxed) {
             self.prev = Some(old);
         }
-    }
-
-    /// How many layers were brought up or moved since the parse.
-    #[cfg(test)]
-    pub(crate) fn touched(&self) -> usize {
-        self.pending.moved.len() + self.cells.filled()
     }
 }
 

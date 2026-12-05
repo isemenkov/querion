@@ -135,10 +135,45 @@ list, `editor.rs`, `request.rs`, `route.rs`, `commands.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Keep the `snippets` experiment | Removed: `snippet.rs` keeps only `plain`, the tabstop session, `exp_snippets_*`, `snippet-tabstop` and Glyph 134's docs go | Only language servers sent snippets with tabstops; schema functions send `name($0)`, made plain. Maintainer's decision |
+| Remove language servers | Also removed: `CompletionItem` `edit`, `additional`, `sort_text`, `deprecated`, `TextEdit`, `sort_order`, the menu's `since` change set; `accept_edits` returns the edits alone | Only servers set them |
+| Remove the diagnostic docs with LSP | `open_diagnostic_docs`, `space K`, `Diagnostic.docs` removed | Only servers gave the links |
+| Remove remote projects | `querion-remote` kept for `target` and `ssh_config` (tunnels, Docker over ssh, host completion); saved projects on ssh hosts left out when the recent projects are read (gone after the next write); remote recovery format and `openssh-sftp-server` in the dev image removed | Tunnels still need them |
+| Drop grammars without users | The injection engine kept with no grammar using it | Small, tested, needed by any later grammar with injections |
+| Hover from LSP | Hover shows diagnostics only; completion docs only on database items | No other source |
+| Remove hex view and markdown preview | Picker preview kept; `Request::Run`, `Place::Hidden`, `Watcher::unwatch`, `BlockSource::GitDiff`, picker `Cell` hits, `jiff`, `imara-diff` removed | Their only users left |
+| Formatter through LSP or external | External only, moved into `app.rs`; process groups held by `App` (`groups.rs`); the config hint names `pg_format` | Servers gone |
+| Port benches | `git_diff`, `git_graph`, `grep` benches removed, `navigation` became `format`, the rest ported to SQL and JSON | Their code is gone |
+| Remove language server code | Also removed from `querion-core`: `position::Encoding`, `line_col_to_encoded`, `encoded_to_line_col`, `clamped_char`, their tests, the `large_file` UTF-16 benches and their equivalent-mutant exclusion | Found unused after the trim; maintainer's decision |
+| Imported Glyph plans are records | Their links to `lsp.md`, `git.md` and removed anchors point to Glyph's copies on GitHub | The files left Querion; maintainer's decision |
+| `CLAUDE.md` untouched | Its app-message rule says database errors, not LSP errors, as `process.md` | Maintainer's decision |
+| Dead code found by `cargo check` | Also a scan of `pub` items that no code outside tests uses, which rustc does not report: `ONEOFF_LABEL`, `WORKING_DIR_LABEL` (the templates spell the labels), `ConnectionField::is_choice`, `Panel::is_expanded`, `Grid::plain_column_at`, `History::revision_at`, `RowMap::line_from` / `line_until`, `Lines::push_rope`, with their tests. Accessors and setters that tests use to drive or observe the editor (`open_view`, `close_prompt`, `set_wall_clock`, `set_scan_limit`, `is_running`, `listing_id`, `tree_bindings`, `offer_completions`, `adapter_info`, `can_undo` / `can_redo`, `revision_count`, `char_to_line_col` / `line_col_to_char`) kept | The trim left them without callers; test seams are not dead |
+| No changes outside the trim | The SQL highlight query's `@number` predicate matches a whole number-like literal, not any literal starting with a digit; `proptest-regressions/line_spans.txt` keeps the failing case | The kept-lines property test, ported from Rust to SQL here, found a multi-line string recolored on lines the edit did not touch |
 
 ## Status
 
-Planned.
+Implemented (2026-12-05), version 0.2.0 (untagged); `CI` pending (not
+pushed yet). The workspace builds, `make lint` is clean, the tests of
+querion-core, querion-config, querion-editor, querion-ui, querion and
+querion-syntax pass; no unreferenced snapshots. Docs updated: `git.md`
+and `lsp.md` deleted; `README.md`, `scope.md`, `risks.md`, `remote.md`,
+`database.md`, `workspace.md`, `config.md`, `keymap.md`, `ui.md`,
+`editing-model.md`, `syntax.md`, `concurrency.md`, `testing.md`,
+`core.md`, `files.md`, `render.md` and `process.md`; every relative link
+in the docs resolves (the imported Glyph plans' links to removed files
+point to Glyph's repository). `git grep` finds removed command names
+only in the changelog, plans, the record `implementation-plan.md`, the
+font file and a test listing promoted experiment names.
+`proptest-regressions/inject.txt` (its test removed) and a
+`commands.txt` seed naming `exp_snippets_next` were dropped. Glyph's
+plans 134 and 203 have no roadmap row to mark. Dead code: a scan of
+`pub` items without callers outside tests after `cargo clippy` found
+nine, removed (Deviations); no unused dependencies. Not done by hand
+yet: connect, run, browse, export, open and format a `.sql` script.
+
+Found on the way, not fixed here: a pre-existing failure of the
+picker rank property test (seed kept outside the repository), for its
+own change.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

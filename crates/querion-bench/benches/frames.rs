@@ -1,12 +1,12 @@
-//! 4K compositor frames of highlighted Rust as a cursor blink redraws
+//! 4K compositor frames of highlighted SQL as a cursor blink redraws
 //! them: one view against two side by side at different lines, one
 //! cursor against 10 000 spread over the document or kept off screen,
 //! a 4 KiB first line drawn from its start against scrolled 2000 px
 //! into it, one wheel notch over a 100 000-line file of long lines
-//! with soft wrap off against on, and a Rust file nested six deep with
+//! with soft wrap off against on, and a JSON file nested six deep with
 //! code blocks off against on, drawn as is and after a typed key in the
 //! middle of 100 000 lines. Then code block edges across one edit (a
-//! char typed, a backspace, a line break, 10 lines pasted) in that Rust
+//! char typed, a backspace, a line break, 10 lines pasted) in that JSON
 //! and in the same blocks as plain text, at 1 000, 20 000 and 200 000
 //! lines: the editor's key, the key with a frame, and with a tree the
 //! key with its new tree and a frame.
@@ -25,7 +25,22 @@ use querion_render::{TextSettings, TextSystem};
 use querion_syntax::Tree;
 use querion_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
 
-const SOURCE: &str = include_str!("../../querion-editor/src/editor.rs");
+const SOURCE: &str = "CREATE TABLE IF NOT EXISTS orders (
+    id bigint PRIMARY KEY,
+    customer varchar(80) NOT NULL,
+    total numeric(10, 2) DEFAULT 0,
+    created timestamp
+);
+INSERT INTO orders (id, customer, total, created) VALUES (42, 'O''Brien', 19.95, '2026-11-27');
+SELECT o.customer, sum(o.total) AS spent
+  FROM orders AS o
+ WHERE o.created >= '2026-01-01' AND o.total > 10
+ GROUP BY o.customer
+ ORDER BY spent DESC
+ LIMIT 20;
+UPDATE orders SET total = total * 1.1 WHERE customer LIKE 'A%';
+DELETE FROM orders WHERE created < '2020-01-01';
+";
 const DOCUMENT_LINES: usize = 20_000;
 const SECOND_TOP: usize = 2_000;
 const OFF_SCREEN: usize = 1_000;
@@ -35,10 +50,11 @@ const WRAPPED_LINES: usize = 100_000;
 const WRAPPED_LINE: &str = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur";
 const NOTCH: isize = 3;
 const NESTED_LINES: usize = 100_000;
-const NESTED_HEAD: &str = "    impl S {\n        fn f(&self) {\n            if self.a {\n                match self.b {\n                    _ => {\n";
-const NESTED_LINE: &str = "                        call(1, 2);\n";
+const NESTED_HEAD: &str =
+    "    {\n      \"a\": {\n        \"b\": [\n          {\n            \"c\": [\n";
+const NESTED_LINE: &str = "              [1, 2],\n";
 const NESTED_TAIL: &str =
-    "                    }\n                }\n            }\n        }\n    }\n";
+    "              0\n            ]\n          }\n        ]\n      }\n    },\n";
 const NESTED_BODY: usize = 30;
 
 fn main() {
@@ -53,13 +69,13 @@ fn document() -> String {
     text
 }
 
-/// A Rust document open and parsed in the only view.
+/// An SQL document open and parsed in the only view.
 fn editor() -> Editor {
     editor_of(&document())
 }
 
 fn editor_of(text: &str) -> Editor {
-    editor_at(text, "/p/src/editor.rs")
+    editor_at(text, "/p/q.sql")
 }
 
 fn editor_at(text: &str, path: &str) -> Editor {
@@ -176,11 +192,11 @@ fn cursors_off_screen_4k(bencher: Bencher) {
     bench_frames(bencher, with_cursors(10_000, OFF_SCREEN));
 }
 
-/// A 4 KiB line of Rust over the document, the view at its start, then
+/// A 4 KiB line of SQL over the document, the view at its start, then
 /// scrolled 2000 px into it.
 #[divan::bench(args = [false, true])]
 fn long_line_4k(bencher: Bencher, scrolled: bool) {
-    let line: String = "let value = call(1, \"two\"); "
+    let line: String = "SELECT value FROM calls WHERE id = 1; "
         .chars()
         .cycle()
         .take(LONG_LINE)
@@ -264,10 +280,10 @@ fn wheel_wrapped_4k(bencher: Bencher, wrap: bool) {
     });
 }
 
-/// About `lines` lines of Rust in one module, six blocks deep on every
+/// About `lines` lines of JSON in one array, six blocks deep on every
 /// screen.
 fn nested(lines: usize) -> String {
-    let mut text = String::from("mod m {\n");
+    let mut text = String::from("[\n");
     let chunk = format!(
         "{NESTED_HEAD}{}{NESTED_TAIL}",
         NESTED_LINE.repeat(NESTED_BODY)
@@ -276,11 +292,11 @@ fn nested(lines: usize) -> String {
     for _ in 0..lines / per_chunk {
         text.push_str(&chunk);
     }
-    text.push_str("}\n");
+    text.push_str("    null\n]\n");
     text
 }
 
-/// A screen of the nested Rust file with code blocks off, then on.
+/// A screen of the nested JSON file with code blocks off, then on.
 #[divan::bench(args = [false, true])]
 fn code_blocks_4k(bencher: Bencher, on: bool) {
     let mut editor = editor_of(&nested(DOCUMENT_LINES));
@@ -366,18 +382,18 @@ fn with_cursors(cursors: usize, from: usize) -> Editor {
 }
 
 const EDIT_CASES: [&str; 24] = [
-    "rust/char/1k",
-    "rust/char/20k",
-    "rust/char/200k",
-    "rust/backspace/1k",
-    "rust/backspace/20k",
-    "rust/backspace/200k",
-    "rust/newline/1k",
-    "rust/newline/20k",
-    "rust/newline/200k",
-    "rust/paste/1k",
-    "rust/paste/20k",
-    "rust/paste/200k",
+    "json/char/1k",
+    "json/char/20k",
+    "json/char/200k",
+    "json/backspace/1k",
+    "json/backspace/20k",
+    "json/backspace/200k",
+    "json/newline/1k",
+    "json/newline/20k",
+    "json/newline/200k",
+    "json/paste/1k",
+    "json/paste/20k",
+    "json/paste/200k",
     "plain/char/1k",
     "plain/char/20k",
     "plain/char/200k",
@@ -392,19 +408,19 @@ const EDIT_CASES: [&str; 24] = [
     "plain/paste/200k",
 ];
 
-const RUST_CASES: [&str; 12] = [
-    "rust/char/1k",
-    "rust/char/20k",
-    "rust/char/200k",
-    "rust/backspace/1k",
-    "rust/backspace/20k",
-    "rust/backspace/200k",
-    "rust/newline/1k",
-    "rust/newline/20k",
-    "rust/newline/200k",
-    "rust/paste/1k",
-    "rust/paste/20k",
-    "rust/paste/200k",
+const TREE_CASES: [&str; 12] = [
+    "json/char/1k",
+    "json/char/20k",
+    "json/char/200k",
+    "json/backspace/1k",
+    "json/backspace/20k",
+    "json/backspace/200k",
+    "json/newline/1k",
+    "json/newline/20k",
+    "json/newline/200k",
+    "json/paste/1k",
+    "json/paste/20k",
+    "json/paste/200k",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,7 +441,7 @@ struct EditCase {
 impl EditCase {
     fn parse(case: &str) -> Self {
         let mut parts = case.split('/');
-        let tree = parts.next() == Some("rust");
+        let tree = parts.next() == Some("json");
         let kind = match parts.next() {
             Some("char") => Kind::Char,
             Some("backspace") => Kind::Backspace,
@@ -440,17 +456,17 @@ impl EditCase {
         Self { tree, kind, lines }
     }
 
-    /// The nested Rust, or its blocks dedented out of the module as
+    /// The nested JSON, or its blocks dedented out of the array as
     /// plain text, so lines at indent zero come every block.
     fn text(self) -> String {
-        let rust = nested(self.lines);
+        let json = nested(self.lines);
         if self.tree {
-            return rust;
+            return json;
         }
-        let mut plain = String::with_capacity(rust.len());
-        for line in rust
+        let mut plain = String::with_capacity(json.len());
+        for line in json
             .lines()
-            .filter(|line| *line != "mod m {" && *line != "}")
+            .filter(|line| !matches!(*line, "[" | "]" | "    null"))
         {
             plain.push_str(line.strip_prefix("    ").unwrap_or(line));
             plain.push('\n');
@@ -460,7 +476,7 @@ impl EditCase {
 
     const fn path(self) -> &'static str {
         if self.tree {
-            "/p/src/nested.rs"
+            "/p/nested.json"
         } else {
             "/p/nested.txt"
         }
@@ -474,7 +490,7 @@ impl EditCase {
         let paste = NESTED_LINE.repeat(10);
         match self.kind {
             Kind::Char => (Edit::insert(end, "x"), Edit::delete(end, end + 1)),
-            Kind::Backspace => (Edit::delete(end - 1, end), Edit::insert(end - 1, ";")),
+            Kind::Backspace => (Edit::delete(end - 1, end), Edit::insert(end - 1, ",")),
             Kind::Newline => (Edit::insert(end, "\n"), Edit::delete(end, end + 1)),
             Kind::Paste => {
                 let at = end + 1;
@@ -594,7 +610,7 @@ fn parsed_after(editor: &mut Editor, edit: &Edit) -> (Tree, Vec<std::ops::Range<
 /// frame, then the same for its reverse. The trees are parsed once
 /// beforehand, as parses run off the frame, and the ones they replace
 /// are freed outside the timing.
-#[divan::bench(args = RUST_CASES, sample_count = 30)]
+#[divan::bench(args = TREE_CASES, sample_count = 30)]
 fn code_blocks_edit_parse(bencher: Bencher, case: &str) {
     let (mut editor, mut text, mut compositor, forward, back) = edit_setup(case);
     let (forward_tree, forward_changed) = parsed_after(&mut editor, &forward);

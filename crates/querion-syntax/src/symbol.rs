@@ -38,27 +38,12 @@ pub const SYMBOL_KINDS: [&str; 26] = [
     "type_parameter",
 ];
 
-const METHOD: u32 = 6;
-const FUNCTION: u32 = 12;
-
 /// The chars a detail keeps at most.
 pub const DETAIL_CHARS: usize = 120;
 
 /// The children whose start ends a definition's detail.
-const BODIES: [&str; 16] = [
+const BODIES: [&str; 4] = [
     "block",
-    "field_declaration_list",
-    "enum_variant_list",
-    "declaration_list",
-    "statement_block",
-    "class_body",
-    "compound_statement",
-    "enum_declaration_list",
-    "interface_body",
-    "enum_body",
-    "struct_type",
-    "interface_type",
-    "keyframe_block_list",
     "column_definitions",
     "function_body",
     "procedure_body",
@@ -109,17 +94,11 @@ pub fn symbol_kind(capture: &str) -> Option<u32> {
 /// inside the smallest one holding it, in text order. Two patterns
 /// giving one definition: the later one in the query wins, a deeper
 /// layer over its host. Empty without a query; a tree with errors still
-/// gives the definitions that parsed. A Markdown outline is its headings
-/// alone: the code in its fences is examples.
+/// gives the definitions that parsed.
 #[must_use]
 pub fn symbols(grammar: Grammar, tree: &Tree, text: &Rope) -> Vec<SyntaxSymbol> {
     let mut found: Vec<((u8, usize), SyntaxSymbol)> = Vec::new();
-    let layers = if grammar == Grammar::Markdown {
-        1
-    } else {
-        usize::MAX
-    };
-    for layer in tree.all().take(layers) {
+    for layer in tree.all() {
         let grammar = if layer.layer.is_none() {
             grammar
         } else {
@@ -180,22 +159,13 @@ fn definitions(
 }
 
 fn symbol(node: Node<'_>, kind: u32, name: Node<'_>, text: &Rope) -> SyntaxSymbol {
-    let kind = if kind == FUNCTION && (has_self(node) || in_python_class(node)) {
-        METHOD
-    } else {
-        kind
-    };
-    let shown = if node.kind() == "impl_item" {
-        impl_name(node, text)
-    } else {
-        let raw = folded(&slice(text, name.byte_range()));
-        match name.kind() {
-            "string" => raw
-                .strip_prefix('"')
-                .and_then(|raw| raw.strip_suffix('"'))
-                .map_or(raw.clone(), str::to_owned),
-            _ => raw,
-        }
+    let raw = folded(&slice(text, name.byte_range()));
+    let shown = match name.kind() {
+        "string" => raw
+            .strip_prefix('"')
+            .and_then(|raw| raw.strip_suffix('"'))
+            .map_or(raw.clone(), str::to_owned),
+        _ => raw,
     };
     SyntaxSymbol {
         name: shown,
@@ -207,75 +177,13 @@ fn symbol(node: Node<'_>, kind: u32, name: Node<'_>, text: &Rope) -> SyntaxSymbo
     }
 }
 
-fn has_self(node: Node<'_>) -> bool {
-    let Some(parameters) = node.child_by_field_name("parameters") else {
-        return false;
-    };
-    let mut cursor = parameters.walk();
-    parameters
-        .named_children(&mut cursor)
-        .any(|child| child.kind() == "self_parameter")
-}
-
-/// A Python `def` directly in a class body, decorated or not.
-fn in_python_class(node: Node<'_>) -> bool {
-    if node.kind() != "function_definition" {
-        return false;
-    }
-    let mut parent = node.parent();
-    if parent.is_some_and(|parent| parent.kind() == "decorated_definition") {
-        parent = parent.and_then(|parent| parent.parent());
-    }
-    parent.is_some_and(|block| {
-        block.kind() == "block"
-            && block
-                .parent()
-                .is_some_and(|class| class.kind() == "class_definition")
-    })
-}
-
-/// `impl Trait for Type` or `impl Type`, without the impl's generics,
-/// as rust-analyzer names it.
-fn impl_name(node: Node<'_>, text: &Rope) -> String {
-    let of = |field| {
-        node.child_by_field_name(field)
-            .map(|child| folded(&slice(text, child.byte_range())))
-    };
-    let ty = of("type").unwrap_or_default();
-    match of("trait") {
-        Some(name) => format!("impl {name} for {ty}"),
-        None => format!("impl {ty}"),
-    }
-}
-
 /// The definition's text after its name up to its body, or the value's
-/// text of a pair whose value is a scalar, or a markup element's start
-/// tag inside its brackets unless that is the name alone; none for an
-/// impl, a macro's rules, a TOML table, a Markdown heading or an SQL
-/// view, whose text after its name is the keyword `AS`.
+/// text of a pair whose value is a scalar; none for a TOML table or an
+/// SQL view, whose text after its name is the keyword `AS`.
 fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
     let raw = match node.kind() {
-        "impl_item"
-        | "macro_definition"
-        | "table"
-        | "table_array_element"
-        | "section"
-        | "setext_heading"
-        | "create_view"
-        | "create_materialized_view" => {
+        "table" | "table_array_element" | "create_view" | "create_materialized_view" => {
             return None;
-        }
-        "element" | "template_element" | "script_element" | "style_element" => {
-            let tag = node
-                .named_child(0)
-                .filter(|tag| tag.kind() == "start_tag")?;
-            let inner = slice(text, tag.byte_range());
-            let inner = inner.strip_prefix('<').unwrap_or(&inner);
-            let inner = folded(inner.strip_suffix('>').unwrap_or(inner));
-            if inner == slice(text, name.byte_range()) {
-                return None;
-            }
-            inner
         }
         "pair" => {
             let last = node.named_child_count().checked_sub(1)?;
@@ -364,7 +272,7 @@ mod tests {
         for symbol in symbols {
             let name = folded(&text.byte_slice(symbol.selection.clone()).to_string());
             assert!(
-                symbol.name.contains(name.trim_matches('"')) || symbol.name.starts_with("impl"),
+                symbol.name.contains(name.trim_matches('"')),
                 "{} {name}",
                 symbol.name
             );
@@ -376,88 +284,6 @@ mod tests {
             out.push(row);
             walk(&symbol.children, depth + 1, text, out);
         }
-    }
-
-    const RUST: &str = r#"mod outer {
-    mod inner {
-        pub struct Tuple(u8, u16);
-        struct Unit;
-    }
-    union U { a: u32, b: f32 }
-    enum E { A, B(u8), C { x: i32 } }
-}
-trait T {
-    type Assoc;
-    const C: u8;
-    fn sig(&self) -> u8;
-    fn assoc() -> Self;
-}
-impl<X: Clone> T for Vec<X> where X: Copy {
-    type Assoc = u8;
-    const C: u8 = 1;
-    fn sig(&self) -> u8 { 0 }
-    fn assoc() -> Self { Vec::new() }
-}
-impl<'a> outer::Unit {}
-pub struct Point<T> {
-    pub x: T,
-    y: Mode,
-}
-static S: &str = "s";
-const K: [u8; 2] = [1, 2];
-type Alias<T> = Vec<T>;
-macro_rules! mac { () => {}; }
-fn old(a: u8,
-       b: u8) -> u8 { a }
-"#;
-
-    #[test]
-    fn rust_outlines_as_rust_analyzer_does() {
-        assert_eq!(
-            outline(Grammar::Rust, RUST),
-            [
-                "2 outer",
-                "  2 inner",
-                "    23 Tuple | (u8, u16)",
-                "    23 Unit",
-                "  23 U",
-                "    8 a | : u32",
-                "    8 b | : f32",
-                "  10 E",
-                "    22 A",
-                "    22 B | (u8)",
-                "    22 C",
-                "      8 x | : i32",
-                "11 T",
-                "  26 Assoc",
-                "  14 C | : u8",
-                "  6 sig | (&self) -> u8",
-                "  12 assoc | () -> Self",
-                "19 impl T for Vec<X>",
-                "  26 Assoc | = u8",
-                "  14 C | : u8 = 1",
-                "  6 sig | (&self) -> u8",
-                "  12 assoc | () -> Self",
-                "19 impl outer::Unit",
-                "23 Point | <T>",
-                "  8 x | : T",
-                "  8 y | : Mode",
-                "14 S | : &str = \"s\"",
-                "14 K | : [u8; 2] = [1, 2]",
-                "26 Alias | <T> = Vec<T>",
-                "12 mac",
-                "12 old | (a: u8",
-            ]
-        );
-    }
-
-    #[test]
-    fn an_impl_is_selected_by_its_type() {
-        let text = Rope::from_str("impl<X> Tr for Ty<X> {}\n");
-        let found = parsed(Grammar::Rust, &text);
-        assert_eq!(found.len(), 1);
-        assert_eq!(text.byte_slice(found[0].selection.clone()), "Ty<X>");
-        assert_eq!(found[0].range, 0..23);
     }
 
     #[test]
@@ -520,20 +346,23 @@ when = 1979-05-27
     #[test]
     fn a_file_with_errors_still_gives_what_parsed() {
         let rows = outline(
-            Grammar::Rust,
-            "fn good() {}\nstruct {\nfn after(x: u8) {}\n",
+            Grammar::Sql,
+            "create table good (a int);\ncreate table (\ncreate table after (x int);\n",
         );
-        assert!(rows.contains(&"12 good | ()".to_owned()), "{rows:?}");
+        assert!(rows.contains(&"23 good".to_owned()), "{rows:?}");
         assert!(rows.iter().any(|row| row.contains("after")), "{rows:?}");
     }
 
     #[test]
     fn details_keep_their_first_line_folded_and_cut() {
-        let long = format!("const X: [u8; 3] = [{}];\n", "1,   ".repeat(100));
-        let rows = outline(Grammar::Rust, &long);
-        let detail = rows[0].split(" | ").nth(1).unwrap_or_default();
+        let long = format!(
+            "create table t (\n    x int default ({}1)\n);\n",
+            "1 +   ".repeat(100)
+        );
+        let rows = outline(Grammar::Sql, &long);
+        let detail = rows[1].split(" | ").nth(1).unwrap_or_default();
         assert_eq!(detail.chars().count(), DETAIL_CHARS);
-        assert!(detail.starts_with(": [u8; 3] = [1, 1, 1,"), "{detail}");
+        assert!(detail.starts_with("int default (1 + 1 + 1 +"), "{detail}");
     }
 
     #[test]
@@ -541,10 +370,7 @@ when = 1979-05-27
         for grammar in GRAMMARS {
             let query = grammar.query(QueryKind::Symbols);
             let names = query.map_or(&[][..], tree_sitter::Query::capture_names);
-            assert!(
-                names.contains(&"name") || grammar == Grammar::MarkdownInline,
-                "{grammar}"
-            );
+            assert!(names.contains(&"name"), "{grammar}");
             for name in names {
                 assert!(
                     *name == "name" || symbol_kind(name).is_some() || name.starts_with('_'),
@@ -556,190 +382,6 @@ when = 1979-05-27
         assert_eq!(symbol_kind("symbol.type_parameter"), Some(26));
         assert_eq!(symbol_kind("symbol.nope"), None);
         assert_eq!(symbol_kind("function"), None);
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn new_grammars_outline_their_fixtures() {
-        use crate::fixtures::{GO, JAVASCRIPT, LUA, PHP, PYTHON, TSX, TYPESCRIPT};
-        let cases: [(Grammar, &str, &[&str]); 7] = [
-            (
-                Grammar::Go,
-                GO,
-                &[
-                    "14 Limit | = 10",
-                    "13 count | int = 0",
-                    "23 Point",
-                    "  8 X | int",
-                    "  8 Y | int",
-                    "11 Shape",
-                    "  6 Area | () float64",
-                    "6 Move | (dx int, dy int)",
-                    "12 New | (x int) *Point",
-                ],
-            ),
-            (
-                Grammar::Javascript,
-                JAVASCRIPT,
-                &[
-                    "13 LIMIT | = 10",
-                    "5 Point",
-                    "  9 constructor | (x, y)",
-                    "  6 move | (dx)",
-                    "12 area | (shape)",
-                    "  12 double | = (a) => a * 2",
-                    "13 point | = { x: 1, y: 2 }",
-                    "12 View | = () => <div className=\"view\">{point.x}</div>",
-                ],
-            ),
-            (
-                Grammar::Lua,
-                LUA,
-                &[
-                    "19 M | = {}",
-                    "12 M.area | (w, h)",
-                    "6 M:scale | (factor)",
-                    "19 point | = { x = 1, y = 2.5 }",
-                    "12 double | = function(a)",
-                ],
-            ),
-            (
-                Grammar::Php,
-                PHP,
-                &[
-                    "3 App\\Shapes",
-                    "11 Shape",
-                    "  6 area | (): float",
-                    "5 Point | implements Shape",
-                    "  14 LIMIT | = 10",
-                    "  7 $x | = 0",
-                    "  9 __construct | (int $x)",
-                    "  6 area | (): float",
-                    "12 make | (int $x): Point",
-                ],
-            ),
-            (
-                Grammar::Python,
-                PYTHON,
-                &[
-                    "14 LIMIT | = 10",
-                    "5 Point",
-                    "  6 __init__ | (self, x: int, y: int) -> None",
-                    "  6 move | (self, dx, dy=1)",
-                    "12 area | (shape)",
-                ],
-            ),
-            (
-                Grammar::Tsx,
-                TSX,
-                &[
-                    "11 Props",
-                    "  7 title | : string",
-                    "12 label | (props: Props): string",
-                    "12 View | = (props: Props) => <div className=\"view\">{label(props)}</div>",
-                ],
-            ),
-            (
-                Grammar::Typescript,
-                TYPESCRIPT,
-                &[
-                    "13 LIMIT | : number = 10",
-                    "11 Shape",
-                    "  6 area | (): number",
-                    "26 Size | = { width: number; height: number }",
-                    "  7 width | : number",
-                    "  7 height | : number",
-                    "10 Color",
-                    "  22 Red",
-                    "  22 Green",
-                    "5 Point | implements Shape",
-                    "  7 x | : number",
-                    "  9 constructor | (x: number)",
-                    "  6 area | (): number",
-                    "12 make | (x: number, size?: Size): Point",
-                    "  12 double | = (a: number): number => a * 2",
-                ],
-            ),
-        ];
-        for (grammar, source, expected) in cases {
-            assert_eq!(outline(grammar, source), expected, "{grammar}");
-        }
-    }
-
-    #[test]
-    fn injected_layers_add_their_outline() {
-        assert_eq!(
-            outline(Grammar::Php, crate::fixtures::PHP_PAGE),
-            [
-                "12 title | (string $name): string",
-                "2 script",
-                "  12 greet | (who)",
-            ]
-        );
-        assert_eq!(
-            outline(Grammar::Html, crate::fixtures::HTML),
-            [
-                "2 style",
-                "  5 .card",
-                "2 script | script type=\"application/json\"",
-                "  16 limit | 3",
-                "8 main | div id=\"main\" class=\"list\" style=\"padding: 2px; color: red\"",
-                "2 script",
-                "  12 area | (w, h)",
-                "  13 label | = \"size\"",
-                "2 script | script type=\"text/x-template\"",
-            ]
-        );
-        assert_eq!(
-            outline(Grammar::Vue, crate::fixtures::VUE_OPTIONS),
-            [
-                "2 template",
-                "2 script | script type=\"text/ecmascript-6\"",
-                "  6 total | ()",
-                "  6 drop | (index)",
-                "2 style | style lang=\"scss\" scoped",
-                "  5 .cart",
-                "    5 &.empty",
-            ]
-        );
-        assert_eq!(
-            outline(Grammar::Vue, crate::fixtures::VUE_SETUP),
-            [
-                "2 script | script setup lang=\"ts\"",
-                "  11 Props",
-                "    7 label | : string",
-                "  13 props | = defineProps<Props>()",
-                "  13 count | = ref<number>(0)",
-                "  13 doubled | = computed(() => count.value * 2)",
-                "  12 bump | (step: number): void",
-                "2 template",
-                "2 style",
-                "  5 button",
-            ]
-        );
-        assert_eq!(
-            outline(Grammar::Markdown, crate::fixtures::MARKDOWN),
-            [
-                "15 Querion *editor*",
-                "  15 Install",
-                "    15 Code",
-                "      15 Setext heading",
-            ]
-        );
-        assert_eq!(
-            outline(Grammar::Css, crate::fixtures::CSS),
-            ["5 :root", "5 .card > a:hover, #main", "5 .card", "2 spin",]
-        );
-        assert_eq!(
-            outline(Grammar::Scss, crate::fixtures::SCSS),
-            [
-                "12 card | ($pad)",
-                "12 double | ($n)",
-                "5 .list",
-                "  5 &:hover",
-                "  5 .item-#{$gap}",
-            ]
-        );
     }
 
     #[test]

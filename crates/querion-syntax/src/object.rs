@@ -468,15 +468,11 @@ mod tests {
         )
     }
 
-    fn rust(marked: &str, which: TextObject, around: bool) -> Option<String> {
-        object(Grammar::Rust, marked, which, around)
-    }
-
     #[test]
     fn an_edited_tree_after_lone_crs_gives_a_fresh_parses_objects() {
         let (edited, fresh, text) = crate::fixtures::edited_after_lone_crs();
         let source = text.to_string();
-        let b = source.find("b()").unwrap_or_default();
+        let b = source.find("b text").unwrap_or_default();
         for around in [false, true] {
             let found = text_object(&edited, &text, TextObject::Function, around, b..b + 1);
             assert!(found.is_some());
@@ -489,10 +485,10 @@ mod tests {
 
     #[test]
     fn expand_walks_up_named_nodes() {
-        let source = "fn f() {\n    foo(bar);\n}\n";
+        let source = "{\"a\": [1, {\"b\": 2}]}\n";
         let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Rust, &text);
-        let start = source.find("bar").unwrap_or_default();
+        let syntax = syntax(Grammar::Json, &text);
+        let start = source.find('2').unwrap_or_default();
         let mut bytes = start..start + 1;
         let mut seen = Vec::new();
         while let Some(next) = expand(&syntax, bytes.clone()) {
@@ -503,12 +499,11 @@ mod tests {
         assert_eq!(
             seen,
             [
-                "bar",
-                "(bar)",
-                "foo(bar)",
-                "foo(bar);",
-                "{\n    foo(bar);\n}",
-                "fn f() {\n    foo(bar);\n}",
+                "\"b\": 2",
+                "{\"b\": 2}",
+                "[1, {\"b\": 2}]",
+                "\"a\": [1, {\"b\": 2}]",
+                "{\"a\": [1, {\"b\": 2}]}",
                 source,
             ]
         );
@@ -517,207 +512,43 @@ mod tests {
 
     #[test]
     fn expand_from_a_node_goes_to_its_parent() {
-        let source = "fn f() { g(1, 2); }\n";
+        let source = "[1, 2]\n";
         let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Rust, &text);
+        let syntax = syntax(Grammar::Json, &text);
         let one = source.find('1').unwrap_or_default();
         assert_eq!(
             expand(&syntax, one..one + 1).map(|r| &source[r]),
-            Some("(1, 2)")
+            Some("[1, 2]")
         );
         let comma = one + 1;
         assert_eq!(
             expand(&syntax, comma..comma + 1).map(|r| &source[r]),
-            Some("(1, 2)")
+            Some("[1, 2]")
         );
-        assert_eq!(expand(&Syntax::new(Grammar::Rust), 0..1), None);
+        assert_eq!(expand(&Syntax::new(Grammar::Json), 0..1), None);
     }
 
     #[test]
     fn shrink_gives_the_first_named_child() {
-        let source = "fn f() { g(1, 2); }\n";
+        let source = "{\"a\": [1, 2]}\n";
         let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Rust, &text);
+        let syntax = syntax(Grammar::Json, &text);
         let shrunk = |bytes: Range<usize>| shrink(&syntax, bytes).map(|r| &source[r]);
-        let call = source.find("g(").unwrap_or_default();
-        assert_eq!(shrunk(call..call + 8), Some("g(1, 2)"));
-        assert_eq!(shrunk(call..call + 7), Some("g"));
-        let args = call + 1..call + 7;
-        assert_eq!(shrunk(args), Some("1"));
-        assert_eq!(shrunk(call..call + 1), None);
-        assert_eq!(shrunk(0..source.len() - 1), Some("f"));
-        assert_eq!(shrink(&Syntax::new(Grammar::Rust), 0..4), None);
+        let array = source.find('[').unwrap_or_default();
+        assert_eq!(shrunk(array..array + 6), Some("1"));
+        assert_eq!(shrunk(array..array + 1), None);
+        assert_eq!(shrunk(0..source.len() - 1), Some("\"a\": [1, 2]"));
+        assert_eq!(shrink(&Syntax::new(Grammar::Json), 0..4), None);
     }
 
     #[test]
-    fn shrink_skips_zero_width_children() {
-        let source = "fn f() { a. }\n";
-        let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Rust, &text);
-        let dot = source.find('.').unwrap_or_default();
-        assert_eq!(shrink(&syntax, dot..dot + 1), None);
-    }
-
-    #[test]
-    fn inside_trims_whitespace_and_needs_brackets() {
-        use TextObject::Function;
+    fn no_tree_no_object() {
+        let text = Rope::from_str("select 1;");
+        let syntax = Syntax::new(Grammar::Sql);
         assert_eq!(
-            rust("fn f() {  ^a  }\n", Function, false),
-            Some("fn f() {  [a]  }\n".to_owned())
+            text_object(&syntax, &text, TextObject::Function, true, 0..1),
+            None
         );
-        assert_eq!(
-            rust("fn f() {\n    let g = |x| a[^x];\n}\n", Function, false),
-            Some("fn f() {\n    let g = |x| [a[x]];\n}\n".to_owned())
-        );
-    }
-
-    #[test]
-    fn inside_of_an_unclosed_empty_body_is_empty() {
-        assert_eq!(
-            rust("struct ^S {  \n", TextObject::Type, false),
-            Some("struct S {[]  \n".to_owned())
-        );
-    }
-
-    #[test]
-    fn functions() {
-        use TextObject::Function;
-        let source = "fn f(a: u8) {\n    let g = |x| x + 1;\n    g(^a);\n}\n";
-        assert_eq!(
-            rust(source, Function, true),
-            Some("[fn f(a: u8) {\n    let g = |x| x + 1;\n    g(a);\n}]\n".to_owned())
-        );
-        assert_eq!(
-            rust(source, Function, false),
-            Some("fn f(a: u8) {\n    [let g = |x| x + 1;\n    g(a);]\n}\n".to_owned())
-        );
-        let closure = "fn f() {\n    let g = |x| x ^+^ 1;\n}\n";
-        assert_eq!(
-            rust(closure, Function, true),
-            Some("fn f() {\n    let g = [|x| x + 1];\n}\n".to_owned())
-        );
-        assert_eq!(
-            rust(closure, Function, false),
-            Some("fn f() {\n    let g = |x| [x + 1];\n}\n".to_owned())
-        );
-        let selected = "fn f() {\n    let g = ^|x| x + 1^;\n}\n";
-        assert_eq!(
-            rust(selected, Function, true),
-            Some("fn f() {\n    let g = [|x| x + 1];\n}\n".to_owned())
-        );
-        assert_eq!(
-            rust("fn f() {^}^\n", Function, false),
-            Some("fn f() {[]}\n".to_owned())
-        );
-        assert_eq!(rust("fn f() {}\n^\n", Function, true), None);
-        assert_eq!(
-            rust("trait T { fn ^f(&self); }\n", Function, true),
-            Some("trait T { [fn f(&self);] }\n".to_owned())
-        );
-        assert_eq!(rust("trait T { fn ^f(&self); }\n", Function, false), None);
-    }
-
-    #[test]
-    fn types() {
-        use TextObject::Type;
-        assert_eq!(
-            rust("impl S {\n    fn ^f() {}\n}\n", Type, true),
-            Some("[impl S {\n    fn f() {}\n}]\n".to_owned())
-        );
-        assert_eq!(
-            rust("impl S {\n    fn ^f() {}\n}\n", Type, false),
-            Some("impl S {\n    [fn f() {}]\n}\n".to_owned())
-        );
-        assert_eq!(
-            rust("struct S { ^a: u8 }\n", Type, false),
-            Some("struct S { [a: u8] }\n".to_owned())
-        );
-        assert_eq!(
-            rust("struct S(^u8);\n", Type, false),
-            Some("struct S([u8]);\n".to_owned())
-        );
-        assert_eq!(
-            rust("pub struct ^S;\n", Type, true),
-            Some("[pub struct S;]\n".to_owned())
-        );
-        assert_eq!(rust("pub struct ^S;\n", Type, false), None);
-        assert_eq!(
-            rust("enum E { ^A, B }\n", Type, true),
-            Some("[enum E { A, B }]\n".to_owned())
-        );
-    }
-
-    #[test]
-    fn arguments() {
-        use TextObject::Argument;
-        let call = |marked: &str, around| {
-            rust(&format!("fn f() {{ g({marked}); }}\n"), Argument, around).map(|s| {
-                s.trim_start_matches("fn f() { g(")
-                    .trim_end_matches("); }\n")
-                    .to_owned()
-            })
-        };
-        assert_eq!(call("^a, b, c", true), Some("[a, ]b, c".to_owned()));
-        assert_eq!(call("^a, b, c", false), Some("[a], b, c".to_owned()));
-        assert_eq!(call("a, ^b, c", true), Some("a, [b, ]c".to_owned()));
-        assert_eq!(call("a, b, ^c", true), Some("a, b[, c]".to_owned()));
-        assert_eq!(call("a, b,^ c", true), Some("a, [b, ]c".to_owned()));
-        assert_eq!(call("a^,^ b, c", true), Some("[a, ]b, c".to_owned()));
-        assert_eq!(call("^a", true), Some("[a]".to_owned()));
-        assert_eq!(call("^a,", true), Some("[a,]".to_owned()));
-        assert_eq!(call("a, ^b,", true), Some("a[, b,]".to_owned()));
-        assert_eq!(call("x(^y), z", false), Some("x([y]), z".to_owned()));
-        assert_eq!(call("x(y)^, z", true), Some("x(y)[, z]".to_owned()));
-        assert_eq!(
-            rust("fn f(^a: u8,\n     b: u8) {}\n", Argument, true),
-            Some("fn f([a: u8,\n     ]b: u8) {}\n".to_owned())
-        );
-        assert_eq!(
-            rust("fn f<^T, U>() {}\n", Argument, true),
-            Some("fn f<[T, ]U>() {}\n".to_owned())
-        );
-        assert_eq!(
-            rust("fn f() { g::<u8, ^S>(); }\n", Argument, false),
-            Some("fn f() { g::<u8, [S]>(); }\n".to_owned())
-        );
-    }
-
-    #[test]
-    fn a_range_over_two_arguments_takes_the_enclosing_object() {
-        use TextObject::{Argument, Function};
-        let marked = "fn f() { g(^a, b^); }\n";
-        assert_eq!(rust(marked, Argument, true), None);
-        assert_eq!(
-            rust(marked, Function, true),
-            Some("[fn f() { g(a, b); }]\n".to_owned())
-        );
-        assert_eq!(
-            rust("fn f() { h(g(^a, b^)); }\n", Argument, false),
-            Some("fn f() { h([g(a, b)]); }\n".to_owned())
-        );
-    }
-
-    #[test]
-    fn comments() {
-        use TextObject::Comment;
-        let lines = "fn f() {\n    // a\n    // ^b\n    // c\n\n    // d\n}\n";
-        assert_eq!(
-            rust(lines, Comment, true),
-            Some("fn f() {\n    [// a\n    // b\n    // c]\n\n    // d\n}\n".to_owned())
-        );
-        assert_eq!(
-            rust(lines, Comment, false),
-            Some("fn f() {\n    [// a\n    // b\n    // c]\n\n    // d\n}\n".to_owned())
-        );
-        assert_eq!(
-            rust("let x = 1; // ^a\n// b\n", Comment, true),
-            Some("let x = 1; [// a]\n// b\n".to_owned())
-        );
-        assert_eq!(
-            rust("/* a ^*/\n/* b */\n", Comment, true),
-            Some("[/* a */]\n/* b */\n".to_owned())
-        );
-        assert_eq!(rust("fn ^f() {}\n", Comment, true), None);
     }
 
     #[test]
@@ -753,16 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn no_tree_no_object() {
-        let text = Rope::from_str("fn f() {}");
-        let syntax = Syntax::new(Grammar::Rust);
-        assert_eq!(
-            text_object(&syntax, &text, TextObject::Function, true, 0..1),
-            None
-        );
-    }
-
-    #[test]
     fn names() {
         let names = [
             TextObject::Function,
@@ -776,69 +597,6 @@ mod tests {
         assert_eq!(
             names,
             ["function", "type", "argument", "comment", "key", "value"]
-        );
-    }
-
-    #[test]
-    fn rust_keys_and_values() {
-        use TextObject::{Key, Value};
-        let body = |marked: &str, which, around| {
-            rust(&format!("fn f() {{ {marked} }}\n"), which, around).map(|s| {
-                s.trim_start_matches("fn f() { ")
-                    .trim_end_matches(" }\n")
-                    .to_owned()
-            })
-        };
-        assert_eq!(
-            body("let ^x: u8 = 1;", Key, false),
-            Some("let [x]: u8 = 1;".to_owned())
-        );
-        assert_eq!(
-            body("let x: u8 = ^1;", Key, true),
-            Some("let [x: u8 = ]1;".to_owned())
-        );
-        assert_eq!(
-            body("let ^x = a + 1;", Value, false),
-            Some("let x = [a + 1];".to_owned())
-        );
-        assert_eq!(
-            body("let x = ^a + 1;", Value, true),
-            Some("let x = [a + 1;]".to_owned())
-        );
-        assert_eq!(body("a.b ^= 2;", Key, true), Some("[a.b = ]2;".to_owned()));
-        assert_eq!(body("a ^+= 2;", Value, true), Some("a += [2;]".to_owned()));
-        assert_eq!(
-            body("let a = { let ^b = 1; b };", Key, false),
-            Some("let a = { let [b] = 1; b };".to_owned())
-        );
-        assert_eq!(
-            body("let a = { let b = 1; ^b };", Key, false),
-            Some("let [a] = { let b = 1; b };".to_owned())
-        );
-        assert_eq!(
-            body("S { a: 1, ^b: 2 }", Value, true),
-            Some("S { a: 1, b: [2] }".to_owned())
-        );
-        assert_eq!(
-            body("S { ^a: 1, b: 2 }", Value, true),
-            Some("S { a: [1,] b: 2 }".to_owned())
-        );
-        assert_eq!(body("g(^x);", Key, false), None);
-        assert_eq!(
-            rust("const ^N: usize = 4;\n", Value, false),
-            Some("const N: usize = [4];\n".to_owned())
-        );
-        assert_eq!(
-            rust("static S: &str = ^\"a\";\n", Key, false),
-            Some("static [S]: &str = \"a\";\n".to_owned())
-        );
-        assert_eq!(
-            rust("struct S { ^a: u8, b: u16 }\n", Value, true),
-            Some("struct S { a: [u8,] b: u16 }\n".to_owned())
-        );
-        assert_eq!(
-            rust("struct S { a: u8, b: ^u16 }\n", Key, true),
-            Some("struct S { a: u8, [b: ]u16 }\n".to_owned())
         );
     }
 
@@ -880,378 +638,6 @@ mod tests {
             toml("t = { a = 1, b = ^2 }\n", Key, true),
             Some("t = { a = 1, [b = ]2 }\n".to_owned())
         );
-    }
-
-    const ITEMS: [&str; 8] = [
-        "fn f(a: u8, b: u8) -> u8 { a + b }\n",
-        "struct S { a: u8, b: String }\n",
-        "// é comment\n// more\n",
-        "impl S { fn new() -> Self { Self { a: 0, b: String::new() } } }\n",
-        "fn g() { let h = |x: u8| x * 2; h(3); x += 1; }\n",
-        "enum E { A, B(u8, char) }\n",
-        "fn k() { println!(\"{}\", [1, 2, 3].len()); }\n",
-        "/* block é */\n",
-    ];
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
-
-        #[test]
-        fn results_lie_on_char_boundaries_and_contain_their_input(
-            items in prop::collection::vec(0..ITEMS.len(), 1..6),
-            at in any::<prop::sample::Index>(),
-            len in 0..4_usize,
-        ) {
-            let source: String = items.iter().map(|&n| ITEMS[n]).collect();
-            let text = Rope::from_str(&source);
-            let syntax = syntax(Grammar::Rust, &text);
-            let start = text.char_to_byte(at.index(text.len_chars()));
-            let end = text.char_to_byte((text.byte_to_char(start) + len).min(text.len_chars()));
-            let bytes = start..end;
-            if let Some(next) = expand(&syntax, bytes.clone()) {
-                prop_assert!(next.start <= bytes.start && next.end >= bytes.end && next != bytes);
-                prop_assert!(source.is_char_boundary(next.start) && source.is_char_boundary(next.end));
-            }
-            if let Some(less) = shrink(&syntax, bytes.clone()) {
-                prop_assert!(less.start >= bytes.start && less.end <= bytes.end && less != bytes);
-            }
-            for which in [
-                TextObject::Function,
-                TextObject::Type,
-                TextObject::Argument,
-                TextObject::Comment,
-                TextObject::Key,
-                TextObject::Value,
-            ] {
-                let outer = text_object(&syntax, &text, which, true, bytes.clone());
-                let inner = text_object(&syntax, &text, which, false, bytes.clone());
-                if let Some(outer) = &outer {
-                    if which.partner().is_none() {
-                        prop_assert!(outer.start <= bytes.start && outer.end >= bytes.end, "{which:?}");
-                    }
-                    prop_assert!(source.is_char_boundary(outer.start) && source.is_char_boundary(outer.end));
-                }
-                if let (Some(outer), Some(inner)) = (outer, inner) {
-                    prop_assert!(outer.start <= inner.start && inner.end <= outer.end, "{which:?}");
-                    prop_assert!(source.is_char_boundary(inner.start) && source.is_char_boundary(inner.end));
-                }
-            }
-        }
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn new_grammars_select_their_objects() {
-        use TextObject::{Argument, Comment, Function, Key, Type, Value};
-        let cases: [(Grammar, &str, TextObject, bool, &str); 46] = [
-            (
-                Grammar::Go,
-                "func f(a int) {\n\tg(^a)\n}\n",
-                Function,
-                true,
-                "[func f(a int) {\n\tg(a)\n}]\n",
-            ),
-            (
-                Grammar::Go,
-                "func f(a int) {\n\tg(^a)\n}\n",
-                Function,
-                false,
-                "func f(a int) {\n\t[g(a)]\n}\n",
-            ),
-            (
-                Grammar::Go,
-                "func (p *P) M() {\n\t^x()\n}\n",
-                Function,
-                true,
-                "[func (p *P) M() {\n\tx()\n}]\n",
-            ),
-            (
-                Grammar::Go,
-                "type P struct {\n\t^X int\n}\n",
-                Type,
-                false,
-                "type P struct {\n\t[X int]\n}\n",
-            ),
-            (
-                Grammar::Go,
-                "type S interface {\n\t^A()\n}\n",
-                Type,
-                false,
-                "type S interface {\n\t[A()]\n}\n",
-            ),
-            (
-                Grammar::Go,
-                "func f() {\n\tg(a, ^b)\n}\n",
-                Argument,
-                true,
-                "func f() {\n\tg(a[, b])\n}\n",
-            ),
-            (
-                Grammar::Go,
-                "// a\n// ^b\nfunc f() {}\n",
-                Comment,
-                true,
-                "[// a\n// b]\nfunc f() {}\n",
-            ),
-            (
-                Grammar::Go,
-                "func f() {\n\t^x := 1\n}\n",
-                Key,
-                false,
-                "func f() {\n\t[x] := 1\n}\n",
-            ),
-            (
-                Grammar::Go,
-                "func f() {\n\tx := ^1\n}\n",
-                Value,
-                false,
-                "func f() {\n\tx := [1]\n}\n",
-            ),
-            (
-                Grammar::Python,
-                "def f(a):\n    x = 1\n    return ^x\n",
-                Function,
-                true,
-                "[def f(a):\n    x = 1\n    return x]\n",
-            ),
-            (
-                Grammar::Python,
-                "def f(a):\n    x = 1\n    return ^x\n",
-                Function,
-                false,
-                "def f(a):\n    [x = 1\n    return x]\n",
-            ),
-            (
-                Grammar::Python,
-                "g = lambda a: ^a + 1\n",
-                Function,
-                false,
-                "g = lambda a: [a + 1]\n",
-            ),
-            (
-                Grammar::Python,
-                "class A:\n    def f(self):\n        ^pass\n",
-                Type,
-                true,
-                "[class A:\n    def f(self):\n        pass]\n",
-            ),
-            (
-                Grammar::Python,
-                "f(a, ^b)\n",
-                Argument,
-                false,
-                "f(a, [b])\n",
-            ),
-            (
-                Grammar::Python,
-                "# a\n# ^b\nx = 1\n",
-                Comment,
-                true,
-                "[# a\n# b]\nx = 1\n",
-            ),
-            (Grammar::Python, "^x = 1\n", Key, false, "[x] = 1\n"),
-            (
-                Grammar::Python,
-                "d = {\"a\": ^1}\n",
-                Value,
-                false,
-                "d = {\"a\": [1]}\n",
-            ),
-            (Grammar::Python, "f(a=^1)\n", Key, true, "f([a=]1)\n"),
-            (
-                Grammar::Lua,
-                "function f(a)\n  return ^a\nend\n",
-                Function,
-                true,
-                "[function f(a)\n  return a\nend]\n",
-            ),
-            (
-                Grammar::Lua,
-                "function f(a)\n  return ^a\nend\n",
-                Function,
-                false,
-                "function f(a)\n  [return a]\nend\n",
-            ),
-            (
-                Grammar::Lua,
-                "local g = function() ^return 1 end\n",
-                Function,
-                true,
-                "local g = [function() return 1 end]\n",
-            ),
-            (
-                Grammar::Lua,
-                "local M = {\n  ^a = 1,\n}\n",
-                Type,
-                true,
-                "[local M = {\n  a = 1,\n}]\n",
-            ),
-            (
-                Grammar::Lua,
-                "local M = {\n  ^a = 1,\n}\n",
-                Type,
-                false,
-                "local M = {\n  [a = 1,]\n}\n",
-            ),
-            (Grammar::Lua, "f(a, ^b)\n", Argument, true, "f(a[, b])\n"),
-            (
-                Grammar::Lua,
-                "-- a\n-- ^b\nx = 1\n",
-                Comment,
-                true,
-                "[-- a\n-- b]\nx = 1\n",
-            ),
-            (
-                Grammar::Lua,
-                "--[[ a ]]\n-- ^b\nx = 1\n",
-                Comment,
-                true,
-                "--[[ a ]]\n[-- b]\nx = 1\n",
-            ),
-            (
-                Grammar::Lua,
-                "local t = { ^x = 1 }\n",
-                Key,
-                false,
-                "local t = { [x] = 1 }\n",
-            ),
-            (Grammar::Lua, "x = ^1\n", Value, false, "x = [1]\n"),
-            (
-                Grammar::Php,
-                "<?php\nfunction f($a) {\n    return ^$a;\n}\n",
-                Function,
-                false,
-                "<?php\nfunction f($a) {\n    [return $a;]\n}\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\nclass A {\n    public function f() {\n        ^g();\n    }\n}\n",
-                Function,
-                true,
-                "<?php\nclass A {\n    [public function f() {\n        g();\n    }]\n}\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\ninterface S {\n    ^public function f();\n}\n",
-                Type,
-                false,
-                "<?php\ninterface S {\n    [public function f();]\n}\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\nf($a, ^$b);\n",
-                Argument,
-                false,
-                "<?php\nf($a, [$b]);\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\n# a\n# ^b\n$x = 1;\n",
-                Comment,
-                true,
-                "<?php\n[# a\n# b]\n$x = 1;\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\n$a = ['k' => ^1];\n",
-                Value,
-                false,
-                "<?php\n$a = ['k' => [1]];\n",
-            ),
-            (
-                Grammar::Php,
-                "<?php\n^$x = 1;\n",
-                Key,
-                false,
-                "<?php\n[$x] = 1;\n",
-            ),
-            (
-                Grammar::Javascript,
-                "function f(a) {\n  return ^a;\n}\n",
-                Function,
-                false,
-                "function f(a) {\n  [return a;]\n}\n",
-            ),
-            (
-                Grammar::Javascript,
-                "const g = (a) => ^a + 1;\n",
-                Function,
-                true,
-                "const g = [(a) => a + 1];\n",
-            ),
-            (
-                Grammar::Javascript,
-                "class A {\n  ^m() {}\n}\n",
-                Type,
-                false,
-                "class A {\n  [m() {}]\n}\n",
-            ),
-            (
-                Grammar::Javascript,
-                "const o = { ^a: 1 };\n",
-                Key,
-                false,
-                "const o = { [a]: 1 };\n",
-            ),
-            (
-                Grammar::Javascript,
-                "let x = ^1;\n",
-                Value,
-                true,
-                "let x = [1;]\n",
-            ),
-            (
-                Grammar::Typescript,
-                "interface S {\n  ^a: number;\n}\n",
-                Type,
-                false,
-                "interface S {\n  [a: number;]\n}\n",
-            ),
-            (
-                Grammar::Typescript,
-                "type T = ^{ a: number };\n",
-                Type,
-                false,
-                "type T = { [a: number] };\n",
-            ),
-            (
-                Grammar::Typescript,
-                "function f<A, ^B>() {}\n",
-                Argument,
-                true,
-                "function f<A[, B]>() {}\n",
-            ),
-            (
-                Grammar::Typescript,
-                "interface S {\n  ^a: number;\n}\n",
-                Value,
-                false,
-                "interface S {\n  a: [number];\n}\n",
-            ),
-            (
-                Grammar::Tsx,
-                "const v = () => ^<div />;\n",
-                Function,
-                false,
-                "const v = () => [<div />];\n",
-            ),
-            (
-                Grammar::Tsx,
-                "enum E {\n  ^A,\n}\n",
-                Type,
-                false,
-                "enum E {\n  [A,]\n}\n",
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .filter_map(|&(grammar, marked, which, around, expected)| {
-                let found = object(grammar, marked, which, around);
-                (found.as_deref() != Some(expected))
-                    .then(|| format!("{grammar} {which:?} around={around} {marked:?}: {found:?}"))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -1349,158 +735,60 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    #[test]
-    fn objects_in_injected_code_come_from_its_layer() {
-        use TextObject::{Function, Key, Type, Value};
-        let script = "<div>\n<script>\nfunction f() {\n  re^turn 1;\n}\n</script>\n</div>\n";
-        assert_eq!(
-            object(Grammar::Html, script, Function, false),
-            Some(
-                "<div>\n<script>\nfunction f() {\n  [return 1;]\n}\n</script>\n</div>\n".to_owned()
-            )
-        );
-        assert_eq!(
-            object(Grammar::Html, script, Function, true),
-            Some(
-                "<div>\n<script>\n[function f() {\n  return 1;\n}]\n</script>\n</div>\n".to_owned()
-            )
-        );
-        assert_eq!(
-            object(
-                Grammar::Html,
-                "<p><script>l^et a;</script></p>\n",
-                Type,
-                true
-            ),
-            Some("<p>[<script>let a;</script>]</p>\n".to_owned())
-        );
-        assert_eq!(
-            object(
-                Grammar::Html,
-                "<style>.a { co^lor: red; }</style>\n",
-                Key,
-                false
-            ),
-            Some("<style>.a { [color]: red; }</style>\n".to_owned())
-        );
-        assert_eq!(
-            object(Grammar::Html, "<a href=\"^x\">y</a>\n", Value, false),
-            Some("<a href=[\"x\"]>y</a>\n".to_owned())
-        );
-        let component = "<template>\n  <a :href=\"lin^k\" @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { re^turn 1 } } }\n</script>\n";
-        assert_eq!(
-            object(
-                Grammar::Vue,
-                &component.replacen("re^turn", "return", 1),
-                Value,
-                false
-            ),
-            Some("<template>\n  <a :href=[\"link\"] @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { return 1 } } }\n</script>\n".to_owned())
-        );
-        assert_eq!(
-            object(
-                Grammar::Vue,
-                &component.replacen("lin^k", "link", 1),
-                Function,
-                false
-            ),
-            Some("<template>\n  <a :href=\"link\" @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { [return 1] } } }\n</script>\n".to_owned())
-        );
-        let page = "<p>\n<?php function g() { re^turn 1; } ?>\n</p>\n";
-        assert_eq!(
-            object(Grammar::Php, page, Function, false),
-            Some("<p>\n<?php function g() { [return 1;] } ?>\n</p>\n".to_owned())
-        );
-    }
+    const ITEMS: [&str; 8] = [
+        "create function f(a int, b int) returns int as $$ select a + b $$ language sql;\n",
+        "create table s (a int, b text primary key);\n",
+        "-- é comment\n-- more\n",
+        "update s set a = 0, b = 'é' where a in (1, 2);\n",
+        "select f(a, 2), count(*) from s group by a;\n",
+        "insert into s values (1, 'x'), (2, 'y');\n",
+        "select (select max(a) from s) as m;\n",
+        "/* block é */\n",
+    ];
 
-    #[test]
-    fn markdown_sections_and_comments() {
-        use TextObject::{Comment, Function};
-        let doc = "# A\n\ntext\n\n## B\n\nin ^b\n\n# C\n";
-        assert_eq!(
-            object(Grammar::Markdown, doc, Function, true),
-            Some("# A\n\ntext\n\n[## B\n\nin b\n\n]# C\n".to_owned())
-        );
-        assert_eq!(object(Grammar::Markdown, doc, Function, false), None);
-        assert_eq!(
-            object(
-                Grammar::Markdown,
-                "# A\n\nte^xt\n\n```rust\nfn f() {}\n```\n",
-                Function,
-                true
-            ),
-            Some("[# A\n\ntext\n\n```rust\nfn f() {}\n```\n]".to_owned())
-        );
-        assert_eq!(
-            object(
-                Grammar::Markdown,
-                "# A\n\n```rust\nfn f() { ^1 }\n```\n",
-                Function,
-                false
-            ),
-            Some("# A\n\n```rust\nfn f() { [1] }\n```\n".to_owned())
-        );
-        assert_eq!(
-            object(
-                Grammar::Markdown,
-                "a\n\n<!-- n^ote -->\n\nb\n",
-                Comment,
-                true
-            ),
-            Some("a\n\n[<!-- note -->]\n\nb\n".to_owned())
-        );
-        assert_eq!(
-            object(Grammar::Markdown, "a <!-- n^ote --> b\n", Comment, true),
-            Some("a [<!-- note -->] b\n".to_owned())
-        );
-        assert_eq!(object(Grammar::Markdown, "a ^b\n", Comment, true), None);
-    }
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
 
-    #[test]
-    fn expand_leaves_an_injected_root_for_its_host() {
-        let source = "<p><script>a;</script></p>\n";
-        let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Html, &text);
-        let a = source.find("a;").unwrap_or_default();
-        let mut bytes = a..a + 1;
-        let mut seen = Vec::new();
-        while let Some(next) = expand(&syntax, bytes.clone()) {
-            seen.push(&source[next.clone()]);
-            bytes = next;
+        #[test]
+        fn results_lie_on_char_boundaries_and_contain_their_input(
+            items in prop::collection::vec(0..ITEMS.len(), 1..6),
+            at in any::<prop::sample::Index>(),
+            len in 0..4_usize,
+        ) {
+            let source: String = items.iter().map(|&n| ITEMS[n]).collect();
+            let text = Rope::from_str(&source);
+            let syntax = syntax(Grammar::Sql, &text);
+            let start = text.char_to_byte(at.index(text.len_chars()));
+            let end = text.char_to_byte((text.byte_to_char(start) + len).min(text.len_chars()));
+            let bytes = start..end;
+            if let Some(next) = expand(&syntax, bytes.clone()) {
+                prop_assert!(next.start <= bytes.start && next.end >= bytes.end && next != bytes);
+                prop_assert!(source.is_char_boundary(next.start) && source.is_char_boundary(next.end));
+            }
+            if let Some(less) = shrink(&syntax, bytes.clone()) {
+                prop_assert!(less.start >= bytes.start && less.end <= bytes.end && less != bytes);
+            }
+            for which in [
+                TextObject::Function,
+                TextObject::Type,
+                TextObject::Argument,
+                TextObject::Comment,
+                TextObject::Key,
+                TextObject::Value,
+            ] {
+                let outer = text_object(&syntax, &text, which, true, bytes.clone());
+                let inner = text_object(&syntax, &text, which, false, bytes.clone());
+                if let Some(outer) = &outer {
+                    if which.partner().is_none() {
+                        prop_assert!(outer.start <= bytes.start && outer.end >= bytes.end, "{which:?}");
+                    }
+                    prop_assert!(source.is_char_boundary(outer.start) && source.is_char_boundary(outer.end));
+                }
+                if let (Some(outer), Some(inner)) = (outer, inner) {
+                    prop_assert!(outer.start <= inner.start && inner.end <= outer.end, "{which:?}");
+                    prop_assert!(source.is_char_boundary(inner.start) && source.is_char_boundary(inner.end));
+                }
+            }
         }
-        assert_eq!(
-            seen,
-            [
-                "a;",
-                "<script>a;</script>",
-                "<p><script>a;</script></p>",
-                "<p><script>a;</script></p>\n",
-            ]
-        );
-    }
-
-    #[test]
-    fn shrink_goes_into_an_injected_layer() {
-        let source = "<script>a; b;</script>\n";
-        let text = Rope::from_str(source);
-        let syntax = syntax(Grammar::Html, &text);
-        let raw = source.find("a;").unwrap_or_default()..source.find("</").unwrap_or_default();
-        assert_eq!(shrink(&syntax, raw).map(|r| &source[r]), Some("a;"));
-        let tag = 0..source.find('\n').unwrap_or_default();
-        assert_eq!(shrink(&syntax, tag).map(|r| &source[r]), Some("<script>"));
-    }
-
-    #[test]
-    fn shrink_over_several_trees_goes_into_a_deeper_layer_inside() {
-        let shrunk = |grammar, source: &'static str, bytes: Range<usize>| {
-            let text = Rope::from_str(source);
-            shrink(&syntax(grammar, &text), bytes).map(|r| &source[r])
-        };
-        let html = "<p>a</p>\n<script>a; b;</script>\n";
-        assert_eq!(shrunk(Grammar::Html, html, 1..22), Some("a;"));
-        let blank = "<p>a</p><script> </script>\n";
-        assert_eq!(shrunk(Grammar::Html, blank, 1..17), None);
-        let quote = "> a\n> b\n";
-        assert_eq!(shrunk(Grammar::Markdown, quote, 1..7), Some("a\n> b"));
     }
 }

@@ -10,18 +10,9 @@ use querion_config::{Key, KeyCode, KeySequence, keymap};
 use querion_core::{Range, Rope, Selection};
 use querion_editor::{Editor, EditorError, Invocation, KeyPress, Keymap, Mode, Request};
 
-/// The requests the editor holds without the git repository ones that
-/// opening and closing files with a path make and the project `HEAD`
-/// reads of the dashboard.
+/// The requests the editor holds.
 pub(crate) fn taken(editor: &mut Editor) -> Vec<Request> {
-    let mut requests = editor.take_requests();
-    requests.retain(|request| {
-        !matches!(
-            request,
-            Request::GitRepo { .. } | Request::GitForget { .. } | Request::ProjectHead { .. }
-        )
-    });
-    requests
+    editor.take_requests()
 }
 
 /// The text and selection of `marked`; panics on malformed input.

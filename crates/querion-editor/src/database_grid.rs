@@ -314,15 +314,6 @@ impl Grid {
         Some(after)
     }
 
-    /// The column at `char` of the line a row of `columns` would have
-    /// with no row read, laid out as plain.
-    #[must_use]
-    pub fn plain_column_at(&self, char: usize) -> Option<usize> {
-        let cells = self.plain.len().checked_sub(1).filter(|&n| n > 0)?;
-        let char = to_u32(char);
-        Some(self.plain[1..cells].partition_point(|&start| start <= char))
-    }
-
     /// The chars of the line of `row` showing `NULL` values, in order.
     #[must_use]
     pub fn nulls(&self, row: usize) -> Vec<Range<usize>> {

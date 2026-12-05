@@ -18,10 +18,9 @@ use querion_core::{ChangeSet, Rope};
 use querion_editor::{DocumentId, Editor, Encoding, FileText, path_text};
 
 use crate::file::{self, Stamp};
+use crate::groups::Groups;
 use crate::log_file::PanicLog;
-use crate::lsp::Groups;
 use crate::paths::create_private_dir;
-use crate::remote::Backend;
 
 /// Pause after the last input before unwritten documents are written.
 pub(crate) const PAUSE: Duration = Duration::from_secs(4);
@@ -29,8 +28,6 @@ pub(crate) const PAUSE: Duration = Duration::from_secs(4);
 pub(crate) const CAP: Duration = Duration::from_secs(60);
 
 const MAGIC: &str = "querion-recovery 1";
-/// The format of entries of a remote Querion, with a `target` line.
-const MAGIC_REMOTE: &str = "querion-recovery 2";
 const LOCK: &str = "lock";
 const SUFFIX: &str = ".txt";
 const MAX_HEADER: u64 = 64 * 1024;
@@ -43,26 +40,16 @@ const HOOK_POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Header {
     pub(crate) path: Option<PathBuf>,
-    /// The `ssh://` authority of a remote Querion's document.
-    pub(crate) target: Option<String>,
     pub(crate) encoding: Encoding,
     pub(crate) written_ms: u64,
 }
 
 impl Header {
     fn encode(&self) -> Vec<u8> {
-        let magic = if self.target.is_some() {
-            MAGIC_REMOTE
-        } else {
-            MAGIC
-        };
-        let mut out = format!("{magic}\npath ").into_bytes();
+        let mut out = format!("{MAGIC}\npath ").into_bytes();
         match &self.path {
             None => out.push(b'-'),
             Some(path) => out.extend_from_slice(path_text::encode(path).as_bytes()),
-        }
-        if let Some(target) = &self.target {
-            out.extend_from_slice(format!("\ntarget {target}").as_bytes());
         }
         out.extend_from_slice(
             format!(
@@ -87,28 +74,17 @@ impl Header {
             Ok(buf)
         };
         let magic = line("the magic line")?;
-        let remote = match magic.as_slice() {
-            m if m == MAGIC.as_bytes() => false,
-            m if m == MAGIC_REMOTE.as_bytes() => true,
+        match magic.as_slice() {
+            m if m == MAGIC.as_bytes() => {}
             m if m.starts_with(b"querion-recovery ") => {
                 return Err(invalid("unknown recovery file version".to_owned()));
             }
             _ => return Err(invalid("not a recovery file".to_owned())),
-        };
+        }
         let path_line = line("the path")?;
         let path = match field(&path_line, "path")? {
             b"-" => None,
             encoded => Some(path_text::decode(encoded).map_err(|err| invalid(err.to_string()))?),
-        };
-        let target = if remote {
-            let target_line = line("the target")?;
-            let target = std::str::from_utf8(field(&target_line, "target")?)
-                .ok()
-                .filter(|target| target.starts_with("ssh://"))
-                .ok_or_else(|| invalid("bad target".to_owned()))?;
-            Some(target.to_owned())
-        } else {
-            None
         };
         let encoding_line = line("the encoding")?;
         let encoding = match field(&encoding_line, "encoding")? {
@@ -127,7 +103,6 @@ impl Header {
         }
         Ok(Self {
             path,
-            target,
             encoding,
             written_ms,
         })
@@ -191,8 +166,6 @@ struct Session {
 pub(crate) struct Shared {
     root: PathBuf,
     name: String,
-    /// The `ssh://` authority the documents of a remote Querion are on.
-    target: Option<String>,
     session: Mutex<Session>,
     snapshot: Mutex<Vec<Entry>>,
 }
@@ -200,16 +173,9 @@ pub(crate) struct Shared {
 impl Shared {
     /// The session is `<start-ms>-<pid>`; its dir is made on the first
     /// write.
-    #[cfg(test)]
     pub(crate) fn new(root: PathBuf) -> Arc<Self> {
-        Self::on(root, None)
-    }
-
-    /// As `new`, for the documents of a remote Querion on `target`.
-    pub(crate) fn on(root: PathBuf, target: Option<String>) -> Arc<Self> {
         Arc::new(Self {
             root,
-            target,
             name: format!("{}-{}", now_ms(), process::id()),
             session: Mutex::new(Session::default()),
             snapshot: Mutex::new(Vec::new()),
@@ -222,10 +188,6 @@ impl Shared {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
-    }
-
-    pub(crate) fn target(&self) -> Option<&str> {
-        self.target.as_deref()
     }
 
     /// `patient` waits as long as it takes; otherwise up to `HOOK_WAIT`,
@@ -299,7 +261,6 @@ impl Shared {
     fn write(&self, entry: &Entry, patient: bool) -> io::Result<()> {
         let header = Header {
             path: entry.path.clone(),
-            target: self.target.clone(),
             encoding: entry.encoding,
             written_ms: now_ms(),
         };
@@ -754,14 +715,7 @@ fn name(path: &Path) -> String {
 /// other than `own` whose lock can be taken. Only headers are read.
 /// Unreadable files are logged and left; dead dirs without documents
 /// are removed.
-#[cfg(test)]
 pub(crate) fn scan(root: &Path, own: &str) -> Vec<Recovered> {
-    scan_on(root, own, None)
-}
-
-/// As `scan`, keeping only the documents of `target`, `None` for local
-/// ones; the others stay for the Querion they belong to.
-pub(crate) fn scan_on(root: &Path, own: &str, target: Option<&str>) -> Vec<Recovered> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Vec::new(),
@@ -803,11 +757,7 @@ pub(crate) fn scan_on(root: &Path, own: &str, target: Option<&str>) -> Vec<Recov
             }
         }
         drop(lock);
-        found.extend(
-            documents
-                .into_iter()
-                .filter(|document| document.header.target.as_deref() == target),
-        );
+        found.extend(documents);
     }
     found.sort_by(|a, b| (a.header.written_ms, &a.file).cmp(&(b.header.written_ms, &b.file)));
     found
@@ -929,17 +879,7 @@ type Group = (Option<PathBuf>, Vec<(Recovered, Rope)>);
 /// Runs on a worker: reads the recovered texts, groups them by path in
 /// `written-ms` order and diffs each against the one before, the first
 /// against the file at the path now or the document open there.
-#[cfg(test)]
 pub(crate) fn restore(found: Vec<Recovered>, open: &BTreeMap<PathBuf, OpenDoc>) -> Restored {
-    restore_in(&Backend::Local, found, open)
-}
-
-/// As `restore`, the files read from `backend`.
-pub(crate) fn restore_in(
-    backend: &Backend,
-    found: Vec<Recovered>,
-    open: &BTreeMap<PathBuf, OpenDoc>,
-) -> Restored {
     let mut restored = Restored::default();
     let mut groups: Vec<Group> = Vec::new();
     for recovered in found {
@@ -973,10 +913,9 @@ pub(crate) fn restore_in(
             .last()
             .map_or(Encoding::Utf8, |(r, _)| r.header.encoding);
         let mut notes = Vec::new();
-        let (base, stamp, open_doc, known) =
-            base(backend, path.as_deref(), open, encoding, &mut notes);
+        let (base, stamp, open_doc, known) = base(path.as_deref(), open, encoding, &mut notes);
         if let Some(path) = path.as_deref()
-            && changed_after(backend, path, newest)
+            && changed_after(path, newest)
         {
             notes.push(format!("{} changed on disk after the crash", name(path)));
         }
@@ -1014,7 +953,6 @@ pub(crate) fn restore_in(
 /// The base text, its stamp, the open document and whether the base is
 /// the real text at the path (not an empty stand-in).
 fn base(
-    backend: &Backend,
     path: Option<&Path>,
     open: &BTreeMap<PathBuf, OpenDoc>,
     encoding: Encoding,
@@ -1031,7 +969,7 @@ fn base(
         let base = FileText::new(doc.text.clone());
         return (base, None, Some((doc.id, doc.version)), true);
     }
-    match backend.read(path, crate::file::ReadAs::Text) {
+    match crate::file::read(path) {
         Ok(loaded) => match loaded.file.read_only {
             None => (loaded.file, Some(loaded.stamp), None, true),
             Some(why) => {
@@ -1054,16 +992,7 @@ fn base(
     }
 }
 
-fn changed_after(backend: &Backend, path: &Path, written_ms: u64) -> bool {
-    if let Some(remote) = backend.remote() {
-        return remote
-            .client
-            .session()
-            .and_then(|session| crate::remote::files::stat(&session, path))
-            .ok()
-            .and_then(|attrs| attrs.times)
-            .is_some_and(|(_, mtime)| u64::from(mtime) * 1000 > written_ms);
-    }
+fn changed_after(path: &Path, written_ms: u64) -> bool {
     fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -1072,7 +1001,7 @@ fn changed_after(backend: &Backend, path: &Path, written_ms: u64) -> bool {
 }
 
 /// Installs the panic hook. On the `ui` thread it first kills the
-/// language servers' process groups and writes the snapshot's unwritten
+/// children's process groups and writes the snapshot's unwritten
 /// documents; on any thread it then logs the panic
 /// with a backtrace through `log` (stderr without one, or when its lock
 /// is held), then runs the hook that was set before.

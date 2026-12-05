@@ -9,7 +9,6 @@ use crate::document::DocumentId;
 use crate::editor::{Editor, PendingJump, Preview, Waiting, Wanted};
 use crate::error::EditorError;
 use crate::explorer::{Explorer, ExplorerState};
-use crate::git_log::GitLog;
 use crate::input::Pending;
 use crate::jump::Spot;
 use crate::label::Labels;
@@ -22,7 +21,6 @@ use crate::popup::Popups;
 use crate::prompt::Prompt;
 use crate::request::Request;
 use crate::search::Hits;
-use crate::snippet::SnippetSession;
 use crate::view::{View, ViewId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -44,9 +42,6 @@ pub(crate) struct WindowState {
     pub(crate) mode: Mode,
     pub(crate) pending: Pending,
     pub(crate) message: Option<String>,
-    /// Whether `message` is of a language server, so another one replaces
-    /// it.
-    pub(crate) message_of_server: bool,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) picker: Option<Picker>,
     /// The picker rows the layout has room for.
@@ -78,13 +73,10 @@ pub(crate) struct WindowState {
     pub(crate) waiting: Option<Waiting>,
     /// The recovery question, waiting for an open prompt to close.
     pub(crate) offer: Option<String>,
-    pub(crate) git_log: Option<GitLog>,
     pub(crate) problems_built: u64,
     pub(crate) locations_built: u64,
     /// The labels of a label jump while they are shown.
     pub(crate) labels: Option<Labels>,
-    /// The tabstops of the snippet being filled in.
-    pub(crate) snippet: Option<SnippetSession>,
     /// The connection form, kept while a prompt of it is up.
     pub(crate) form: Option<crate::database::Form>,
 }
@@ -98,7 +90,6 @@ impl WindowState {
             mode: Mode::Normal,
             pending: Pending::default(),
             message: None,
-            message_of_server: false,
             prompt: None,
             picker: None,
             picker_height: 0,
@@ -125,11 +116,9 @@ impl WindowState {
             wanted: None,
             waiting: None,
             offer: None,
-            git_log: None,
             problems_built: 0,
             locations_built: 0,
             labels: None,
-            snippet: None,
             form: None,
         }
     }

@@ -1,4 +1,4 @@
-//! The Problems panel's rebuild on a busy server and a 4K frame with the
+//! The Problems panel's rebuild over many diagnostics and a 4K frame with the
 //! docks open, both on the UI thread.
 
 #![allow(clippy::expect_used)]
@@ -64,14 +64,13 @@ fn diagnostics(count: usize, seed: usize) -> Vec<Diagnostic> {
                 message: format!("cannot find value `input_{n}` in this scope"),
                 source: Some("rustc".to_owned()),
                 code: Some("E0425".to_owned()),
-                docs: None,
                 server: 0,
             }
         })
         .collect()
 }
 
-/// One server publish over 10 000 diagnostics in 200 files: the
+/// One publish over 10 000 diagnostics in 200 files: the
 /// diagnostics of one file replaced, then the panel rebuilt.
 #[divan::bench]
 fn problems_rebuild_10k(bencher: Bencher) {

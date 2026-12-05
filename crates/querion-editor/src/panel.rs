@@ -466,12 +466,6 @@ impl PanelList {
         }
     }
 
-    /// Whether the tree node `key` shows its children.
-    #[must_use]
-    pub fn is_expanded(&self, key: &str) -> bool {
-        self.expanded.contains(key)
-    }
-
     /// The tree's expanded nodes.
     pub(crate) const fn expanded(&self) -> &BTreeSet<String> {
         &self.expanded
@@ -784,7 +778,7 @@ impl PanelList {
         let mut all = Items::default();
         let len = items.len();
         all.push(items);
-        let kind = PickerKind::Locations { title: "" };
+        let kind = PickerKind::Jumps;
         let ranked = rank(&all, query, &kind, len);
         match &self.body {
             PanelBody::List(groups) => {

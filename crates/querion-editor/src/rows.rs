@@ -124,13 +124,10 @@ pub struct Block {
 /// Who gave a view's blocks; each source replaces only its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BlockSource {
-    /// Tests and benchmarks; no feature sets it.
-    Test,
     /// The diagnostics of the line above, first so they touch it.
     Diagnostics,
-    /// The lines at `HEAD` of the changed hunks, with the inline changes
-    /// shown.
-    GitDiff,
+    /// Tests and benchmarks; no feature sets it.
+    Test,
 }
 
 /// Where a view's first shown row is: row `skip` of the block above
@@ -329,25 +326,6 @@ impl RowMap {
             .binary_search_by_key(&line, |block| block.line)
             .ok()?;
         self.blocks[at].rows.get(index)
-    }
-
-    /// The first line at or below `row`.
-    #[must_use]
-    pub fn line_from(&self, row: usize, lines: usize) -> Option<usize> {
-        match self.at(row, lines)? {
-            ViewRow::Line { line, .. } => Some(line),
-            ViewRow::Virtual { line, .. } => (line < lines).then_some(line),
-        }
-    }
-
-    /// The last line at or above `row`; the last line past the last row.
-    #[must_use]
-    pub fn line_until(&self, row: usize, lines: usize) -> Option<usize> {
-        match self.at(row, lines) {
-            Some(ViewRow::Line { line, .. }) => Some(line),
-            Some(ViewRow::Virtual { line, .. }) => line.checked_sub(1),
-            None => lines.checked_sub(1),
-        }
     }
 
     /// The row `top` shows first, within the rows.
@@ -1018,18 +996,6 @@ mod tests {
             RowMap::default().top_row(Top { line: 2, skip: 4 }, lines),
             2
         );
-    }
-
-    #[test]
-    fn lines_around_rows() {
-        let map = map(&[(2, 3), (5, 1)]);
-        let lines = 5;
-        assert_eq!(map.line_from(2, lines), Some(2));
-        assert_eq!(map.line_from(7, lines), Some(4));
-        assert_eq!(map.line_from(8, lines), None);
-        assert_eq!(map.line_until(3, lines), Some(1));
-        assert_eq!(map.line_until(1, lines), Some(1));
-        assert_eq!(map.line_until(99, lines), Some(4));
     }
 
     static NO_INLAYS: Inlays = Inlays::NONE;

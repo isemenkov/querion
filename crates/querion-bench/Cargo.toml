@@ -18,7 +18,6 @@ querion-config.workspace = true
 querion-core.workspace = true
 querion-db-protocol.workspace = true
 querion-editor.workspace = true
-querion-git.workspace = true
 querion-render.workspace = true
 querion-sql.workspace = true
 querion-syntax.workspace = true
@@ -56,7 +55,7 @@ name = "popups"
 harness = false
 
 [[bench]]
-name = "navigation"
+name = "format"
 harness = false
 
 [[bench]]
@@ -68,23 +67,11 @@ name = "picker"
 harness = false
 
 [[bench]]
-name = "grep"
-harness = false
-
-[[bench]]
 name = "preview_walk"
 harness = false
 
 [[bench]]
 name = "panels"
-harness = false
-
-[[bench]]
-name = "git_graph"
-harness = false
-
-[[bench]]
-name = "git_diff"
 harness = false
 
 [[bench]]

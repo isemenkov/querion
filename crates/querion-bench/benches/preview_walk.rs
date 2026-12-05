@@ -135,7 +135,7 @@ fn print_stops() -> f64 {
     println!("| Input | Checks | Mean gap (ms) | Longest gap (ms) | Stop to return (ms) |");
     println!("|---|---:|---:|---:|---:|");
     let mut worst = 0.0_f64;
-    for name in ["rust_1m", "json_1m", "toml_1m"] {
+    for name in ["sql_1m", "json_1m", "toml_1m"] {
         let (grammar, bytes) = input(name);
         let rope = rope_of(&bytes);
         let mut checks = 0_u32;
@@ -219,7 +219,7 @@ fn candidates(latency: f64) -> Vec<(String, Candidate)> {
 }
 
 fn print_walks(costs: &[Cost], latency: f64) {
-    for grammar in [Grammar::Rust, Grammar::Json, Grammar::Toml] {
+    for grammar in [Grammar::Sql, Grammar::Json, Grammar::Toml] {
         println!(
             "## Walk at 30 rows a second, {grammar} ({WALK} rows, cancel latency {latency:.2} ms)\n"
         );

@@ -18,7 +18,6 @@ const CHILD_LIMIT: Duration = Duration::from_secs(60);
 fn header(path: Option<&str>, encoding: Encoding) -> Header {
     Header {
         path: path.map(PathBuf::from),
-        target: None,
         encoding,
         written_ms: 1_700_000_000_123,
     }
@@ -55,17 +54,11 @@ fn names(dir: &Path) -> Vec<String> {
 
 /// A session with a name of its own: several start in one millisecond.
 fn fresh(root: &Path) -> Arc<Shared> {
-    fresh_on(root, None)
-}
-
-/// As `fresh`, for the documents of a remote Querion on `target`.
-fn fresh_on(root: &Path, target: Option<&str>) -> Arc<Shared> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     Arc::new(Shared {
         root: root.to_path_buf(),
         name: format!("{}-{}{n:04}", now_ms(), process::id()),
-        target: target.map(str::to_owned),
         session: Mutex::new(Session::default()),
         snapshot: Mutex::new(Vec::new()),
     })
@@ -180,29 +173,6 @@ fn the_header_reads_as_written() {
 }
 
 #[test]
-fn a_remote_header_names_its_target_in_version_2() {
-    let remote = Header {
-        target: Some("ssh://me@box:22".to_owned()),
-        ..header(Some("/srv/a"), Encoding::Utf8)
-    };
-    let text = String::from_utf8(remote.encode()).unwrap_or_default();
-    assert_eq!(
-        text,
-        "querion-recovery 2\npath /srv/a\ntarget ssh://me@box:22\nencoding UTF-8\nwritten-ms 1700000000123\n\n"
-    );
-    let back = round_trip(&remote, "text").map(|(header, _)| header);
-    assert_eq!(back.ok(), Some(remote));
-    let unknown = parse(b"querion-recovery 3\npath /a\nencoding UTF-8\nwritten-ms 1\n\n");
-    assert_eq!(
-        unknown.map_err(|err| err.to_string()),
-        Err("unknown recovery file version".to_owned())
-    );
-    let local_target =
-        parse(b"querion-recovery 2\npath /a\ntarget /x\nencoding UTF-8\nwritten-ms 1\n\n");
-    assert!(local_target.is_err());
-}
-
-#[test]
 fn bad_headers_are_rejected() {
     for bad in [
         &b""[..],
@@ -241,7 +211,6 @@ proptest! {
     ) {
         let header = Header {
             path: Some(PathBuf::from(OsString::from_vec(path))),
-            target: None,
             encoding: if bom { Encoding::Utf8Bom } else { Encoding::Utf8 },
             written_ms,
         };
@@ -502,15 +471,7 @@ fn an_inert_recovery_never_wakes() {
 
 /// A dead session holding `texts` as written by `Shared`, oldest first.
 fn dead_session(root: &Path, texts: &[(Option<&Path>, &str)]) -> Arc<Shared> {
-    dead_session_on(root, None, texts)
-}
-
-fn dead_session_on(
-    root: &Path,
-    target: Option<&str>,
-    texts: &[(Option<&Path>, &str)],
-) -> Arc<Shared> {
-    let shared = fresh_on(root, target);
+    let shared = fresh(root);
     let mut editor = Editor::with_builtin_commands();
     for (path, text) in texts {
         let id = match path {
@@ -566,26 +527,6 @@ fn scan_lists_dead_sessions_only() {
     let own = scan(&root, dead.name());
     assert!(own.is_empty(), "{own:?}");
     assert!(root.join(".123-4.new").exists());
-}
-
-#[test]
-fn scan_offers_each_querion_only_the_documents_of_its_target() {
-    let s = Setup::new();
-    let root = s.shared.root().to_path_buf();
-    let path = Path::new("/srv/a.txt");
-    let remote = dead_session_on(&root, Some("ssh://box"), &[(Some(path), "remote")]);
-    let local = dead_session(&root, &[(Some(path), "local")]);
-    let texts = |target: Option<&str>| -> Vec<String> {
-        scan_on(&root, s.shared.name(), target)
-            .iter()
-            .map(|found| recovered_text(&found.file))
-            .collect()
-    };
-    assert_eq!(texts(None), ["local"]);
-    assert_eq!(texts(Some("ssh://box")), ["remote"]);
-    assert_eq!(texts(Some("ssh://other")), Vec::<String>::new());
-    assert!(remote.session_dir().exists());
-    assert!(local.session_dir().exists());
 }
 
 #[test]
@@ -938,7 +879,7 @@ fn panic_child() {
         Some(shared),
         Some(logger.panic_log()),
         thread::current().id(),
-        crate::lsp::Groups::default(),
+        crate::groups::Groups::default(),
     );
     match mode.to_str() {
         Some("main") => panic!("child main boom"),

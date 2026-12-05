@@ -132,10 +132,10 @@ mod tests {
     use super::*;
     use crate::parse::parse;
 
-    const RUST_SAMPLE: &str = "fn main() {\n    let s = \"a\\n\"; // c\n    foo.bar(1);\n}\n";
+    const SQL_SAMPLE: &str = "select a, 'b' from t where c = 1; -- d\n";
     const TOML_SAMPLE: &str = "# c\n[a.b]\nk = \"v\"\nn = 1\nt = true\n";
     const JSON_SAMPLE: &str = "{\"a\": [1, null, \"x\\t\"]}";
-    const ATTRIBUTE_OVER_STRING: &str = "#[doc = \"x\ny\nz\"]\nstruct S;\n";
+    const STRING_OVER_LINES: &str = "select f('x\ny\nz')\nfrom t;\n";
 
     fn syntax(grammar: Grammar, text: &Rope) -> Syntax {
         let mut syntax = Syntax::new(grammar);
@@ -164,27 +164,22 @@ mod tests {
     }
 
     #[test]
-    fn rust_sample() {
+    fn sql_sample() {
         assert_eq!(
-            all(Grammar::Rust, RUST_SAMPLE),
+            all(Grammar::Sql, SQL_SAMPLE),
             pairs(&[
-                ("fn", "keyword"),
-                ("main", "function"),
-                ("()", "punctuation.bracket"),
-                ("{", "punctuation.bracket"),
-                ("let", "keyword"),
-                ("\"a", "string"),
-                ("\\n", "escape"),
-                ("\"", "string"),
+                ("select", "keyword"),
+                ("a", "property"),
+                (",", "punctuation.delimiter"),
+                ("'b'", "string"),
+                ("from", "keyword"),
+                ("t", "type"),
+                ("where", "keyword"),
+                ("c", "property"),
+                ("=", "operator"),
+                ("1", "number"),
                 (";", "punctuation.delimiter"),
-                ("// c", "comment"),
-                (".", "punctuation.delimiter"),
-                ("bar", "function.method.call"),
-                ("(", "punctuation.bracket"),
-                ("1", "constant.builtin"),
-                (")", "punctuation.bracket"),
-                (";", "punctuation.delimiter"),
-                ("}", "punctuation.bracket"),
+                ("-- d", "comment"),
             ])
         );
     }
@@ -229,79 +224,56 @@ mod tests {
     }
 
     #[test]
-    fn inner_node_beats_its_parent() {
-        let source = "#[derive(Debug)]\nstruct S;\n";
-        let found = all(Grammar::Rust, source);
-        assert_eq!(
-            found,
-            pairs(&[
-                ("#", "attribute"),
-                ("[", "punctuation.bracket"),
-                ("derive", "attribute"),
-                ("(", "punctuation.bracket"),
-                ("Debug", "constructor"),
-                (")]", "punctuation.bracket"),
-                ("struct", "keyword"),
-                ("S", "type"),
-                (";", "punctuation.delimiter"),
-            ])
-        );
-    }
-
-    #[test]
     fn last_pattern_wins_for_one_node() {
-        let found = all(Grammar::Rust, "fn f() { Some(x); MAX; }\n");
+        let found = all(Grammar::Sql, "select 'a', 1;\n");
         let found: Vec<_> = found
             .into_iter()
-            .filter(|(text, _)| text == "Some" || text == "MAX")
+            .filter(|(text, _)| text == "'a'" || text == "1")
             .collect();
-        assert_eq!(
-            found,
-            pairs(&[("Some", "function.call"), ("MAX", "constructor")])
-        );
+        assert_eq!(found, pairs(&[("'a'", "string"), ("1", "number")]));
     }
 
     #[test]
     fn byte_range_clips_the_spans() {
-        let source = "fn main() {}\n";
+        let source = "select a from t;\n";
         assert_eq!(
-            named(Grammar::Rust, source, 1..5),
-            pairs(&[("n", "keyword"), ("ma", "function")])
+            named(Grammar::Sql, source, 1..9),
+            pairs(&[("elect", "keyword"), ("a", "property")])
         );
-        assert_eq!(named(Grammar::Rust, source, 5..5), []);
-        assert_eq!(named(Grammar::Rust, source, 100..200), []);
+        assert_eq!(named(Grammar::Sql, source, 5..5), []);
+        assert_eq!(named(Grammar::Sql, source, 100..200), []);
     }
 
     #[test]
     fn predicates_read_nodes_split_across_chunks() {
-        let name = "Abcdefghijklmnopqrstuvwxyz".repeat(4);
-        let source = format!("fn f() {{ {name}; }}\n");
+        let number = "1234567890".repeat(12);
+        let source = format!("select {number};\n");
         let text = Rope::from_str(&source);
         assert!(text.chunks().count() > 1);
-        let found = all(Grammar::Rust, &source);
-        assert!(found.contains(&(name, "constructor")), "{found:?}");
+        let found = all(Grammar::Sql, &source);
+        assert!(found.contains(&(number, "number")), "{found:?}");
     }
 
     #[test]
     fn a_line_inside_two_nodes_starting_above_keeps_its_colors() {
-        let line = "#[doc = \"x\n".len().."#[doc = \"x\ny\n".len();
+        let line = "select f('x\n".len().."select f('x\ny\n".len();
         let expected = pairs(&[("y\n", "string")]);
         assert_eq!(
-            named(Grammar::Rust, ATTRIBUTE_OVER_STRING, line.clone()),
+            named(Grammar::Sql, STRING_OVER_LINES, line.clone()),
             expected
         );
         assert_eq!(
-            named(Grammar::Rust, ATTRIBUTE_OVER_STRING, 0..line.end),
+            named(Grammar::Sql, STRING_OVER_LINES, 0..line.end),
             pairs(&[
-                ("#", "attribute"),
-                ("[", "punctuation.bracket"),
-                ("doc = ", "attribute"),
-                ("\"x\ny\n", "string"),
+                ("select", "keyword"),
+                ("f", "function.call"),
+                ("(", "punctuation.bracket"),
+                ("'x\ny\n", "string"),
             ])
         );
-        let whole = all(Grammar::Rust, ATTRIBUTE_OVER_STRING);
+        let whole = all(Grammar::Sql, STRING_OVER_LINES);
         assert!(
-            whole.contains(&("\"x\ny\nz\"".to_owned(), "string")),
+            whole.contains(&("'x\ny\nz'".to_owned(), "string")),
             "{whole:?}"
         );
     }
@@ -309,17 +281,15 @@ mod tests {
     #[test]
     fn every_line_alone_matches_the_whole_text() {
         let samples = [
-            (Grammar::Rust, RUST_SAMPLE),
-            (Grammar::Rust, ATTRIBUTE_OVER_STRING),
-            (Grammar::Rust, "#[derive(Debug)]\nstruct S;\n"),
+            (Grammar::Sql, SQL_SAMPLE),
+            (Grammar::Sql, STRING_OVER_LINES),
             (Grammar::Toml, TOML_SAMPLE),
             (Grammar::Json, JSON_SAMPLE),
             (
                 Grammar::Json,
                 "{\n  \"a\": [\n    1,\n    \"x\\t\"\n  ]\n}\n",
             ),
-            (Grammar::Php, crate::fixtures::PHP_PAGE),
-            (Grammar::Html, crate::fixtures::HTML),
+            (Grammar::Sql, crate::fixtures::SQL_POSTGRES),
         ];
         for (grammar, source) in samples {
             let text = Rope::from_str(source);
@@ -354,8 +324,8 @@ mod tests {
 
     #[test]
     fn no_tree_no_highlights() {
-        let text = Rope::from_str("fn a() {}");
-        assert_eq!(highlights(&Syntax::new(Grammar::Rust), &text, 0..9), []);
+        let text = Rope::from_str("select 1;");
+        assert_eq!(highlights(&Syntax::new(Grammar::Sql), &text, 0..9), []);
     }
 
     /// The highlight name on the `nth` `needle` of the source, which one
@@ -375,485 +345,6 @@ mod tests {
         &'static str,
         &'static [(&'static str, usize, &'static str)],
     );
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn new_grammars_capture_their_tokens() {
-        use crate::fixtures::{GO, JAVASCRIPT, LUA, PHP, PYTHON, TSX, TYPESCRIPT};
-        let cases: [Tokens; 7] = [
-            (
-                Grammar::Go,
-                GO,
-                &[
-                    ("func", 0, "keyword"),
-                    ("package", 0, "keyword"),
-                    ("\"moved\"", 0, "string"),
-                    ("// Package", 0, "comment"),
-                    ("Move", 0, "function.method"),
-                    ("New", 0, "function"),
-                    ("Println", 0, "function.method.call"),
-                    ("Point", 0, "type"),
-                    ("float64", 0, "type.builtin"),
-                    ("X", 1, "property"),
-                    ("X", 2, "property"),
-                    ("1.5", 0, "number"),
-                    ("Limit", 0, "constant"),
-                    ("dx", 0, "variable.parameter"),
-                    ("shapes", 1, "module"),
-                ],
-            ),
-            (
-                Grammar::Python,
-                PYTHON,
-                &[
-                    ("class", 0, "keyword"),
-                    ("def", 0, "keyword"),
-                    ("\"log\"", 0, "string"),
-                    ("# Shapes", 0, "comment"),
-                    ("__init__", 0, "function"),
-                    ("area", 0, "function"),
-                    ("sqrt", 0, "function.method.call"),
-                    ("open", 0, "function.builtin"),
-                    ("Point", 0, "type"),
-                    ("int", 0, "type"),
-                    ("x", 1, "property"),
-                    ("1.5", 0, "number"),
-                    ("LIMIT", 0, "constant"),
-                    ("self", 0, "variable.builtin"),
-                    ("dx", 0, "variable.parameter"),
-                ],
-            ),
-            (
-                Grammar::Lua,
-                LUA,
-                &[
-                    ("local", 0, "keyword"),
-                    ("then", 0, "keyword"),
-                    ("end", 0, "keyword"),
-                    ("\"area\"", 0, "string"),
-                    ("-- Shapes", 0, "comment"),
-                    ("area", 0, "function"),
-                    ("scale", 0, "function.method"),
-                    ("double", 0, "function"),
-                    ("print", 0, "function.builtin"),
-                    ("area", 2, "function.call"),
-                    ("size", 0, "property"),
-                    ("x", 1, "property"),
-                    ("2.5", 0, "number"),
-                    ("w", 0, "variable.parameter"),
-                    ("self", 0, "variable.builtin"),
-                ],
-            ),
-            (
-                Grammar::Php,
-                PHP,
-                &[
-                    ("<?php", 0, "tag"),
-                    ("function", 0, "keyword"),
-                    ("\"made\"", 0, "string"),
-                    ("// Shapes", 0, "comment"),
-                    ("area", 0, "function.method"),
-                    ("make", 0, "function"),
-                    ("Shape", 0, "type"),
-                    ("Point", 0, "type"),
-                    ("int", 0, "type.builtin"),
-                    ("x", 0, "property"),
-                    ("1.5", 0, "number"),
-                    ("LIMIT", 0, "constant"),
-                    ("x", 1, "variable.parameter"),
-                    ("App", 0, "module"),
-                ],
-            ),
-            (
-                Grammar::Javascript,
-                JAVASCRIPT,
-                &[
-                    ("class", 0, "keyword"),
-                    ("const", 0, "keyword"),
-                    ("\"./math\"", 0, "string"),
-                    ("// Shapes", 0, "comment"),
-                    ("area", 0, "function"),
-                    ("move", 0, "function.method"),
-                    ("sqrt", 1, "function.call"),
-                    ("View", 0, "function"),
-                    ("Point", 0, "type"),
-                    ("size", 0, "property"),
-                    ("2.5", 0, "number"),
-                    ("LIMIT", 0, "constant"),
-                    ("dx", 0, "variable.parameter"),
-                    ("div", 0, "tag"),
-                    ("className", 0, "attribute"),
-                ],
-            ),
-            (
-                Grammar::Typescript,
-                TYPESCRIPT,
-                &[
-                    ("interface", 0, "keyword"),
-                    ("class", 0, "keyword"),
-                    ("\"./math\"", 0, "string"),
-                    ("// Shapes", 0, "comment"),
-                    ("make", 0, "function"),
-                    ("area", 0, "function.method"),
-                    ("area", 1, "function.method"),
-                    ("double", 0, "function"),
-                    ("Shape", 0, "type"),
-                    ("Point", 0, "type"),
-                    ("Size", 0, "type"),
-                    ("Color", 0, "type"),
-                    ("number", 0, "type.builtin"),
-                    ("width", 0, "property"),
-                    ("2.5", 0, "number"),
-                    ("LIMIT", 0, "constant"),
-                    ("Red", 0, "constant"),
-                    ("size", 0, "variable.parameter"),
-                ],
-            ),
-            (
-                Grammar::Tsx,
-                TSX,
-                &[
-                    ("interface", 0, "keyword"),
-                    ("\"view\"", 0, "string"),
-                    ("// A view", 0, "comment"),
-                    ("label", 0, "function"),
-                    ("View", 0, "function"),
-                    ("trim", 0, "function.method.call"),
-                    ("Props", 0, "type"),
-                    ("string", 0, "type.builtin"),
-                    ("title", 1, "property"),
-                    ("props", 0, "variable.parameter"),
-                    ("div", 0, "tag"),
-                    ("className", 0, "attribute"),
-                ],
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .flat_map(|&(grammar, source, expected)| {
-                expected.iter().filter_map(move |&(needle, nth, name)| {
-                    let found = on(grammar, source, needle, nth);
-                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
-                })
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn calls_are_apart_from_definitions() {
-        let cases: [Tokens; 10] = [
-            (
-                Grammar::Rust,
-                "fn f() {}\nimpl S { fn m(&self) {} }\nfn g(s: S) { f(); a::f(); s.m(); f::<u8>(); s.m::<u8>(); }\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function"),
-                    ("f", 1, "function.call"),
-                    ("f", 2, "function.call"),
-                    ("m", 1, "function.method.call"),
-                    ("f", 3, "function.call"),
-                    ("m", 2, "function.method.call"),
-                ],
-            ),
-            (
-                Grammar::Go,
-                "package p\nfunc f() {}\nfunc (s S) m() {}\nfunc g(s S) { f(); s.m(); len(s) }\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function.method"),
-                    ("f", 1, "function.call"),
-                    ("m", 1, "function.method.call"),
-                    ("len", 0, "function.builtin"),
-                ],
-            ),
-            (
-                Grammar::Python,
-                "def f():\n    pass\nf()\ns.m()\nprint(s)\n",
-                &[
-                    ("f", 0, "function"),
-                    ("f", 1, "function.call"),
-                    ("m", 0, "function.method.call"),
-                    ("print", 0, "function.builtin"),
-                ],
-            ),
-            (
-                Grammar::Lua,
-                "function f() end\nfunction M:m() end\nf()\nM.f()\nM:m()\nprint(f)\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function.method"),
-                    ("f", 1, "function.call"),
-                    ("f", 2, "function.call"),
-                    ("m", 1, "function.method.call"),
-                    ("print", 0, "function.builtin"),
-                ],
-            ),
-            (
-                Grammar::Php,
-                "<?php\nfunction f() {}\nclass S { function m() {} }\nf(); \\a\\f(); $s->m(); $s?->m(); S::m();\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function.method"),
-                    ("f", 1, "function.call"),
-                    ("f", 2, "function.call"),
-                    ("m", 1, "function.method.call"),
-                    ("m", 2, "function.method.call"),
-                    ("m", 3, "function.method.call"),
-                ],
-            ),
-            (
-                Grammar::Javascript,
-                "function f() {}\nclass S { m() {} }\nf(); s.m(); new Foo(); Bar(); require(\"x\");\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function.method"),
-                    ("f", 1, "function.call"),
-                    ("m", 1, "function.method.call"),
-                    ("Foo", 0, "constructor"),
-                    ("Bar", 0, "constructor"),
-                    ("require", 0, "function.builtin"),
-                ],
-            ),
-            (
-                Grammar::Typescript,
-                "function f(): void {}\nclass S { m(): void {} }\nf(); s.m();\n",
-                &[
-                    ("f", 0, "function"),
-                    ("m", 0, "function.method"),
-                    ("f", 1, "function.call"),
-                    ("m", 1, "function.method.call"),
-                ],
-            ),
-            (
-                Grammar::Tsx,
-                "function f(): void {}\nconst v = <p>{f()}{s.m()}</p>;\n",
-                &[
-                    ("f", 0, "function"),
-                    ("f", 1, "function.call"),
-                    ("m", 0, "function.method.call"),
-                ],
-            ),
-            (
-                Grammar::Css,
-                "a { color: rgb(0, 0, 0); }\n",
-                &[("rgb", 0, "function.call")],
-            ),
-            (
-                Grammar::Scss,
-                "@mixin m() {}\n@function f($n) { @return $n; }\na { @include m; width: f(1px); }\n",
-                &[
-                    ("m", 0, "function"),
-                    ("f", 0, "function"),
-                    ("m", 1, "function.call"),
-                    ("f", 1, "function.call"),
-                ],
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .flat_map(|&(grammar, source, expected)| {
-                expected.iter().filter_map(move |&(needle, nth, name)| {
-                    let found = on(grammar, source, needle, nth);
-                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
-                })
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[test]
-    fn injected_code_takes_the_colors_of_its_language() {
-        use crate::fixtures::{HTML, PHP_PAGE};
-        let cases: [Tokens; 2] = [
-            (
-                Grammar::Php,
-                PHP_PAGE,
-                &[
-                    ("function", 0, "keyword"),
-                    ("title", 0, "function"),
-                    ("<?php", 0, "tag"),
-                    ("h1", 0, "tag"),
-                    ("class", 0, "attribute"),
-                    ("function", 1, "keyword"),
-                    ("greet", 0, "function"),
-                    ("\"hello \"", 0, "string"),
-                    ("who", 0, "variable.parameter"),
-                ],
-            ),
-            (
-                Grammar::Html,
-                HTML,
-                &[
-                    ("DOCTYPE", 0, "constant"),
-                    ("&amp;", 0, "escape"),
-                    ("<!-- The list -->", 0, "comment"),
-                    ("div", 0, "tag"),
-                    ("card", 0, "property"),
-                    ("color", 0, "property"),
-                    ("\"limit\"", 0, "string.special.key"),
-                    ("padding", 0, "property"),
-                    ("function", 0, "keyword"),
-                    ("area", 0, "function"),
-                    ("\"size\"", 0, "string"),
-                ],
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .flat_map(|&(grammar, source, expected)| {
-                expected.iter().filter_map(move |&(needle, nth, name)| {
-                    let found = on(grammar, source, needle, nth);
-                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
-                })
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        let text = Rope::from_str(HTML);
-        let at = crate::fixtures::find(HTML, "{{ plain }}", 0);
-        let plain = highlights(&syntax(Grammar::Html, &text), &text, at..at + 11);
-        assert_eq!(plain, []);
-    }
-
-    #[test]
-    fn vue_blocks_take_the_colors_of_their_languages() {
-        use crate::fixtures::{VUE_OPTIONS, VUE_SETUP};
-        let cases: [Tokens; 2] = [
-            (
-                Grammar::Vue,
-                VUE_OPTIONS,
-                &[
-                    ("template", 0, "tag"),
-                    ("cart-line", 0, "tag"),
-                    ("class", 0, "attribute"),
-                    ("\"cart\"", 0, "string"),
-                    ("<!-- Lines -->", 0, "comment"),
-                    ("v-for", 0, "attribute"),
-                    ("item", 0, "variable"),
-                    ("in", 0, "keyword"),
-                    ("@", 0, "punctuation.special"),
-                    ("remove", 0, "attribute"),
-                    ("drop", 0, "function.call"),
-                    ("{{", 0, "punctuation.special"),
-                    ("toFixed", 0, "function.method.call"),
-                    ("prevent", 0, "attribute"),
-                    ("#", 0, "punctuation.special"),
-                    ("import", 0, "keyword"),
-                    ("'Cart'", 0, "string"),
-                    ("total", 2, "function.method"),
-                    ("padding", 0, "property"),
-                ],
-            ),
-            (
-                Grammar::Vue,
-                VUE_SETUP,
-                &[
-                    ("interface", 0, "keyword"),
-                    ("string", 0, "type.builtin"),
-                    ("defineProps", 0, "function.call"),
-                    ("bump", 0, "function"),
-                    ("number", 1, "type.builtin"),
-                    ("label", 1, "property"),
-                    ("doubled", 1, "variable"),
-                    ("color", 0, "property"),
-                ],
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .flat_map(|&(grammar, source, expected)| {
-                expected.iter().filter_map(move |&(needle, nth, name)| {
-                    let found = on(grammar, source, needle, nth);
-                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
-                })
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[test]
-    fn markdown_takes_markup_colors_and_fences_their_languages() {
-        use crate::fixtures::{MARKDOWN, find};
-        use crate::inject::LanguageNames;
-        let names = LanguageNames::new([
-            ("ts".to_owned(), Grammar::Typescript),
-            ("py".to_owned(), Grammar::Python),
-        ]);
-        let text = Rope::from_str(MARKDOWN);
-        let mut syntax = Syntax::new(Grammar::Markdown);
-        let Some(tree) = crate::parse::parse_with(Grammar::Markdown, &text, None, &names) else {
-            panic!("no tree");
-        };
-        assert!(!tree.has_error());
-        syntax.set_tree(tree);
-        let spans = highlights(&syntax, &text, 0..MARKDOWN.len());
-        let on = |needle: &str, nth: usize| {
-            let at = find(MARKDOWN, needle, nth);
-            spans
-                .iter()
-                .find(|span| span.bytes.start <= at && at + needle.len() <= span.bytes.end)
-                .map_or("", |span| span.highlight.name())
-        };
-        let expected: &[(&str, usize, &str)] = &[
-            ("# Querion ", 0, "markup.heading.1"),
-            ("editor", 0, "markup.italic"),
-            ("## Install", 0, "markup.heading.2"),
-            ("Code", 0, "markup.heading.3"),
-            ("Setext heading", 0, "markup.heading.2"),
-            ("--------------", 0, "markup.heading.2"),
-            ("fast", 0, "markup.strong"),
-            ("code spans", 0, "markup.raw"),
-            ("old", 0, "markup.strikethrough"),
-            ("link", 0, "markup.link.text"),
-            ("https://example.com", 0, "markup.link.url"),
-            ("\"Home\"", 0, "string"),
-            ("the guide", 0, "markup.link.text"),
-            ("guide", 1, "markup.link.label"),
-            ("https://example.org", 0, "markup.link.url"),
-            ("\\*", 0, "escape"),
-            ("&amp;", 0, "escape"),
-            ("1.", 0, "markup.list"),
-            ("-", 0, "markup.list"),
-            ("[ ]", 0, "markup.list.unchecked"),
-            ("[x]", 0, "markup.list.checked"),
-            ("text", 1, "markup.italic"),
-            ("spans two lines", 0, "markup.quote"),
-            ("```", 0, "punctuation.delimiter"),
-            ("rust", 0, "label"),
-            ("fn", 0, "keyword"),
-            ("main", 0, "function"),
-            ("\"hi\"", 0, "string"),
-            ("const", 0, "keyword"),
-            ("number", 0, "type.builtin"),
-            ("def", 0, "keyword"),
-            ("greet", 0, "function"),
-            ("let", 0, "keyword"),
-            ("true", 0, "constant.builtin"),
-            ("1", 1, "number"),
-            ("plain fence", 0, "markup.raw.block"),
-            ("indented code", 0, "markup.raw.block"),
-            ("Key", 0, "markup.heading"),
-            ("one", 0, "markup.italic"),
-            ("kbd", 0, "tag"),
-            ("<!-- A comment -->", 0, "comment"),
-            ("div", 0, "tag"),
-            ("logo", 0, "markup.link.text"),
-            ("logo.png", 0, "markup.link.url"),
-            ("***", 0, "punctuation.special"),
-            ("https://example.com/guide", 0, "markup.link.url"),
-            ("title", 0, "property"),
-        ];
-        let wrong: Vec<String> = expected
-            .iter()
-            .filter_map(|&(needle, nth, name)| {
-                let found = on(needle, nth);
-                (found != name).then(|| format!("{needle} #{nth} is {found:?}"))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        assert_eq!(on("plain", 0), "markup.raw.block");
-    }
 
     #[test]
     fn sql_captures_its_tokens_in_three_dialects() {
@@ -933,60 +424,6 @@ mod tests {
                     ("notes", 0, "type"),
                     ("TRIGGER", 0, "keyword"),
                     ("TRUE", 0, "constant.builtin"),
-                ],
-            ),
-        ];
-        let wrong: Vec<String> = cases
-            .iter()
-            .flat_map(|&(grammar, source, expected)| {
-                expected.iter().filter_map(move |&(needle, nth, name)| {
-                    let found = on(grammar, source, needle, nth);
-                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
-                })
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[test]
-    fn style_sheets_capture_their_tokens() {
-        use crate::fixtures::{CSS, SCSS};
-        let cases: [Tokens; 2] = [
-            (
-                Grammar::Css,
-                CSS,
-                &[
-                    ("/* Cards */", 0, "comment"),
-                    ("@import", 0, "keyword"),
-                    ("--gap", 0, "variable"),
-                    ("card", 0, "property"),
-                    ("a", 0, "tag"),
-                    ("hover", 0, "attribute"),
-                    ("main", 0, "property"),
-                    ("ff0000", 0, "string.special"),
-                    ("!important", 0, "keyword"),
-                    ("calc", 0, "function.call"),
-                    ("spin", 0, "constant"),
-                    ("from", 0, "keyword"),
-                ],
-            ),
-            (
-                Grammar::Scss,
-                SCSS,
-                &[
-                    ("// Theme", 0, "comment"),
-                    ("@use", 0, "keyword"),
-                    ("@mixin", 0, "keyword"),
-                    ("card", 0, "function"),
-                    ("$pad", 0, "variable.parameter"),
-                    ("double", 0, "function"),
-                    ("double", 1, "function.call"),
-                    ("@return", 0, "keyword"),
-                    ("@include", 0, "keyword"),
-                    ("card", 1, "function.call"),
-                    ("list", 0, "property"),
-                    ("&", 0, "tag"),
-                    ("#{", 0, "punctuation.bracket"),
                 ],
             ),
         ];

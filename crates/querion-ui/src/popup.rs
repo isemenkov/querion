@@ -21,9 +21,8 @@ const MAX_CELLS: usize = 80;
 const HEIGHT_SHARE: f32 = 0.6;
 const DOC_CELLS: usize = 60;
 
-/// The hover popup, the completion menu with the selected item's
-/// documentation beside it, and the signature help box of the focused
-/// view, each a rounded box on `popup-background` with a `border` line,
+/// The hover popup and the completion menu with the selected item's
+/// documentation beside it of the focused view, each a rounded box on `popup-background` with a `border` line,
 /// the menu and its documentation joined as one,
 /// anchored where the panes drew the anchor char in this frame: below
 /// its line, above when there is no room, pushed left to stay in the
@@ -40,7 +39,6 @@ struct Parts {
     hover: Part,
     menu: Part,
     doc: Part,
-    signature: Part,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -198,9 +196,7 @@ pub(crate) fn role_color(theme: &Theme, role: Role) -> Option<Rgba> {
         Role::Emphasis => Some(theme.mark),
         Role::Dim => Some(theme.status_inactive_foreground),
         Role::Severity(severity) => Some(theme.severity(severity)),
-        Role::Active => Some(theme.signature_active),
         Role::Syntax(name) => theme.syntax_style(name).and_then(|style| style.color),
-        Role::Diff { mark, staged } => Some(theme.diff_mark(mark, staged)),
     }
 }
 
@@ -239,66 +235,9 @@ fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
     }
 }
 
-/// `text` in `room` cells: its `params` cut first, then its end, each
-/// cut marked with `…`; with the pieces of `text` kept, each with the
-/// byte it starts at in the result.
-fn fit(
-    text: &str,
-    params: Option<Range<usize>>,
-    room: usize,
-) -> (String, Vec<(Range<usize>, usize)>) {
-    let mut pieces = std::iter::once(0..text.len()).collect::<Vec<_>>();
-    let over = cells(text).saturating_sub(room);
-    if over > 0
-        && let Some(params) = params.filter(|params| !params.is_empty())
-    {
-        let inner = &text[params.clone()];
-        let keep = snap_to_grapheme_prev(
-            RopeSlice::from(inner),
-            cells(inner).saturating_sub(over + 1),
-        );
-        let kept = inner
-            .char_indices()
-            .nth(keep)
-            .map_or(inner.len(), |(at, _)| at);
-        pieces = vec![0..params.start + kept, params.end..text.len()];
-    }
-    let mut out = String::new();
-    let mut placed = Vec::new();
-    for (n, piece) in pieces.into_iter().enumerate() {
-        if n > 0 {
-            out.push('…');
-        }
-        placed.push((piece.clone(), out.len()));
-        out.push_str(&text[piece]);
-    }
-    if cells(&out) > room {
-        out = cut(&out, room);
-        let limit = out.strip_suffix('…').map_or(out.len(), str::len);
-        placed.retain(|(_, at)| *at < limit);
-        for (piece, at) in &mut placed {
-            piece.end = piece.end.min(piece.start + (limit - *at));
-        }
-    }
-    (out, placed)
-}
-
-/// The parts of `bytes` of the text that `fit` kept, in the result.
-fn placed_in(placed: &[(Range<usize>, usize)], bytes: &Range<usize>) -> Vec<Range<usize>> {
-    placed
-        .iter()
-        .filter_map(|(piece, at)| {
-            let start = bytes.start.max(piece.start);
-            let end = bytes.end.min(piece.end);
-            (start < end).then(|| start - piece.start + at..end - piece.start + at)
-        })
-        .collect()
-}
-
 /// A menu row: the kind, an icon in one cell with `icons` else a
-/// two-letter tag, the item's shown text colored by its syntax or kind
-/// with the label's matched chars, the detail left at the right, in
-/// `width` cells.
+/// two-letter tag, the item's label with its matched chars, the detail
+/// left at the right, in `width` cells.
 fn menu_row(
     menu: &Menu,
     n: usize,
@@ -307,7 +246,7 @@ fn menu_row(
     theme: &Theme,
     icons: bool,
 ) -> (String, Vec<ColorSpan>) {
-    let (Some(item), Some(shown)) = (menu.item(n), menu.shown(n)) else {
+    let Some(item) = menu.item(n) else {
         return (String::new(), Vec::new());
     };
     let (kind, kind_cells) = match (item.kind, icons) {
@@ -326,45 +265,31 @@ fn menu_row(
         });
     }
     let room = width.saturating_sub(kind_cells + 1);
-    let (text, placed) = fit(&shown.text, shown.params.clone(), room);
+    let text = cut(&item.label, room);
+    let kept = if text == item.label {
+        text.len()
+    } else {
+        text.len() - '…'.len_utf8()
+    };
     let text_start = row.len();
     row.push_str(&text);
-    let at = |bytes: &Range<usize>| {
-        placed_in(&placed, bytes)
-            .into_iter()
-            .map(|placed| text_start + placed.start..text_start + placed.end)
-    };
-    if item.deprecated {
-        spans.push(ColorSpan {
-            bytes: text_start..row.len(),
-            color: dim,
-            face: Face::Regular,
-        });
-    } else {
-        for (bytes, name) in shown.colors() {
-            spans.extend(
-                at(&bytes).filter_map(|bytes| {
-                    role_span(theme, Role::Syntax(name), bytes, theme.foreground)
-                }),
-            );
-        }
-    }
-    let label = &shown.text[shown.label.clone()];
-    for (n, (from, c)) in label.char_indices().enumerate() {
-        if u32::try_from(n).is_ok_and(|n| indices.binary_search(&n).is_ok()) {
-            let from = shown.label.start + from;
-            spans.extend(at(&(from..from + c.len_utf8())).map(|bytes| ColorSpan {
-                bytes,
+    for (n, (from, c)) in item.label.char_indices().enumerate() {
+        if from + c.len_utf8() <= kept
+            && u32::try_from(n).is_ok_and(|n| indices.binary_search(&n).is_ok())
+        {
+            let from = text_start + from;
+            spans.push(ColorSpan {
+                bytes: from..from + c.len_utf8(),
                 color: theme.picker_match,
                 face: Face::Regular,
-            }));
+            });
         }
     }
     let left = room.saturating_sub(cells(&text));
-    if let Some(detail) = &shown.detail
+    if let Some(detail) = item.shown_detail()
         && left > 1
     {
-        let detail = cut(detail, left - 1);
+        let detail = cut(&detail, left - 1);
         let pad = left - cells(&detail);
         row.extend(std::iter::repeat_n(' ', pad));
         let start = row.len();
@@ -448,10 +373,6 @@ impl Component for Popup {
                 parts.doc = push_rows(&all[..rows.min(all.len())], theme, lines);
             }
         }
-        if let Some(signature) = popups.signature().filter(|s| s.view() == focused) {
-            let all = signature.markup().rows(columns);
-            parts.signature = push_rows(&all[..rows.min(all.len())], theme, lines);
-        }
         *self.parts.borrow_mut() = parts;
     }
 
@@ -470,11 +391,7 @@ impl Component for Popup {
         }
         let parts = self.parts.borrow();
         let ours = shaped.lines();
-        let Places {
-            hover,
-            menu,
-            cursor,
-        } = frame.places;
+        let Places { hover, menu } = frame.places;
         let mut draw = |part: &Part,
                         at: Rect,
                         corners: Corners,
@@ -527,14 +444,13 @@ impl Component for Popup {
             let at = place(anchor, size, area, false);
             draw(&parts.hover, at, Corners::ALL, None, layer);
         }
-        let mut menu_above = false;
         if let Some(anchor) = menu
             && let Some(open) = editor.popups().menu()
             && !parts.menu.lines.is_empty()
         {
             let size = box_size(parts.menu.cells, parts.menu.lines.len(), frame);
             let at = place(anchor, size, area, false);
-            menu_above = at.y < anchor.y;
+            let menu_above = at.y < anchor.y;
             let selected = open.selected().checked_sub(open.scroll());
             let doc = (!parts.doc.lines.is_empty())
                 .then(|| box_size(parts.doc.cells, parts.doc.lines.len(), frame))
@@ -545,13 +461,6 @@ impl Component for Popup {
             if let Some(doc) = doc {
                 draw(&parts.doc, doc, doc_corners, None, layer);
             }
-        }
-        if let Some(anchor) = cursor
-            && !parts.signature.lines.is_empty()
-        {
-            let size = box_size(parts.signature.cells, parts.signature.lines.len(), frame);
-            let at = place(anchor, size, area, !menu_above);
-            draw(&parts.signature, at, Corners::ALL, None, layer);
         }
     }
 
@@ -694,33 +603,6 @@ mod tests {
         assert_eq!(
             join_corners(menu, Rect::new(110.0, 100.0, 60.0, 80.0)).0,
             Corners::LEFT
-        );
-    }
-
-    #[test]
-    fn rows_cut_parameters_first_then_the_end() {
-        let text = "push(&mut self, value: T) -> R";
-        let params = Some(5..24);
-        let shown = |room| fit(text, params.clone(), room).0;
-        assert_eq!(shown(40), text);
-        assert_eq!(shown(29), "push(&mut self, value:…) -> R");
-        assert_eq!(shown(12), "push(…) -> R");
-        assert_eq!(shown(10), "push(…) -…");
-        assert_eq!(shown(0), "");
-        assert_eq!(fit(text, None, 10).0, "push(&mut…");
-        let (_, placed) = fit(text, params.clone(), 12);
-        assert_eq!(placed, [(0..5, 0), (24..30, 8)]);
-        assert_eq!(
-            placed_in(&placed, &(0..4)),
-            std::iter::once(0..4).collect::<Vec<_>>()
-        );
-        assert_eq!(placed_in(&placed, &(3..26)), [3..5, 8..10]);
-        assert_eq!(placed_in(&placed, &(6..20)), Vec::<Range<usize>>::new());
-        let (out, placed) = fit("é(ü, ö) -> x", Some(3..9), 9);
-        assert_eq!(out, "é(…) -> x");
-        assert_eq!(
-            placed_in(&placed, &(0..2)),
-            std::iter::once(0..2).collect::<Vec<_>>()
         );
     }
 

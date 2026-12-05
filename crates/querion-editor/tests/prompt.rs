@@ -341,7 +341,7 @@ fn completion_lists_typed_and_registered_commands() {
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "goto");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "goto_declaration");
+    assert_eq!(input(&editor).0, "goto_file_start");
 }
 
 #[test]

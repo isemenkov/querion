@@ -143,7 +143,7 @@ Each fix is its own change with a plan, flaky tests first.
 
 ## App messages
 
-Text Querion shows or logs (status bar, prompts, config and LSP errors,
+Text Querion shows or logs (status bar, prompts, config and database errors,
 log lines) never refers to docs: no paths, no change numbers. Say the
 fact itself. Code comments may cite docs.
 

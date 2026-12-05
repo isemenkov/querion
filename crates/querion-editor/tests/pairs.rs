@@ -32,7 +32,7 @@ fn with_languages(source: &str, marked: &str, path: &str) -> Editor {
     let user = Languages::parse(
         source,
         Path::new("languages.toml"),
-        &["json", "rust", "toml"],
+        &["json", "sql", "toml"],
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_languages(Languages::builtin().merged(&user));
@@ -48,8 +48,13 @@ fn typing_pairs_steps_over_and_quotes() {
     txt("#[|]#", "don't", "don't#[|]#");
     txt("#[|]#foo", "(", "(#[|]#foo");
     txt("#[|]#", "''", "''#[|]#");
-    check("/a/main.rs", "#[|]#", "&'a", "&'a#[|]#");
-    check("/a/main.rs", "#[|]#", "('", "('#[|]#)");
+    let unquoted = "[[language]]\nname = \"conf\"\ngrammar = \"toml\"\nfile-types = [\"conf\"]\nauto-pairs = { \"(\" = \")\" }\n";
+    let mut editor = with_languages(unquoted, "#[|]#", "/a/main.conf");
+    type_in(&mut editor, "&'a");
+    assert_eq!(state(&editor), "&'a#[|]#");
+    let mut editor = with_languages(unquoted, "#[|]#", "/a/main.conf");
+    type_in(&mut editor, "('");
+    assert_eq!(state(&editor), "('#[|]#)");
     check("/a/x.json", "#[|]#", "['", "['#[|]#']");
 }
 
@@ -105,9 +110,9 @@ fn ret_splits_a_pair_without_syntax() {
     );
     ret("(#[|]#]", "(\n#[|]#]");
     ret("{#[|]#}#(|)#", "{\n    #[|]#\n}\n#(|)#");
-    let mut editor = file_editor(I, "fn f() {#[|]#}\n", "/a/main.rs");
+    let mut editor = file_editor(I, "create table t (#[|]#);\n", "/a/main.sql");
     keys(&mut editor, "ret");
-    assert_eq!(state(&editor), "fn f() {\n    #[|]#\n}\n");
+    assert_eq!(state(&editor), "create table t (\n    #[|]#\n);\n");
 }
 
 #[test]

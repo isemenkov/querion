@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use std::ops::Range;
 
-use querion_editor::{DiffMark, FileColor, HunkKind, Severity};
+use querion_editor::{FileColor, Severity};
 use querion_render::{ColorSpan, Face, Rgba};
 
 /// The colors panes draw with. The default is the built-in Dark theme,
@@ -27,7 +27,6 @@ pub struct Theme {
     pub info: Rgba,
     pub hint: Rgba,
     pub picker_background: Rgba,
-    pub picker_group: Rgba,
     pub picker_match: Rgba,
     pub tree_guide: Rgba,
     pub gutter_background: Rgba,
@@ -41,32 +40,9 @@ pub struct Theme {
     pub markup_heading: Rgba,
     pub markup_code: Rgba,
     pub markup_link: Rgba,
-    pub signature_active: Rgba,
     pub explorer_dir: Rgba,
     pub explorer_error: Rgba,
     pub panel_background: Rgba,
-    /// The git log graph's branch colors, by color index.
-    pub git_lanes: [Rgba; 8],
-    /// Ref badge fills in the git log.
-    pub git_head: Rgba,
-    pub git_branch: Rgba,
-    pub git_remote: Rgba,
-    pub git_tag: Rgba,
-    /// Diff signs in the gutter and on the scrollbar, by kind.
-    pub diff_added: Rgba,
-    pub diff_changed: Rgba,
-    pub diff_deleted: Rgba,
-    /// The inline changes: lines and changed words, old and new.
-    pub diff_added_background: Rgba,
-    pub diff_added_word: Rgba,
-    pub diff_deleted_background: Rgba,
-    pub diff_deleted_word: Rgba,
-    /// Merge conflicts: their marks, then the backgrounds of their
-    /// sides.
-    pub conflict: Rgba,
-    pub conflict_ours_background: Rgba,
-    pub conflict_theirs_background: Rgba,
-    pub conflict_base_background: Rgba,
     /// The tints of code blocks by depth, going back and forth past the
     /// fourth, and the rule beside the cursor's block.
     pub code_blocks: [Rgba; 4],
@@ -77,8 +53,6 @@ pub struct Theme {
     pub jump_label_background: Rgba,
     pub jump_label_preview: Rgba,
     pub jump_target: Rgba,
-    /// Under the tabstops of the snippet being filled in.
-    pub snippet_tabstop: Rgba,
     /// Text shown inside lines that is not part of the file, and the box
     /// under it.
     pub inlay_foreground: Rgba,
@@ -124,29 +98,6 @@ impl Theme {
             Severity::Info => self.info,
             Severity::Hint => self.hint,
         }
-    }
-
-    /// Gutter marks and scrollbar ticks of git changes.
-    #[must_use]
-    pub const fn diff(&self, kind: HunkKind) -> Rgba {
-        match kind {
-            HunkKind::Added => self.diff_added,
-            HunkKind::Changed => self.diff_changed,
-            HunkKind::Deleted => self.diff_deleted,
-        }
-    }
-
-    /// The background of the inline changes `mark` covers, at half its
-    /// alpha when `staged`.
-    #[must_use]
-    pub const fn diff_mark(&self, mark: DiffMark, staged: bool) -> Rgba {
-        let Rgba([r, g, b, a]) = match mark {
-            DiffMark::Old => self.diff_deleted_background,
-            DiffMark::New => self.diff_added_background,
-            DiffMark::OldWord => self.diff_deleted_word,
-            DiffMark::NewWord => self.diff_added_word,
-        };
-        Rgba([r, g, b, if staged { a / 2 } else { a }])
     }
 
     /// A file type icon's color.
@@ -202,7 +153,6 @@ impl Default for Theme {
             info: Rgba::rgb(0x56, 0xa8, 0xf5),
             hint: Rgba::rgb(0x86, 0x8a, 0x91),
             picker_background: Rgba::rgb(0x2b, 0x2d, 0x30),
-            picker_group: Rgba::rgb(0x33, 0x35, 0x3a),
             picker_match: Rgba::rgb(0x54, 0x8a, 0xf7),
             tree_guide: Rgba::rgb(0x6f, 0x73, 0x7a),
             gutter_background: Rgba::rgb(0x1e, 0x1f, 0x22),
@@ -216,35 +166,9 @@ impl Default for Theme {
             markup_heading: Rgba::rgb(0xcf, 0x8e, 0x6d),
             markup_code: Rgba::rgb(0xd5, 0xb7, 0x78),
             markup_link: Rgba::rgb(0x54, 0x8a, 0xf7),
-            signature_active: Rgba::rgb(0x83, 0xac, 0xfc),
             explorer_dir: Rgba::rgb(0xdf, 0xe1, 0xe5),
             explorer_error: Rgba::rgb(0xf7, 0x54, 0x64),
             panel_background: Rgba::rgb(0x2b, 0x2d, 0x30),
-            git_lanes: [
-                Rgba::rgb(0x54, 0x8a, 0xf7),
-                Rgba::rgb(0xcf, 0x8e, 0x6d),
-                Rgba::rgb(0x73, 0xbd, 0x79),
-                Rgba::rgb(0xc7, 0x7d, 0xbb),
-                Rgba::rgb(0xf2, 0xc5, 0x5c),
-                Rgba::rgb(0x2a, 0xac, 0xb8),
-                Rgba::rgb(0xf7, 0x54, 0x64),
-                Rgba::rgb(0xfa, 0x7d, 0xb1),
-            ],
-            git_head: Rgba::rgb(0x73, 0xbd, 0x79),
-            git_branch: Rgba::rgb(0x54, 0x8a, 0xf7),
-            git_remote: Rgba::rgb(0xc7, 0x7d, 0xbb),
-            git_tag: Rgba::rgb(0xf2, 0xc5, 0x5c),
-            diff_added: Rgba::rgb(0x54, 0x91, 0x59),
-            diff_changed: Rgba::rgb(0x37, 0x5f, 0xad),
-            diff_deleted: Rgba::rgb(0xf7, 0x54, 0x64),
-            diff_added_background: Rgba::new(0x54, 0x91, 0x59, 0x2e),
-            diff_added_word: Rgba::new(0x54, 0x91, 0x59, 0x66),
-            diff_deleted_background: Rgba::new(0xf7, 0x54, 0x64, 0x1f),
-            diff_deleted_word: Rgba::new(0xf7, 0x54, 0x64, 0x4d),
-            conflict: Rgba::rgb(0xde, 0x6a, 0x66),
-            conflict_ours_background: Rgba::new(0x54, 0x8a, 0xf7, 0x1f),
-            conflict_theirs_background: Rgba::new(0xc7, 0x7d, 0xbb, 0x1f),
-            conflict_base_background: Rgba::new(0x86, 0x8a, 0x91, 0x1a),
             code_blocks: [
                 Rgba::new(0xa8, 0xad, 0xb8, 0x0a),
                 Rgba::new(0xa8, 0xad, 0xb8, 0x17),
@@ -256,7 +180,6 @@ impl Default for Theme {
             jump_label_background: Rgba::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Rgba::rgb(0x86, 0x8a, 0x91),
             jump_target: Rgba::new(0xcf, 0x8e, 0x6d, 0x33),
-            snippet_tabstop: Rgba::rgb(0x56, 0xa8, 0xf5),
             inlay_foreground: Rgba::rgb(0x7a, 0x7e, 0x85),
             inlay_background: Rgba::new(0x21, 0x42, 0x83, 0x4d),
             file_icons: [
@@ -287,6 +210,14 @@ impl Default for Theme {
             syntax: BTreeMap::new(),
         }
     }
+}
+
+/// `color` with `by` of its alpha.
+pub(crate) fn faded(color: Rgba, by: f32) -> Rgba {
+    let [r, g, b, a] = color.0;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let a = (f32::from(a) * by).round().clamp(0.0, 255.0) as u8;
+    Rgba::new(r, g, b, a)
 }
 
 #[cfg(test)]

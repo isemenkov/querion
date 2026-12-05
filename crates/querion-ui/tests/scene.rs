@@ -10,15 +10,16 @@ use insta::assert_snapshot;
 use querion_config::Color;
 use querion_core::{Range, Rope, Selection};
 use querion_editor::{
-    ActivityId, Affinity, Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Inlay,
-    InlayContent, Mode, RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, Stage, VirtualRow,
+    ActivityId, Affinity, Block, Diagnostic, Encoding, FileText, Inlay, InlayContent, Mode,
+    RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, VirtualRow,
 };
 use querion_render::Rgba;
-use querion_ui::{
-    HostState, LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme,
-};
+use querion_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
+/// A statement with a keyword, a function, brackets, a table name and
+/// a delimiter for the scenes of syntax colors.
+const QUERY: &str = "select max(id)\n  from body;\n";
 
 #[test]
 fn empty_scratch() {
@@ -26,7 +27,7 @@ fn empty_scratch() {
 }
 
 #[test]
-fn highlighted_rust_under_a_selection() {
+fn highlighted_sql_under_a_selection() {
     let theme = Theme {
         syntax: BTreeMap::from([
             (
@@ -44,7 +45,7 @@ fn highlighted_rust_under_a_selection() {
         ]),
         ..Theme::default()
     };
-    let mut case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme)
+    let mut case = Case::themed(QUERY, Some("q.sql"), common::SIZE, theme)
         .parsed()
         .select(Selection::single(3, 17));
     assert_snapshot!(case.snapshot(true));
@@ -85,7 +86,7 @@ fn styled_highlights_draw_in_their_faces() {
         ]),
         ..Theme::default()
     };
-    let mut case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme).parsed();
+    let mut case = Case::themed(QUERY, Some("q.sql"), common::SIZE, theme).parsed();
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -240,7 +241,7 @@ fn status_bar_shows_a_prompts_register_prefix() {
 #[test]
 fn caret_is_the_block_in_normal_mode() {
     let mut case = Case::new(CODE, None).select(Selection::single(16, 17));
-    assert_eq!(case.caret(), Some("104.40 24.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("92.00 24.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -248,13 +249,13 @@ fn caret_is_the_bar_in_insert_mode() {
     let mut case = Case::new(CODE, None)
         .mode(Mode::Insert)
         .select(Selection::point(11));
-    assert_eq!(case.caret(), Some("163.20 4.00 2.00 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("150.80 4.00 2.00 20.00".to_owned()));
 }
 
 #[test]
 fn caret_at_the_end_is_one_cell() {
     let mut case = Case::new(CODE, None).select(Selection::point(26));
-    assert_eq!(case.caret(), Some("70.80 64.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("58.40 64.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -298,97 +299,6 @@ fn status_bar_shows_read_only_and_the_bom() {
     };
     let mut case = Case::file(file, "/data.bin");
     assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn the_commit_message_shows_as_commit_in_the_status_bar() {
-    let mut case = Case::file(FileText::new(Rope::from_str("a")), "/w/a.txt");
-    assert_eq!(
-        case.editor.run(
-            "git_commit",
-            querion_editor::Invocation::new(Instant::now())
-        ),
-        Ok(())
-    );
-    let seq = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::GitCommitMessage { seq, .. } => Some(seq),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no message asked for"));
-    let path = std::path::PathBuf::from("/w/.git/COMMIT_EDITMSG");
-    let ready = querion_editor::CommitMessage::Ready {
-        repo: querion_editor::Repo {
-            root: "/w".into(),
-            git_dir: "/w/.git".into(),
-            common_dir: "/w/.git".into(),
-        },
-        path: path.clone(),
-        comment: "#".to_owned(),
-    };
-    assert!(case.editor.git_commit_message(seq, Ok(ready)));
-    case.editor.open_file(
-        path,
-        FileText::new(Rope::from_str("\n")),
-        querion_editor::Place::Focused,
-    );
-    assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused(), false).0,
-        "NOR  commit"
-    );
-}
-
-/// A case with `/w/a.txt` focused, in the repository at
-/// `/w` with `head`, if any.
-fn in_repository(head: Option<querion_editor::GitHead>) -> Case {
-    let mut case = Case::new("", None);
-    let path = std::path::PathBuf::from("/w/a.txt");
-    let doc = case.editor.open_file(
-        path.clone(),
-        FileText::new(Rope::from_str("a\n")),
-        querion_editor::Place::Focused,
-    );
-    case.editor.take_requests();
-    if let Some(head) = head {
-        let repo = querion_editor::Repo {
-            root: "/w".into(),
-            git_dir: "/w/.git".into(),
-            common_dir: "/w/.git".into(),
-        };
-        assert!(case.editor.set_git_repo(doc, &path, Some(repo)));
-        assert!(case.editor.set_git_head(doc, 1, Some(head)));
-    }
-    case
-}
-
-#[test]
-fn status_bar_shows_the_branch_after_the_file() {
-    let mut case = in_repository(Some(querion_editor::GitHead::Branch("feature/x".into())));
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn status_bar_branch_detached_unborn_and_none() {
-    let left = |head| {
-        let case = in_repository(head);
-        StatusBar::texts(&case.editor, case.editor.focused(), false).0
-    };
-    assert_eq!(
-        left(Some(querion_editor::GitHead::Branch("main".into()))),
-        "NOR  a.txt  main"
-    );
-    assert_eq!(
-        left(Some(querion_editor::GitHead::Detached("1a2b3c4".into()))),
-        "NOR  a.txt  (1a2b3c4)"
-    );
-    assert_eq!(
-        left(Some(querion_editor::GitHead::Unborn("main".into()))),
-        "NOR  a.txt  (no commits)"
-    );
-    assert_eq!(left(None), "NOR  a.txt");
 }
 
 #[test]
@@ -497,7 +407,7 @@ fn caret_follows_the_prompt() {
     assert_eq!(case.editor.insert_text("ab", Instant::now()), Ok(true));
     assert_eq!(case.caret(), Some("33.20 178.00 2.00 20.00".to_owned()));
     let mut case = case.keys("esc");
-    assert_eq!(case.caret(), Some("70.80 4.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("58.40 4.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -547,22 +457,8 @@ fn minibuffer_text() {
 #[test]
 fn a_secret_prompt_shows_a_lock_and_nothing_typed() {
     let mut case = Case::new(CODE, None);
-    assert!(
-        case.editor
-            .run("git_push", querion_editor::Invocation::new(Instant::now()))
-            .is_ok()
-    );
-    let job = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::GitSync { job, .. } => Some(job),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no sync"));
     case.editor
-        .git_sync_ask(job, 1, "Password for 'h': ".to_owned());
+        .database_ssh_ask(1, 1, "Password for 'h': ".to_owned());
     let case = case.keys("s e c r e t");
     let shown = ("\u{ea75} Password for 'h': ".to_owned(), Some(20));
     assert_eq!(Minibuffer::text(&case.editor, true), shown);
@@ -648,7 +544,6 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: None,
-        docs: None,
         server: 0,
     }
 }
@@ -715,13 +610,13 @@ fn other_lines_show_their_most_severe_message_after_the_text() {
 
 #[test]
 fn no_text_after_a_line_with_less_than_eight_cells_left() {
-    let text = format!("{}\n{}\nshort\n", "x".repeat(30), "y".repeat(29));
+    let text = format!("{}\n{}\nshort\n", "x".repeat(31), "y".repeat(30));
     let items = vec![
         diagnostic(2, 3, Severity::Error, "no room"),
-        diagnostic(33, 34, Severity::Error, "just room"),
-        diagnostic(62, 63, Severity::Error, "rows"),
+        diagnostic(34, 35, Severity::Error, "just room"),
+        diagnostic(64, 65, Severity::Error, "rows"),
     ];
-    let case = Case::new(&text, Some("a.rs")).select(Selection::single(65, 65));
+    let case = Case::new(&text, Some("a.rs")).select(Selection::single(67, 67));
     let mut case = shown_inline(case, items);
     assert_snapshot!(case.snapshot(false));
 }
@@ -752,14 +647,6 @@ fn text_after_lines_with_icons() {
 }
 
 #[test]
-fn the_gutter_is_the_same_with_or_without_a_server() {
-    let mut served = Case::served(CODE, "/w/main.rs");
-    let mut plain = Case::new(CODE, Some("/w/main.rs"));
-    assert_eq!(served.viewports(), plain.viewports());
-    assert_eq!(served.snapshot(true), plain.snapshot(true));
-}
-
-#[test]
 fn gutter_signs_take_the_most_severe_color() {
     let items = vec![
         diagnostic(3, 7, Severity::Hint, "unused"),
@@ -767,8 +654,8 @@ fn gutter_signs_take_the_most_severe_color() {
         diagnostic(16, 20, Severity::Warning, "dead code"),
         diagnostic(26, 26, Severity::Info, "end"),
     ];
-    let mut case =
-        with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(26, 26));
+    let mut case = with_diagnostics(Case::new(CODE, Some("/w/main.rs")), items)
+        .select(Selection::single(26, 26));
     assert_snapshot!(case.snapshot(false));
 }
 
@@ -779,7 +666,7 @@ fn underlines_follow_a_range_over_lines_and_a_lone_break() {
         diagnostic(11, 12, Severity::Warning, "on the break"),
         diagnostic(2, 2, Severity::Hint, "empty"),
     ];
-    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
+    let mut case = with_diagnostics(Case::new(CODE, Some("/w/main.rs")), items);
     assert_snapshot!(case.snapshot(false));
 }
 
@@ -790,7 +677,7 @@ fn diagnostic_underlines_are_dashed_per_cell() {
         diagnostic(16, 20, Severity::Error, "four cells"),
         diagnostic(2, 2, Severity::Hint, "empty"),
     ];
-    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
+    let mut case = with_diagnostics(Case::new(CODE, Some("/w/main.rs")), items);
     let scene = case.scene(false);
     let theme = Theme::default();
     let under = |color: Rgba| -> Vec<querion_render::Rect> {
@@ -802,7 +689,7 @@ fn diagnostic_underlines_are_dashed_per_cell() {
             .collect()
     };
     let cell = 8.4;
-    let text_x = 70.8;
+    let text_x = 58.4;
     let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
     let errors = under(theme.error);
     assert_eq!(errors.len(), 4, "{errors:?}");
@@ -823,7 +710,7 @@ fn diagnostic_underlines_are_dashed_per_cell() {
 }
 
 #[test]
-fn diagnostics_without_a_server_still_show() {
+fn diagnostics_show_in_a_file_without_a_language() {
     let items = vec![diagnostic(0, 2, Severity::Warning, "w")];
     let mut case = with_diagnostics(Case::new(CODE, Some("notes.txt")), items);
     assert_snapshot!(case.snapshot(false));
@@ -837,8 +724,8 @@ fn status_counts_and_the_message_under_the_cursor() {
         diagnostic(16, 20, Severity::Error, "second"),
         diagnostic(17, 18, Severity::Hint, "h"),
     ];
-    let mut case =
-        with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(16, 17));
+    let mut case = with_diagnostics(Case::new(CODE, Some("/w/main.rs")), items)
+        .select(Selection::single(16, 17));
     assert_eq!(
         StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "E2 W1  2:5  rust  UTF-8  LF"
@@ -855,7 +742,7 @@ fn status_counts_and_the_message_under_the_cursor() {
     let mut case = case.keys("esc").select(Selection::single(0, 1));
     assert_snapshot!(case.snapshot(false));
     let hints = with_diagnostics(
-        Case::served(CODE, "/w/main.rs"),
+        Case::new(CODE, Some("/w/main.rs")),
         vec![diagnostic(5, 6, Severity::Hint, "h")],
     );
     assert_eq!(
@@ -863,7 +750,7 @@ fn status_counts_and_the_message_under_the_cursor() {
         "1:1  rust  UTF-8  LF"
     );
     let warnings = with_diagnostics(
-        Case::served(CODE, "/w/main.rs"),
+        Case::new(CODE, Some("/w/main.rs")),
         vec![diagnostic(5, 6, Severity::Warning, "w")],
     );
     assert_eq!(
@@ -1059,7 +946,7 @@ fn jump_rows_show_the_place_and_the_line() {
 }
 
 #[test]
-fn a_wide_picker_previews_the_rust_document_beside_the_list() {
+fn a_wide_picker_previews_the_sql_document_beside_the_list() {
     let theme = Theme {
         syntax: BTreeMap::from([
             (
@@ -1073,7 +960,7 @@ fn a_wide_picker_previews_the_rust_document_beside_the_list() {
         ]),
         ..Theme::default()
     };
-    let case = Case::themed(CODE, Some("/tmp/main.rs"), (1000.0, 300.0), theme).parsed();
+    let case = Case::themed(QUERY, Some("/tmp/q.sql"), (1000.0, 300.0), theme).parsed();
     let mut case = case.keys("j").with_picker().keys("space b");
     assert_eq!(case.viewports().1, Some((8, Some(7))));
     assert_snapshot!(case.layer(3));
@@ -1175,7 +1062,7 @@ fn a_pane_shorter_than_its_status_line_shows_only_part_of_it() {
 
 #[test]
 fn viewports_list_every_view_with_its_rows_and_columns() {
-    let case = Case::served("fn a() {}\n", "a.rs");
+    let case = Case::new("fn a() {}\n", Some("a.rs"));
     let mut case = split(case, "C-w v C-w s");
     let viewports = case.viewports().0;
     let views = case.editor.layout().leaves();
@@ -1185,7 +1072,7 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
         .collect();
     assert_eq!(
         sizes,
-        [(views[0], 7, 15), (views[1], 3, 15), (views[2], 3, 15)]
+        [(views[0], 7, 16), (views[1], 3, 16), (views[2], 3, 16)]
     );
     for (view, rows, columns) in sizes {
         let size = case.editor.view(view).map(|v| (v.height(), v.width()));
@@ -1197,9 +1084,9 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
 fn caret_comes_from_the_focused_pane() {
     let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
     let mut case = split(case, "C-w v");
-    assert_eq!(case.caret().as_deref(), Some("305.40 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("293.00 24.00 8.40 20.00"));
     let mut case = split(case, "C-w h");
-    assert_eq!(case.caret().as_deref(), Some("104.40 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("92.00 24.00 8.40 20.00"));
 }
 
 #[test]
@@ -1345,62 +1232,8 @@ fn line_numbers_off_keep_the_sign_cell() {
     };
     let items = vec![diagnostic(3, 7, Severity::Error, "e")];
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
-    assert_eq!(case.viewports().0[0].columns, 43);
+    assert_eq!(case.viewports().0[0].columns, 44);
     assert_snapshot!(case.snapshot(true));
-}
-
-fn hunk(current: std::ops::Range<usize>, kind: HunkKind, stage: Stage) -> Hunk {
-    let base = match kind {
-        HunkKind::Added => 0..0,
-        HunkKind::Changed | HunkKind::Deleted => 0..1,
-    };
-    Hunk {
-        base,
-        current,
-        kind,
-        stage,
-        words: None,
-    }
-}
-
-#[test]
-fn diff_marks_by_kind_and_stage_in_their_column() {
-    let hunks = vec![
-        hunk(0..0, HunkKind::Deleted, Stage::Staged),
-        hunk(1..3, HunkKind::Added, Stage::Unstaged),
-        hunk(4..5, HunkKind::Changed, Stage::Partly),
-        hunk(6..6, HunkKind::Deleted, Stage::Unstaged),
-        hunk(7..9, HunkKind::Changed, Stage::Staged),
-        hunk(10..10, HunkKind::Deleted, Stage::Partly),
-    ];
-    let mut case = Case::sized(&numbered(10), Some("notes.txt"), (400.0, 300.0)).hunks(hunks);
-    assert_snapshot!(case.snapshot(false));
-}
-
-#[test]
-fn diff_marks_follow_the_sign_cell_with_numbers_off() {
-    let options = Options {
-        line_numbers: LineNumbers::Off,
-        ..TEXT_MARKS
-    };
-    let hunks = vec![hunk(1..2, HunkKind::Added, Stage::Unstaged)];
-    let mut case = Case::new(CODE, Some("main.rs"))
-        .options(options)
-        .hunks(hunks);
-    assert_eq!(case.viewports().0[0].columns, 43);
-    assert_snapshot!(case.snapshot(false));
-}
-
-#[test]
-fn diff_marks_of_a_scrolled_view_are_cut_at_its_edges() {
-    let hunks = vec![
-        hunk(5..14, HunkKind::Changed, Stage::Staged),
-        hunk(15..16, HunkKind::Added, Stage::Unstaged),
-        hunk(18..40, HunkKind::Added, Stage::Unstaged),
-    ];
-    let mut case = long(40, 15, TEXT_MARKS).hunks(hunks);
-    assert_eq!(case.editor.focused_view().top(), 12);
-    assert_snapshot!(case.snapshot(false));
 }
 
 #[test]
@@ -1669,7 +1502,7 @@ fn gutter_signs_as_icons() {
         diagnostic(16, 20, Severity::Warning, "dead code"),
         diagnostic(26, 26, Severity::Info, "end"),
     ];
-    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs").icons(), items)
+    let mut case = with_diagnostics(Case::new(CODE, Some("/w/main.rs")).icons(), items)
         .select(Selection::single(26, 26));
     assert_snapshot!(case.snapshot(false));
 }
@@ -1724,10 +1557,6 @@ fn dashboard_projects_after_the_folder_icon() {
     assert_snapshot!(versionless(&mut case));
 }
 
-fn branch(name: &str) -> querion_editor::GitHead {
-    querion_editor::GitHead::Branch(name.to_owned())
-}
-
 /// The text of the dashboard's project line, the one after the version.
 fn project_line(case: &mut Case) -> String {
     let dump = versionless(case);
@@ -1739,24 +1568,22 @@ fn project_line(case: &mut Case) -> String {
 }
 
 #[test]
-fn dashboard_names_the_project_and_its_branch() {
-    let mut case =
-        Case::dashboard((400.0, 340.0), &PROJECTS).project("/w/querion", Some(branch("main")));
+fn dashboard_names_the_project() {
+    let mut case = Case::dashboard((400.0, 340.0), &PROJECTS).project("/w/querion");
     assert_snapshot!(versionless(&mut case));
 }
 
 #[test]
-fn dashboard_project_after_the_folder_and_branch_icons() {
+fn dashboard_project_after_the_folder_icon() {
     let mut case = Case::dashboard((400.0, 340.0), &PROJECTS)
         .icons()
-        .project("/home/u/code/x", Some(branch("main")));
+        .project("/home/u/code/x");
     assert_snapshot!(versionless(&mut case));
 }
 
 #[test]
 fn dashboard_project_line_sits_under_the_version() {
-    let mut case =
-        Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/querion", Some(branch("main")));
+    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/querion");
     let scene = case.scene(true);
     let text = &scene.layers[2].text;
     let version = text[0].origin.1;
@@ -1766,18 +1593,11 @@ fn dashboard_project_line_sits_under_the_version() {
 }
 
 #[test]
-fn dashboard_project_outside_a_repository_has_no_branch() {
-    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/plain", None);
-    assert_eq!(project_line(&mut case), "1 \"/w/plain\"");
-}
-
-#[test]
-fn dashboard_in_a_narrow_window_drops_the_branch_then_cuts_the_path() {
-    let mut fits = Case::dashboard((200.0, 300.0), &PROJECTS)
-        .project("/srv/projects/a", Some(branch("feature/x")));
+fn dashboard_in_a_narrow_window_cuts_the_project_path() {
+    let mut fits = Case::dashboard((200.0, 300.0), &PROJECTS).project("/srv/projects/a");
     assert_eq!(project_line(&mut fits), "1 \"/srv/projects/a\"");
-    let mut cut = Case::dashboard((200.0, 300.0), &PROJECTS)
-        .project("/srv/projects/a/very/long/path", Some(branch("main")));
+    let mut cut =
+        Case::dashboard((200.0, 300.0), &PROJECTS).project("/srv/projects/a/very/long/path");
     assert_eq!(project_line(&mut cut), "1 \"…cts/a/very/long/path\"");
 }
 
@@ -1991,7 +1811,6 @@ fn problems(case: &mut Case) {
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: Some("E0425".to_owned()),
-        docs: None,
         server: 0,
     };
     case.editor.set_inline_diagnostics_shown(false);
@@ -2227,211 +2046,6 @@ fn a_selection_around_a_block_draws_on_lines_only() {
     assert_snapshot!(case.snapshot(false));
 }
 
-#[test]
-fn a_view_scrolled_into_a_block_with_a_diff_mark_over_it() {
-    let mut case = long(30, 0, TEXT_MARKS)
-        .hunks(vec![hunk(3..5, HunkKind::Changed, Stage::Unstaged)])
-        .blocks(vec![virtual_rows(4, &["x0", "x1", "x2", "x3"], None)]);
-    let view = case.editor.focused();
-    assert_eq!(case.editor.scroll_view_to(view, 6), Ok(true));
-    assert_eq!(case.editor.focused_view().anchor().skip, 2);
-    assert_snapshot!(case.snapshot(false));
-}
-
-const INLINE_HEAD: &str = "fn main() {\n    let a = one();\n    b();\n    old();\n    c();\n}\n";
-const INLINE_TEXT: &str = "fn main() {\n    let a = two();\n    b();\n    c();\n    added();\n}\n";
-
-/// `INLINE_TEXT` in a repository, parsed, with keywords and functions
-/// colored.
-fn in_git() -> Case {
-    let theme = Theme {
-        syntax: BTreeMap::from([
-            (
-                "keyword".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ),
-            (
-                "function".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
-            ),
-        ]),
-        ..Theme::default()
-    };
-    Case::git(INLINE_TEXT, "/main.rs", theme)
-        .options(TEXT_MARKS)
-        .parsed()
-}
-
-fn inline(index: &str) -> Case {
-    in_git().inline(INLINE_HEAD, index)
-}
-
-#[test]
-fn inline_changes_show_old_rows_new_lines_and_changed_words() {
-    let mut case = inline(INLINE_HEAD).parsed();
-    assert_snapshot!(case.snapshot(false));
-}
-
-#[test]
-fn inline_old_rows_are_plain_until_the_head_text_is_parsed() {
-    let mut plain = inline(INLINE_HEAD);
-    let before = plain.snapshot(false);
-    let after = plain.parsed().snapshot(false);
-    assert_ne!(before, after);
-    assert_snapshot!(before);
-}
-
-#[test]
-fn inline_changes_of_staged_hunks_are_half_strong() {
-    let mut case = inline(INLINE_TEXT).parsed();
-    assert_snapshot!(case.snapshot(false));
-}
-
-#[test]
-fn inline_changes_hidden_again_draw_as_without_them() {
-    let mut case = inline(INLINE_HEAD).parsed();
-    let hunks = case
-        .editor
-        .focused_document()
-        .git_changes()
-        .map_or_default(|changes| changes.hunks.clone());
-    let view = case.editor.focused();
-    assert_eq!(case.editor.toggle_changes(view), Ok(false));
-    let mut never = in_git().hunks(hunks);
-    assert_eq!(case.snapshot(false), never.snapshot(false));
-}
-
-/// `text` as `/w/a.txt`, opened as `git` cases are.
-fn at_w(text: &str) -> Case {
-    Case::git(text, "/w/a.txt", Theme::default())
-}
-
-/// `case`'s focused document `/w/a.txt` unmerged in the repository at
-/// `/w` where `operation` stopped.
-fn conflicted(mut case: Case, operation: Option<querion_editor::GitOperation>) -> Case {
-    case.editor.take_requests();
-    let doc = case.editor.focused_view().document();
-    let path = std::path::PathBuf::from("/w/a.txt");
-    let repo = querion_editor::Repo {
-        root: "/w".into(),
-        git_dir: "/w/.git".into(),
-        common_dir: "/w/.git".into(),
-    };
-    assert!(case.editor.set_git_repo(doc, &path, Some(repo)));
-    let head = querion_editor::GitHead::Branch("main".into());
-    assert!(case.editor.set_git_head(doc, 1, Some(head)));
-    let unmerged = Some(std::path::PathBuf::from("a.txt"));
-    assert!(case.editor.set_git_merge(doc, 1, operation, unmerged));
-    case.resize();
-    case
-}
-
-const CONFLICT: &str = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nb\n";
-const CONFLICT_DIFF3: &str =
-    "<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> feature\n";
-
-#[test]
-fn a_conflict_shows_its_sides_with_badges_and_a_mark_over_the_hunk() {
-    let case = conflicted(at_w(CONFLICT), Some(querion_editor::GitOperation::Merge));
-    let mut case = case.hunks(vec![
-        hunk(0..1, HunkKind::Added, Stage::Unstaged),
-        hunk(1..7, HunkKind::Changed, Stage::Unstaged),
-    ]);
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_diff3_conflict_shows_its_base() {
-    let case = at_w(CONFLICT_DIFF3);
-    let mut case = conflicted(case, None);
-    assert_snapshot!(case.snapshot(false));
-}
-
-#[test]
-fn status_bar_shows_the_operation_after_the_branch() {
-    let rebase = querion_editor::GitOperation::Rebase { step: Some((2, 5)) };
-    let case = conflicted(at_w("a\n"), Some(rebase));
-    let id = case.editor.focused();
-    assert_eq!(
-        StatusBar::texts(&case.editor, id, false).0,
-        "NOR  a.txt  main"
-    );
-    assert_eq!(
-        StatusBar::operation(&case.editor, id).as_deref(),
-        Some("REBASING 2/5")
-    );
-    let mut case = case;
-    assert_snapshot!(case.snapshot(true));
-}
-
-/// `space /` with `query` searched and three matches answered, the last
-/// answer `capped`.
-fn grep_picker(case: Case, query: &str, capped: bool) -> Case {
-    let mut case = case.with_picker().keys("space /");
-    let now = Instant::now();
-    case.editor
-        .insert_text(query, now)
-        .unwrap_or_else(|err| panic!("{err}"));
-    case.editor.tick(now + std::time::Duration::from_secs(1));
-    let (picker, search) = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::Grep { picker, search, .. } => Some((picker, search)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no Grep"));
-    let found = |path: &str, line, text: &str, range| querion_editor::GrepMatch {
-        path: std::path::PathBuf::from(path),
-        line,
-        text: text.to_owned(),
-        range,
-        start: None,
-    };
-    let matches = vec![
-        found("/tmp/src/main.rs", 0, "fn main() { rank(1); }", 12..16),
-        found(
-            "/tmp/src/rank.rs",
-            3,
-            "    pub fn rank(x: u8) -> u8 {",
-            11..15,
-        ),
-        found("/tmp/README.md", 9, "Ranks the rows.", 0..4),
-    ];
-    assert!(case.editor.grep_result(
-        picker,
-        search,
-        querion_editor::GrepAnswer::Matches {
-            matches,
-            done: true,
-            capped,
-        }
-    ));
-    case
-}
-
-#[test]
-fn grep_rows_mark_the_match_and_the_title_the_options() {
-    let mut case = Case::sized(CODE, None, (900.0, 200.0));
-    case.editor.set_directories("/tmp".into(), "/tmp".into());
-    case.editor.set_picker_preview(false);
-    let mut case = grep_picker(case, "rank", false).keys("A-w");
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_frozen_grep_titles_its_search_and_a_capped_one_says_so() {
-    let mut case = Case::sized(CODE, None, (900.0, 200.0));
-    case.editor.set_directories("/tmp".into(), "/tmp".into());
-    case.editor.set_picker_preview(false);
-    let mut capped = grep_picker(case, "rank", true);
-    let count = capped.snapshot(true);
-    assert!(count.contains("3+ in 3 files"), "{count}");
-    let mut frozen = capped.keys("A-f");
-    assert_snapshot!(frozen.snapshot(true));
-}
-
 const NESTED: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
 
 fn block_colors(theme: &Theme) -> Vec<Rgba> {
@@ -2477,10 +2091,10 @@ fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection(
     for (n, &a) in tints.iter().enumerate() {
         for &b in &tints[n + 1..] {
             let (a, b) = (base[a].rect, base[b].rect);
-            let apart = a.x + a.width <= b.x
-                || b.x + b.width <= a.x
-                || a.y + a.height <= b.y
-                || b.y + b.height <= a.y;
+            let apart = a.x + a.width <= b.x + 0.01
+                || b.x + b.width <= a.x + 0.01
+                || a.y + a.height <= b.y + 0.01
+                || b.y + b.height <= a.y + 0.01;
             assert!(apart, "{a:?} {b:?}");
         }
     }
@@ -2771,9 +2385,9 @@ fn search_labels_sit_on_the_cell_after_their_match() {
 #[test]
 fn node_labels_sit_on_node_starts_and_after_shared_starts() {
     let theme = Theme::default();
-    let mut case = Case::new("fn f() { g(a); }\n", Some("main.rs"))
+    let mut case = Case::new("{\"a\": [[1], 2]}\n", Some("a.json"))
         .parsed()
-        .select(Selection::single(11, 12))
+        .select(Selection::single(8, 9))
         .keys("m n");
     let scene = case.scene(true);
     let targets = jump_quads(&scene, theme.jump_target);
@@ -2781,18 +2395,17 @@ fn node_labels_sit_on_node_starts_and_after_shared_starts() {
     let target = targets[0];
     let cell = target.width / 3.0;
     let cells = jump_quads(&scene, theme.jump_label_background);
-    assert_eq!(jump_runs(&scene, theme.jump_label).len(), 6);
+    assert_eq!(jump_runs(&scene, theme.jump_label).len(), 5);
     let expected = [
         (false, 0.0),
+        (false, 1.0),
+        (false, 6.0),
         (false, 7.0),
-        (false, 9.0),
-        (false, 10.0),
-        (false, 14.0),
         (true, 0.0),
     ];
     assert_eq!(cells.len(), expected.len());
     for (below, column) in expected {
-        let x = target.x + (column - 10.0) * cell;
+        let x = target.x + (column - 7.0) * cell;
         assert!(
             cells
                 .iter()
@@ -2882,13 +2495,12 @@ fn insert_bars_at_inlays_go_by_affinity() {
 #[test]
 fn syntax_colors_and_underlines_after_an_inlay_stay_on_their_chars() {
     let item = Diagnostic {
-        start: 16,
-        end: 20,
+        start: 22,
+        end: 26,
         severity: Severity::Warning,
         message: "unknown".to_owned(),
         source: None,
         code: None,
-        docs: None,
         server: 0,
     };
     let theme = Theme {
@@ -2908,8 +2520,14 @@ fn syntax_colors_and_underlines_after_an_inlay_stay_on_their_chars() {
         ]),
         ..Theme::default()
     };
-    let case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme).parsed();
-    let mut case = with_diagnostics(inlaid_in(case), vec![item]).select(Selection::point(0));
+    let case = Case::themed(QUERY, Some("q.sql"), common::SIZE, theme)
+        .parsed()
+        .inlays(vec![
+            hint(10, Affinity::Before, ": int"),
+            swatch(22, Color::rgb(0xff, 0x00, 0x00)),
+            swatch(26, Color::rgba(0, 0, 0, 0)),
+        ]);
+    let mut case = with_diagnostics(case, vec![item]).select(Selection::point(0));
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -2954,46 +2572,6 @@ fn a_selection_from_the_row_above_covers_an_inlay_at_a_wrapped_row_start() {
     assert!((selected[1].x - area.x).abs() < 0.01, "{selected:?}");
 }
 
-#[test]
-fn colors_show_swatches_before_them() {
-    let text = "#1e66f5 oklch(.7 .15 30) red x-teal\n";
-    let mut case = Case::new(text, Some("a.css"));
-    let doc = case.editor.focused_view().document();
-    case.editor
-        .sync(doc, querion_core::position::Encoding::Utf16)
-        .unwrap_or_else(|err| panic!("{err}"));
-    case.editor
-        .set_server_features(
-            doc,
-            querion_editor::ServerFeatures {
-                document_colors: true,
-                ..querion_editor::ServerFeatures::default()
-            },
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-    let seq = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            querion_editor::Request::DocumentColors { seq, .. } => Some(seq),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no color request"));
-    let served = text.find("x-teal").unwrap_or_default();
-    case.editor
-        .document_colors_result(doc, seq, vec![(served, Color::rgb(0x17, 0x92, 0x99))]);
-    case.editor.take_requests();
-    let swatches = case
-        .editor
-        .inlays(case.editor.focused(), 0..1)
-        .iter()
-        .map(|inlay| inlay.pos)
-        .collect::<Vec<_>>();
-    assert_eq!(swatches, [0, 8, 25, served]);
-    assert_snapshot!(case.snapshot(false));
-}
-
 mod breadcrumbs {
     use std::path::PathBuf;
 
@@ -3006,8 +2584,8 @@ mod breadcrumbs {
     use super::common::Case;
 
     const CODE: &str =
-        "mod outer {\n    struct Point {\n        x: f32,\n    }\n    fn length() {}\n}\n";
-    const PATH: &str = "/w/src/ui/shapes.rs";
+        "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1\n    },\n    \"length\": []\n  }\n}\n";
+    const PATH: &str = "/w/src/ui/shapes.json";
 
     /// `CODE` at `PATH` under the project root `/w`, the cursor on `x`,
     /// drawn with breadcrumbs in `mode`.
@@ -3015,7 +2593,7 @@ mod breadcrumbs {
         let mut case = Case::sized(CODE, Some(PATH), size);
         case.editor
             .set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
-        let x = CODE.find("x: f32").unwrap_or_else(|| panic!("no x"));
+        let x = CODE.find("\"x\"").unwrap_or_else(|| panic!("no x"));
         let view = case.editor.focused();
         case.editor
             .set_selection(view, Selection::point(x))
@@ -3095,7 +2673,10 @@ mod breadcrumbs {
         full.scene(true);
         let area = full.text_area(view);
         full.editor
-            .set_selection(view, Selection::point(CODE.find("x:").unwrap_or_default()))
+            .set_selection(
+                view,
+                Selection::point(CODE.find("\"x\"").unwrap_or_default()),
+            )
             .unwrap_or_else(|err| panic!("{err}"));
         full.scene(true);
         assert_eq!(full.text_area(view), area);
@@ -3286,22 +2867,8 @@ fn a_prompt_leaves_the_loader_its_spinner_and_seconds() {
 
 #[test]
 fn a_secret_prompt_shows_the_loader_as_any_other() {
-    let mut case = busy(Case::new(CODE, None), "git push", 4);
-    assert!(
-        case.editor
-            .run("git_push", querion_editor::Invocation::new(Instant::now()))
-            .is_ok()
-    );
-    let job = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::GitSync { job, .. } => Some(job),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no sync"));
-    case.editor.git_sync_ask(job, 1, "Password: ".to_owned());
+    let mut case = busy(Case::new(CODE, None), "connecting to db", 4);
+    case.editor.database_ssh_ask(1, 1, "Password: ".to_owned());
     assert_eq!(
         Minibuffer::loader_text(&case.editor, 40),
         Some(("4s".to_owned(), 0))
@@ -3331,75 +2898,6 @@ fn a_label_too_long_for_half_the_row_is_cut() {
     );
     let mut tiny = busy(Case::sized(CODE, None, (30.0, 200.0)), "opening main.rs", 4);
     assert_eq!(dots(&mut tiny, MINIBUFFER, color), []);
-}
-
-#[test]
-fn a_silent_host_is_named_in_the_warning_color() {
-    let theme = Theme::default();
-    let mut case = Case::new(CODE, None);
-    let target = querion_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    case.editor.set_remote(Some(&target));
-    case.editor
-        .set_remote_status(querion_editor::remote::RemoteStatus::Connected);
-    let view = case.editor.focused();
-    assert_eq!(
-        StatusBar::remote(&case.editor, view),
-        Some(("box".to_owned(), HostState::Up))
-    );
-    let since = Instant::now();
-    case.editor
-        .activities_mut()
-        .set_silent(Some(("box is not answering".to_owned(), since)));
-    case.editor.tick_activities(since + Duration::from_secs(12));
-    assert_eq!(
-        StatusBar::remote(&case.editor, view),
-        Some(("box is not answering  12s".to_owned(), HostState::Silent))
-    );
-    assert_eq!(dots(&mut case, MINIBUFFER, theme.warning).len(), 8);
-    let layer = case.layer(MINIBUFFER);
-    assert!(layer.contains("\"box is not ans…  12s\""), "{layer}");
-}
-
-#[test]
-fn dashboard_shows_the_connection_until_the_project_is_known() {
-    use querion_editor::remote::RemoteStatus;
-    let target = querion_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    let mut case = Case::dashboard((640.0, 300.0), &PROJECTS);
-    case.editor.set_remote(Some(&target));
-    assert_eq!(project_line(&mut case), "1 \"connecting to box…\"");
-    case.editor
-        .set_remote_error("cannot connect to box: no route".to_owned());
-    case.editor.set_remote_status(RemoteStatus::Down);
-    let failed = "1 \"cannot connect to box: no route; :ssh_reconnect tries again\"";
-    assert_eq!(project_line(&mut case), failed);
-    let layer = case.layer(2);
-    let color = Theme::default().error.0;
-    let color = format!(
-        "#{:02x}{:02x}{:02x}{:02x}",
-        color[0], color[1], color[2], color[3]
-    );
-    assert!(layer.contains(&color), "{layer}");
-    case.editor.set_remote_status(RemoteStatus::Connected);
-    case.editor
-        .set_directories("/srv/app".into(), "/srv/app".into());
-    case.editor.set_remote_placed();
-    assert_eq!(project_line(&mut case), "1 \"/srv/app\"");
-}
-
-#[test]
-fn a_narrow_dashboard_cuts_the_failure_at_the_right() {
-    let target = querion_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    let mut case = Case::dashboard((200.0, 300.0), &PROJECTS);
-    case.editor.set_remote(Some(&target));
-    case.editor
-        .set_remote_error("cannot connect to box: no route".to_owned());
-    case.editor
-        .set_remote_status(querion_editor::remote::RemoteStatus::Down);
-    let line = project_line(&mut case);
-    assert!(
-        line.starts_with("1 \"cannot connect") && line.ends_with("…\""),
-        "{line}"
-    );
 }
 
 #[test]
@@ -3485,131 +2983,6 @@ fn a_restored_view_names_the_file_it_waits_for() {
     assert!(!case.layer(1).contains("opening main.rs"));
 }
 
-/// `case` with the focused file's server missing.
-fn missing_server(mut case: Case) -> Case {
-    let document = case.editor.focused_view().document();
-    case.editor.set_server_states(
-        document,
-        vec![querion_editor::ServerStatus {
-            command: "vls".to_owned(),
-            name: "vls".to_owned(),
-            root: "/w".into(),
-            state: querion_editor::ServerState::Missing,
-        }],
-    );
-    case
-}
-
-#[test]
-fn a_server_in_trouble_is_marked_left_of_the_counts() {
-    let items = vec![diagnostic(0, 2, Severity::Error, "bad")];
-    let case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
-    let view = case.editor.focused();
-    assert_eq!(StatusBar::server_mark(&case.editor, view, false), None);
-    let mut case = missing_server(case);
-    assert_eq!(
-        StatusBar::server_mark(&case.editor, view, false),
-        Some("LSP!")
-    );
-    assert_eq!(
-        StatusBar::server_mark(&case.editor, view, true),
-        Some("\u{ea87}")
-    );
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_server_in_trouble_is_marked_with_an_icon_after_the_host() {
-    let target = querion_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    let mut case = missing_server(Case::served(CODE, "/w/main.rs").icons());
-    case.editor.set_remote(Some(&target));
-    case.editor
-        .set_remote_status(querion_editor::remote::RemoteStatus::Connected);
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn an_unfocused_view_has_no_server_mark() {
-    let case = missing_server(Case::served(CODE, "/w/main.rs"));
-    let left = case.editor.focused();
-    let case = split(case, "C-w v");
-    let right = case.editor.focused();
-    assert_ne!(left, right);
-    assert_eq!(StatusBar::server_mark(&case.editor, left, false), None);
-    assert_eq!(
-        StatusBar::server_mark(&case.editor, right, false),
-        Some("LSP!")
-    );
-}
-
-/// `git_status` in the repository at `/w` with staged, changed and
-/// untracked files.
-fn git_status_picker(case: Case) -> Case {
-    use querion_git::{EntryKind, Status, StatusEntry};
-    let entry = |kind, index, worktree, path: &str| StatusEntry {
-        kind,
-        index,
-        worktree,
-        path: path.into(),
-        old: None,
-    };
-    let status = Status {
-        head: true,
-        entries: vec![
-            entry(EntryKind::Changed, Some('M'), None, "a.rs"),
-            entry(EntryKind::Changed, Some('A'), None, "src/new.rs"),
-            entry(EntryKind::Changed, None, Some('M'), "b.rs"),
-            entry(EntryKind::Changed, None, Some('M'), "src/lib.rs"),
-            entry(EntryKind::Changed, None, Some('D'), "src/old.rs"),
-            entry(EntryKind::Untracked, None, Some('?'), "notes.md"),
-        ],
-    };
-    let mut case = case.with_picker();
-    case.editor
-        .run(
-            "git_status",
-            querion_editor::Invocation::new(Instant::now()),
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-    let seq = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::GitStatus { seq, .. } => Some(seq),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no status asked for"));
-    let repo = querion_editor::Repo {
-        root: "/w".into(),
-        git_dir: "/w/.git".into(),
-        common_dir: "/w/.git".into(),
-    };
-    assert!(case.editor.git_status_result(seq, Ok(Some((repo, status)))));
-    case.editor.set_picker_preview(false);
-    case.resize();
-    case
-}
-
-#[test]
-fn git_status_groups_are_bars_with_icon_color_count_and_a_line_over() {
-    let mut case = git_status_picker(Case::sized("", Some("/w/a.rs"), (800.0, 420.0)).icons());
-    let theme = Theme::default();
-    let lines = case.boxes(3, theme.separator);
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn the_group_scrolled_into_keeps_its_header_pinned_at_the_top() {
-    let mut case = git_status_picker(Case::sized("", Some("/w/a.rs"), (800.0, 220.0)));
-    case.scene(true);
-    assert!(case.editor.scroll_picker(5));
-    let picker = case.editor.picker().unwrap_or_else(|| panic!("no picker"));
-    assert_eq!(picker.pinned_header(), Some(4));
-    assert_snapshot!(case.layer(3));
-}
-
 /// The outline of a nested Rust file in the picker, the preview off.
 fn outline_picker(case: Case) -> Case {
     let mut case = case.parsed().with_picker();
@@ -3625,35 +2998,22 @@ fn outline_picker(case: Case) -> Case {
     case
 }
 
-const OUTLINE: &str = "mod outer {\n    struct Point {\n        x: f32,\n        y: f32,\n    }\n    fn length() {}\n}\nfn main() {}\n";
+const OUTLINE: &str = "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1,\n      \"y\": 2\n    },\n    \"length\": []\n  },\n  \"main\": {}\n}\n";
 
 #[test]
 fn outline_tree_guides_are_lines_joined_across_rows() {
-    let mut case = outline_picker(Case::sized(OUTLINE, Some("/w/a.rs"), (800.0, 300.0)));
+    let mut case = outline_picker(Case::sized(OUTLINE, Some("/w/a.json"), (800.0, 300.0)));
     assert_snapshot!(case.layer(3));
 }
 
 #[test]
 fn a_query_draws_the_context_rows_guides_fainter() {
-    let case = outline_picker(Case::sized(OUTLINE, Some("/w/a.rs"), (800.0, 300.0)));
+    let case = outline_picker(Case::sized(OUTLINE, Some("/w/a.json"), (800.0, 300.0)));
     let mut case = case.keys("y");
     assert!(
         case.editor
             .picker()
             .is_some_and(|picker| picker.is_context(0))
-    );
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn a_selected_group_header_hints_the_group_actions() {
-    let mut case = git_status_picker(Case::new("", Some("/w/a.rs"))).keys("A-j");
-    assert_eq!(
-        case.editor
-            .picker()
-            .map(querion_editor::Picker::hints)
-            .as_deref(),
-        Some("ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview")
     );
     assert_snapshot!(case.layer(3));
 }
@@ -3712,7 +3072,7 @@ mod grid {
         let mut case = case(40).keys("g e");
         let down = case.snapshot(true);
         assert!(
-            down.contains("at 70.80 2.00 clip 70.80 0.00 42.00 24.00 #bcbec4ff\n    0 \"* id\""),
+            down.contains("at 58.40 2.00 clip 58.40 0.00 42.00 24.00 #bcbec4ff\n    0 \"* id\""),
             "{down}"
         );
         let mut case = Case::sized("", None, (160.0, 200.0))

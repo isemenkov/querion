@@ -2,16 +2,9 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const SCHEME: &[u8] = b"ssh://";
-
-/// Whether a command line argument names an `ssh://` target rather than
-/// a local file.
-#[must_use]
-pub fn is_target(arg: &[u8]) -> bool {
-    arg.starts_with(SCHEME)
-}
 
 /// Where on the host a target points.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -19,18 +12,6 @@ pub enum TargetPath {
     /// Relative to the remote home; empty for the home itself.
     Home(PathBuf),
     Absolute(PathBuf),
-}
-
-impl TargetPath {
-    /// The path joined to `home` when it is relative to it.
-    #[must_use]
-    pub fn resolve(&self, home: &Path) -> PathBuf {
-        match self {
-            Self::Home(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),
-            Self::Home(rest) => home.join(rest),
-            Self::Absolute(path) => path.clone(),
-        }
-    }
 }
 
 /// `ssh://[user@]host[:port][/path]`: `user` and `port` override
@@ -115,15 +96,6 @@ impl Target {
             out.push_str(&port.to_string());
         }
         out
-    }
-
-    /// The same connection pointing at `path`.
-    #[must_use]
-    pub fn with_path(&self, path: TargetPath) -> Self {
-        Self {
-            path,
-            ..self.clone()
-        }
     }
 
     /// The arguments before `ssh`'s destination: `-l user`, `-p port`.

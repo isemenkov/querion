@@ -1,8 +1,8 @@
 //! The symbols each shown document keeps for the breadcrumbs over its
 //! views, where the cursor is among them, and what a click on a part of
-//! the breadcrumbs opens. The symbols come from the language server or
-//! the tree as the outline's do, moved with every edit and asked for
-//! again once typing pauses.
+//! the breadcrumbs opens. The symbols come from the tree as the
+//! outline's do, moved with every edit and asked for again once typing
+//! pauses.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,15 +12,14 @@ use querion_syntax::SyntaxSymbol;
 
 use crate::command::Invocation;
 use crate::cursor::cursor_position;
-use crate::document::{Document, DocumentId};
+use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::file_icon::FileIcon;
 use crate::mode::Mode;
 use crate::picker::tree::Node;
 use crate::request::Request;
-use crate::server_messages::ServerFailure;
-use crate::symbols::{Symbol, SymbolNode, SymbolSource, flattened, innermost, node_of};
+use crate::symbols::{Symbol, flattened, innermost, node_of};
 use crate::view::ViewId;
 
 /// How long after the last edit a document's symbols are asked again.
@@ -31,7 +30,6 @@ pub const SYMBOLS_DEBOUNCE: Duration = Duration::from_millis(300);
 struct CacheAsk {
     seq: u64,
     version: u64,
-    source: SymbolSource,
 }
 
 /// A document's symbols as the breadcrumbs use them: flattened in
@@ -43,36 +41,26 @@ pub(crate) struct SymbolCache {
     tree: Vec<Node>,
     /// The symbols whose text an edit deleted.
     gone: Vec<bool>,
-    /// The source and the version of the text the symbols were asked on.
-    of: Option<(SymbolSource, u64)>,
-    /// The version asked at last and whether the server was wanted then.
-    asked: Option<(u64, bool)>,
+    /// The version of the text the symbols were asked on.
+    of: Option<u64>,
+    /// The version asked at last.
+    asked: Option<u64>,
     asking: Option<CacheAsk>,
     /// The version to ask at once its time comes.
     due: Option<(u64, Instant)>,
 }
 
 impl SymbolCache {
-    /// The symbols when they are of `version` from `source`.
-    pub(crate) fn fresh(
-        &self,
-        source: SymbolSource,
-        version: u64,
-    ) -> Option<(Vec<Symbol>, Vec<Node>)> {
-        (self.of == Some((source, version))).then(|| (self.symbols.clone(), self.tree.clone()))
+    /// The symbols when they are of `version`.
+    pub(crate) fn fresh(&self, version: u64) -> Option<(Vec<Symbol>, Vec<Node>)> {
+        (self.of == Some(version)).then(|| (self.symbols.clone(), self.tree.clone()))
     }
 
-    pub(crate) fn store(
-        &mut self,
-        symbols: Vec<Symbol>,
-        tree: Vec<Node>,
-        source: SymbolSource,
-        version: u64,
-    ) {
+    pub(crate) fn store(&mut self, symbols: Vec<Symbol>, tree: Vec<Node>, version: u64) {
         self.gone = vec![false; symbols.len()];
         self.symbols = symbols;
         self.tree = tree;
-        self.of = Some((source, version));
+        self.of = Some(version);
     }
 
     /// Moves the symbols with the text `changes` makes: text inserted at
@@ -233,11 +221,8 @@ impl Editor {
                 ..Breadcrumbs::default()
             });
         }
-        let message = self.git_message_name(shown.document);
-        let path = doc
-            .path()
-            .filter(|_| message.is_none() && !doc.is_generated());
-        let file = message.map_or_else(|| doc.name(), str::to_owned);
+        let path = doc.path().filter(|_| !doc.is_generated());
+        let file = doc.name();
         let dirs =
             path.map_or_default(|path| dirs_of(path, &self.project_root, self.home.as_deref()));
         let pos = cursor_position(doc.rope.slice(..), shown.selection.primary());
@@ -338,22 +323,20 @@ impl Editor {
             if !shown.contains(&document) {
                 continue;
             }
-            let Some(lsp) = wanted(doc) else {
+            if doc.syntax.is_none() {
                 continue;
-            };
+            }
             let cache = &mut doc.symbols;
-            let held = cache.of.is_some_and(|(source, version)| {
-                version == doc.version && (source == SymbolSource::Lsp) == lsp
-            });
-            if held || cache.asked == Some((doc.version, lsp)) {
+            let held = cache.of == Some(doc.version);
+            if held || cache.asked == Some(doc.version) {
                 if held && cache.asking.is_none() {
-                    cache.asked = Some((doc.version, lsp));
+                    cache.asked = Some(doc.version);
                 }
                 cache.due = None;
                 continue;
             }
             match cache.asked {
-                Some((_, was)) if was == lsp => {
+                Some(_) => {
                     if cache.due.is_none_or(|(version, _)| version != doc.version) {
                         cache.due = Some((doc.version, now + SYMBOLS_DEBOUNCE));
                     }
@@ -363,61 +346,37 @@ impl Editor {
             }
         }
         for document in asks {
-            self.ask_cached_symbols(document, None);
+            self.ask_cached_symbols(document);
         }
     }
 
-    /// Asks for `document`'s symbols: of `source`, else of its server
-    /// when it lists them, else of its tree. Nothing while the tree is
-    /// not parsed yet.
-    fn ask_cached_symbols(&mut self, document: DocumentId, source: Option<SymbolSource>) {
+    /// Asks for the symbols of `document`'s tree. Nothing while the tree
+    /// is not parsed yet.
+    fn ask_cached_symbols(&mut self, document: DocumentId) {
         let Some(doc) = self.documents.get(&document) else {
             return;
         };
-        let Some(lsp) = wanted(doc) else {
+        let Some((syntax, tree)) = doc
+            .syntax
+            .as_ref()
+            .and_then(|syntax| Some((syntax, syntax.tree()?)))
+        else {
             return;
         };
-        let source = source.unwrap_or(if lsp {
-            SymbolSource::Lsp
-        } else {
-            SymbolSource::Syntax
-        });
-        let request = match source {
-            SymbolSource::Lsp => None,
-            SymbolSource::Syntax => {
-                let Some((syntax, tree)) = doc
-                    .syntax
-                    .as_ref()
-                    .and_then(|syntax| Some((syntax, syntax.tree()?)))
-                else {
-                    return;
-                };
-                Some((syntax.grammar(), tree.clone(), doc.rope.clone()))
-            }
-        };
+        let (grammar, tree, text) = (syntax.grammar(), tree.clone(), doc.rope.clone());
         let version = doc.version;
         let seq = self.asks.next_seq(self.window.id);
-        if let Some((grammar, tree, text)) = request {
-            self.requests.push(Request::SyntaxSymbols {
-                document,
-                seq,
-                grammar,
-                tree,
-                text,
-            });
-        } else {
-            self.flush_changes(document);
-            self.requests
-                .push(Request::DocumentSymbols { document, seq });
-        }
+        self.requests.push(Request::SyntaxSymbols {
+            document,
+            seq,
+            grammar,
+            tree,
+            text,
+        });
         if let Some(doc) = self.documents.get_mut(&document) {
             let cache = &mut doc.symbols;
-            cache.asked = Some((version, lsp));
-            cache.asking = Some(CacheAsk {
-                seq,
-                version,
-                source,
-            });
+            cache.asked = Some(version);
+            cache.asking = Some(CacheAsk { seq, version });
             cache.due = None;
         }
     }
@@ -442,7 +401,7 @@ impl Editor {
             .map(|(&id, _)| id)
             .collect();
         for document in due {
-            self.ask_cached_symbols(document, None);
+            self.ask_cached_symbols(document);
         }
     }
 
@@ -454,41 +413,6 @@ impl Editor {
             .map(|(&id, _)| id)
     }
 
-    /// The answer of `document`'s server to request `seq`: kept when it
-    /// is for the text as it is, else the text as it is asked for; an
-    /// empty or failed answer asks the tree when there is one.
-    pub(crate) fn breadcrumbs_server_result(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        result: Result<Vec<SymbolNode>, ServerFailure>,
-    ) -> bool {
-        let Some(ask) = self.take_cache_ask(document, seq, SymbolSource::Lsp) else {
-            return false;
-        };
-        let Some(doc) = self.documents.get_mut(&document) else {
-            return false;
-        };
-        if doc.version != ask.version {
-            self.ask_cached_symbols(document, None);
-            return true;
-        }
-        let tree = doc
-            .syntax
-            .as_ref()
-            .is_some_and(|syntax| syntax.tree().is_some());
-        match result {
-            Ok(nodes) if !nodes.is_empty() || !tree => {
-                let (symbols, flat) = flattened(nodes, doc.rope.slice(..));
-                doc.symbols
-                    .store(symbols, flat, SymbolSource::Lsp, ask.version);
-            }
-            _ if tree => self.ask_cached_symbols(document, Some(SymbolSource::Syntax)),
-            _ => {}
-        }
-        true
-    }
-
     /// The tree's answer to `document`'s request `seq`, in bytes of the
     /// text it was asked on: kept when it is for the text as it is, else
     /// the text as it is asked for.
@@ -498,14 +422,14 @@ impl Editor {
         seq: u64,
         symbols: Vec<SyntaxSymbol>,
     ) -> bool {
-        let Some(ask) = self.take_cache_ask(document, seq, SymbolSource::Syntax) else {
+        let Some(ask) = self.take_cache_ask(document, seq) else {
             return false;
         };
         let Some(doc) = self.documents.get_mut(&document) else {
             return false;
         };
         if doc.version != ask.version {
-            self.ask_cached_symbols(document, None);
+            self.ask_cached_symbols(document);
             return true;
         }
         let text = doc.rope.slice(..);
@@ -514,33 +438,17 @@ impl Editor {
             .map(|symbol| node_of(symbol, text))
             .collect();
         let (symbols, tree) = flattened(nodes, text);
-        doc.symbols
-            .store(symbols, tree, SymbolSource::Syntax, ask.version);
+        doc.symbols.store(symbols, tree, ask.version);
         true
     }
 
-    fn take_cache_ask(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        source: SymbolSource,
-    ) -> Option<CacheAsk> {
+    fn take_cache_ask(&mut self, document: DocumentId, seq: u64) -> Option<CacheAsk> {
         self.documents
             .get_mut(&document)?
             .symbols
             .asking
-            .take_if(|ask| ask.seq == seq && ask.source == source)
+            .take_if(|ask| ask.seq == seq)
     }
-}
-
-/// Whether the document's symbols come from its server; `None` without
-/// a server that lists them or a grammar.
-fn wanted(doc: &Document) -> Option<bool> {
-    let lsp = doc
-        .features
-        .as_ref()
-        .is_some_and(|features| features.document_symbols);
-    (lsp || doc.syntax.is_some()).then_some(lsp)
 }
 
 #[cfg(test)]
@@ -548,6 +456,7 @@ mod tests {
     use querion_core::{Edit, Rope};
 
     use super::*;
+    use crate::symbols::SymbolNode;
 
     fn symbol(name: &str, range: (usize, usize)) -> SymbolNode {
         SymbolNode {
@@ -571,7 +480,7 @@ mod tests {
         outer.children = vec![symbol("a", (12, 20)), b];
         let (symbols, tree) = flattened(vec![outer, symbol("last", (60, 70))], text.slice(..));
         let mut cache = SymbolCache::default();
-        cache.store(symbols, tree, SymbolSource::Lsp, 1);
+        cache.store(symbols, tree, 1);
         cache
     }
 
@@ -615,7 +524,7 @@ mod tests {
         assert_eq!(cache.symbols[0].range, (14, 54));
         edit(&mut cache, 20, 0, "q");
         assert_eq!(cache.symbols[1].range, (16, 25));
-        assert_eq!(cache.of, Some((SymbolSource::Lsp, 1)));
+        assert_eq!(cache.of, Some(1));
     }
 
     #[test]
@@ -631,9 +540,8 @@ mod tests {
     #[test]
     fn fresh_needs_the_source_and_version() {
         let cache = cache();
-        assert!(cache.fresh(SymbolSource::Lsp, 1).is_some());
-        assert!(cache.fresh(SymbolSource::Syntax, 1).is_none());
-        assert!(cache.fresh(SymbolSource::Lsp, 2).is_none());
+        assert!(cache.fresh(1).is_some());
+        assert!(cache.fresh(2).is_none());
     }
 
     #[test]

@@ -16,8 +16,6 @@ querion-render.workspace = true
 [dev-dependencies]
 querion-config.workspace = true
 querion-db-protocol.workspace = true
-querion-git.workspace = true
-querion-remote.workspace = true
 querion-syntax.workspace = true
 insta.workspace = true
 png.workspace = true

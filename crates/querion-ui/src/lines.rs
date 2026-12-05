@@ -24,10 +24,6 @@ impl Lines {
         self.push_str_colored(index, text, []);
     }
 
-    pub fn push_rope(&mut self, index: usize, text: RopeSlice<'_>) {
-        self.push_colored(index, text, []);
-    }
-
     /// A line with color spans in bytes of `text`.
     pub fn push_colored(
         &mut self,
@@ -157,7 +153,7 @@ mod tests {
             face: Face::Regular,
         };
         lines.push(4, "abc");
-        lines.push_rope(0, rope.slice(..3));
+        lines.push_colored(0, rope.slice(..3), []);
         lines.push_colored(2, rope.slice(4..), [red.clone()]);
         lines.push(9, "");
         assert_eq!(lines.len(), 4);

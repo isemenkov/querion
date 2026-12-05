@@ -6,18 +6,29 @@ use std::ops::Range;
 use querion_core::Rope;
 use querion_syntax::Grammar;
 
-const RUST: &str = include_str!("../../../querion-editor/src/editor.rs");
+const SQL: &str = "CREATE TABLE IF NOT EXISTS orders (
+    id bigint PRIMARY KEY,
+    customer varchar(80) NOT NULL,
+    total numeric(10, 2) DEFAULT 0
+);
+INSERT INTO orders (id, customer, total) VALUES (42, 'O''Brien', 19.95);
+SELECT o.customer, sum(o.total) AS spent
+  FROM orders AS o
+ WHERE o.total > 10
+ GROUP BY o.customer
+ ORDER BY spent DESC;
+";
 const TOML: &str = include_str!("../../../../Cargo.lock");
 const KIB: usize = 1024;
 /// Lines the preview's first frame highlights around the row's line.
 const FRAME_LINES: usize = 30;
 
 pub(crate) const INPUTS: [&str; 15] = [
-    "rust_16k",
-    "rust_64k",
-    "rust_256k",
-    "rust_512k",
-    "rust_1m",
+    "sql_16k",
+    "sql_64k",
+    "sql_256k",
+    "sql_512k",
+    "sql_1m",
     "json_16k",
     "json_64k",
     "json_256k",
@@ -43,7 +54,7 @@ pub(crate) fn input(name: &str) -> (Grammar, Vec<u8>) {
         _ => panic!("unknown size {size}"),
     };
     match grammar {
-        "rust" => (Grammar::Rust, repeated(RUST, bytes)),
+        "sql" => (Grammar::Sql, repeated(SQL, bytes)),
         "json" => (Grammar::Json, json(bytes)),
         "toml" => (Grammar::Toml, repeated(TOML, bytes)),
         _ => panic!("unknown grammar {grammar}"),

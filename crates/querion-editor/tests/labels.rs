@@ -366,9 +366,9 @@ fn a_click_drops_the_labels() {
     assert_eq!(state(&editor), "#[x|]# ab ab ab");
 }
 
-/// An editor on the Rust `marked` 10 rows tall in `mode`.
-fn rust_editor(mode: Mode, marked: &str) -> Editor {
-    let mut editor = file_editor(mode, marked, "/a/main.rs");
+/// An editor on the JSON `marked` 10 rows tall in `mode`.
+fn json_editor(mode: Mode, marked: &str) -> Editor {
+    let mut editor = file_editor(mode, marked, "/a/data.json");
     let view = editor.focused();
     assert_eq!(editor.set_view_size(view, 10, 80), Ok(()));
     editor
@@ -391,41 +391,34 @@ fn node_targets(editor: &Editor) -> Vec<Range> {
         .collect()
 }
 
-const CALL: &str = "fn f() {\n    g(#[a|]#);\n}\n";
+const CALL: &str = "{\n  \"a\": [[#[1|]#], 2]\n}\n";
 
 #[test]
 fn node_labels_go_smallest_first_and_shrink_steps_back() {
-    let mut editor = rust_editor(Mode::Normal, CALL);
+    let mut editor = json_editor(Mode::Normal, CALL);
     keys(&mut editor, "m n");
     assert_eq!(
         node_labels(&editor),
-        [
-            (14, 's'),
-            (13, 'f'),
-            (18, 'n'),
-            (7, 'j'),
-            (0, 'k'),
-            (21, 'l')
-        ]
+        [(10, 's'), (9, 'f'), (4, 'n'), (0, 'j'), (20, 'k')]
     );
-    assert_eq!(node_targets(&editor), [Range::new(14, 17)]);
+    assert_eq!(node_targets(&editor), [Range::new(10, 13)]);
     keys(&mut editor, "n");
-    assert_eq!(state(&editor), "fn f() {\n    #[g(a);|]#\n}\n");
+    assert_eq!(state(&editor), "{\n  #[\"a\": [[1], 2]|]#\n}\n");
     assert_eq!(node_labels(&editor), []);
     keys(&mut editor, "A-i");
-    assert_eq!(state(&editor), "fn f() {\n    #[g(a)|]#;\n}\n");
+    assert_eq!(state(&editor), "{\n  \"a\": #[[[1], 2]|]#\n}\n");
     keys(&mut editor, "A-i");
-    assert_eq!(state(&editor), "fn f() {\n    g#[(a)|]#;\n}\n");
+    assert_eq!(state(&editor), "{\n  \"a\": [#[[1]|]#, 2]\n}\n");
     keys(&mut editor, "A-i");
     assert_eq!(state(&editor), CALL);
 }
 
 #[test]
 fn a_node_label_selects_what_expanding_reaches() {
-    for (label, presses) in ["s", "f", "n", "j", "k", "l"].iter().zip(1..) {
-        let mut labeled = rust_editor(Mode::Normal, CALL);
+    for (label, presses) in ["s", "f", "n", "j", "k"].iter().zip(1..) {
+        let mut labeled = json_editor(Mode::Normal, CALL);
         keys(&mut labeled, &format!("m n {label}"));
-        let mut expanded = rust_editor(Mode::Normal, CALL);
+        let mut expanded = json_editor(Mode::Normal, CALL);
         keys(&mut expanded, &vec!["A-o"; presses].join(" "));
         assert_eq!(state(&labeled), state(&expanded), "{label}");
     }
@@ -433,49 +426,46 @@ fn a_node_label_selects_what_expanding_reaches() {
 
 #[test]
 fn node_labels_keep_an_earlier_expand_to_shrink_through() {
-    let mut editor = rust_editor(Mode::Normal, CALL);
+    let mut editor = json_editor(Mode::Normal, CALL);
     keys(&mut editor, "A-o m n s");
-    assert_eq!(state(&editor), "fn f() {\n    #[g(a)|]#;\n}\n");
+    assert_eq!(state(&editor), "{\n  \"a\": #[[[1], 2]|]#\n}\n");
     keys(&mut editor, "A-i A-i");
     assert_eq!(state(&editor), CALL);
 }
 
 #[test]
 fn nodes_off_screen_at_both_ends_get_no_label() {
-    let body = "    x;\n".repeat(12);
-    let marked = format!("fn f() {{\n{body}    g(#[a|]#);\n{body}}}\n");
-    let mut editor = rust_editor(Mode::Normal, &marked);
+    let body = "    0,\n".repeat(12);
+    let marked = format!("{{\n  \"a\": [\n{body}    [[#[1|]#], 2],\n{body}    0\n  ]\n}}\n");
+    let mut editor = json_editor(Mode::Normal, &marked);
     keys(&mut editor, "m n");
     let a = marked.find("#[").unwrap_or_default();
-    assert_eq!(
-        node_labels(&editor),
-        [(a - 1, 's'), (a - 2, 'f'), (a + 3, 'n')]
-    );
+    assert_eq!(node_labels(&editor), [(a - 1, 's'), (a - 2, 'f')]);
 }
 
 #[test]
 fn a_node_starting_off_screen_is_labeled_at_its_end() {
-    let body = "    x;\n".repeat(12);
-    let marked = format!("fn f() {{\n{body}    g(#[a|]#);\n}}\n");
-    let mut editor = rust_editor(Mode::Normal, &marked);
+    let body = "    0,\n".repeat(12);
+    let marked = format!("{{\n  \"a\": [\n{body}    [[#[1|]#], 2]\n  ]\n}}\n");
+    let mut editor = json_editor(Mode::Normal, &marked);
     keys(&mut editor, "m n");
     let a = marked.find("#[").unwrap_or_default();
-    let close = marked.rfind('}').unwrap_or_default() - 5;
+    let close = marked.rfind(']').unwrap_or_default() - "#[|]#".len();
     let labels = node_labels(&editor);
-    assert_eq!(labels[..3], [(a - 1, 's'), (a - 2, 'f'), (a + 3, 'n')]);
-    assert_eq!(labels[3], (close + 1, 'j'));
+    assert_eq!(labels[..2], [(a - 1, 's'), (a - 2, 'f')]);
+    assert_eq!(labels[2], (close + 1, 'n'));
 }
 
 #[test]
 fn node_labels_in_select_mode_keep_the_other_ranges() {
-    let mut editor = rust_editor(
+    let mut editor = json_editor(
         Mode::Select,
-        "fn f() {\n    g(#[a|]#);\n    h(#(b|)#);\n}\n",
+        "{\n  \"a\": [[#[1|]#]],\n  \"b\": [#(2|)#]\n}\n",
     );
     keys(&mut editor, "m n f");
     assert_eq!(
         state(&editor),
-        "fn f() {\n    #[g(a)|]#;\n    h(#(b|)#);\n}\n"
+        "{\n  \"a\": #[[[1]]|]#,\n  \"b\": [#(2|)#]\n}\n"
     );
     assert_eq!(editor.mode(), Mode::Select);
 }
@@ -483,7 +473,7 @@ fn node_labels_in_select_mode_keep_the_other_ranges() {
 #[test]
 fn other_keys_drop_the_node_labels() {
     for typed in ["m n esc", "m n C-c", "m n x", "m n 1"] {
-        let mut editor = rust_editor(Mode::Normal, CALL);
+        let mut editor = json_editor(Mode::Normal, CALL);
         keys(&mut editor, typed);
         assert_eq!(state(&editor), CALL, "{typed}");
         assert_eq!(node_labels(&editor), [], "{typed}");
@@ -493,16 +483,16 @@ fn other_keys_drop_the_node_labels() {
 
 #[test]
 fn node_label_groups_cycle() {
-    let mut editor = rust_editor(Mode::Normal, CALL);
+    let mut editor = json_editor(Mode::Normal, CALL);
     editor.set_jump_labels(vec!['s', 'f']);
     keys(&mut editor, "m n");
-    assert_eq!(node_labels(&editor), [(14, 's'), (13, 'f')]);
-    assert_eq!(node_targets(&editor), [Range::new(14, 17)]);
+    assert_eq!(node_labels(&editor), [(10, 's'), (9, 'f')]);
+    assert_eq!(node_targets(&editor), [Range::new(10, 13)]);
     keys(&mut editor, "space");
-    assert_eq!(node_labels(&editor), [(18, 's'), (7, 'f')]);
-    assert_eq!(node_targets(&editor), [Range::new(13, 18)]);
+    assert_eq!(node_labels(&editor), [(4, 's'), (0, 'f')]);
+    assert_eq!(node_targets(&editor), [Range::new(4, 17)]);
     keys(&mut editor, "backspace backspace s");
-    assert_eq!(state(&editor), "#[fn f() {\n    g(a);\n}|]#\n");
+    assert_eq!(state(&editor), "#[{\n  \"a\": [[1], 2]\n}\n|]#");
 }
 
 #[test]

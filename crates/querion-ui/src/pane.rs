@@ -5,14 +5,12 @@ use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::line_table::{LineSpan, LineTable};
 use querion_core::{Range, RopeSlice};
 use querion_editor::{
-    Conflict, DiffMark, Document, DocumentId, Editor, EndOfLine, Focus, FollowX, Inlay,
-    InlayContent, JumpMark, LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top,
-    View, ViewId, ViewRow, ViewRows, VirtualRow, conflicts_in, cursor_position, inlay_on_row,
+    Document, Editor, EndOfLine, Focus, FollowX, Inlay, InlayContent, JumpMark, Mode, ROW_UNITS,
+    Role, RowMap, Top, View, ViewId, ViewRow, ViewRows, VirtualRow, cursor_position, inlay_on_row,
 };
 use querion_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, Shape, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
-use crate::graph;
 use crate::guides::{Cells, Pen};
 use crate::icons::Icon;
 use crate::inlay_map::{InlayMap, NO_INLAYS, insert_inlays};
@@ -142,8 +140,6 @@ pub(crate) struct Screen {
     /// The first drawn row.
     pub(crate) top: Top,
     pub(crate) rows: Vec<ViewRow>,
-    /// Each drawn row as `Top` counts it.
-    tops: Vec<Top>,
     /// Each drawn text row's char offsets from its line's start, its
     /// line's content end on its last row, and whether it is that row.
     pub(crate) spans: Vec<(usize, usize, bool)>,
@@ -184,20 +180,12 @@ impl Screen {
         Some(screen)
     }
 
-    /// The inlays of the drawn lines placed on their rows; none in the
-    /// git log and on conflict marker lines.
+    /// The inlays of the drawn lines placed on their rows.
     fn place_inlays(&mut self, editor: &Editor, id: ViewId, text: RopeSlice<'_>) {
-        if crate::gutter::log_of(editor, id).is_some() {
-            return;
-        }
         let inlays = editor.inlays(id, self.lines());
-        let Ok(view) = editor.view(id) else {
-            return;
-        };
         if inlays.is_empty() {
             return;
         }
-        let markers = markers(editor, view.document(), self.lines());
         let lines = text.len_lines();
         self.maps = self
             .rows
@@ -207,7 +195,7 @@ impl Screen {
                 let ViewRow::Line { line, .. } = *row else {
                     return InlayMap::default();
                 };
-                if line >= lines || markers.iter().any(|&(at, _)| at == line) {
+                if line >= lines {
                     return InlayMap::default();
                 }
                 let start = text.line_to_char(line);
@@ -243,8 +231,7 @@ impl Screen {
         let origin = area.y + TOP_PADDING;
         let bottom = area.y + area.height;
         let unit = line_height / ROW_UNITS as f32;
-        let (mut rows, mut tops, mut ys, mut gaps) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut ys, mut gaps) = (Vec::new(), Vec::new(), Vec::new());
         let (mut at, mut y, mut end) = (top, origin, false);
         while line_height > 0.0 && y < bottom {
             let gap = if rows.is_empty() {
@@ -257,7 +244,6 @@ impl Screen {
                 break;
             }
             rows.push(layout.at(at));
-            tops.push(at);
             ys.push(y);
             gaps.push(gap);
             y += line_height;
@@ -283,7 +269,6 @@ impl Screen {
             lines: layout.lines(),
             top,
             rows,
-            tops,
             spans,
             wraps: layout.wraps(),
             ys,
@@ -311,12 +296,6 @@ impl Screen {
         }
     }
 
-    /// The bottom of the row above drawn row `n`: where a mark over rows
-    /// up to `n` ends, leaving out the gap above `n`.
-    pub(crate) fn bottom_above(&self, n: isize) -> f32 {
-        self.y(n - 1) + self.line_height
-    }
-
     /// Whether drawn row `n` has a gap above it.
     pub(crate) fn gap_above(&self, n: usize) -> bool {
         self.gaps
@@ -340,26 +319,6 @@ impl Screen {
                 ViewRow::Line { line: at, part } if at == line => Some((n, part)),
                 _ => None,
             })
-    }
-
-    /// The drawn row of `at`, counted on from the drawn rows of its line
-    /// when it is not drawn; -1 above them all, one past them below.
-    #[allow(clippy::cast_possible_wrap)]
-    pub(crate) fn index(&self, at: Top) -> isize {
-        let found = self
-            .tops
-            .iter()
-            .enumerate()
-            .find(|(_, top)| top.line == at.line);
-        if let Some((n, top)) = found {
-            return n as isize + at.skip as isize - top.skip as isize;
-        }
-        let before = self.tops.first().is_none_or(|top| at.line < top.line);
-        if before && !self.rows.is_empty() {
-            -1
-        } else {
-            self.rows.len() as isize + 1
-        }
     }
 
     /// The drawn lines; empty at the first line below the rows when they
@@ -406,13 +365,9 @@ fn row_colors(row: &VirtualRow, frame: &Frame<'_>) -> Vec<ColorSpan> {
 }
 
 /// The background of a virtual row: its role's color, at a quarter of
-/// its alpha but for the inline changes' colors, which are backgrounds
-/// already.
+/// its alpha.
 pub(crate) fn row_background(role: Role, frame: &Frame<'_>) -> Option<Rgba> {
     let color = crate::popup::role_color(frame.theme, role)?;
-    if matches!(role, Role::Diff { .. }) {
-        return Some(color);
-    }
     let Rgba([r, g, b, a]) = color;
     Some(Rgba([r, g, b, a / 4]))
 }
@@ -518,17 +473,8 @@ impl EditorPane {
             return;
         }
         let table = LineTable::new(text, screen.lines());
-        if let Some(log) = crate::gutter::log_of(editor, self.view) {
-            for (line, span) in screen.lines().filter_map(|n| Some((n, table.get(n)?))) {
-                let content = table.content(span);
-                let colors = log_colors(content, log.info(line), frame);
-                lines.push_colored(line, content, colors);
-            }
-            return;
-        }
         let grid = editor.grid_of_view(self.view);
         let spans = editor.highlights(self.view, screen.lines());
-        let markers = markers(editor, view.document(), screen.lines());
         let labels = shown_labels(&editor.jump_marks(self.view), table.chars());
         let mut next = 0;
         for (n, &row) in screen.rows.iter().enumerate() {
@@ -553,11 +499,6 @@ impl EditorPane {
             } else {
                 (content.char_to_byte(start), content.char_to_byte(end))
             };
-            if let Some(&(_, marker)) = markers.iter().find(|(at, _)| *at == line) {
-                let marker = last.then_some(marker);
-                push_marker(lines, line, content.byte_slice(b0..b1), marker, frame);
-                continue;
-            }
             let (from, to) = (span.byte + b0, span.byte + b1);
             while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
                 next += 1;
@@ -653,8 +594,6 @@ impl EditorPane {
             }
         }
         rows.code_blocks(editor, self.view, self.focused, frame, layer);
-        rows.changes(view, document, frame, &mut layer.under);
-        rows.conflicts(editor, view.document(), frame, layer);
         if let Some(hits) = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document())
@@ -669,21 +608,11 @@ impl EditorPane {
         for &range in shown {
             rows.selection(range, frame, &mut layer.under);
         }
-        if let Some(log) = crate::gutter::log_of(editor, self.view) {
-            let whole = EditorPane::rows(area, frame.line_height).min(rows.count);
-            rows.log_badges(log, whole, frame, layer);
-        }
         for item in document.diagnostics() {
             if item.start <= to && item.end >= from {
                 let color = frame.theme.severity(item.severity);
                 let range = (item.start, item.end);
                 rows.underline(range, Stroke::Dashed, color, frame, &mut layer.under);
-            }
-        }
-        for (start, end) in editor.snippet_marks(self.view) {
-            if start <= to && end >= from {
-                let color = frame.theme.snippet_tabstop;
-                rows.underline((start, end), Stroke::Solid, color, frame, &mut layer.under);
             }
         }
         rows.inlays(frame, &mut layer.shapes);
@@ -696,7 +625,6 @@ impl EditorPane {
             return;
         }
         let insert = editor.mode() == Mode::Insert && self.focused;
-        let log = crate::gutter::log_of(editor, self.view).is_some();
         for (n, &range) in shown.iter().enumerate() {
             let color = if self.focused && skipped + n == selection.primary_index() {
                 frame.theme.cursor
@@ -711,16 +639,6 @@ impl EditorPane {
             };
             if let Some(rect) = rect {
                 push_clipped(quads, rect, color, area);
-                if log
-                    && !insert
-                    && let Some(rect) = clipped(rect, area)
-                {
-                    layer.shapes.push(Shape::RoundBox {
-                        rect,
-                        radius: 0.0,
-                        color,
-                    });
-                }
             }
         }
     }
@@ -847,12 +765,8 @@ fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -
     out
 }
 
-/// What the drawn lines whose last row is drawn show after their text;
-/// none in the git log.
+/// What the drawn lines whose last row is drawn show after their text.
 fn end_of_lines<'e>(editor: &'e Editor, view: ViewId, screen: &Screen) -> Vec<EndOfLine<'e>> {
-    if crate::gutter::log_of(editor, view).is_some() {
-        return Vec::new();
-    }
     let mut shown = editor
         .end_of_line_diagnostics(view, screen.lines())
         .unwrap_or_default();
@@ -951,93 +865,6 @@ fn reaching(ranges: &[Range], from: usize, to: usize) -> (usize, &[Range]) {
         skipped,
         &rest[..rest.partition_point(|range| range.from() <= to)],
     )
-}
-
-/// Between a marker line's text and its badge.
-const BADGE_GAP: &str = "  ";
-
-/// The badge after a marker line: the side the marker opens.
-const fn badge_text(marker: Marker) -> Option<&'static str> {
-    match marker {
-        Marker::Ours => Some("ours"),
-        Marker::Base => Some("base"),
-        Marker::Theirs => Some("theirs"),
-        Marker::Separator => None,
-    }
-}
-
-/// The marker lines among `lines` of the document's conflicts.
-fn markers(
-    editor: &Editor,
-    document: DocumentId,
-    lines: ops::Range<usize>,
-) -> Vec<(usize, Marker)> {
-    conflicts_in(editor.git_conflicts(document), lines.clone())
-        .iter()
-        .flat_map(Conflict::markers)
-        .filter(|(line, _)| lines.contains(line))
-        .collect()
-}
-
-/// A marker line dimmed, its badge's text after it dark on the badge;
-/// a row of it before its last has no badge.
-fn push_marker(
-    lines: &mut Lines,
-    line: usize,
-    text: RopeSlice<'_>,
-    marker: Option<Marker>,
-    frame: &Frame<'_>,
-) {
-    let dim = frame
-        .theme
-        .syntax_style("comment")
-        .and_then(|style| style.color)
-        .unwrap_or(frame.theme.status_inactive_foreground);
-    let mut shown = String::from(text);
-    let mut colors = vec![ColorSpan {
-        bytes: 0..shown.len(),
-        color: dim,
-        face: Face::Regular,
-    }];
-    if let Some(badge) = marker.and_then(badge_text) {
-        shown.push_str(BADGE_GAP);
-        let start = shown.len();
-        shown.push_str(badge);
-        colors.push(ColorSpan {
-            bytes: start..shown.len(),
-            color: frame.theme.background,
-            face: Face::Regular,
-        });
-    }
-    lines.push_colored(line, RopeSlice::from(shown.as_str()), colors);
-}
-
-/// A log line's colors: refs dark on their badges, the author, date and
-/// hash columns dim.
-fn log_colors(line: RopeSlice<'_>, info: Option<&LineInfo>, frame: &Frame<'_>) -> Vec<ColorSpan> {
-    let Some(info) = info else {
-        return Vec::new();
-    };
-    let chars = line.len_chars();
-    let byte = |char: usize| line.char_to_byte(char.min(chars));
-    let mut colors: Vec<ColorSpan> = info
-        .refs
-        .iter()
-        .filter(|(range, _)| range.end <= chars)
-        .map(|(range, _)| ColorSpan {
-            bytes: byte(range.start)..byte(range.end),
-            color: frame.theme.background,
-            face: Face::Regular,
-        })
-        .collect();
-    if let Some(right) = info.right.filter(|&right| right < chars) {
-        colors.push(ColorSpan {
-            bytes: byte(right)..line.len_bytes(),
-            color: frame.theme.status_inactive_foreground,
-            face: Face::Regular,
-        });
-    }
-    colors
 }
 
 fn text_of(editor: &Editor, view: ViewId) -> Option<RopeSlice<'_>> {
@@ -1211,115 +1038,6 @@ impl<'a> Rows<'a> {
             );
             for rect in crate::code_block::rule(&found.blocks, cursor, &place) {
                 push_clipped(&mut layer.under, rect, frame.theme.code_block_scope, clip);
-            }
-        }
-    }
-
-    /// The inline changes on the drawn lines against the view's base: the
-    /// lines of added and changed hunks on the new lines' background
-    /// across the pane, their changed words marked.
-    fn changes(&self, view: &View, document: &Document, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
-        let Some(base) = view.changes_base() else {
-            return;
-        };
-        let Some(changes) = document.git_changes() else {
-            return;
-        };
-        for hunk in changes.shown_in(base, self.lines.clone()) {
-            let staged = hunk.stage == Stage::Staged;
-            let line_color = frame.theme.diff_mark(DiffMark::New, staged);
-            let word_color = frame.theme.diff_mark(DiffMark::NewWord, staged);
-            let from = hunk.current.start.max(self.lines.start);
-            let to = hunk.current.end.min(self.lines.end);
-            for line in from..to {
-                let Some(span) = self.table.get(line) else {
-                    continue;
-                };
-                let runs = hunk
-                    .words
-                    .as_ref()
-                    .and_then(|words| words.new.get(line - hunk.current.start));
-                for row in self.rows_of(line) {
-                    let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
-                    push_clipped(quads, rect, line_color, self.clip);
-                    for run in runs.into_iter().flatten() {
-                        let run = (span.start + run.start, span.start + run.end);
-                        let a = run.0.clamp(row.start, row.content_end);
-                        let b = run.1.clamp(row.start, row.content_end);
-                        if a < b {
-                            let (x1, x2) = row.span_x(run, (a, b));
-                            self.span(&row, x1, x2, word_color, quads);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// The merge conflicts on the drawn lines: each side's lines on its
-    /// background across the pane, a badge under the side's name after
-    /// each marker that opens one.
-    fn conflicts(
-        &self,
-        editor: &Editor,
-        document: DocumentId,
-        frame: &Frame<'_>,
-        layer: &mut Layer,
-    ) {
-        let theme = frame.theme;
-        for conflict in conflicts_in(editor.git_conflicts(document), self.lines.clone()) {
-            let sides = [
-                (Some(&conflict.ours), theme.conflict_ours_background),
-                (conflict.base.as_ref(), theme.conflict_base_background),
-                (Some(&conflict.theirs), theme.conflict_theirs_background),
-            ];
-            for (lines, color) in sides {
-                for line in lines.into_iter().flat_map(Clone::clone) {
-                    for row in self.rows_of(line) {
-                        let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
-                        push_clipped(&mut layer.under, rect, color, self.clip);
-                    }
-                }
-            }
-            for (line, marker) in conflict.markers() {
-                let last = self.rows_of(line).into_iter().find(|row| row.last);
-                let (Some(badge), Some(row)) = (badge_text(marker), last) else {
-                    continue;
-                };
-                let start = row.content_end + BADGE_GAP.len();
-                let end = start + badge.len();
-                layer.shapes.push(graph::badge(
-                    self.origin.0 + row.x(start),
-                    self.origin.0 + row.x(end),
-                    row.y,
-                    self.line_height,
-                    theme.conflict,
-                ));
-            }
-        }
-    }
-
-    /// A badge under each ref of the git log's first `whole` drawn
-    /// lines.
-    fn log_badges(&self, log: LogView<'_>, whole: usize, frame: &Frame<'_>, layer: &mut Layer) {
-        let shown = self.lines.clone();
-        for line in shown.start..shown.end.min(shown.start + whole) {
-            let first = self.rows_of(line).into_iter().next();
-            let (Some(row), Some(info)) = (first, log.info(line)) else {
-                continue;
-            };
-            for (range, kind) in &info.refs {
-                let (a, b) = (row.start + range.start, row.start + range.end);
-                if b > row.content_end {
-                    continue;
-                }
-                layer.shapes.push(graph::badge(
-                    self.origin.0 + row.x(a),
-                    self.origin.0 + row.x(b),
-                    row.y,
-                    frame.line_height,
-                    graph::badge_color(frame.theme, *kind),
-                ));
             }
         }
     }

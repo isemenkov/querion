@@ -1,5 +1,6 @@
 ---
 source: crates/querion-ui/tests/scene.rs
+assertion_line: 1356
 expression: always.snapshot(true)
 ---
 view top 0
@@ -12,18 +13,18 @@ layer 0
     0 "a.rs"
 layer 1
   base #1e1f22ff
-  base 70.80 28.00 329.20 20.00 #26282eff
-  under 0.00 24.00 70.80 128.00 #1e1f22ff
-  under 0.00 28.00 70.80 20.00 #26282eff
-  under 70.80 28.00 8.40 20.00 #5a5d63ff
+  base 58.40 28.00 341.60 20.00 #26282eff
+  under 0.00 24.00 58.40 128.00 #1e1f22ff
+  under 0.00 28.00 58.40 20.00 #26282eff
+  under 58.40 28.00 8.40 20.00 #5a5d63ff
   under 0.00 152.00 400.00 24.00 #2b2d30ff
-  text 2..3 at 24.80 28.00 clip 0.00 24.00 70.80 128.00 #a1a3abff
+  text 2..3 at 24.80 28.00 clip 0.00 24.00 58.40 128.00 #a1a3abff
     0 "  1"
-  text 3..6 at 24.80 48.00 clip 0.00 24.00 70.80 128.00 #4b5059ff
+  text 3..6 at 24.80 48.00 clip 0.00 24.00 58.40 128.00 #4b5059ff
     1 "  2"
     2 "  3"
     3 "  4"
-  text 6..10 at 70.80 28.00 clip 70.80 24.00 329.20 128.00 #bcbec4ff
+  text 6..10 at 58.40 28.00 clip 58.40 24.00 341.60 128.00 #bcbec4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"

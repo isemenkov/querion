@@ -8,19 +8,14 @@ use querion_syntax::{Grammar, Syntax, Tree, input_edits};
 use crate::breadcrumbs::SymbolCache;
 use crate::code_block::Edges;
 use crate::colors::ColorState;
-
 use crate::diagnostic::{self, Diagnostic};
-use crate::git::GitState;
 use crate::indent::IndentUnit;
 use crate::inlays::Inlays;
 use crate::line_spans::LineSpans;
-use crate::popup::ServerFeatures;
-use crate::server_messages::ServerStatus;
-use crate::sync::{self, Synced};
 use crate::words::WordState;
 
 /// Documents larger than this many bytes get no whole-file features
-/// (highlighting, LSP).
+/// (highlighting, symbols).
 pub const WHOLE_FILE_LIMIT: usize = 256 * 1024 * 1024;
 
 const SCRATCH: &str = "[scratch]";
@@ -84,10 +79,8 @@ pub enum ReadOnly {
     InvalidUtf8,
     /// The file has a NUL byte near its start.
     Binary,
-    /// Querion made the text, such as the git log; it has no file.
+    /// Querion made the text, such as a cell's value; it has no file.
     Generated,
-    /// The text is the file's hex dump.
-    Hex,
 }
 
 impl ReadOnly {
@@ -97,7 +90,6 @@ impl ReadOnly {
             Self::InvalidUtf8 => "invalid UTF-8",
             Self::Binary => "binary",
             Self::Generated => "generated",
-            Self::Hex => "hex view",
         }
     }
 }
@@ -144,14 +136,6 @@ pub struct Document {
     pub(crate) block_edges: RefCell<Edges>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
-    /// The language whose server was asked for, and the path it was
-    /// asked for with.
-    pub(crate) server: Option<(String, PathBuf)>,
-    pub(crate) synced: Option<Synced>,
-    /// What the server answers, once it runs.
-    pub(crate) features: Option<ServerFeatures>,
-    /// Its language servers, in priority order, once they are known.
-    pub(crate) server_states: Vec<ServerStatus>,
     /// Sorted by start.
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// The editor's diagnostics counter when they were set last.
@@ -161,15 +145,11 @@ pub struct Document {
     /// The selection and top line of the view that showed the document
     /// last, kept through edits since, for the next view to show it.
     pub(crate) left: Option<(Selection, usize)>,
-    pub(crate) git: GitState,
     /// The words the completion menu offers from the document.
     pub(crate) words: WordState,
-    /// The name of a document Querion made, such as `git log`; it is kept
-    /// out of sessions, recovery and saves.
+    /// The name of a document Querion made, such as a cell's value; it is
+    /// kept out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
-    /// The file of a commit a generated document shows; its git base is
-    /// the parent's version, which no refresh replaces.
-    pub(crate) commit_file: Option<crate::git_commit_files::CommitAt>,
     pub(crate) inlays: Inlays,
     pub(crate) colors: ColorState,
     /// The symbols the breadcrumbs show, moved with every edit.
@@ -198,18 +178,12 @@ impl Document {
             line_spans: RefCell::default(),
             block_edges: RefCell::default(),
             parse_asked: None,
-            server: None,
-            synced: None,
-            features: None,
-            server_states: Vec::new(),
             diagnostics: Vec::new(),
             diagnostics_stamp: 0,
             language: None,
             left: None,
-            git: GitState::default(),
             words: WordState::default(),
             generated: None,
-            commit_file: None,
             inlays: Inlays::default(),
             colors: ColorState::default(),
             symbols: SymbolCache::default(),
@@ -333,8 +307,8 @@ impl Document {
         }
     }
 
-    /// The diagnostics a language server gave last, moved with every
-    /// edit since, sorted by start.
+    /// The diagnostics given last, moved with every edit since, sorted
+    /// by start.
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
@@ -347,27 +321,15 @@ impl Document {
         self.language.as_deref()
     }
 
-    /// Whether the document's language names a server, which was asked
-    /// for; true before it runs and after it stopped.
-    #[must_use]
-    pub const fn has_language_server(&self) -> bool {
-        self.server.is_some()
-    }
-
-    /// The text before an edit, for `edited`; `None` without syntax,
-    /// git changes and kept block edges and not synced.
+    /// The text before an edit, for `edited`; `None` without syntax and
+    /// kept block edges.
     pub(crate) fn before_edit(&self) -> Option<Rope> {
-        (self.syntax.is_some()
-            || self.synced.is_some()
-            || self.git.changes.is_some()
-            || self.block_edges.borrow().holds())
-        .then(|| self.rope.clone())
+        (self.syntax.is_some() || self.block_edges.borrow().holds()).then(|| self.rope.clone())
     }
 
     /// After `changes` turned `before` into the text, before the version
     /// is raised: moves the tree, the highlights, the block edges, the
-    /// diagnostics, the inlays, the symbols and the git changes, and
-    /// queues the changes for the server.
+    /// diagnostics, the inlays and the symbols.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         if self.sql_marks.edited(changes) {
@@ -381,9 +343,6 @@ impl Document {
         let Some(before) = before else {
             return;
         };
-        if let Some(git) = &mut self.git.changes {
-            git.map(changes, &before, &self.rope);
-        }
         let tree = self
             .syntax
             .as_ref()
@@ -402,11 +361,6 @@ impl Document {
             self.version,
             tree,
         );
-        if let Some(synced) = &mut self.synced {
-            synced
-                .pending
-                .extend(sync::text_changes(changes, &before, synced.encoding));
-        }
     }
 
     /// Whether the text differs from the revision last opened, saved or
@@ -480,15 +434,15 @@ mod tests {
     #[test]
     fn syntax_needs_whole_file_features() {
         let mut doc = Document::new(Rope::new(), None);
-        doc.set_grammar(Some(Grammar::Rust));
-        assert_eq!(doc.syntax().map(Syntax::grammar), Some(Grammar::Rust));
+        doc.set_grammar(Some(Grammar::Sql));
+        assert_eq!(doc.syntax().map(Syntax::grammar), Some(Grammar::Sql));
         doc.parse_asked = Some(0);
-        doc.set_grammar(Some(Grammar::Rust));
+        doc.set_grammar(Some(Grammar::Sql));
         assert_eq!(doc.parse_asked, Some(0));
         doc.set_grammar(Some(Grammar::Json));
         assert_eq!(doc.parse_asked, None);
         doc.whole_file = false;
-        doc.set_grammar(Some(Grammar::Rust));
+        doc.set_grammar(Some(Grammar::Sql));
         assert!(doc.syntax().is_none());
         assert!(doc.before_edit().is_none());
     }
@@ -501,7 +455,6 @@ mod tests {
         assert_eq!(Encoding::Utf8Bom.name(), "UTF-8 BOM");
         assert_eq!(ReadOnly::InvalidUtf8.reason(), "invalid UTF-8");
         assert_eq!(ReadOnly::Binary.reason(), "binary");
-        assert_eq!(ReadOnly::Hex.reason(), "hex view");
     }
 
     #[test]

@@ -1,10 +1,8 @@
 //! File operations of the explorer: create, rename, copy,
 //! move and trash files and directories. The binary carries out a batch
-//! with `Request::FileOp`; here are the name rules, the batch's way
-//! through language server edits and the question before a delete, and
-//! the open documents following their files.
+//! with `Request::FileOp`; here are the name rules, the question
+//! before a delete, and the open documents following their files.
 
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,7 +11,6 @@ use crate::editor::Editor;
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::{Place, Request};
 use crate::window::WindowId;
-use crate::workspace_edit::WorkspaceEdit;
 
 /// The most bytes one name may have.
 pub const NAME_MAX: usize = 255;
@@ -285,10 +282,6 @@ fn name_of(path: &Path) -> String {
 enum Stage {
     /// Directory targets of a `:` command are being looked up.
     Resolving,
-    /// The language servers are asked about the renames.
-    Servers,
-    /// Their edits are applied one after another.
-    Edits(VecDeque<WorkspaceEdit>),
     Running,
 }
 
@@ -307,8 +300,6 @@ pub(crate) struct Batch {
     /// A target of a `:` command that is a directory takes the source's
     /// name inside it.
     into_dirs: bool,
-    /// Files the servers' edits changed.
-    updated: usize,
 }
 
 /// A batch waiting for the answer to its question.
@@ -360,7 +351,7 @@ pub(crate) struct Plan {
 }
 
 impl Editor {
-    /// Whether a batch runs or waits for servers.
+    /// Whether a batch runs or waits for its targets to be looked up.
     #[must_use]
     pub fn file_ops_running(&self) -> bool {
         self.file_ops.running.is_some()
@@ -382,8 +373,6 @@ impl Editor {
             .and_then(|explorer| explorer.question())
     }
 
-    /// Starts a batch: its directory targets looked up, then the servers
-    /// asked about renames, then the operations. One batch at a time.
     /// The window the running batch was started in, while it is open.
     fn file_ops_window(&self) -> WindowId {
         self.file_ops
@@ -392,6 +381,8 @@ impl Editor {
             .unwrap_or(self.window.id)
     }
 
+    /// Starts a batch: its directory targets looked up, then the
+    /// operations. One batch at a time.
     pub(crate) fn start_file_ops(&mut self, plan: Plan) {
         if plan.ops.is_empty() {
             return;
@@ -414,7 +405,6 @@ impl Editor {
             select: plan.select,
             open: plan.open,
             into_dirs: plan.into_dirs,
-            updated: 0,
         };
         let resolve = batch.into_dirs.then(|| Request::ResolveFileOps {
             op: batch.id,
@@ -423,7 +413,7 @@ impl Editor {
         self.file_ops.running = Some(batch);
         match resolve {
             Some(request) => self.requests.push(request),
-            None => self.ask_servers(),
+            None => self.send_file_ops(),
         }
     }
 
@@ -449,68 +439,7 @@ impl Editor {
             self.set_message(refused);
             return;
         }
-        self.ask_servers();
-    }
-
-    fn ask_servers(&mut self) {
-        let Some(batch) = &mut self.file_ops.running else {
-            return;
-        };
-        let files: Vec<(PathBuf, PathBuf)> = batch
-            .ops
-            .iter()
-            .filter_map(FileOp::moved)
-            .map(|(from, to)| (from.to_path_buf(), to.to_path_buf()))
-            .collect();
-        if files.is_empty() {
-            self.send_file_ops();
-            return;
-        }
-        batch.stage = Stage::Servers;
-        let op = batch.id;
-        self.requests.push(Request::WillRenameFiles { op, files });
-    }
-
-    /// The servers' edits for the renames of batch `op`, applied before
-    /// the files move; empty when no server answered in time.
-    pub fn will_rename_result(&mut self, op: u64, edits: Vec<WorkspaceEdit>) {
-        let id = self.file_ops_window();
-        self.in_window(id, |editor| editor.will_rename_result_here(op, edits));
-    }
-
-    fn will_rename_result_here(&mut self, op: u64, edits: Vec<WorkspaceEdit>) {
-        let Some(batch) = self
-            .file_ops
-            .running
-            .as_mut()
-            .filter(|batch| batch.id == op && matches!(batch.stage, Stage::Servers))
-        else {
-            return;
-        };
-        batch.stage = Stage::Edits(edits.into());
-        self.next_file_edit();
-    }
-
-    fn next_file_edit(&mut self) {
-        let Some(batch) = &mut self.file_ops.running else {
-            return;
-        };
-        let Stage::Edits(edits) = &mut batch.stage else {
-            return;
-        };
-        match edits.pop_front() {
-            Some(edit) => self.begin_file_edit(edit),
-            None => self.send_file_ops(),
-        }
-    }
-
-    /// A server edit of the batch was applied, changing `files`, or
-    /// refused; the next one starts.
-    pub(crate) fn file_edit_done(&mut self, files: usize) {
-        if let Some(batch) = &mut self.file_ops.running {
-            batch.updated += files;
-        }
-        self.next_file_edit();
+        self.send_file_ops();
     }
 
     fn send_file_ops(&mut self) {
@@ -570,7 +499,6 @@ impl Editor {
                     Batch {
                         ops,
                         stage: Stage::Resolving,
-                        updated: 0,
                         ..batch
                     },
                     question,
@@ -595,10 +523,7 @@ impl Editor {
         let here = self.window.id;
         for id in self.windows() {
             if id != here {
-                self.in_window(id, |editor| {
-                    editor.refresh_explorer_here();
-                    editor.refresh_explorer_git_here();
-                });
+                self.in_window(id, Self::refresh_explorer_here);
             }
         }
         let select = batch
@@ -614,14 +539,12 @@ impl Editor {
         }
         explorer.clear_marks_of(outcome.done.iter().filter_map(FileOp::source));
         let request = explorer.relist_on(select);
-        let git = explorer.read_git();
         self.requests.push(request);
-        self.requests.push(git);
         self.forget_previews();
     }
 
     /// Every document at `from` or below it takes its path under `to`,
-    /// with its language, server, jumps and marks; spots of closed
+    /// with its language, jumps and marks; spots of closed
     /// documents there follow too.
     pub(crate) fn files_moved(&mut self, from: &Path, to: &Path) -> Vec<(DocumentId, PathBuf)> {
         let moved: Vec<(DocumentId, PathBuf)> = self
@@ -711,7 +634,6 @@ impl Editor {
                 select,
                 open: None,
                 into_dirs: false,
-                updated: 0,
             },
             question,
         );
@@ -895,10 +817,6 @@ fn outcome_message(
     if !batch.notes.is_empty() && outcome.failed.is_none() {
         message.push_str(", ");
         message.push_str(&batch.notes.join(", "));
-    }
-    if batch.updated > 0 && done > 0 {
-        let files = if batch.updated == 1 { "file" } else { "files" };
-        let _ = write!(message, ", {} {files} updated", batch.updated);
     }
     if !outcome.skipped.is_empty() {
         let names: Vec<String> = outcome.skipped.iter().map(|path| name_of(path)).collect();

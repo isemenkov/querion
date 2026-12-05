@@ -11,7 +11,6 @@ use querion_editor::{
     DocumentId, Editor, FileText, Invocation, KeyPress, Mode, Place, PromptKind, Request,
     RollbackThen,
 };
-use querion_remote::Target;
 
 const CONNECTIONS: &str = "[connections.shop]\n\
      engine = \"postgres\"\n\
@@ -699,26 +698,4 @@ fn a_read_only_connection_says_so() {
     );
     run(&mut editor, "database_commit");
     assert_eq!(editor.message(), Some("ro is read-only"));
-}
-
-#[test]
-fn a_remote_console_is_a_scratch_bound_to_its_connection() {
-    let mut editor = editor();
-    let target = Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    editor.set_remote(Some(&target));
-    run(&mut editor, "database_console");
-    pick(&mut editor, "shop");
-    assert_eq!(
-        connects(&editor.take_requests()),
-        [(SESSION, "shop".to_owned())]
-    );
-    let document = editor.focused_view().document();
-    let doc = editor
-        .document(document)
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(doc.path(), None);
-    assert_eq!(
-        editor.database_status(document),
-        Some(("connecting to shop…".to_owned(), false))
-    );
 }

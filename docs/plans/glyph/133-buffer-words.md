@@ -12,7 +12,7 @@ Roadmap row: [docs/roadmap.md](../../roadmap.md#change-requests).
 Builds on the completion of change
 [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)
 ([editing-model.md](../../architecture/editing-model.md#popups),
-[lsp.md](../../architecture/lsp.md)) and the worker model of
+[lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md)) and the worker model of
 [concurrency.md](../../architecture/concurrency.md).
 
 ## Scope recap

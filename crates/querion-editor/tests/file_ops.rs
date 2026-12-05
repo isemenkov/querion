@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use querion_core::position::{Encoding, LineCol};
-use querion_editor::workspace_edit::{FileEdit, LspEdit, WorkspaceEdit};
 use querion_editor::{
     Document, Editor, ExplorerMode, FileOp, FileOpFailure, FileOpsOutcome, Prompt, PromptKind,
     Request,
@@ -24,9 +22,7 @@ fn asked(editor: &mut Editor) -> Vec<Request> {
         .filter(|request| {
             matches!(
                 request,
-                Request::FileOp { .. }
-                    | Request::ResolveFileOps { .. }
-                    | Request::WillRenameFiles { .. }
+                Request::FileOp { .. } | Request::ResolveFileOps { .. }
             )
         })
         .collect()
@@ -39,16 +35,6 @@ fn batch(editor: &mut Editor) -> (u64, Vec<FileOp>) {
         panic!("{requests:?}");
     };
     (*op, ops.clone())
-}
-
-/// The renames asked about, answered with `edits`, then the batch.
-fn renamed(editor: &mut Editor, edits: Vec<WorkspaceEdit>) -> (u64, Vec<FileOp>) {
-    let requests = asked(editor);
-    let [Request::WillRenameFiles { op, .. }] = requests.as_slice() else {
-        panic!("{requests:?}");
-    };
-    editor.will_rename_result(*op, edits);
-    batch(editor)
 }
 
 fn all_done(editor: &mut Editor, op: u64, ops: Vec<FileOp>) {
@@ -88,12 +74,6 @@ fn a_makes_a_new_file_under_the_selection() {
     all_done(&mut editor, op, ops);
     assert_eq!(message(&editor), Some("created new.rs"));
     let requests = editor.take_requests();
-    assert!(
-        requests
-            .iter()
-            .any(|request| matches!(request, Request::ExplorerGitStatus { .. })),
-        "{requests:?}"
-    );
     let listed = requests.iter().find_map(|request| match request {
         Request::ListDir {
             explorer,
@@ -172,7 +152,7 @@ fn r_renames_with_the_caret_before_the_extension() {
         .map(|edit| (edit.text.to_owned(), edit.cursor));
     assert_eq!(edit, Some(("lib.rs".to_owned(), 3)));
     keys(&mut editor, "_ x ret");
-    let (_, ops) = renamed(&mut editor, Vec::new());
+    let (_, ops) = batch(&mut editor);
     assert_eq!(
         ops,
         [FileOp::Rename {
@@ -194,7 +174,7 @@ fn shift_r_puts_the_caret_at_the_end_and_the_same_name_does_nothing() {
     assert_eq!(asked(&mut editor), []);
     assert_eq!(explorer(&editor).mode(), ExplorerMode::Rows);
     keys(&mut editor, "R C-u s u b / l i b . r s ret");
-    let (_, ops) = renamed(&mut editor, Vec::new());
+    let (_, ops) = batch(&mut editor);
     assert_eq!(
         ops,
         [FileOp::Move {
@@ -211,7 +191,7 @@ fn a_renamed_open_document_keeps_its_text_and_unsaved_changes() {
     keys(&mut editor, "i X esc");
     open_at(&mut editor, &["a.rs"]);
     keys(&mut editor, "R C-u b . t o m l ret");
-    let (op, ops) = renamed(&mut editor, Vec::new());
+    let (op, ops) = batch(&mut editor);
     all_done(&mut editor, op, ops);
     let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(document.path(), Some(path("/w/b.toml").as_path()));
@@ -249,7 +229,7 @@ fn a_moved_directory_takes_every_document_below_and_closed_spots() {
                 to: path("/w/lib"),
             }],
         );
-        renamed(&mut on, Vec::new());
+        batch(&mut on);
         let followed = on.file_ops_done(op, outcome);
         let path_of = |id| {
             on.document(id)
@@ -442,34 +422,6 @@ fn a_alt_marks_every_row_and_again_none() {
 }
 
 #[test]
-fn server_edits_land_before_the_move_and_are_counted() {
-    let mut editor = on();
-    let lib = open(&mut editor, "/w/lib.rs", "mod a;\n");
-    open_at(&mut editor, &["a.rs", "lib.rs"]);
-    keys(&mut editor, "R C-u b . r s ret");
-    let edit = WorkspaceEdit {
-        token: None,
-        encoding: Encoding::Utf8,
-        files: vec![FileEdit {
-            path: path("/w/lib.rs"),
-            edits: vec![LspEdit {
-                start: LineCol::new(0, 4),
-                end: LineCol::new(0, 5),
-                text: "b".to_owned(),
-            }],
-        }],
-    };
-    let (op, ops) = renamed(&mut editor, vec![edit]);
-    let text = editor.document(lib).map(|doc| doc.text().to_string());
-    assert_eq!(text.ok().as_deref(), Some("mod b;\n"));
-    all_done(&mut editor, op, ops);
-    assert_eq!(
-        message(&editor),
-        Some("renamed a.rs to b.rs, 1 file updated")
-    );
-}
-
-#[test]
 fn one_batch_runs_at_a_time() {
     let mut editor = on();
     open_at(&mut editor, &["a.rs"]);
@@ -487,7 +439,7 @@ fn a_failed_batch_says_what_was_done() {
     keys(&mut editor, "j space space space x g g l");
     answer(&mut editor, &[]);
     keys(&mut editor, "p");
-    let (op, ops) = renamed(&mut editor, Vec::new());
+    let (op, ops) = batch(&mut editor);
     editor.file_ops_done(
         op,
         FileOpsOutcome {

@@ -95,7 +95,6 @@ fn a_diagnostic_points_past_the_inlays_before_it() {
         message: "unused".to_owned(),
         source: None,
         code: None,
-        docs: None,
         server: 0,
     };
     assert_eq!(editor.set_diagnostics(doc, vec![item]), Ok(()));

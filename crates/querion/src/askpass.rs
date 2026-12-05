@@ -1,5 +1,5 @@
-//! Querion as git's and ssh's askpass program: the helper mode a sync's
-//! git starts, and the socket the running Querion answers it on.
+//! Querion as ssh's askpass program: the helper mode ssh starts, and
+//! the socket the running Querion answers it on.
 //!
 //! The helper connects to the socket named by `QUERION_ASKPASS`, writes
 //! the prompt and closes its write side; the answer comes back as one
@@ -105,7 +105,7 @@ pub(crate) fn socket_dir(runtime: Option<&OsStr>, uid: Uid) -> io::Result<PathBu
     Ok(dir)
 }
 
-/// The listening socket of one sync job; dropped, it stops and its file
+/// The listening socket of one ssh attempt; dropped, it stops and its file
 /// is removed.
 #[derive(Debug)]
 pub(crate) struct Server {

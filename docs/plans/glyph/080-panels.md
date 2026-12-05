@@ -18,7 +18,7 @@ tab bar, hit testing, theme),
 [editing-model.md](../../architecture/editing-model.md) (splits and
 directional focus, keymap and dispatch, pickers and `Target`, jumps and
 marks mapped through edits, sessions, mouse),
-[lsp.md](../../architecture/lsp.md) (diagnostics per document),
+[lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md) (diagnostics per document),
 [config.md](../../architecture/config.md) and change
 [039](039-splits.md). Settles the "Panels" and "dock" open items of
 change [055](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/055-phase-5-git.md).

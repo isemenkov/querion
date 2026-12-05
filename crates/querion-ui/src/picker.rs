@@ -9,20 +9,20 @@ use querion_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
 use querion_editor::picker::{Align, GAP, layout, unknown_column};
 use querion_editor::symbols::kind_capture;
 use querion_editor::{
-    Cell, CellChar, CellStyle, ChangeGroup, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode,
-    Guide, Item, Picker as Open, PreviewBody, PreviewPane, diff_line,
+    Cell, CellChar, CellStyle, Column, Cut, Editor, Explorer, ExplorerMode, Guide, Item,
+    Picker as Open, PreviewBody, PreviewPane,
 };
 use querion_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
-use crate::graph::faded;
 use crate::guides::{Cells, Pen};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::rounded::{Corners, RoundedBox, inset};
 use crate::spinner;
+use crate::theme::faded;
 
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
@@ -47,10 +47,6 @@ const STRIKE: f32 = 1.0;
 const STRIKE_AT: f32 = 0.55;
 /// The alpha of a context row's guides.
 const CONTEXT_GUIDE: f32 = 0.5;
-/// A group header's band: its corner radius and how far it sits in from
-/// each side of its row.
-const BAND_RADIUS: f32 = 4.0;
-const BAND_INSET: f32 = 1.0;
 
 /// What the box shows: the open picker, or else the open explorer.
 #[derive(Debug, Clone, Copy)]
@@ -350,10 +346,7 @@ impl Picker {
                 let unknown = outline
                     .and_then(|outline| outline.unknown_kind())
                     .map_or_else(String::new, |tag| format!("no kind {tag} · "));
-                let source = outline
-                    .and_then(querion_editor::symbols::Outline::source)
-                    .map_or_else(String::new, |source| format!(" · {}", source.name()));
-                let ranked = outline.is_none() && !picker.kind().is_live();
+                let ranked = outline.is_none();
                 let column = ranked
                     .then(|| unknown_column(picker.query(), picker.kind().columns()))
                     .flatten()
@@ -362,7 +355,7 @@ impl Picker {
                     || format!("{}/{}", picker.matched(), picker.total()),
                     str::to_owned,
                 );
-                format!("{unknown}{column}{marked}{count}{source}")
+                format!("{unknown}{column}{marked}{count}")
             }
             Shown::Explorer(explorer) => {
                 let deep = if explorer.deep() { "deep · " } else { "" };
@@ -398,38 +391,11 @@ impl Picker {
         let body = rows.saturating_sub(1);
         match &pane.body {
             PreviewBody::Text {
-                text,
-                top,
-                line,
-                diff,
-                ..
+                text, top, line, ..
             } => {
                 let text_slice = text.slice(..);
                 let end = top.saturating_add(body).min(text_slice.len_lines());
                 let numbers = number_cells(end);
-                if *diff {
-                    for n in *top..end {
-                        let start = text_slice.line_to_char(n);
-                        let len = line_content_len(text_slice, n)
-                            .unwrap_or_default()
-                            .min(cells);
-                        let slice = text_slice.slice(start..start + len);
-                        let color = match diff_line(text, *line, n) {
-                            DiffLine::Added => Some(frame.theme.diff_added),
-                            DiffLine::Deleted => Some(frame.theme.diff_deleted),
-                            DiffLine::Meta => Some(frame.theme.status_foreground),
-                            DiffLine::Context => None,
-                        };
-                        let colors = color.map(|color| ColorSpan {
-                            bytes: 0..slice.len_bytes(),
-                            color,
-                            face: Face::Regular,
-                        });
-                        lines.push_colored(*index, slice, colors);
-                        *index += 1;
-                    }
-                    return;
-                }
                 let spans = pane.body.highlights(*top..end);
                 let mut next = 0;
                 for n in *top..end {
@@ -672,9 +638,6 @@ impl Component for Picker {
         let shown = picker
             .shown_rows(geometry.rows, loading)
             .min(shaped.len() - 2 - offset);
-        if let Shown::Picker(open) = picker {
-            group_bands(open, shown, list_y, geometry.list, inner, frame, layer);
-        }
         if let Some(selected) = picker.selected()
             && let Some(n) = selected.checked_sub(picker.scroll())
             && n < shown
@@ -776,7 +739,6 @@ impl Component for Picker {
                 top,
                 line,
                 range,
-                diff: false,
                 ..
             } = &pane.body
             {
@@ -948,13 +910,10 @@ fn list_lines(
                 _ => d,
             };
             let (row, marked) = match shown {
-                Shown::Picker(picker) => {
-                    let n = picker.row_in_slot(d - picker.scroll());
-                    (
-                        picker.row(n),
-                        picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
-                    )
-                }
+                Shown::Picker(picker) => (
+                    picker.row(n),
+                    picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
+                ),
                 Shown::Explorer(explorer) => (
                     explorer.row(n),
                     explorer
@@ -980,8 +939,7 @@ fn drawn_rows(picker: &Open, rows: usize, room: usize, frame: &Frame<'_>) -> Vec
     let widths = layout(columns, picker.widths(), room, frame.options.icons);
     let mut out = Vec::new();
     for n in 0..rows {
-        let at = picker.row_in_slot(n);
-        let Some((item, indices)) = picker.row(at) else {
+        let Some((item, indices)) = picker.row(picker.scroll() + n) else {
             continue;
         };
         if !item
@@ -992,7 +950,7 @@ fn drawn_rows(picker: &Open, rows: usize, room: usize, frame: &Frame<'_>) -> Vec
             continue;
         }
         let marked = picker
-            .item_of(at)
+            .item_of(picker.scroll() + n)
             .is_some_and(|item| picker.is_marked(item));
         out.push((
             n,
@@ -1000,51 +958,6 @@ fn drawn_rows(picker: &Open, rows: usize, room: usize, frame: &Frame<'_>) -> Vec
         ));
     }
     out
-}
-
-/// The band of each git status group header among the `shown` rows from
-/// `list_y`, in `picker-group` and rounded, a little in from its row
-/// inside `inner`; a `separator` line over each one after the first row,
-/// and under the pinned header in the first row.
-#[allow(clippy::cast_precision_loss)]
-fn group_bands(
-    picker: &Open,
-    shown: usize,
-    list_y: f32,
-    list: Rect,
-    inner: Rect,
-    frame: &Frame<'_>,
-    layer: &mut Layer,
-) {
-    let left = list.x.max(inner.x);
-    let right = (list.x + list.width).min(inner.x + inner.width);
-    if right <= left {
-        return;
-    }
-    let pinned = picker.pinned_header().is_some();
-    for slot in 0..shown {
-        if !picker.is_group_header(picker.row_in_slot(slot)) {
-            continue;
-        }
-        let y = list_y + slot as f32 * frame.line_height;
-        let band = Rect::new(
-            left + BAND_INSET,
-            y + BAND_INSET,
-            (right - left - 2.0 * BAND_INSET).max(0.0),
-            (frame.line_height - 2.0 * BAND_INSET).max(0.0),
-        );
-        RoundedBox::new(band, BAND_RADIUS, Corners::ALL)
-            .fill(&mut layer.under, frame.theme.picker_group);
-        let line_y = match slot {
-            0 if pinned => Some(y + frame.line_height - SEPARATOR),
-            0 => None,
-            _ => Some(y),
-        };
-        if let Some(line_y) = line_y {
-            let line = Rect::new(left, line_y, right - left, SEPARATOR);
-            push_clipped(&mut layer.under, line, frame.theme.separator, inner);
-        }
-    }
 }
 
 /// The chars before the name in an edited row: the mark cells, the icon
@@ -1123,14 +1036,11 @@ fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
 
 fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     match style {
-        CellStyle::Normal | CellStyle::Struck | CellStyle::Remote | CellStyle::Guides { .. } => {
-            None
-        }
+        CellStyle::Normal | CellStyle::Struck | CellStyle::Guides { .. } => None,
         CellStyle::Dim
         | CellStyle::Fold { .. }
         | CellStyle::Folded
-        | CellStyle::Kind { dim: true, .. }
-        | CellStyle::Group { dim: true, .. } => Some(frame.theme.status_foreground),
+        | CellStyle::Kind { dim: true, .. } => Some(frame.theme.status_foreground),
         CellStyle::Kind { kind, dim: false } => kind_capture(kind)
             .and_then(|capture| frame.theme.syntax_style(capture))
             .and_then(|style| style.color),
@@ -1140,34 +1050,14 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::Hint => Some(frame.theme.hint),
         CellStyle::Mark => Some(frame.theme.mark),
         CellStyle::Dir => Some(frame.theme.explorer_dir),
-        CellStyle::Added => Some(frame.theme.diff_added),
-        CellStyle::Changed => Some(frame.theme.diff_changed),
-        CellStyle::Deleted => Some(frame.theme.diff_deleted),
-        CellStyle::Git(mark) => style_color(mark.name_style(), frame),
         CellStyle::File(icon) => Some(icon.color().map_or(frame.theme.explorer_dir, |color| {
             frame.theme.file_icon(color)
         })),
-        CellStyle::Group { group, dim: false } | CellStyle::GroupIcon(group) => {
-            Some(group_color(group, frame))
-        }
     }
 }
 
-/// A git status group's color: the diff color of what its changes do,
-/// the status text color for untracked files.
-const fn group_color(group: ChangeGroup, frame: &Frame<'_>) -> Rgba {
-    match group {
-        ChangeGroup::Conflicts => frame.theme.diff_deleted,
-        ChangeGroup::Staged => frame.theme.diff_added,
-        ChangeGroup::Changes => frame.theme.diff_changed,
-        ChangeGroup::Untracked => frame.theme.status_foreground,
-    }
-}
-
-/// A cell's text as drawn: a kind's tag, a fold marker, a folded mark,
-/// a git state's letter, a file's mark, a remote project's or a git
-/// status group's empty mark as its icon when `icons`, the rest of the
-/// text kept.
+/// A cell's text as drawn: a kind's tag, a fold marker, a folded mark or
+/// a file's mark as its icon when `icons`, the rest of the text kept.
 fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     let swap = |icon: Icon, skip: usize| {
         let rest: String = cell.text.chars().skip(skip).collect();
@@ -1176,10 +1066,7 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     match cell.style {
         CellStyle::Kind { kind, .. } if icons => swap(Icon::Symbol(kind), 2),
         CellStyle::Fold { open } if icons => swap(Icon::Fold { open }, 1),
-        CellStyle::Git(mark) if icons => swap(Icon::Git(mark), 1),
         CellStyle::File(icon) if icons => Cow::Borrowed(Icon::File(icon).show(true)),
-        CellStyle::Remote if icons => Cow::Borrowed(Icon::Remote.show(true)),
-        CellStyle::GroupIcon(group) if icons => Cow::Borrowed(Icon::Group(group).show(true)),
         CellStyle::Folded if icons => {
             Cow::Owned(cell.text.replace('…', &Icon::Folded.querion().to_string()))
         }
@@ -1231,8 +1118,7 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
                 .map_or(Extra::None, |&guide| Extra::Guide(guide, context)),
             _ => Extra::None,
         };
-        let matched = indices.iter().any(|at| at.cell == n && at.index == k)
-            || cell.hits.iter().any(|hit| hit.contains(&k));
+        let matched = indices.iter().any(|at| at.cell == n && at.index == k);
         let color = if matched {
             Some(frame.theme.picker_match)
         } else {
@@ -1245,10 +1131,7 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
 /// Whether an inline icon cell of `style` is drawn with a space after
 /// it when icons are on.
 const fn spaced_icon(style: CellStyle) -> bool {
-    matches!(
-        style,
-        CellStyle::File(_) | CellStyle::Remote | CellStyle::GroupIcon(_)
-    )
+    matches!(style, CellStyle::File(_))
 }
 
 /// A row as drawn: the mark cells, then each shown column's text cut and
@@ -1440,8 +1323,8 @@ mod tests {
         let frame = frame(&theme, true);
         let mut editor = Editor::with_builtin_commands();
         let doc = editor.open_document(
-            querion_core::Rope::from_str("fn main() {}\n"),
-            Some(std::path::PathBuf::from("/w/a.rs")),
+            querion_core::Rope::from_str("{}\n"),
+            Some(std::path::PathBuf::from("/w/a.json")),
         );
         assert!(editor.show_document(doc).is_ok());
         let invocation = querion_editor::Invocation {
@@ -1593,116 +1476,6 @@ mod tests {
         assert_eq!(row.struck, Vec::<Range<usize>>::new());
     }
 
-    #[test]
-    fn explorer_rows_draw_the_git_state_and_the_name_in_its_color() {
-        use querion_editor::GitMark;
-        let theme = Theme::default();
-        let cases = [
-            (GitMark::Changed, "M", '\u{eade}', theme.diff_changed),
-            (GitMark::Renamed, "R", '\u{eae0}', theme.diff_changed),
-            (GitMark::Added, "A", '\u{eadc}', theme.diff_added),
-            (GitMark::Untracked, "?", '\u{eadc}', theme.status_foreground),
-            (GitMark::Deleted, "D", '\u{eadf}', theme.diff_deleted),
-            (GitMark::Conflict, "U", '\u{ea6c}', theme.diff_deleted),
-        ];
-        for (mark, letter, querion, color) in cases {
-            let item = Item::new(
-                [
-                    Cell::icon(FileIcon::Folder),
-                    Cell::new("src", mark.name_style(), true),
-                    Cell::styled("", CellStyle::Dim),
-                    Cell::styled(letter, CellStyle::Git(mark)),
-                    Cell::styled("", CellStyle::Normal),
-                    Cell::styled("", CellStyle::Normal),
-                    Cell::styled("", CellStyle::Normal),
-                ],
-                Target::Path(std::path::PathBuf::from("/w/src")),
-            );
-            let mut lengths = Vec::new();
-            for (icons, last) in [(false, letter.chars().next()), (true, Some(querion))] {
-                let frame = frame(&theme, icons);
-                let widths = layout(&EXPLORER_COLUMNS, &[1, 3, 0, 1, 0, 0, 0], 20, icons);
-                let row = row_text(&item, &[], &widths, &EXPLORER_COLUMNS, false, false, &frame);
-                assert_eq!(row.text.chars().last(), last, "{mark:?}");
-                let color_at = |byte: usize| {
-                    row.spans
-                        .iter()
-                        .find(|span| span.bytes.contains(&byte))
-                        .map(|span| span.color)
-                };
-                let name = row.text.find("src").unwrap_or_default();
-                let mark_at = row.text.char_indices().last().map_or(0, |(at, _)| at);
-                assert_eq!(color_at(name), Some(color), "{mark:?}");
-                assert_eq!(color_at(mark_at), Some(color), "{mark:?}");
-                assert_eq!(color_at(0), Some(theme.explorer_dir), "{mark:?}");
-                lengths.push(row.text.chars().count());
-            }
-            assert_eq!(lengths[0], lengths[1], "{mark:?}");
-        }
-    }
-
-    #[test]
-    fn a_group_header_shows_its_icon_and_name_in_its_color_and_dims_as_context() {
-        use querion_editor::ChangeGroup;
-        let theme = Theme::default();
-        let columns = PickerKind::GitStatus {
-            root: std::path::PathBuf::from("/w"),
-        }
-        .columns();
-        let cases = [
-            (ChangeGroup::Conflicts, '\u{ea6c}', theme.diff_deleted),
-            (ChangeGroup::Staged, '\u{eab2}', theme.diff_added),
-            (ChangeGroup::Changes, '\u{ea73}', theme.diff_changed),
-            (ChangeGroup::Untracked, '\u{eb32}', theme.status_foreground),
-        ];
-        for (group, querion, color) in cases {
-            for dim in [false, true] {
-                let item = Item::new(
-                    [
-                        Cell::styled("", CellStyle::Dim),
-                        Cell::styled("▾ ", CellStyle::Fold { open: true }),
-                        Cell::styled("", CellStyle::GroupIcon(group)),
-                        Cell::styled(group.name(), CellStyle::Group { group, dim }),
-                        Cell::styled(" 2", CellStyle::Dim),
-                        Cell::styled("", CellStyle::Normal),
-                        Cell::styled("", CellStyle::Normal),
-                    ],
-                    Target::Change {
-                        group,
-                        path: std::path::PathBuf::from("/w"),
-                        dir: true,
-                    },
-                );
-                for icons in [false, true] {
-                    let frame = frame(&theme, icons);
-                    let widths = layout(columns, &[0, 2, 0, 0, 20, 0, 0], 40, icons);
-                    let row = row_text(&item, &[], &widths, columns, true, false, &frame);
-                    let color_at = |byte: usize| {
-                        row.spans
-                            .iter()
-                            .find(|span| span.bytes.contains(&byte))
-                            .map(|span| span.color)
-                    };
-                    let name = row.text.find(group.name()).unwrap_or_default();
-                    let wanted = if dim { theme.status_foreground } else { color };
-                    assert_eq!(color_at(name), Some(wanted), "{group:?} {dim} {icons}");
-                    let icon = row.text.find(querion);
-                    if icons {
-                        assert_eq!(icon.and_then(color_at), Some(color), "{group:?}");
-                        assert_eq!(
-                            row.text,
-                            format!("  \u{eab4} {querion} {} 2", group.name()),
-                            "{group:?}"
-                        );
-                    } else {
-                        assert_eq!(icon, None);
-                        assert_eq!(row.text, format!("  ▾ {} 2", group.name()));
-                    }
-                }
-            }
-        }
-    }
-
     fn explorer_row(icon: FileIcon, name: &str) -> Item {
         Item::new(
             [
@@ -1743,162 +1516,6 @@ mod tests {
         assert_eq!(plain[1].text, "   main.rs");
         theme.file_icons[FileColor::Rust.index()] = Rgba::rgb(1, 2, 3);
         assert_eq!(draw(&theme, true)[1].spans[0].color, Rgba::rgb(1, 2, 3));
-    }
-
-    #[test]
-    fn a_remote_project_row_starts_with_the_remote_icon() {
-        let theme = Theme::default();
-        let columns = PickerKind::Projects.columns();
-        let item = |icon: CellStyle, label: &str| {
-            Item::new(
-                [Cell::styled("", icon), Cell::matched(label)],
-                Target::Path(std::path::PathBuf::from("/")),
-            )
-        };
-        let remote = item(CellStyle::Remote, "ssh://box/srv");
-        let local = item(CellStyle::Normal, "/old");
-        let draw = |item: &Item, icons: bool| {
-            let frame = frame(&theme, icons);
-            let widths = layout(columns, &[0, 15], 40, icons);
-            row_text(item, &[], &widths, columns, false, false, &frame).text
-        };
-        assert_eq!(draw(&remote, true), "\u{eb3a} ssh://box/srv");
-        assert_eq!(draw(&remote, false), "ssh://box/srv");
-        assert_eq!(draw(&local, true), "/old");
-    }
-
-    #[test]
-    fn status_tree_rows_draw_the_icon_inline_and_the_letter_last() {
-        let theme = Theme::default();
-        let columns = PickerKind::GitStatus {
-            root: std::path::PathBuf::from("/w"),
-        }
-        .columns();
-        let target = Target::Path(std::path::PathBuf::from("/w/src"));
-        let folder = Item::new(
-            [
-                Cell::guides(vec![Guide::Middle], false),
-                Cell::styled("▾ ", CellStyle::Fold { open: true }),
-                Cell::styled("", CellStyle::File(FileIcon::Folder)),
-                Cell::styled("src", CellStyle::Dir),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("", CellStyle::Normal),
-            ],
-            target.clone(),
-        );
-        let file = Item::new(
-            [
-                Cell::guides(vec![Guide::Through, Guide::Last], false),
-                Cell::styled("  ", CellStyle::Normal),
-                Cell::styled("", CellStyle::File(FileIcon::Rust)),
-                Cell::styled("b.rs", CellStyle::Normal),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("old.rs", CellStyle::Dim),
-                Cell::styled("M", CellStyle::Changed),
-            ],
-            target,
-        );
-        let draw = |item: &Item, icons: bool| {
-            let frame = frame(&theme, icons);
-            let widths = layout(columns, &[0, 0, 0, 0, 12, 6, 1], 23, icons);
-            row_text(item, &[], &widths, columns, true, false, &frame)
-        };
-        let open = Icon::Fold { open: true }.querion();
-        assert_eq!(draw(&folder, true).text, format!("    {open} \u{ea83} src"));
-        assert_eq!(draw(&file, true).text, "        \u{e68b} b.rs  old.rs  M");
-        assert_eq!(draw(&folder, false).text, "    ▾ src");
-        assert_eq!(draw(&file, false).text, "        b.rs    old.rs  M");
-        let parts = |item: &Item| -> Vec<(usize, Guide)> {
-            draw(item, false)
-                .guides
-                .iter()
-                .map(|guide| (guide.at, guide.guide))
-                .collect()
-        };
-        assert_eq!(parts(&folder), [(2, Guide::Middle)]);
-        assert_eq!(parts(&file), [(2, Guide::Through), (4, Guide::Last)]);
-        let shown = draw(&file, true);
-        let color_at = |byte: usize| {
-            shown
-                .spans
-                .iter()
-                .find(|span| span.bytes.contains(&byte))
-                .map(|span| span.color)
-        };
-        let icon = shown.text.find('\u{e68b}').unwrap_or_default();
-        let letter = shown.text.rfind('M').unwrap_or_default();
-        assert_eq!(color_at(icon), Some(theme.file_icon(FileColor::Rust)));
-        assert_eq!(color_at(letter), Some(theme.diff_changed));
-        let folder = draw(&folder, true);
-        let at = folder.text.find('\u{ea83}').unwrap_or_default();
-        assert!(
-            folder
-                .spans
-                .iter()
-                .any(|span| span.bytes.contains(&at) && span.color == theme.explorer_dir)
-        );
-    }
-
-    #[test]
-    fn commit_tree_rows_draw_counts_dim_before_the_right_aligned_letter() {
-        let theme = Theme::default();
-        let columns = PickerKind::CommitFiles {
-            root: std::path::PathBuf::from("/w"),
-            id: querion_editor::ObjectId::parse(&"a".repeat(40)).unwrap_or_else(|| panic!()),
-            title: String::new(),
-        }
-        .columns();
-        let target = Target::CommitDir {
-            path: std::path::PathBuf::from("/w/src"),
-        };
-        let folder = Item::new(
-            [
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("▾ ", CellStyle::Fold { open: true }),
-                Cell::styled("", CellStyle::File(FileIcon::Folder)),
-                Cell::styled("src", CellStyle::Dir),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("+4 −2", CellStyle::Dim),
-                Cell::styled("", CellStyle::Normal),
-            ],
-            target.clone(),
-        );
-        let file = Item::new(
-            [
-                Cell::guides(vec![Guide::Last], false),
-                Cell::styled("  ", CellStyle::Normal),
-                Cell::styled("", CellStyle::File(FileIcon::Rust)),
-                Cell::styled("b.rs", CellStyle::Normal),
-                Cell::styled("", CellStyle::Normal),
-                Cell::styled("old.rs", CellStyle::Dim),
-                Cell::styled("+4 −2", CellStyle::Dim),
-                Cell::styled("R", CellStyle::Changed),
-            ],
-            target,
-        );
-        let frame = frame(&theme, false);
-        let widths = layout(columns, &[0, 0, 0, 0, 8, 6, 5, 1], 30, false);
-        let draw = |item: &Item| row_text(item, &[], &widths, columns, true, false, &frame);
-        assert_eq!(draw(&folder).text, "  ▾ src                 +4 −2");
-        let shown = draw(&file);
-        assert_eq!(shown.text, "      b.rs  old.rs      +4 −2  R");
-        let color_at = |byte: usize| {
-            shown
-                .spans
-                .iter()
-                .find(|span| span.bytes.contains(&byte))
-                .map(|span| span.color)
-        };
-        let counts = shown.text.find('+').unwrap_or_default();
-        let old = shown.text.find("old").unwrap_or_default();
-        assert_eq!(color_at(counts), color_at(old), "dim as the old path");
-        assert_ne!(
-            color_at(counts),
-            color_at(shown.text.find('b').unwrap_or_default())
-        );
-        assert_eq!(color_at(shown.text.len() - 1), Some(theme.diff_changed));
     }
 
     #[test]

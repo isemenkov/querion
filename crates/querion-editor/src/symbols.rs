@@ -1,12 +1,9 @@
-//! The symbol outline of the focused document and the search of the
-//! workspace's symbols. The outline's symbols come from the document's
-//! language server, or else from its Tree-sitter tree; they show as a
-//! tree with guides, folds and a kind filter, and the preview pane shows
-//! the selected symbol. The workspace search asks the server again for
-//! every query.
+//! The symbol outline of the focused document. Its symbols come from
+//! the document's Tree-sitter tree; they show as a tree with guides,
+//! folds and a kind filter, and the preview pane shows the selected
+//! symbol.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher};
@@ -19,11 +16,9 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::jump::{Spot, Where};
 use crate::mode::Mode;
-use crate::navigate::Location;
 use crate::picker::tree::{FOLDED, Folds, NAME_CELL, Node, Tree, haystack};
-use crate::picker::{Cell, CellChar, CellStyle, Item, Items, Picker, PickerId, PickerKind, Target};
+use crate::picker::{Cell, CellChar, CellStyle, Item, Picker, PickerId, PickerKind, Target};
 use crate::request::Request;
-use crate::server_messages::ServerFailure;
 
 /// The chars of a detail kept at most.
 pub const DETAIL_CHARS: usize = querion_syntax::DETAIL_CHARS;
@@ -33,41 +28,13 @@ pub const DETAIL_CHARS: usize = querion_syntax::DETAIL_CHARS;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolNode {
     pub name: String,
-    /// An LSP `SymbolKind`.
+    /// A `SymbolKind` number, as the language servers number them.
     pub kind: u32,
     pub detail: Option<String>,
     pub deprecated: bool,
     pub range: (usize, usize),
     pub selection: (usize, usize),
     pub children: Vec<SymbolNode>,
-}
-
-/// A workspace symbol and the place it is at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceSymbolRow {
-    pub name: String,
-    pub kind: u32,
-    pub deprecated: bool,
-    pub container: Option<String>,
-    pub location: Location,
-}
-
-/// What built an outline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SymbolSource {
-    Lsp,
-    Syntax,
-}
-
-impl SymbolSource {
-    /// As the picker's status row names it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Lsp => "lsp",
-            Self::Syntax => "syntax",
-        }
-    }
 }
 
 /// `SymbolKind` to its two-letter tag; `??` for an unknown kind.
@@ -175,7 +142,6 @@ pub struct Outline {
     pub(crate) version: u64,
     symbols: Vec<Symbol>,
     tree: Tree,
-    source: Option<SymbolSource>,
     /// The name paths of the folded symbols.
     folds: BTreeSet<Vec<String>>,
     unknown: Option<String>,
@@ -190,16 +156,9 @@ impl Outline {
             version: 0,
             symbols: Vec::new(),
             tree: Tree::default(),
-            source: None,
             folds,
             unknown: None,
         }
-    }
-
-    /// The source of the symbols shown; `None` while they are asked for.
-    #[must_use]
-    pub const fn source(&self) -> Option<SymbolSource> {
-        self.source
     }
 
     /// Every symbol, the ones folded away counted.
@@ -240,28 +199,15 @@ impl Outline {
 
     /// The symbols of `nodes` in their place, the folds kept by name
     /// path; `text` is the document's text they are in, at `version`.
-    pub fn set_symbols(
-        &mut self,
-        nodes: Vec<SymbolNode>,
-        source: SymbolSource,
-        text: RopeSlice<'_>,
-        version: u64,
-    ) {
+    pub fn set_symbols(&mut self, nodes: Vec<SymbolNode>, text: RopeSlice<'_>, version: u64) {
         let (symbols, tree) = flattened(nodes, text);
-        self.set_flat(symbols, tree, source, version);
+        self.set_flat(symbols, tree, version);
     }
 
     /// As `set_symbols`, the symbols flattened already.
-    pub(crate) fn set_flat(
-        &mut self,
-        symbols: Vec<Symbol>,
-        tree: Vec<Node>,
-        source: SymbolSource,
-        version: u64,
-    ) {
+    pub(crate) fn set_flat(&mut self, symbols: Vec<Symbol>, tree: Vec<Node>, version: u64) {
         self.symbols = symbols;
         self.tree.set_nodes(tree);
-        self.source = Some(source);
         self.version = version;
         if !self.folds.is_empty() {
             for n in 0..self.symbols.len() {
@@ -574,35 +520,18 @@ impl Query {
     }
 }
 
-/// The pause in typing before the workspace picker asks again.
-pub const WORKSPACE_PAUSE: Duration = Duration::from_millis(60);
-
 const NO_SYMBOLS: &str = "no symbols for this file";
 
-pub(crate) const BUILTIN: [Command; 2] = [
-    Command {
-        name: "symbol_picker",
-        doc: "Pick from the focused file's symbols, shown as its outline; the view shows the selected one.",
-        run: symbol_picker,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "workspace_symbol_picker",
-        doc: "Search the symbols of the workspace through the focused file's language server.",
-        run: workspace_symbol_picker,
-        scope: Scope::Text,
-    },
-];
+pub(crate) const BUILTIN: [Command; 1] = [Command {
+    name: "symbol_picker",
+    doc: "Pick from the focused file's symbols, shown as its outline; the view shows the selected one.",
+    run: symbol_picker,
+    scope: Scope::Text,
+}];
 
 #[allow(clippy::unnecessary_wraps)]
 fn symbol_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_outline(None, "", 0);
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn workspace_symbol_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().open_workspace_symbols("", 0);
     Ok(())
 }
 
@@ -613,22 +542,9 @@ struct OutlineAsk {
     picker: PickerId,
     document: DocumentId,
     version: u64,
-    source: SymbolSource,
 }
 
-/// The workspace picker's requests: the newest asked and the one shown,
-/// the query asked last and when the one typed since is due.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct WorkspaceAsk {
-    picker: PickerId,
-    document: DocumentId,
-    asked: u64,
-    shown: u64,
-    query: String,
-    due: Option<Instant>,
-}
-
-/// What the editor keeps for the symbol pickers.
+/// What the editor keeps for the symbol picker.
 #[derive(Debug, Default)]
 pub(crate) struct SymbolState {
     outline: Option<OutlineAsk>,
@@ -636,14 +552,12 @@ pub(crate) struct SymbolState {
     folds: BTreeMap<DocumentId, BTreeSet<Vec<String>>>,
     /// The name path to select once the symbols land.
     select: Option<Vec<String>>,
-    workspace: Option<WorkspaceAsk>,
 }
 
 impl Editor {
-    /// Opens the outline of the focused document and asks for its
-    /// symbols: of its language server when it lists them, else of its
-    /// tree. Symbols the document keeps for the breadcrumbs fill it at
-    /// once when they are of its text and from that source. `select` is
+    /// Opens the outline of the focused document and asks for the
+    /// symbols of its tree. Symbols the document keeps for the
+    /// breadcrumbs fill it at once when they are of its text. `select` is
     /// the name path to select once they land, else the innermost symbol
     /// holding the cursor.
     pub(crate) fn open_outline(&mut self, select: Option<Vec<String>>, query: &str, cursor: usize) {
@@ -651,16 +565,8 @@ impl Editor {
             return;
         }
         let document = self.focused_view().document();
-        let doc = self.focused_document();
-        let lsp = doc
-            .features
-            .as_ref()
-            .is_some_and(|features| features.document_symbols);
-        if !lsp && doc.syntax.is_none() {
-            let message = self
-                .no_server(document)
-                .unwrap_or_else(|| NO_SYMBOLS.to_owned());
-            self.set_message(message);
+        if self.focused_document().syntax.is_none() {
+            self.set_message(NO_SYMBOLS);
             return;
         }
         let folds = self
@@ -680,62 +586,47 @@ impl Editor {
             open.set_query(query, cursor);
         }
         self.pickers.symbols.select = select;
-        let source = if lsp {
-            SymbolSource::Lsp
-        } else {
-            SymbolSource::Syntax
-        };
         let doc = self.focused_document();
         let version = doc.version;
-        if let Some((symbols, tree)) = doc.symbols.fresh(source, version) {
+        if let Some((symbols, tree)) = doc.symbols.fresh(version) {
             self.pickers.symbols.outline = None;
-            self.fill_outline(picker, document, (symbols, tree), source, version);
+            self.fill_outline(picker, document, (symbols, tree), version);
             return;
         }
-        self.ask_outline(picker, document, lsp);
+        self.ask_outline(picker, document);
     }
 
-    fn ask_outline(&mut self, picker: PickerId, document: DocumentId, lsp: bool) {
+    fn ask_outline(&mut self, picker: PickerId, document: DocumentId) {
         let seq = self.asks.next_seq(self.window.id);
         let Some(doc) = self.documents.get(&document) else {
             return;
         };
         let version = doc.version;
-        let source = if lsp {
-            SymbolSource::Lsp
-        } else {
-            SymbolSource::Syntax
-        };
-        let request = match (source, doc.syntax.as_ref()) {
-            (SymbolSource::Lsp, _) => Request::DocumentSymbols { document, seq },
-            (SymbolSource::Syntax, Some(syntax)) => {
-                let Some(tree) = syntax.tree() else {
-                    self.pickers.symbols.outline = None;
-                    return;
-                };
-                Request::SyntaxSymbols {
-                    document,
-                    seq,
-                    grammar: syntax.grammar(),
-                    tree: tree.clone(),
-                    text: doc.rope.clone(),
-                }
+        let Some(syntax) = doc.syntax.as_ref() else {
+            if let Some(open) = &mut self.window.picker
+                && open.id() == picker
+            {
+                open.stop_walking();
+                self.set_message(NO_SYMBOLS);
             }
-            (SymbolSource::Syntax, None) => {
-                self.outline_failed(picker, NO_SYMBOLS.into());
-                return;
-            }
+            return;
         };
-        if lsp {
-            self.flush_changes(document);
-        }
-        self.requests.push(request);
+        let Some(tree) = syntax.tree() else {
+            self.pickers.symbols.outline = None;
+            return;
+        };
+        self.requests.push(Request::SyntaxSymbols {
+            document,
+            seq,
+            grammar: syntax.grammar(),
+            tree: tree.clone(),
+            text: doc.rope.clone(),
+        });
         self.pickers.symbols.outline = Some(OutlineAsk {
             seq,
             picker,
             document,
             version,
-            source,
         });
     }
 
@@ -748,83 +639,17 @@ impl Editor {
             .and_then(Picker::outline)
     }
 
-    fn outline_failed(&mut self, picker: PickerId, failure: ServerFailure) {
-        if let Some(open) = &mut self.window.picker
-            && open.id() == picker
-        {
-            open.stop_walking();
-            self.show_failure(failure);
-        }
-    }
-
-    /// The answer to `Request::DocumentSymbols`: shown when it is for the
-    /// open outline and the text it was asked on; a failed request asks
-    /// the tree instead, and says why without one. True when taken.
-    pub(crate) fn document_symbols_result_here(
-        &mut self,
-        seq: u64,
-        result: Result<Vec<SymbolNode>, ServerFailure>,
-    ) -> bool {
-        let Some(ask) = self
-            .pickers
-            .symbols
-            .outline
-            .take_if(|ask| ask.seq == seq && ask.source == SymbolSource::Lsp)
-        else {
-            return false;
-        };
-        let failure = match result {
-            Ok(nodes) => return self.take_symbols(ask, nodes),
-            Err(failure) => failure,
-        };
-        if self.open_outline_id(ask.picker).is_none() {
-            return false;
-        }
-        if self
-            .documents
-            .get(&ask.document)
-            .is_some_and(|doc| doc.syntax.is_none())
-        {
-            self.outline_failed(ask.picker, failure);
-            return true;
-        }
-        self.ask_outline(ask.picker, ask.document, false);
-        true
-    }
-
     /// The answer to `Request::SyntaxSymbols`, in bytes of the text it
-    /// was asked on. True when taken.
+    /// was asked on: shown when it is for the open outline and the text
+    /// it was asked on, and kept for the breadcrumbs. True when taken.
     pub(crate) fn syntax_symbols_result_here(
         &mut self,
         seq: u64,
         symbols: Vec<SyntaxSymbol>,
     ) -> bool {
-        let Some(ask) = self
-            .pickers
-            .symbols
-            .outline
-            .take_if(|ask| ask.seq == seq && ask.source == SymbolSource::Syntax)
-        else {
+        let Some(ask) = self.pickers.symbols.outline.take_if(|ask| ask.seq == seq) else {
             return false;
         };
-        let Some(doc) = self
-            .documents
-            .get(&ask.document)
-            .filter(|doc| doc.version == ask.version)
-        else {
-            return false;
-        };
-        let text = doc.rope.slice(..);
-        let nodes = symbols
-            .into_iter()
-            .map(|symbol| node_of(symbol, text))
-            .collect();
-        self.take_symbols(ask, nodes)
-    }
-
-    /// An answer for the outline, kept for the breadcrumbs too unless
-    /// the server gave none and the tree may have some.
-    fn take_symbols(&mut self, ask: OutlineAsk, nodes: Vec<SymbolNode>) -> bool {
         if self.open_outline_id(ask.picker).is_none() {
             return false;
         }
@@ -835,13 +660,15 @@ impl Editor {
         else {
             return false;
         };
-        let flat = flattened(nodes, doc.rope.slice(..));
-        let unsure = flat.0.is_empty() && ask.source == SymbolSource::Lsp && doc.syntax.is_some();
-        if !unsure {
-            doc.symbols
-                .store(flat.0.clone(), flat.1.clone(), ask.source, ask.version);
-        }
-        self.fill_outline(ask.picker, ask.document, flat, ask.source, ask.version);
+        let text = doc.rope.slice(..);
+        let nodes = symbols
+            .into_iter()
+            .map(|symbol| node_of(symbol, text))
+            .collect();
+        let flat = flattened(nodes, text);
+        doc.symbols
+            .store(flat.0.clone(), flat.1.clone(), ask.version);
+        self.fill_outline(ask.picker, ask.document, flat, ask.version);
         true
     }
 
@@ -853,7 +680,6 @@ impl Editor {
         picker: PickerId,
         document: DocumentId,
         (symbols, tree): (Vec<Symbol>, Vec<Node>),
-        source: SymbolSource,
         version: u64,
     ) {
         if self.open_outline_id(picker).is_none() {
@@ -870,7 +696,7 @@ impl Editor {
         let empty = symbols.is_empty();
         if let Some(open) = &mut self.window.picker {
             open.change_outline(|outline| {
-                outline.set_flat(symbols, tree, source, version);
+                outline.set_flat(symbols, tree, version);
                 let found = select
                     .and_then(|path| outline.find(&path))
                     .or_else(|| cursor.and_then(|pos| outline.at(pos)));
@@ -913,11 +739,7 @@ impl Editor {
             let path = picker.selected_symbol().map(|n| outline.path(n));
             self.pickers.symbols.select = path;
         }
-        let lsp = doc
-            .features
-            .as_ref()
-            .is_some_and(|features| features.document_symbols);
-        self.ask_outline(id, document, lsp);
+        self.ask_outline(id, document);
     }
 
     /// What closing a picker does for the outline: its folds are kept.
@@ -935,187 +757,6 @@ impl Editor {
     /// Drops the outline folds of a document that closes.
     pub(crate) fn forget_folds(&mut self, document: DocumentId) {
         self.pickers.symbols.folds.remove(&document);
-    }
-
-    /// Opens the workspace symbol picker for `query` and asks the focused
-    /// document's server at once.
-    pub(crate) fn open_workspace_symbols(&mut self, query: &str, cursor: usize) {
-        if self.window.mode == Mode::Insert {
-            return;
-        }
-        let (document, _, features) = match self.served() {
-            Ok(served) => served,
-            Err(message) => {
-                self.set_message(message);
-                return;
-            }
-        };
-        if !features.workspace_symbols {
-            self.set_message("the language server has no workspace symbols");
-            return;
-        }
-        let kind = PickerKind::WorkspaceSymbols { document };
-        let Some(picker) = self.open_picker(kind, Items::default(), true) else {
-            return;
-        };
-        if let Some(open) = &mut self.window.picker {
-            open.set_query(query, cursor);
-        }
-        self.pickers.symbols.workspace = None;
-        self.ask_workspace(picker, document, query.to_owned());
-    }
-
-    fn ask_workspace(&mut self, picker: PickerId, document: DocumentId, query: String) {
-        let seq = self.asks.next_seq(self.window.id);
-        let shown = self
-            .pickers
-            .symbols
-            .workspace
-            .as_ref()
-            .filter(|ask| ask.picker == picker)
-            .map_or(0, |ask| ask.shown);
-        self.requests.push(Request::WorkspaceSymbols {
-            document,
-            seq,
-            query: query.clone(),
-        });
-        self.pickers.symbols.workspace = Some(WorkspaceAsk {
-            picker,
-            document,
-            asked: seq,
-            shown,
-            query,
-            due: None,
-        });
-        if let Some(open) = &mut self.window.picker
-            && open.id() == picker
-        {
-            open.start_walking();
-        }
-    }
-
-    /// After a key in the workspace picker: a query changed since the one
-    /// asked is asked once typing pauses.
-    pub(crate) fn note_workspace_query(&mut self, now: Instant) {
-        let Some(picker) = &self.window.picker else {
-            return;
-        };
-        let Some(ask) = self
-            .pickers
-            .symbols
-            .workspace
-            .as_mut()
-            .filter(|ask| ask.picker == picker.id())
-        else {
-            return;
-        };
-        if picker.query() != ask.query {
-            picker.query().clone_into(&mut ask.query);
-            ask.due = Some(now + WORKSPACE_PAUSE);
-        }
-    }
-
-    /// When the workspace picker's typed query is due.
-    pub(crate) fn workspace_deadline(&self) -> Option<Instant> {
-        self.pickers
-            .symbols
-            .workspace
-            .as_ref()
-            .and_then(|ask| ask.due)
-    }
-
-    pub(crate) fn workspace_tick(&mut self, now: Instant) {
-        let Some(ask) = self.pickers.symbols.workspace.clone() else {
-            return;
-        };
-        if ask.due.is_none_or(|due| due > now) {
-            return;
-        }
-        if self.window.picker.as_ref().map(Picker::id) != Some(ask.picker) {
-            self.pickers.symbols.workspace = None;
-            return;
-        }
-        self.ask_workspace(ask.picker, ask.document, ask.query);
-    }
-
-    /// The answer to `Request::WorkspaceSymbols`: its rows replace the
-    /// shown ones unless an answer to a newer request is shown. True when
-    /// taken.
-    pub(crate) fn workspace_symbols_result_here(
-        &mut self,
-        seq: u64,
-        result: Result<Vec<WorkspaceSymbolRow>, ServerFailure>,
-    ) -> bool {
-        let Some(ask) = self.pickers.symbols.workspace.as_mut() else {
-            return false;
-        };
-        if seq <= ask.shown || seq > ask.asked {
-            return false;
-        }
-        let picker = ask.picker;
-        if self.window.picker.as_ref().map(Picker::id) != Some(picker) {
-            return false;
-        }
-        ask.shown = seq;
-        let waiting = ask.asked > seq || ask.due.is_some();
-        let rows = match result {
-            Ok(rows) => rows,
-            Err(failure) => {
-                self.show_failure(failure);
-                if let Some(open) = &mut self.window.picker
-                    && !waiting
-                {
-                    open.stop_walking();
-                }
-                return true;
-            }
-        };
-        let items: Items = rows
-            .iter()
-            .map(|row| {
-                Item::new(
-                    self.workspace_cells(row),
-                    Target::Spot(self.location_spot(&row.location)),
-                )
-            })
-            .collect();
-        if let Some(open) = &mut self.window.picker {
-            open.replace_items(items);
-            if !waiting {
-                open.stop_walking();
-            }
-        }
-        true
-    }
-
-    /// The kind's icon, the name, the container and the place.
-    fn workspace_cells(&self, row: &WorkspaceSymbolRow) -> [Cell; 4] {
-        let mut tag = kind_tag(row.kind).to_owned();
-        tag.push(' ');
-        let name = if row.deprecated {
-            Cell::new(row.name.as_str(), CellStyle::Struck, true)
-        } else {
-            Cell::matched(row.name.as_str())
-        };
-        [
-            Cell::styled(
-                tag,
-                CellStyle::Kind {
-                    kind: row.kind,
-                    dim: false,
-                },
-            ),
-            name,
-            Cell::styled(row.container.as_deref().unwrap_or_default(), CellStyle::Dim),
-            Cell::styled(
-                format!(
-                    "{}:{}",
-                    self.relative(&row.location.path),
-                    row.location.line + 1
-                ),
-                CellStyle::Dim,
-            ),
-        ]
     }
 }
 
@@ -1214,7 +855,7 @@ mod tests {
         );
         let text = text();
         picker.change_outline(|outline| {
-            outline.set_symbols(nodes, SymbolSource::Lsp, text.slice(..), 3);
+            outline.set_symbols(nodes, text.slice(..), 3);
             None
         });
         picker.set_height(50);

@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use querion_render::{Quad, Rect, Rgba};
 
 use crate::component::push_clipped;
-use crate::graph::faded;
+use crate::theme::faded;
 
 /// The steps of one turn of a spinner.
 pub const SPINNER_STEPS: usize = 8;

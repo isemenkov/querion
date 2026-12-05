@@ -10,8 +10,8 @@ as plain text until the grid (change [184](184-result-grid.md)).
 Roadmap row: [change requests](../../roadmap.md#change-requests).
 Builds on change [078](078-phase-6-databases.md),
 [concurrency.md](../../architecture/concurrency.md) (workers),
-[lsp.md](../../architecture/lsp.md#servers-in-the-binary) (a child over
-stdio, `Groups`), [editing-model.md](../../architecture/editing-model.md#git-log)
+[lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md#servers-in-the-binary) (a child over
+stdio, `Groups`), [editing-model.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/editing-model.md#git-log)
 (generated documents), [workspace.md](../../architecture/workspace.md).
 
 ## Scope recap

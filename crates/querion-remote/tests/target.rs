@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use proptest::prelude::*;
-use querion_remote::{Target, TargetError, TargetPath, is_target};
+use querion_remote::{Target, TargetError, TargetPath};
 
 fn parse(text: &str) -> Result<Target, TargetError> {
     Target::parse(text.as_bytes())
@@ -40,25 +40,14 @@ fn user_port_and_path_are_read() {
 fn a_tilde_path_is_relative_to_the_home() {
     let target = parse("ssh://box/~/code/x").unwrap();
     assert_eq!(target.path, home("code/x"));
-    assert_eq!(
-        target.path.resolve(Path::new("/home/me")),
-        PathBuf::from("/home/me/code/x")
-    );
-    assert_eq!(
-        home("").resolve(Path::new("/home/me")).as_os_str(),
-        "/home/me"
-    );
-    assert_eq!(
-        absolute("/~x").resolve(Path::new("/h")),
-        PathBuf::from("/~x")
-    );
+    assert_eq!(parse("ssh://box/~x").unwrap().path, absolute("/~x"));
 }
 
 #[test]
 fn a_target_at_the_home_prints_no_path() {
     let target = parse("ssh://me@box").unwrap();
     assert_eq!(target.to_string(), "ssh://me@box");
-    let moved = target.with_path(home("x"));
+    let moved = parse("ssh://me@box/~/x").unwrap();
     assert_eq!(moved.path, home("x"));
     assert_eq!(moved.to_string(), "ssh://me@box/~/x");
 }
@@ -168,13 +157,6 @@ fn malformed_targets_are_refused() {
     assert_eq!(parse("ssh://box/%zz"), Err(TargetError::BadEscape));
     assert_eq!(parse("ssh://box/%2"), Err(TargetError::BadEscape));
     assert_eq!(parse("ssh://box/a%00"), Err(TargetError::Nul));
-}
-
-#[test]
-fn only_the_scheme_marks_a_target() {
-    assert!(is_target(b"ssh://box"));
-    assert!(!is_target(b"./ssh://box"));
-    assert!(!is_target(b"ssh:/box"));
 }
 
 fn targets() -> impl Strategy<Value = Target> {

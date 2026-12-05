@@ -142,24 +142,14 @@ fn ranked_on(
     threads: usize,
 ) -> Ranked {
     let config = match kind {
-        PickerKind::Files { .. }
-        | PickerKind::Projects
-        | PickerKind::GitStatus { .. }
-        | PickerKind::CommitFiles { .. } => Config::DEFAULT.match_paths(),
+        PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps
         | PickerKind::Marks
-        | PickerKind::Locations { .. }
-        | PickerKind::CodeActions
-        | PickerKind::Refs { .. }
-        | PickerKind::Remotes { .. }
         | PickerKind::Symbols { .. }
-        | PickerKind::WorkspaceSymbols { .. }
-        | PickerKind::Grep { .. }
         | PickerKind::Line { .. }
         | PickerKind::Prefixes
-        | PickerKind::ServerMessages
         | PickerKind::Passwords
         | PickerKind::Containers { .. }
         | PickerKind::ExportFormat
@@ -681,9 +671,7 @@ mod tests {
     /// The ranking before narrowing and threads, kept as the oracle.
     fn oracle(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> (Vec<Row>, usize) {
         let config = match kind {
-            PickerKind::Files { .. } | PickerKind::Projects | PickerKind::GitStatus { .. } => {
-                Config::DEFAULT.match_paths()
-            }
+            PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
             _ => Config::DEFAULT,
         };
         let mut matcher = Matcher::new(config);

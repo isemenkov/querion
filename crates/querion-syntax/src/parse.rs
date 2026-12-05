@@ -174,18 +174,6 @@ impl Tree {
                 })
             })
     }
-
-    /// How many layers were brought up or moved since the parse.
-    #[cfg(test)]
-    pub(crate) fn touched(&self) -> usize {
-        self.layers.touched()
-    }
-
-    /// Every layer brought up, shallow ones first.
-    #[cfg(test)]
-    pub(crate) fn settled(&self) -> Vec<Arc<Layer>> {
-        self.layers.settled()
-    }
 }
 
 impl PartialEq for Tree {
@@ -385,8 +373,8 @@ mod tests {
 
     const SAMPLES: [(Grammar, &str); 3] = [
         (
-            Grammar::Rust,
-            "use std::fmt;\n\n/// Doc.\n#[derive(Debug)]\npub struct Point { x: i32, y: f64 }\n\nfn main() {\n    let p = Point { x: 1, y: 2.0 };\n    println!(\"{p:?} \\n\");\n}\n",
+            Grammar::Sql,
+            "-- comment\ncreate table point (\n    x int primary key,\n    y float not null\n);\n\ninsert into point values (1, 2.0);\nselect x, y from point where x > 0 order by y;\n",
         ),
         (
             Grammar::Toml,
@@ -412,12 +400,10 @@ mod tests {
     #[test]
     fn sexp_lists_the_named_nodes() {
         let tree =
-            parse(Grammar::Rust, &Rope::from_str("fn f() {}\n"), None).map(|tree| tree.to_sexp());
+            parse(Grammar::Json, &Rope::from_str("{\"a\": 1}\n"), None).map(|tree| tree.to_sexp());
         assert_eq!(
             tree.as_deref(),
-            Some(
-                "(source_file (function_item name: (identifier) parameters: (parameters) body: (block)))"
-            )
+            Some("(document (object (pair key: (string (string_content)) value: (number))))")
         );
     }
 
@@ -429,18 +415,18 @@ mod tests {
 
     #[test]
     fn syntax_needs_a_parse_until_a_tree_comes_and_after_edits() {
-        let text = Rope::from_str("fn a() {}\n");
-        let mut syntax = Syntax::new(Grammar::Rust);
+        let text = Rope::from_str("select 1;\n");
+        let mut syntax = Syntax::new(Grammar::Sql);
         assert!(syntax.needs_parse());
         assert!(syntax.tree().is_none());
         syntax.edit(&[]);
-        let Some(tree) = parse(Grammar::Rust, &text, None) else {
+        let Some(tree) = parse(Grammar::Sql, &text, None) else {
             panic!("no tree");
         };
         syntax.set_tree(tree.clone());
         assert!(!syntax.needs_parse());
         assert_eq!(syntax.tree(), Some(&tree));
-        assert_eq!(syntax.grammar(), Grammar::Rust);
+        assert_eq!(syntax.grammar(), Grammar::Sql);
         syntax.edit(&[]);
         assert!(!syntax.needs_parse());
         let zero = Point::new(0, 0);
@@ -459,9 +445,9 @@ mod tests {
     #[test]
     fn parse_until_a_stop_that_never_fires_gives_the_same_tree() {
         let text = Rope::from_str(&SAMPLES[0].1.repeat(200));
-        let full = parse(Grammar::Rust, &text, None).map(|tree| tree.to_sexp());
+        let full = parse(Grammar::Sql, &text, None).map(|tree| tree.to_sexp());
         let mut asked = 0;
-        let until = parse_until(Grammar::Rust, &text, || {
+        let until = parse_until(Grammar::Sql, &text, || {
             asked += 1;
             false
         })
@@ -494,7 +480,7 @@ mod tests {
 
     fn reparsed(source: &str, at: usize, inserted: &str) -> (Rope, Vec<Range<usize>>) {
         let before = Rope::from_str(source);
-        let Some(mut old) = parse(Grammar::Rust, &before, None) else {
+        let Some(mut old) = parse(Grammar::Sql, &before, None) else {
             panic!("no tree");
         };
         let mut after = before.clone();
@@ -508,7 +494,7 @@ mod tests {
         )
         .unwrap_or_else(|err| panic!("{err}"));
         old.edit(&crate::input_edits(&changes, &before, Some(&old)));
-        let Some(new) = parse(Grammar::Rust, &after, Some(&old)) else {
+        let Some(new) = parse(Grammar::Sql, &after, Some(&old)) else {
             panic!("no tree");
         };
         (after, changed_bytes(&old, &new))
@@ -516,28 +502,19 @@ mod tests {
 
     #[test]
     fn a_char_typed_in_a_name_changes_that_name_at_most() {
-        let (_, changed) = reparsed(
-            "fn abc() {}
-fn d() {}
-",
-            4,
-            "x",
-        );
+        let (_, changed) = reparsed("select abc;\nselect d;\n", 8, "x");
         assert!(
             changed
                 .iter()
-                .all(|range| range.start >= 3 && range.end <= 7),
+                .all(|range| range.start >= 7 && range.end <= 11),
             "{changed:?}"
         );
     }
 
     #[test]
     fn an_opened_comment_changes_everything_after_it() {
-        let source = "fn a() {}
-fn b() {}
-fn c() {}
-";
-        let (after, changed) = reparsed(source, 10, "/*");
+        let source = "select a;\nselect b;\nselect c;\n";
+        let (after, changed) = reparsed(source, 10, "'");
         assert!(
             changed
                 .iter()
@@ -572,32 +549,35 @@ fn c() {}
     #[test]
     fn changes_apart_stay_apart() {
         let (old, new) = edited_pair(
-            Grammar::Rust,
-            "fn a() {}\nfn b() {}\n",
-            &[(8, "1"), (18, "1")],
+            Grammar::Sql,
+            "select a;\nselect b;\n",
+            &[(7, "1, "), (17, "1, ")],
         );
         let changed = changed_bytes(&old, &new);
         assert_eq!(changed.len(), 2, "{changed:?}");
-        assert!(changed[0].end < 11 && changed[1].start >= 11, "{changed:?}");
+        assert!(
+            changed[0].end <= 13 && changed[1].start >= 13,
+            "{changed:?}"
+        );
     }
 
     #[test]
     fn changes_kept_from_a_parse_hold_only_against_its_old_tree() {
-        let (old, new) = edited_pair(Grammar::Html, "<p>a</p>\n<p>b</p>\n", &[(4, "<i>x</i>")]);
+        let (old, new) = edited_pair(Grammar::Json, "[1,\n2]\n", &[(1, "{\"a\": 3}, ")]);
         assert_ne!(changed_bytes(&old, &new), Vec::<Range<usize>>::new());
         assert_eq!(changed_bytes(&new, &new), Vec::<Range<usize>>::new());
     }
 
     #[test]
     fn the_documents_own_tree_has_depth_zero() {
-        let text = Rope::from_str("<script>a;</script>");
-        let tree = parse(Grammar::Html, &text, None);
+        let text = Rope::from_str("select 1;");
+        let tree = parse(Grammar::Sql, &text, None);
         let depths: Vec<u8> = tree
             .iter()
             .flat_map(Tree::all)
             .map(|layer| layer.depth())
             .collect();
-        assert_eq!(depths, [0, 1]);
+        assert_eq!(depths, [0]);
     }
 
     #[test]

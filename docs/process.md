@@ -136,7 +136,7 @@ flaky tests first.
 
 `make mutants` runs `cargo mutants` over the pure crates (the list in
 `docker/mutants.sh`: `querion-core`, `querion-editor`, `querion-config`,
-`querion-db-protocol`, `querion-lsp`, `querion-remote`, `querion-sql`,
+`querion-db-protocol`, `querion-remote`, `querion-sql`,
 `querion-syntax`) with memory capped at 90% of the host's
 (`MUTANTS_MEM_PERCENT`), and each test process's data memory at
 2 GiB (`MUTANTS_TEST_MEM`). How to read its output: [testing](architecture/testing.md#mutation-testing).
@@ -222,7 +222,7 @@ commit; ask first. The default branch is `master`.
 
 ## Messages the software shows
 
-Text Querion shows or logs (status bar, prompts, config and LSP errors,
+Text Querion shows or logs (status bar, prompts, config and database errors,
 log lines) never refers to the docs: no paths, no change numbers. It
 states the fact itself. Code comments may cite docs.
 

@@ -333,43 +333,23 @@ mod tests {
     #[test]
     fn an_edited_tree_after_lone_crs_indents_as_a_fresh_parse() {
         let (edited, fresh, text) = crate::fixtures::edited_after_lone_crs();
-        let byte = text.to_string().find("();").unwrap_or_default() + 3;
+        let byte = text.to_string().find("int,").unwrap_or_default() + 4;
         assert_eq!(indent_for_newline(&edited, &text, byte), at(0, false));
         assert_eq!(indent_for_newline(&fresh, &text, byte), at(0, false));
     }
 
     #[test]
-    fn rust_blocks_and_lists() {
-        let rust = |marked| indent(Grammar::Rust, marked);
-        assert_eq!(rust("fn f() {|\n    a();\n}\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    a();|\n}\n"), at(0, false));
-        assert_eq!(rust("fn f() {|}\n"), at(0, true));
-        assert_eq!(rust("fn f() {| }\n"), at(0, true));
-        assert_eq!(rust("fn f() {|a}\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    a();\n|}\n"), closing(0));
-        assert_eq!(rust("fn f() {\n    a();\n  |  }\n"), closing(0));
-        assert_eq!(
-            rust("fn f() {\n    if x {\n        a();|\n    }\n}\n"),
-            at(1, false)
-        );
-        assert_eq!(rust("fn f() {\n    g(|a, b);\n}\n"), at(1, false));
-        assert_eq!(rust("fn f() {\n    g(a, b|);\n}\n"), at(1, true));
-        assert_eq!(rust("struct S {|\n}\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    match x {|\n    }\n}\n"), at(1, false));
-        assert_eq!(rust("use a::{|b};\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    vec![|1];\n}\n"), at(1, false));
-    }
-
-    #[test]
     fn nothing_at_top_level_or_inside_strings_and_comments() {
-        let rust = |marked| indent(Grammar::Rust, marked);
-        assert_eq!(rust("fn f() {}|\n"), None);
-        assert_eq!(rust("|fn f() {}\n"), None);
-        assert_eq!(rust("fn f() {\n    let s = \"a|b\";\n}\n"), None);
-        assert_eq!(rust("fn f() {\n    // a|b\n}\n"), None);
-        assert_eq!(rust("fn f() {\n    /* a|b */\n}\n"), None);
-        assert_eq!(rust("fn f() {\n    // ab|\n}\n"), at(0, false));
-        let no_tree = indent_for_newline(&Syntax::new(Grammar::Rust), &Rope::from_str("{}"), 1);
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(sql("SELECT 1;|\n"), None);
+        assert_eq!(sql("|SELECT 1;\n"), None);
+        assert_eq!(sql("INSERT INTO t VALUES (\n    'a|b'\n);\n"), None);
+        assert_eq!(sql("CREATE TABLE t (\n    -- a|b\n    a int\n);\n"), None);
+        assert_eq!(
+            sql("CREATE TABLE t (\n    -- ab|\n    a int\n);\n"),
+            at(0, false)
+        );
+        let no_tree = indent_for_newline(&Syntax::new(Grammar::Sql), &Rope::from_str("()"), 1);
         assert_eq!(no_tree, None);
     }
 
@@ -388,72 +368,26 @@ mod tests {
 
     #[test]
     fn ignored_nodes_end_at_their_delimiters() {
-        let rust = |marked| indent(Grammar::Rust, marked);
-        assert_eq!(rust("fn f() {\n    let s = |\"ab\";\n}\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    |/* a */\n}\n"), at(0, false));
-    }
-
-    #[test]
-    fn only_bracket_delimiters_open_an_indent() {
-        let rust = |marked| indent(Grammar::Rust, marked);
-        assert_eq!(rust("fn f() {\n    let S {| a } = s;\n}\n"), at(0, false));
-        assert_eq!(rust("fn f() {\n    g |(a);\n}\n"), at(0, false));
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(sql("INSERT INTO t VALUES (\n    |'ab'\n);\n"), at(0, false));
+        assert_eq!(
+            sql("CREATE TABLE t (\n    |-- a\n    a int\n);\n"),
+            at(0, false)
+        );
     }
 
     #[test]
     fn positions_across_rope_chunks() {
-        let body = "    let abcdefghijklmnop = 1;\n".repeat(20);
-        let source = format!("fn f() {{\n{body}    g(1, 2);\n}}\n");
+        let columns = "    abcdefghijklmnop int,\n".repeat(20);
+        let source = format!("CREATE TABLE t (\n{columns}    c int CHECK (c IN (1, 2))\n);\n");
         let text = Rope::from_str(&source);
         assert!(text.chunks().count() > 1);
         let paren = source.rfind('(').unwrap_or_default() + 1;
         let line = text.byte_to_line(paren);
-        assert_eq!(indent_in(Grammar::Rust, &text, paren), at(line, false));
-        let close = source.rfind('}').unwrap_or_default();
-        assert_eq!(indent_in(Grammar::Rust, &text, close), closing(0));
-        assert_eq!(indent_in(Grammar::Rust, &text, close - 1), at(0, false));
-    }
-
-    #[test]
-    fn python_block_headers_indent_after_their_colon() {
-        let python = |marked| indent(Grammar::Python, marked);
-        assert_eq!(python("def f():|\n"), at(0, false));
-        assert_eq!(python("class A:\n    def f(self):|\n"), at(1, false));
-        assert_eq!(python("if x:\n    a()\nelse:|\n"), at(2, false));
-        assert_eq!(python("if x:\n    a()\nelif y:|\n"), at(2, false));
-        assert_eq!(python("for a in b:|\n"), at(0, false));
-        assert_eq!(python("while x:|\n"), at(0, false));
-        assert_eq!(python("with open(a) as f:|\n"), at(0, false));
-        assert_eq!(
-            python("try:|\n    a()\nexcept E:\n    pass\n"),
-            at(0, false)
-        );
-        assert_eq!(python("def f(\n    a,\n):|\n    pass\n"), at(0, false));
-        assert_eq!(python("def f():|  # c\n"), at(0, false));
-        assert_eq!(python("def f():  |\n"), at(0, false));
-        assert_eq!(python("def f(): pass|\n"), None);
-        assert_eq!(python("def f():| pass\n"), None);
-        assert_eq!(python("def f():\n    x = 1|\n"), None);
-        assert_eq!(python("x = {\"a\": 1}|\n"), None);
-        assert_eq!(python("s = \"a:|b\"\n"), None);
-        assert_eq!(python("# a:|\n"), None);
-        assert_eq!(python("f(|a, b)\n"), at(0, false));
-        assert_eq!(python("x = [|]\n"), at(0, true));
-        assert_eq!(python("def f():\n    g(|)\n"), at(1, true));
-    }
-
-    #[test]
-    fn a_header_reads_only_its_own_line() {
-        let python = |marked| indent(Grammar::Python, marked);
-        assert_eq!(python("|def f():\n"), None);
-        assert_eq!(python("def f():|"), at(0, false));
-    }
-
-    #[test]
-    fn a_header_inside_a_delimited_node_indents_from_its_own_line() {
-        let lua = |marked| indent(Grammar::Lua, marked);
-        assert_eq!(lua("t = {\n  if x then|\n}\n"), at(1, false));
-        assert_eq!(lua("f(\n  if x then|\n)\n"), at(1, false));
+        assert_eq!(indent_in(Grammar::Sql, &text, paren), at(line, false));
+        let close = source.rfind(')').unwrap_or_default();
+        assert_eq!(indent_in(Grammar::Sql, &text, close), closing(0));
+        assert_eq!(indent_in(Grammar::Sql, &text, close - 1), at(0, false));
     }
 
     #[test]
@@ -496,98 +430,6 @@ mod tests {
         assert_eq!(sql("SELECT '(|';\n"), None);
     }
 
-    #[test]
-    fn lua_keyword_blocks() {
-        let lua = |marked| indent(Grammar::Lua, marked);
-        assert_eq!(lua("function f()|\nend\n"), at(0, false));
-        assert_eq!(lua("function f()|end\n"), at(0, true));
-        assert_eq!(lua("function f()\n  a()\n|end\n"), closing(0));
-        assert_eq!(lua("if x then|\n  a()\nend\n"), at(0, false));
-        assert_eq!(lua("if x then\n  a()\nelse|\n  b()\nend\n"), at(0, false));
-        assert_eq!(lua("for i = 1, 3 do|\nend\n"), at(0, false));
-        assert_eq!(lua("while x do|\nend\n"), at(0, false));
-        assert_eq!(lua("do|\nend\n"), at(0, false));
-        assert_eq!(lua("local g = function()|\nend\n"), at(0, false));
-        assert_eq!(lua("repeat|\n  a()\nuntil x\n"), at(0, false));
-        assert_eq!(lua("local t = {|\n}\n"), at(0, false));
-        assert_eq!(lua("function f()|\n"), at(0, false));
-        assert_eq!(lua("if x then|\n"), at(0, false));
-        assert_eq!(lua("for i = 1, 3 do|\n"), at(0, false));
-        assert_eq!(lua("local t = {|\n"), at(0, false));
-        assert_eq!(lua("repeat|\n"), at(0, false));
-        assert_eq!(lua("function f()\n  if x then|\n"), at(1, false));
-        assert_eq!(lua("x = 1|\n"), None);
-        assert_eq!(lua("-- then|\n"), None);
-        assert_eq!(lua("s = \"do|\"\n"), None);
-    }
-
-    #[test]
-    fn brace_languages() {
-        let go = |marked| indent(Grammar::Go, marked);
-        assert_eq!(go("func f() {|\n}\n"), at(0, false));
-        assert_eq!(go("type S struct {|}\n"), at(0, true));
-        assert_eq!(go("type S interface {|\n}\n"), at(0, false));
-        assert_eq!(go("func f() {\n\tswitch x {|\n\t}\n}\n"), at(1, false));
-        assert_eq!(go("import (|\n)\n"), at(0, false));
-        assert_eq!(go("func f() {\n\ts := \"{|\"\n}\n"), None);
-        let js = |marked| indent(Grammar::Javascript, marked);
-        assert_eq!(js("function f() {|}\n"), at(0, true));
-        assert_eq!(js("const o = {|\n};\n"), at(0, false));
-        assert_eq!(js("const v = <div>{|a}</div>;\n"), at(0, false));
-        assert_eq!(js("const s = `a{|`;\n"), None);
-        let ts = |marked| indent(Grammar::Typescript, marked);
-        assert_eq!(ts("interface S {|\n}\n"), at(0, false));
-        assert_eq!(ts("enum E {|}\n"), at(0, true));
-        let tsx = |marked| indent(Grammar::Tsx, marked);
-        assert_eq!(tsx("const v = <div>{|a}</div>;\n"), at(0, false));
-        assert_eq!(tsx("type T = {|\n};\n"), at(0, false));
-        let php = |marked| indent(Grammar::Php, marked);
-        assert_eq!(php("<?php\nfunction f() {|\n}\n"), at(1, false));
-        assert_eq!(php("<?php\n$a = [|1];\n"), at(1, false));
-        assert_eq!(php("<?php\nclass A {|}\n"), at(1, true));
-        assert_eq!(php("<?php\n$s = \"{|\";\n"), None);
-    }
-
-    #[test]
-    fn html_tags_and_injected_blocks() {
-        let html = |marked| indent(Grammar::Html, marked);
-        assert_eq!(html("<div>|</div>\n"), at(0, true));
-        assert_eq!(html("<ul>\n  <li>a</li>|\n</ul>\n"), at(0, false));
-        assert_eq!(html("<ul>\n  <li>a</li>\n|</ul>\n"), closing(0));
-        assert_eq!(html("<p>a|"), None);
-        assert_eq!(html("<!-- a| -->\n"), None);
-        let style = "<style>\n  .a {|}\n</style>\n";
-        assert_eq!(html(style), at(1, true));
-        assert_eq!(html("<style>\n  .a {}|\n</style>\n"), at(0, false));
-        assert_eq!(html("<script>\nf(\"a|\");\n</script>\n"), None);
-        assert_eq!(
-            indent(
-                Grammar::Php,
-                "<div>\n<script>\nif (a) {|}\n</script>\n</div>\n"
-            ),
-            at(2, true)
-        );
-    }
-
-    #[test]
-    fn vue_indents_its_template_and_keeps_blocks_flush() {
-        let vue = |marked| indent(Grammar::Vue, marked);
-        assert_eq!(vue("<template>|</template>\n"), at(0, true));
-        assert_eq!(
-            vue("<template>\n  <div>|</div>\n</template>\n"),
-            at(1, true)
-        );
-        assert_eq!(
-            vue("<script>\nexport default {|}\n</script>\n"),
-            at(1, true)
-        );
-        assert_eq!(
-            vue("<style lang=\"scss\">\n.a {|}\n</style>\n"),
-            at(1, true)
-        );
-        assert_eq!(vue("<script>|\nconst a = 1\n</script>\n"), None);
-    }
-
     fn line(grammar: Grammar, marked: &str) -> Option<LineIndent> {
         let byte = marked.find('|').unwrap_or_default();
         let source = marked.replacen('|', "", 1);
@@ -609,42 +451,33 @@ mod tests {
 
     #[test]
     fn lines_at_top_level_inside_blocks_strings_and_comments() {
-        let rust = |marked| line(Grammar::Rust, marked);
-        assert_eq!(rust("fn f() {}|\nfn g() {}\n"), Some(LineIndent::Top));
-        assert_eq!(rust("|"), Some(LineIndent::Top));
-        assert_eq!(rust("fn f() {|\n    a();\n}\n"), inside(0, Some("}")));
+        let toml = |marked| line(Grammar::Toml, marked);
+        assert_eq!(toml("a = 1|\nb = 2\n"), Some(LineIndent::Top));
+        assert_eq!(toml("|"), Some(LineIndent::Top));
+        let sql = |marked| line(Grammar::Sql, marked);
+        assert_eq!(sql("SELECT 1;|\nSELECT 2;\n"), None);
         assert_eq!(
-            rust("fn f() {\n    if x {\n        a();|\n    }\n}\n"),
-            inside(1, Some("}"))
+            sql("CREATE TABLE t (|\n    a int\n);\n"),
+            inside(0, Some(")"))
         );
-        assert_eq!(
-            rust("fn f() {\n    g(\n        a,|\n    );\n}\n"),
-            inside(1, Some(")"))
-        );
-        assert_eq!(rust("const S: &str = \"a|\nb\";\n"), None);
-        assert_eq!(rust("/* a|\nb */\n"), None);
-        let no_tree = indent_for_line(&Syntax::new(Grammar::Rust), &Rope::from_str("{}"), 1);
+
+        assert_eq!(sql("SELECT 'a|\nb';\n"), None);
+        assert_eq!(sql("/* a|\nb */\n"), None);
+        let no_tree = indent_for_line(&Syntax::new(Grammar::Sql), &Rope::from_str("()"), 1);
         assert_eq!(no_tree, None);
         let json = |marked| line(Grammar::Json, marked);
         assert_eq!(json("{\n  \"a\": 1,|\n  \"b\": 2\n}"), inside(0, Some("}")));
+        assert_eq!(json("{\n  \"a\": [\n    1,|\n  ]\n}"), inside(1, Some("]")));
     }
 
     #[test]
-    fn lines_of_languages_with_headers() {
-        let python = |marked| line(Grammar::Python, marked);
-        assert_eq!(python("def f():|\n    pass\n"), inside(0, None));
-        assert_eq!(python("def f():\n    x = 1|\n"), None);
-        assert_eq!(python("x = 1|\n"), None);
-        assert_eq!(python("f(\n    a,|\n)\n"), inside(0, Some(")")));
-    }
-
-    #[test]
-    fn style_sheets() {
-        let css = |marked| indent(Grammar::Css, marked);
-        assert_eq!(css(".a {|}\n"), at(0, true));
-        assert_eq!(css(".a {\n  b: c;|\n}\n"), at(0, false));
-        assert_eq!(css("@media (a) {\n  .b {|}\n}\n"), at(1, true));
-        assert_eq!(css("a { b: \"c|\"; }\n"), None);
-        assert_eq!(indent(Grammar::Scss, "@mixin m($a,|) {}\n"), at(0, true));
+    fn lines_after_a_keyword_header() {
+        let sql = |marked| line(Grammar::Sql, marked);
+        assert_eq!(
+            sql(
+                "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN|\n    RETURN 1;\nEND;\n$$ LANGUAGE sql;\n"
+            ),
+            inside(0, None)
+        );
     }
 }

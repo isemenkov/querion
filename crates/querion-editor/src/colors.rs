@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops;
-use std::time::{Duration, Instant};
 
 use querion_config::{Color, ColorFormat, DEFAULT_COLOR_FORMATS};
 use querion_core::{ChangeSet, Operation, Rope, RopeSlice};
@@ -14,7 +13,6 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::inlays::{Affinity, Inlay, InlayContent, InlaySource, Inlays};
 use crate::mode::Mode;
-use crate::request::Request;
 
 pub(crate) const BUILTIN: [Command; 1] = [Command {
     name: "toggle_color_preview",
@@ -25,8 +23,6 @@ pub(crate) const BUILTIN: [Command; 1] = [Command {
 
 /// Lines above and below a view's screen whose colors are found too.
 const MARGIN: usize = 64;
-/// How long after the last edit the language server is asked again.
-pub(crate) const COLORS_DEBOUNCE: Duration = Duration::from_millis(300);
 /// The longest color function, name and parentheses included.
 const FUNCTION_LIMIT: usize = 128;
 const FUNCTIONS: [&str; 10] = [
@@ -199,24 +195,14 @@ fn parse(text: &str) -> Option<Color> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ColorsKey {
     version: u64,
-    server: u64,
     lines: Vec<ops::Range<usize>>,
     formats: Formats,
     frozen: Option<usize>,
 }
 
-/// A document's colors: the language server's, moved through edits
-/// until its next answer, and how far asking for them is.
+/// A document's colors scanned from its text.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ColorState {
-    server: Inlays,
-    /// The version to ask at once its time comes.
-    due: Option<(u64, Instant)>,
-    /// The version asked last.
-    asked: Option<u64>,
-    /// The request waiting for its answer and the changes since it was
-    /// made.
-    asking: Option<(u64, ChangeSet)>,
     key: Option<ColorsKey>,
     /// Each scanned line's colors, char offsets from its start, for the
     /// version and formats they were found in.
@@ -226,8 +212,8 @@ pub(crate) struct ColorState {
 
 impl ColorState {
     /// After `changes` turned `before` into `after` at `version`, which
-    /// is raised next: moves the server's colors, the waiting request's
-    /// mapping and the scanned lines the changes left alone along.
+    /// is raised next: moves the scanned lines the changes left alone
+    /// along.
     pub(crate) fn edited(
         &mut self,
         changes: &ChangeSet,
@@ -235,13 +221,6 @@ impl ColorState {
         after: &Rope,
         version: u64,
     ) {
-        self.server.edited(changes);
-        if let Some((_, since)) = &mut self.asking {
-            match since.compose(changes) {
-                Ok(composed) => *since = composed,
-                Err(_) => self.asking = None,
-            }
-        }
         if changes.is_identity() {
             return;
         }
@@ -311,9 +290,8 @@ impl ColorState {
             .collect();
     }
 
-    /// The swatches of `key`'s lines of `rope`: the server's colors and
-    /// the scanned ones not starting where a server color does. The
-    /// frozen line keeps the swatches in `shown`.
+    /// The swatches of `key`'s lines of `rope`, scanned. The frozen line
+    /// keeps the swatches in `shown`.
     fn swatches(&mut self, rope: &Rope, shown: &Inlays, key: &ColorsKey) -> Vec<Inlay> {
         let scanned_for = Some((key.version, key.formats));
         if self.scanned_for != scanned_for {
@@ -330,22 +308,10 @@ impl ColorState {
             }
         };
         let mut swatches = Vec::new();
-        let mut taken = Vec::new();
         for range in &key.lines {
-            let served = self
-                .server
-                .between(char_of(range.start), char_of(range.end));
-            let mut served = served.into_iter().peekable();
             let mut pos = char_of(range.start);
             for (line, slice) in range.clone().zip(text.lines_at(range.start)) {
                 let next = pos + slice.len_chars();
-                taken.clear();
-                while let Some(inlay) = served.next_if(|inlay| inlay.pos < next.max(pos + 1)) {
-                    if Some(line) != key.frozen {
-                        taken.push(inlay.pos);
-                        swatches.push(inlay.clone());
-                    }
-                }
                 if Some(line) == key.frozen {
                     let chars = pos..next.max(pos + 1);
                     swatches.extend(
@@ -360,11 +326,11 @@ impl ColorState {
                         .scanned
                         .entry(line)
                         .or_insert_with(|| scan_line(slice, key.formats));
-                    for &(offset, color) in found.iter() {
-                        if !taken.contains(&(pos + offset)) {
-                            swatches.push(swatch(pos + offset, color));
-                        }
-                    }
+                    swatches.extend(
+                        found
+                            .iter()
+                            .map(|&(offset, color)| swatch(pos + offset, color)),
+                    );
                 }
                 pos = next;
             }
@@ -373,14 +339,6 @@ impl ColorState {
             .retain(|line, _| key.lines.iter().any(|range| range.contains(line)));
         swatches.sort_by_key(|inlay| inlay.pos);
         swatches
-    }
-
-    /// Forgets the server's colors and what was asked.
-    fn forget(&mut self, len: usize) {
-        self.server.set(InlaySource::Colors, Vec::new(), len);
-        self.due = None;
-        self.asked = None;
-        self.asking = None;
     }
 }
 
@@ -507,7 +465,6 @@ impl Editor {
         }
         let key = ColorsKey {
             version: doc.version,
-            server: doc.colors.server.generation(),
             lines: self.color_lines(id, doc.rope.len_lines()),
             formats: self.color_formats(doc),
             frozen,
@@ -524,113 +481,6 @@ impl Editor {
         if !same {
             self.set_inlays(id, InlaySource::Colors, swatches).ok();
         }
-    }
-
-    /// Asks the language servers for the colors of documents never asked
-    /// or edited since; an edited one waits until no edit came for
-    /// `COLORS_DEBOUNCE`.
-    pub(crate) fn queue_document_colors(&mut self) {
-        let now = Instant::now();
-        let on = self.colors_on();
-        let mut asks = Vec::new();
-        for (&document, doc) in &mut self.documents {
-            let served = doc
-                .features
-                .as_ref()
-                .is_some_and(|features| features.document_colors);
-            if !on || !served {
-                if doc.colors.asked.is_some() || !doc.colors.server.is_empty() {
-                    let len = doc.rope.len_chars();
-                    doc.colors.forget(len);
-                }
-                continue;
-            }
-            let colors = &mut doc.colors;
-            if colors.asked == Some(doc.version) {
-                colors.due = None;
-                continue;
-            }
-            if colors.asked.is_none() {
-                asks.push(document);
-            } else if colors.due.is_none_or(|(version, _)| version != doc.version) {
-                colors.due = Some((doc.version, now + COLORS_DEBOUNCE));
-            }
-        }
-        for document in asks {
-            self.ask_colors(document);
-        }
-    }
-
-    fn ask_colors(&mut self, document: DocumentId) {
-        self.flush_changes(document);
-        self.colors_serial += 1;
-        let seq = self.colors_serial;
-        let Some(doc) = self.documents.get_mut(&document) else {
-            return;
-        };
-        let len = doc.rope.len_chars();
-        doc.colors.due = None;
-        doc.colors.asked = Some(doc.version);
-        doc.colors.asking = Some((seq, ChangeSet::identity(len)));
-        self.requests.push(Request::DocumentColors {
-            document,
-            seq,
-            text: doc.rope.clone(),
-        });
-    }
-
-    /// When an edited document's colors are due.
-    pub(crate) fn colors_deadline(&self) -> Option<Instant> {
-        self.documents
-            .values()
-            .filter_map(|doc| doc.colors.due.map(|(_, at)| at))
-            .min()
-    }
-
-    /// Asks for the colors due at `now`.
-    pub(crate) fn colors_tick(&mut self, now: Instant) {
-        let due: Vec<DocumentId> = self
-            .documents
-            .iter()
-            .filter(|(_, doc)| doc.colors.due.is_some_and(|(_, at)| at <= now))
-            .map(|(&id, _)| id)
-            .collect();
-        for document in due {
-            self.ask_colors(document);
-        }
-    }
-
-    /// The answer to `Request::DocumentColors` `seq`: each color's start
-    /// in chars of the text asked on. Moved through the edits made since,
-    /// it replaces the document's server colors; an answer to an older
-    /// request is dropped.
-    pub fn document_colors_result(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        colors: Vec<(usize, Color)>,
-    ) {
-        let Some(doc) = self.documents.get_mut(&document) else {
-            return;
-        };
-        let Some((asked, since)) = doc.colors.asking.take() else {
-            return;
-        };
-        if asked != seq {
-            doc.colors.asking = Some((asked, since));
-            return;
-        }
-        let mut server = Inlays::default();
-        let inlays = colors
-            .into_iter()
-            .map(|(pos, color)| swatch(pos, color))
-            .collect();
-        server.set(InlaySource::Colors, inlays, since.len_before());
-        server.edited(&since);
-        let kept = server.of(InlaySource::Colors).to_vec();
-        let len = doc.rope.len_chars();
-        doc.colors.server.set(InlaySource::Colors, kept, len);
-        self.sync_colors();
     }
 }
 

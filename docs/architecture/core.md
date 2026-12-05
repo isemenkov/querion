@@ -45,17 +45,10 @@ checked and returns `PositionError` instead of panicking.
   gives the length without the break, for callers that clamp.
 - `char_to_byte` / `byte_to_char` (Tree-sitter): a byte inside a char
   is an error.
-- `line_col_to_encoded` / `encoded_to_line_col` with `Encoding::{Utf8,
-  Utf16, Utf32}`: column in code units from the line start, for the
-  negotiated LSP `PositionEncodingKind`. A column inside a char (a UTF-8
-  continuation byte or between surrogates) is an error; LSP clamping
-  rules are layered on top in S22.
-- `clamped_char(text, line, col, encoding)` (change
-  [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)): the forgiving LSP
-  reading, a line past the end the text end, a column past the line's
-  end its end, a column inside a char that char's start. Columns up to
-  256 units are found by walking the line, faster than the rope's
-  unit conversions on lines of code.
+- Glyph's code-unit columns for language servers
+  (`line_col_to_encoded`, `encoded_to_line_col`, `clamped_char`,
+  `position::Encoding`) left in change
+  [002](../plans/changes/002-database-client-trim.md) with them.
 
 ## Line tables
 
@@ -87,34 +80,12 @@ whole. `similar` 3.2.1 (change
 where the one before ends, in line, char and word diffs; 2.7.0 did not,
 and a property test now holds that. Property test: the old text with
 the changes is the new one. A 10 000-line file with 100 changed lines
-diffs in about 3.4 ms (`querion-bench`, `navigation`; 4.9 ms on 2.7.0).
+diffs in about 3.4 ms (`querion-bench`, target `format` since change
+002; 4.9 ms on 2.7.0).
 
-`diff::lines(base, current) -> Vec<LineHunk>` (change
-[060](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/060-diff-hunks.md)): the changed lines of the
-git signs, `LineHunk { base, current }` in rope lines, sorted.
-`imara-diff` 0.2: lines with their breaks are the tokens (borrowed
-`&str` when in one chunk), Myers, then `postprocess_with_heuristic`
-with the indent heuristic (tab width 8, as git's), so hunk edges match
-`git diff`. Equal lines at both ends, but for `SLIDE_CONTEXT` (128),
-are found by comparing chunks and left out first. A hunk can slide
-through a run of equal lines past that edge, where the lines left out
-would move it (the heuristic slides a group as far as it goes, then
-picks one of the last 100 positions, scoring 20 lines around each):
-when the first or last hunk lands within `SLIDE_REACH` (122) lines of
-a trimmed edge, that end is diffed again with four times the context,
-until none does (change
-[233](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/233-diff-trim-slide-edge.md)). Beyond that
-reach the trimmed hunks are the whole diff's; a group aligned with a
-removal lands as over the whole texts. `line_count` leaves out the
-empty line ropey counts after a final break, as git does.
-Tests: hunks recorded from `git diff --no-index -U0` for fixed pairs
-(sliders the indent heuristic moves included), a property that the
-base with each hunk's lines replaced is the current text, one that
-trimmed hunks equal the whole diff for edits over 128 lines from both
-ends, one that they do for edits in and next to runs of 100 to 400
-equal lines, the case of change 227 pinned to `git diff`'s lines, and
-`equal_ends` and `common` over hand-split chunks. Numbers in
-[git.md](git.md#diff-measurements).
+Glyph's `diff::lines`, the changed lines of its git signs, left in
+change [002](../plans/changes/002-database-client-trim.md) with
+`imara-diff`.
 
 ## Graphemes
 
@@ -312,7 +283,7 @@ rejects a selection past the new length.
   branches (Vim `g-` / `g+`); `revision_at(time)` gives the newest
   revision edited at or before `time`.
 - Every move returns the applied `Transaction`, so the document layer
-  updates syntax, LSP and other views' selections without recomputing.
+  updates syntax and other views' selections without recomputing.
 - The stored selections belong to the view that made the edit; other
   views map theirs through the returned transaction (S06).
 - No limit on history size yet; every revision keeps its inserted and
@@ -322,7 +293,7 @@ rejects a selection past the new length.
 
 The rope holds the whole file in memory. `mmap` speeds up reading but
 does not make the rope lazy. Load fully; past a size limit, turn off
-whole-file features (highlighting, LSP sync, whole-file search) and say
+whole-file features (highlighting, whole-file search) and say
 so in the status bar. Change
 [006](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/006-large-file-benchmark.md) measured this
 (`make bench`, crate `querion-bench`) and holds: a 1 GB file opens in
@@ -368,8 +339,6 @@ worker.
 | 7 | Undo of that group | 0.6 µs | 0.7 µs | 1.0 µs | 1.5 µs | 0.8 µs | 4 ms |
 | 8 | char → line/col, last char | 0.6 µs | 0.6 µs | 1.0 µs | 0.9 µs | 0.4 µs | 1 ms |
 | 8 | line/col → char | 0.7 µs | 0.8 µs | 1.3 µs | 0.6 µs | 0.5 µs | 1 ms |
-| 8 | line/col → UTF-16 col | 1.4 µs | 1.7 µs | 2.3 µs | 1.2 µs | 0.8 µs | 1 ms |
-| 8 | UTF-16 col → line/col | 1.7 µs | 2.0 µs | 2.9 µs | 1.8 µs | 2.6 µs | 1 ms |
 | 9 | Next grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.4 µs | 0.3 µs | 115 µs | 1 ms |
 | 9 | Previous grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.3 µs | 0.3 µs | 110 µs | 1 ms |
 | 10 | 200 lines from the middle, chunks walked | 123 µs | 72 µs | 89 µs | — | — | 1 ms |

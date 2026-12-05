@@ -1,8 +1,8 @@
-//! The projects Querion worked in, local and on ssh hosts, newest first,
-//! shared by every run through one file the binary writes as JSON.
+//! The projects Querion worked in, newest first, shared by every run
+//! through one file the binary writes as JSON.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,31 +13,16 @@ use crate::session::SESSION_VERSION;
 /// Projects kept at most.
 pub const RECENT_PROJECTS: usize = 50;
 
-/// Where a project is: the root on this machine, or on the host of the
-/// `ssh://[user@]host[:port]` authority `target`.
+/// Where a project is: its root on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectAt {
-    pub target: Option<String>,
     pub root: PathBuf,
 }
 
 impl ProjectAt {
     #[must_use]
     pub const fn local(root: PathBuf) -> Self {
-        Self { target: None, root }
-    }
-
-    #[must_use]
-    pub const fn remote(target: String, root: PathBuf) -> Self {
-        Self {
-            target: Some(target),
-            root,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_remote(&self) -> bool {
-        self.target.is_some()
+        Self { root }
     }
 }
 
@@ -47,7 +32,19 @@ impl ProjectAt {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RecentProjects {
     pub version: u32,
+    #[serde(deserialize_with = "local_projects")]
     pub projects: Vec<Project>,
+}
+
+/// The saved projects but those on ssh hosts, which older versions
+/// listed.
+fn local_projects<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Project>, D::Error> {
+    let saved = Vec::<SavedProject>::deserialize(from)?;
+    Ok(saved
+        .into_iter()
+        .filter(|saved| saved.target.is_none())
+        .map(Project::from)
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,13 +55,14 @@ pub struct Project {
     pub last_used: u64,
 }
 
-/// A project as written: `target` only for a remote one.
+/// A project as written; `target`, the ssh host of a project older
+/// versions opened there, is read only to leave the project out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct SavedProject {
     #[serde(with = "path_text::serde")]
     root: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     target: Option<String>,
     last_used: u64,
 }
@@ -72,10 +70,7 @@ struct SavedProject {
 impl From<SavedProject> for Project {
     fn from(saved: SavedProject) -> Self {
         Self {
-            at: ProjectAt {
-                target: saved.target,
-                root: saved.root,
-            },
+            at: ProjectAt { root: saved.root },
             last_used: saved.last_used,
         }
     }
@@ -85,7 +80,7 @@ impl From<Project> for SavedProject {
     fn from(project: Project) -> Self {
         Self {
             root: project.at.root,
-            target: project.at.target,
+            target: None,
             last_used: project.last_used,
         }
     }
@@ -220,14 +215,10 @@ impl Editor {
         self.projects.forget(at);
     }
 
-    /// Where this Querion's project is: its root, on the target of a remote
-    /// Querion.
+    /// Where this Querion's project is.
     #[must_use]
     pub fn current_project_at(&self) -> ProjectAt {
-        ProjectAt {
-            target: self.remote.as_ref().map(|remote| remote.authority.clone()),
-            root: self.project_root.clone(),
-        }
+        ProjectAt::local(self.project_root.clone())
     }
 
     /// The recent projects the picker and the dashboard list, newest
@@ -241,30 +232,15 @@ impl Editor {
             .collect()
     }
 
-    /// A project as listed: a local root as `root_label` shows it, a
-    /// remote one as the `ssh://` target that opens it.
+    /// A project as listed: its root as `root_label` shows it.
     #[must_use]
     pub fn project_label(&self, at: &ProjectAt) -> String {
-        match &at.target {
-            None => self.root_label(&at.root),
-            Some(authority) => remote_label(authority, &at.root),
-        }
+        self.root_label(&at.root)
     }
 
     #[must_use]
     pub fn projects_state(&self) -> RunProjects {
         self.projects.clone()
-    }
-}
-
-/// `ssh://authority/root` as `querion` takes it, the root percent-encoded
-/// as a target path is.
-fn remote_label(authority: &str, root: &Path) -> String {
-    match querion_remote::Target::parse(authority.as_bytes()) {
-        Ok(target) => target
-            .with_path(querion_remote::TargetPath::Absolute(root.to_path_buf()))
-            .to_string(),
-        Err(_) => format!("{authority}{}", root.display()),
     }
 }
 
@@ -298,10 +274,7 @@ mod tests {
         projects
             .projects
             .iter()
-            .map(|p| {
-                let target = p.at.target.as_deref().unwrap_or_default();
-                (format!("{target}{}", p.at.root.display()), p.last_used)
-            })
+            .map(|p| (p.at.root.display().to_string(), p.last_used))
             .collect()
     }
 
@@ -400,70 +373,18 @@ mod tests {
         assert_eq!(back, projects);
     }
 
-    fn remote(target: &str, root: &str) -> ProjectAt {
-        ProjectAt::remote(target.to_owned(), PathBuf::from(root))
-    }
-
     #[test]
-    fn a_root_here_and_on_two_hosts_are_three_projects() {
-        let mut projects = RecentProjects::default();
-        projects.touch(local("/srv/app"), 1);
-        projects.touch(remote("ssh://a", "/srv/app"), 2);
-        projects.touch(remote("ssh://b", "/srv/app"), 3);
-        projects.touch(remote("ssh://a", "/srv/app"), 4);
-        assert_eq!(
-            roots(&projects),
-            pairs(&[
-                ("ssh://a/srv/app", 4),
-                ("ssh://b/srv/app", 3),
-                ("/srv/app", 1)
-            ])
-        );
-        let other = RecentProjects {
-            version: SESSION_VERSION,
-            projects: vec![Project {
-                at: local("/srv/app"),
-                last_used: 9,
-            }],
-        };
-        assert_eq!(
-            roots(&projects.merge(&other)),
-            pairs(&[
-                ("/srv/app", 9),
-                ("ssh://a/srv/app", 4),
-                ("ssh://b/srv/app", 3)
-            ])
-        );
-        let mut run = RunProjects {
-            projects,
-            forgotten: BTreeMap::new(),
-        };
-        run.forget(&remote("ssh://b", "/srv/app"));
-        assert_eq!(
-            roots(&run.merge(Some(&other))),
-            pairs(&[("/srv/app", 9), ("ssh://a/srv/app", 4)])
-        );
-    }
-
-    #[test]
-    fn only_a_remote_entry_writes_its_target() {
-        let mut projects = list(&[("/a", 2)]);
-        projects.projects.push(Project {
-            at: remote("ssh://me@box:2222", "/srv/app"),
-            last_used: 1,
-        });
-        let json = serde_json::to_string(&projects).unwrap_or_else(|err| panic!("{err}"));
+    fn projects_on_ssh_hosts_are_left_out_when_read() {
+        let back: RecentProjects = serde_json::from_str(
+            r#"{"version":1,"projects":[{"root":"/a","last-used":2},{"root":"/srv/app","target":"ssh://me@box:2222","last-used":1}]}"#,
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(back, list(&[("/a", 2)]));
+        let json = serde_json::to_string(&back).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(
             json,
-            r#"{"version":1,"projects":[{"root":"/a","last-used":2},{"root":"/srv/app","target":"ssh://me@box:2222","last-used":1}]}"#
+            r#"{"version":1,"projects":[{"root":"/a","last-used":2}]}"#
         );
-        let back: RecentProjects =
-            serde_json::from_str(&json).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(back, projects);
-        let old: RecentProjects =
-            serde_json::from_str(r#"{"version":1,"projects":[{"root":"/a","last-used":2}]}"#)
-                .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(old, list(&[("/a", 2)]));
     }
 
     #[test]
@@ -485,21 +406,15 @@ mod tests {
     }
 
     fn entries() -> impl Strategy<Value = RecentProjects> {
-        let target = prop::option::of(prop::sample::select(vec!["ssh://a", "ssh://u@b:22"]));
-        prop::collection::vec((target, "/[a-h]{1,2}", 0..20u64), 0..80).prop_map(|entries| {
-            RecentProjects {
-                version: SESSION_VERSION,
-                projects: entries
-                    .into_iter()
-                    .map(|(target, root, last_used)| Project {
-                        at: ProjectAt {
-                            target: target.map(str::to_owned),
-                            root: PathBuf::from(root),
-                        },
-                        last_used,
-                    })
-                    .collect(),
-            }
+        prop::collection::vec(("/[a-h]{1,3}", 0..20u64), 0..80).prop_map(|entries| RecentProjects {
+            version: SESSION_VERSION,
+            projects: entries
+                .into_iter()
+                .map(|(root, last_used)| Project {
+                    at: ProjectAt::local(PathBuf::from(root)),
+                    last_used,
+                })
+                .collect(),
         })
     }
 

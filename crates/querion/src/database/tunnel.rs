@@ -24,8 +24,8 @@ use querion_remote::Target;
 use rustix::process::{Pid, Signal};
 
 use crate::activity::{Guard, Loader};
-use crate::lsp::Groups;
-use crate::remote::client::{self, Asker};
+use crate::groups::Groups;
+use crate::ssh::{self, Asker};
 
 /// How long a master without sessions is kept open.
 pub(crate) const IDLE: Duration = Duration::from_secs(30);
@@ -1175,14 +1175,14 @@ impl Opening {
         let askpass = self
             .asker
             .as_ref()
-            .and_then(|asker| client::ask_through(asker, &mut command));
+            .and_then(|asker| ssh::ask_through(asker, &mut command));
         let mut child = command
             .spawn()
             .map_err(|err| format!("cannot start ssh: {err}"))?;
         let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
         self.groups.add(pid);
         let (last, stderr) = match child.stderr.take() {
-            Some(pipe) => client::read_stderr(pipe),
+            Some(pipe) => ssh::read_stderr(pipe),
             None => (Arc::default(), None),
         };
         loop {
@@ -1195,7 +1195,7 @@ impl Opening {
                 self.groups.remove(pid);
                 fs::remove_file(&self.ctl).ok();
                 let line = last.lock().map_or_default(|line| line.clone());
-                return Err(client::ssh_failure(&self.target.host, &line));
+                return Err(ssh::ssh_failure(&self.target.host, &line));
             }
             let check = [OsStr::new("-O"), OsStr::new("check")];
             if self.ctl.exists() && control(&self.ssh, &self.ctl, &self.target.host, &check).is_ok()

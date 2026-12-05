@@ -1,0 +1,39 @@
+---
+source: crates/querion-ui/tests/scene.rs
+assertion_line: 53
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 58.40 24.00 341.60 20.00 #26282eff
+  under 0.00 0.00 58.40 152.00 #1e1f22ff
+  under 0.00 24.00 58.40 20.00 #26282eff
+  under 83.60 4.00 92.40 20.00 #214283ff
+  under 176.00 4.00 8.40 20.00 #214283ff
+  under 58.40 24.00 16.80 20.00 #214283ff
+  under 66.80 24.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 400.00 24.00 #2b2d30ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 58.40 152.00 #4b5059ff
+    0 "  1"
+  text 1..2 at 24.80 24.00 clip 0.00 0.00 58.40 152.00 #a1a3abff
+    1 "  2"
+  text 2..3 at 24.80 44.00 clip 0.00 0.00 58.40 152.00 #4b5059ff
+    2 "  3"
+  text 3..6 at 58.40 4.00 clip 58.40 0.00 341.60 152.00 #bcbec4ff
+    0 "select max(id)"
+      0..6 #cba6f7ff
+      7..10 #89b4faff
+      10..11 #9399b2ff
+      13..14 #9399b2ff
+    1 "  from body;"
+      2..6 #cba6f7ff
+      11..12 #9399b2ff
+    2 ""
+  text 6..7 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    0 "NOR  q.sql"
+  text 7..8 at 232.40 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    1 "2:2  sql  UTF-8  LF"
+layer 2

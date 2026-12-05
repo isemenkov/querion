@@ -13,39 +13,40 @@ fn check(path: &str, mode: Mode, before: &str, typed: &str, after: &str) {
     assert_eq!(editor.mode(), I, "{typed} on {before:?}");
 }
 
-fn rust_ret(before: &str, after: &str) {
-    check("/a/main.rs", I, before, "ret", after);
+fn sql_ret(before: &str, after: &str) {
+    check("/a/main.sql", I, before, "ret", after);
 }
 
 #[test]
 fn ret_indents_from_the_tree() {
-    rust_ret("fn f() {#[|]#\n}\n", "fn f() {\n    #[|]#\n}\n");
-    rust_ret(
-        "fn f() {\n    if x {#[|]#\n    }\n}\n",
-        "fn f() {\n    if x {\n        #[|]#\n    }\n}\n",
+    sql_ret(
+        "create table t (#[|]#\n);\n",
+        "create table t (\n    #[|]#\n);\n",
     );
-    rust_ret(
-        "fn f() {\n    a();#[|]#\n}\n",
-        "fn f() {\n    a();\n    #[|]#\n}\n",
+    sql_ret(
+        "create table t (\n    a int,#[|]#\n);\n",
+        "create table t (\n    a int,\n    #[|]#\n);\n",
     );
-    rust_ret(
-        "fn f() {\n    g(a,#[|]# b);\n}\n",
-        "fn f() {\n    g(a,\n        #[|]#b);\n}\n",
+    sql_ret(
+        "insert into t values (1,#[|]# 2);\n",
+        "insert into t values (1,\n    #[|]#2);\n",
     );
-    rust_ret("fn f() {}#[|]#\n", "fn f() {}\n#[|]#\n");
+    sql_ret("select 1;#[|]#\n", "select 1;\n#[|]#\n");
 }
 
 #[test]
 fn ret_between_delimiters_splits_them() {
-    rust_ret("fn f() {#[|]#}\n", "fn f() {\n    #[|]#\n}\n");
-    rust_ret("fn f() {#[|]#  }\n", "fn f() {\n    #[|]#\n}\n");
-    rust_ret(
-        "fn f() {\n    a();\n#[|]#}\n",
-        "fn f() {\n    a();\n\n#[|]#}\n",
+    sql_ret(
+        "create table t (#[|]#);\n",
+        "create table t (\n    #[|]#\n);\n",
     );
-    rust_ret(
-        "fn f() {\n    g(#[|]#);\n}\n",
-        "fn f() {\n    g(\n        #[|]#\n    );\n}\n",
+    sql_ret(
+        "create table t (#[|]#  );\n",
+        "create table t (\n    #[|]#\n);\n",
+    );
+    sql_ret(
+        "create table t (\n    a int\n#[|]#);\n",
+        "create table t (\n    a int\n\n#[|]#);\n",
     );
 }
 
@@ -62,22 +63,22 @@ fn plain_text_copies_the_line_indentation() {
     check("/a/notes.txt", I, " #[|]# ab", "ret", " \n #[|]#ab");
     check("/a/notes.txt", I, "ab#[|]#", "ret", "ab\n#[|]#");
     check(
-        "/a/main.rs",
+        "/a/main.sql",
         I,
-        "fn f() {\n    let s = \"a#[|]#b\";\n}\n",
+        "insert into t values (\n    'a#[|]#b'\n);\n",
         "ret",
-        "fn f() {\n    let s = \"a\n    #[|]#b\";\n}\n",
+        "insert into t values (\n    'a\n    #[|]#b'\n);\n",
     );
 }
 
 #[test]
 fn the_unit_comes_from_the_file() {
     check(
-        "/a/main.rs",
+        "/a/main.sql",
         I,
-        "fn f() {\n\tif x {#[|]#\n\t}\n}\n",
+        "create table t (\n\ta int,#[|]#\n);\n",
         "ret",
-        "fn f() {\n\tif x {\n\t\t#[|]#\n\t}\n}\n",
+        "create table t (\n\ta int,\n\t#[|]#\n);\n",
     );
     check(
         "/a/data.json",
@@ -96,48 +97,51 @@ fn the_unit_comes_from_the_file() {
 #[test]
 fn open_below_indents() {
     check(
-        "/a/main.rs",
+        "/a/main.sql",
         N,
-        "fn f() {\n    #[a|]#();\n}\n",
+        "create table t (\n    #[a|]# int\n);\n",
         "o",
-        "fn f() {\n    a();\n    #[|]#\n}\n",
+        "create table t (\n    a int\n    #[|]#\n);\n",
     );
     check(
-        "/a/main.rs",
+        "/a/main.sql",
         N,
-        "fn #[f|]#() {\n}\n",
+        "create table #[t|]# (\n);\n",
         "o",
-        "fn f() {\n    #[|]#\n}\n",
+        "create table t (\n    #[|]#\n);\n",
     );
     check(
-        "/a/main.rs",
+        "/a/main.sql",
         N,
-        "fn f() {\n}#[\n|]#",
+        "create table t (\n);#[\n|]#",
         "o",
-        "fn f() {\n}\n#[|]#\n",
+        "create table t (\n);\n#[|]#\n",
     );
     check("/a/notes.txt", N, "\t#[a|]#\nb", "o", "\ta\n\t#[|]#\nb");
 }
 
 #[test]
 fn every_cursor_gets_its_line_and_undo_takes_one_step() {
-    let before = "fn f() {#[|]#}\nfn g() {#(|)#}\n";
-    let mut editor = file_editor(I, before, "/a/main.rs");
+    let before = "create table t (#[|]#);\ncreate table u (#(|)#);\n";
+    let mut editor = file_editor(I, before, "/a/main.sql");
     keys(&mut editor, "ret");
     assert_eq!(
         state(&editor),
-        "fn f() {\n    #[|]#\n}\nfn g() {\n    #(|)#\n}\n"
+        "create table t (\n    #[|]#\n);\ncreate table u (\n    #(|)#\n);\n"
     );
     keys(&mut editor, "esc u");
     assert_eq!(
         editor.focused_document().text().to_string(),
-        "fn f() {}\nfn g() {}\n"
+        "create table t ();\ncreate table u ();\n"
     );
 }
 
 #[test]
 fn crlf_documents_get_crlf_breaks() {
-    rust_ret("fn f() {#[|]#}\r\n", "fn f() {\r\n    #[|]#\r\n}\r\n");
+    sql_ret(
+        "create table t (#[|]#);\r\n",
+        "create table t (\r\n    #[|]#\r\n);\r\n",
+    );
     check(
         "/a/notes.txt",
         I,

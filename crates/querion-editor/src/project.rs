@@ -36,13 +36,7 @@ impl Editor {
         self.asks.leave();
         self.file_ops.leave();
         self.pickers.leave();
-        self.git_status.leave();
-        self.commit_files.leave();
-        self.git_commit.leave();
-        self.git_reword.leave();
-        self.git_sync.leave();
-        self.git_branch.leave();
-        self.git_conflict = crate::git_conflict::ConflictState::default();
+        self.questions = crate::question::Questions::default();
         self.explorer_taken = None;
         self.problem_cache.clear();
         self.forget_view_caches();

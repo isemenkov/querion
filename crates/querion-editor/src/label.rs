@@ -766,11 +766,7 @@ impl Editor {
         let mut out = Vec::new();
         let mut seen = Vec::new();
         for id in views {
-            let Some(v) = self
-                .views
-                .get(&id)
-                .filter(|v| self.git_log_document() != Some(v.document))
-            else {
+            let Some(v) = self.views.get(&id) else {
                 continue;
             };
             let (Some(layout), Some(doc)) = (self.layout_of(v), self.documents.get(&v.document))

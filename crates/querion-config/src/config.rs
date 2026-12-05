@@ -578,8 +578,6 @@ pub struct Colors {
     pub hint: Color,
     /// The picker's box.
     pub picker_background: Color,
-    /// A group header row of the git status picker.
-    pub picker_group: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
     /// The lines of a picker's tree rows.
@@ -604,43 +602,12 @@ pub struct Colors {
     pub markup_code: Color,
     /// Links in hover text and documentation.
     pub markup_link: Color,
-    /// The active parameter of a signature.
-    pub signature_active: Color,
     /// Directory names in the file explorer.
     pub explorer_dir: Color,
     /// A file explorer row whose typed name cannot be used.
     pub explorer_error: Color,
     /// The rows of a panel in a dock.
     pub panel_background: Color,
-    /// The git log graph's branch colors, by color index.
-    pub git_lane_1: Color,
-    pub git_lane_2: Color,
-    pub git_lane_3: Color,
-    pub git_lane_4: Color,
-    pub git_lane_5: Color,
-    pub git_lane_6: Color,
-    pub git_lane_7: Color,
-    pub git_lane_8: Color,
-    /// The fills of ref badges in the git log, by kind.
-    pub git_head: Color,
-    pub git_branch: Color,
-    pub git_remote: Color,
-    pub git_tag: Color,
-    /// Diff signs in the gutter and on the scrollbar, by kind.
-    pub diff_added: Color,
-    pub diff_changed: Color,
-    pub diff_deleted: Color,
-    /// The inline changes: lines and changed words, old and new.
-    pub diff_added_background: Color,
-    pub diff_added_word: Color,
-    pub diff_deleted_background: Color,
-    pub diff_deleted_word: Color,
-    /// Merge conflicts: their marks, then the backgrounds of their
-    /// sides.
-    pub conflict: Color,
-    pub conflict_ours_background: Color,
-    pub conflict_theirs_background: Color,
-    pub conflict_base_background: Color,
     /// The tints of code blocks by depth, going back and forth past the
     /// fourth (1 2 3 4 3 2 1 …), and the rule beside the cursor's block.
     pub code_block_1: Color,
@@ -654,8 +621,6 @@ pub struct Colors {
     pub jump_label_background: Color,
     pub jump_label_preview: Color,
     pub jump_target: Color,
-    /// Under the tabstops of the snippet being filled in.
-    pub snippet_tabstop: Color,
     /// Text shown inside lines that is not part of the file, and the box
     /// under it.
     pub inlay_foreground: Color,
@@ -707,7 +672,6 @@ impl Default for Colors {
             info: Color::rgb(0x56, 0xa8, 0xf5),
             hint: Color::rgb(0x86, 0x8a, 0x91),
             picker_background: Color::rgb(0x2b, 0x2d, 0x30),
-            picker_group: Color::rgb(0x33, 0x35, 0x3a),
             picker_match: Color::rgb(0x54, 0x8a, 0xf7),
             tree_guide: Color::rgb(0x6f, 0x73, 0x7a),
             gutter_background: Color::rgb(0x1e, 0x1f, 0x22),
@@ -721,33 +685,9 @@ impl Default for Colors {
             markup_heading: Color::rgb(0xcf, 0x8e, 0x6d),
             markup_code: Color::rgb(0xd5, 0xb7, 0x78),
             markup_link: Color::rgb(0x54, 0x8a, 0xf7),
-            signature_active: Color::rgb(0x83, 0xac, 0xfc),
             explorer_dir: Color::rgb(0xdf, 0xe1, 0xe5),
             explorer_error: Color::rgb(0xf7, 0x54, 0x64),
             panel_background: Color::rgb(0x2b, 0x2d, 0x30),
-            git_lane_1: Color::rgb(0x54, 0x8a, 0xf7),
-            git_lane_2: Color::rgb(0xcf, 0x8e, 0x6d),
-            git_lane_3: Color::rgb(0x73, 0xbd, 0x79),
-            git_lane_4: Color::rgb(0xc7, 0x7d, 0xbb),
-            git_lane_5: Color::rgb(0xf2, 0xc5, 0x5c),
-            git_lane_6: Color::rgb(0x2a, 0xac, 0xb8),
-            git_lane_7: Color::rgb(0xf7, 0x54, 0x64),
-            git_lane_8: Color::rgb(0xfa, 0x7d, 0xb1),
-            git_head: Color::rgb(0x73, 0xbd, 0x79),
-            git_branch: Color::rgb(0x54, 0x8a, 0xf7),
-            git_remote: Color::rgb(0xc7, 0x7d, 0xbb),
-            git_tag: Color::rgb(0xf2, 0xc5, 0x5c),
-            diff_added: Color::rgb(0x54, 0x91, 0x59),
-            diff_changed: Color::rgb(0x37, 0x5f, 0xad),
-            diff_deleted: Color::rgb(0xf7, 0x54, 0x64),
-            diff_added_background: Color::rgba(0x54, 0x91, 0x59, 0x2e),
-            diff_added_word: Color::rgba(0x54, 0x91, 0x59, 0x66),
-            diff_deleted_background: Color::rgba(0xf7, 0x54, 0x64, 0x1f),
-            diff_deleted_word: Color::rgba(0xf7, 0x54, 0x64, 0x4d),
-            conflict: Color::rgb(0xde, 0x6a, 0x66),
-            conflict_ours_background: Color::rgba(0x54, 0x8a, 0xf7, 0x1f),
-            conflict_theirs_background: Color::rgba(0xc7, 0x7d, 0xbb, 0x1f),
-            conflict_base_background: Color::rgba(0x86, 0x8a, 0x91, 0x1a),
             code_block_1: Color::rgba(0xa8, 0xad, 0xb8, 0x0a),
             code_block_2: Color::rgba(0xa8, 0xad, 0xb8, 0x17),
             code_block_3: Color::rgba(0xa8, 0xad, 0xb8, 0x26),
@@ -757,7 +697,6 @@ impl Default for Colors {
             jump_label_background: Color::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Color::rgb(0x86, 0x8a, 0x91),
             jump_target: Color::rgba(0xcf, 0x8e, 0x6d, 0x33),
-            snippet_tabstop: Color::rgb(0x56, 0xa8, 0xf5),
             inlay_foreground: Color::rgb(0x7a, 0x7e, 0x85),
             inlay_background: Color::rgba(0x21, 0x42, 0x83, 0x4d),
             file_icon: Color::rgb(0x9d, 0xa0, 0xa8),
@@ -819,8 +758,7 @@ pub struct Config {
     pub jump_labels: Vec<char>,
     /// Whether `/` and `?` label the visible matches while typed.
     pub search_labels: bool,
-    /// Whether typing in insert mode asks the language server for
-    /// completions by itself.
+    /// Whether typing in insert mode asks for completions by itself.
     pub auto_completion: bool,
     /// Word chars before the cursor that start completion.
     pub completion_trigger_len: u8,
@@ -832,9 +770,6 @@ pub struct Config {
     /// Whether the completion menu offers a directory's entries after a
     /// path such as `./`.
     pub path_completion: bool,
-    /// Whether completion menu rows show items as code colored by the
-    /// grammar, or labels colored by their kind.
-    pub syntax_completion: bool,
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
@@ -884,7 +819,6 @@ impl Config {
             completion_delay: 250,
             word_completion: true,
             path_completion: true,
-            syntax_completion: true,
             restore_session: true,
             dashboard_on_last_close: true,
             auto_format: false,
@@ -932,7 +866,6 @@ pub struct UserConfig {
     pub completion_delay: Option<CompletionDelay>,
     pub word_completion: Option<bool>,
     pub path_completion: Option<bool>,
-    pub syntax_completion: Option<bool>,
     pub restore_session: Option<bool>,
     pub dashboard_on_last_close: Option<bool>,
     pub auto_format: Option<bool>,
@@ -971,7 +904,6 @@ pub struct UserColors {
     pub info: Option<Color>,
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
-    pub picker_group: Option<Color>,
     pub picker_match: Option<Color>,
     pub tree_guide: Option<Color>,
     pub gutter_background: Option<Color>,
@@ -985,33 +917,9 @@ pub struct UserColors {
     pub markup_heading: Option<Color>,
     pub markup_code: Option<Color>,
     pub markup_link: Option<Color>,
-    pub signature_active: Option<Color>,
     pub explorer_dir: Option<Color>,
     pub explorer_error: Option<Color>,
     pub panel_background: Option<Color>,
-    pub git_lane_1: Option<Color>,
-    pub git_lane_2: Option<Color>,
-    pub git_lane_3: Option<Color>,
-    pub git_lane_4: Option<Color>,
-    pub git_lane_5: Option<Color>,
-    pub git_lane_6: Option<Color>,
-    pub git_lane_7: Option<Color>,
-    pub git_lane_8: Option<Color>,
-    pub git_head: Option<Color>,
-    pub git_branch: Option<Color>,
-    pub git_remote: Option<Color>,
-    pub git_tag: Option<Color>,
-    pub diff_added: Option<Color>,
-    pub diff_changed: Option<Color>,
-    pub diff_deleted: Option<Color>,
-    pub diff_added_background: Option<Color>,
-    pub diff_added_word: Option<Color>,
-    pub diff_deleted_background: Option<Color>,
-    pub diff_deleted_word: Option<Color>,
-    pub conflict: Option<Color>,
-    pub conflict_ours_background: Option<Color>,
-    pub conflict_theirs_background: Option<Color>,
-    pub conflict_base_background: Option<Color>,
     pub code_block_1: Option<Color>,
     pub code_block_2: Option<Color>,
     pub code_block_3: Option<Color>,
@@ -1021,7 +929,6 @@ pub struct UserColors {
     pub jump_label_background: Option<Color>,
     pub jump_label_preview: Option<Color>,
     pub jump_target: Option<Color>,
-    pub snippet_tabstop: Option<Color>,
     pub inlay_foreground: Option<Color>,
     pub inlay_background: Option<Color>,
     pub file_icon: Option<Color>,
@@ -1073,7 +980,6 @@ impl UserColors {
             info: self.info.unwrap_or(below.info),
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
-            picker_group: self.picker_group.unwrap_or(below.picker_group),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
             tree_guide: self.tree_guide.unwrap_or(below.tree_guide),
             gutter_background: self.gutter_background.unwrap_or(below.gutter_background),
@@ -1089,43 +995,9 @@ impl UserColors {
             markup_heading: self.markup_heading.unwrap_or(below.markup_heading),
             markup_code: self.markup_code.unwrap_or(below.markup_code),
             markup_link: self.markup_link.unwrap_or(below.markup_link),
-            signature_active: self.signature_active.unwrap_or(below.signature_active),
             explorer_dir: self.explorer_dir.unwrap_or(below.explorer_dir),
             explorer_error: self.explorer_error.unwrap_or(below.explorer_error),
             panel_background: self.panel_background.unwrap_or(below.panel_background),
-            git_lane_1: self.git_lane_1.unwrap_or(below.git_lane_1),
-            git_lane_2: self.git_lane_2.unwrap_or(below.git_lane_2),
-            git_lane_3: self.git_lane_3.unwrap_or(below.git_lane_3),
-            git_lane_4: self.git_lane_4.unwrap_or(below.git_lane_4),
-            git_lane_5: self.git_lane_5.unwrap_or(below.git_lane_5),
-            git_lane_6: self.git_lane_6.unwrap_or(below.git_lane_6),
-            git_lane_7: self.git_lane_7.unwrap_or(below.git_lane_7),
-            git_lane_8: self.git_lane_8.unwrap_or(below.git_lane_8),
-            git_head: self.git_head.unwrap_or(below.git_head),
-            git_branch: self.git_branch.unwrap_or(below.git_branch),
-            git_remote: self.git_remote.unwrap_or(below.git_remote),
-            git_tag: self.git_tag.unwrap_or(below.git_tag),
-            diff_added: self.diff_added.unwrap_or(below.diff_added),
-            diff_changed: self.diff_changed.unwrap_or(below.diff_changed),
-            diff_deleted: self.diff_deleted.unwrap_or(below.diff_deleted),
-            diff_added_background: self
-                .diff_added_background
-                .unwrap_or(below.diff_added_background),
-            diff_added_word: self.diff_added_word.unwrap_or(below.diff_added_word),
-            diff_deleted_background: self
-                .diff_deleted_background
-                .unwrap_or(below.diff_deleted_background),
-            diff_deleted_word: self.diff_deleted_word.unwrap_or(below.diff_deleted_word),
-            conflict: self.conflict.unwrap_or(below.conflict),
-            conflict_ours_background: self
-                .conflict_ours_background
-                .unwrap_or(below.conflict_ours_background),
-            conflict_theirs_background: self
-                .conflict_theirs_background
-                .unwrap_or(below.conflict_theirs_background),
-            conflict_base_background: self
-                .conflict_base_background
-                .unwrap_or(below.conflict_base_background),
             code_block_1: self.code_block_1.unwrap_or(below.code_block_1),
             code_block_2: self.code_block_2.unwrap_or(below.code_block_2),
             code_block_3: self.code_block_3.unwrap_or(below.code_block_3),
@@ -1137,7 +1009,6 @@ impl UserColors {
                 .unwrap_or(below.jump_label_background),
             jump_label_preview: self.jump_label_preview.unwrap_or(below.jump_label_preview),
             jump_target: self.jump_target.unwrap_or(below.jump_target),
-            snippet_tabstop: self.snippet_tabstop.unwrap_or(below.snippet_tabstop),
             inlay_foreground: self.inlay_foreground.unwrap_or(below.inlay_foreground),
             inlay_background: self.inlay_background.unwrap_or(below.inlay_background),
             file_icon: self.file_icon.unwrap_or(below.file_icon),
@@ -1230,7 +1101,6 @@ impl UserConfig {
                 .map_or(below.completion_delay, CompletionDelay::get),
             word_completion: self.word_completion.unwrap_or(below.word_completion),
             path_completion: self.path_completion.unwrap_or(below.path_completion),
-            syntax_completion: self.syntax_completion.unwrap_or(below.syntax_completion),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
             dashboard_on_last_close: self
                 .dashboard_on_last_close
@@ -1321,8 +1191,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/querion/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `search-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-group`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `search-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`, `panel-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1526,7 +1396,6 @@ mod tests {
             colors.info,
             colors.hint,
             colors.picker_background,
-            colors.picker_group,
             colors.picker_match,
             colors.tree_guide,
             colors.gutter_background,
@@ -1558,7 +1427,6 @@ mod tests {
                 "#56a8f5ff",
                 "#868a91ff",
                 "#2b2d30ff",
-                "#33353aff",
                 "#548af7ff",
                 "#6f737aff",
                 "#1e1f22ff",
@@ -1609,7 +1477,6 @@ mod tests {
             "info",
             "hint",
             "picker-background",
-            "picker-group",
             "picker-match",
             "tree-guide",
             "gutter-background",
@@ -1645,7 +1512,6 @@ mod tests {
                 colors.info,
                 colors.hint,
                 colors.picker_background,
-                colors.picker_group,
                 colors.picker_match,
                 colors.tree_guide,
                 colors.gutter_background,
@@ -2093,12 +1959,6 @@ mod tests {
         assert!(defaults.path_completion);
         assert_eq!(
             parse("path-completion = false\n").map(|user| user.apply(&defaults).path_completion),
-            Ok(false)
-        );
-        assert!(defaults.syntax_completion);
-        assert_eq!(
-            parse("syntax-completion = false\n")
-                .map(|user| user.apply(&defaults).syntax_completion),
             Ok(false)
         );
         assert_eq!(

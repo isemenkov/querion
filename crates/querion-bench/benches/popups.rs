@@ -1,6 +1,5 @@
-//! The completion refilter on a large answer, the shown text of its
-//! items when it lands and the highlighting of the shown rows, and the
-//! layout of a long hover, all on the UI thread; the word index of a large file
+//! The completion refilter on a large answer and the layout of long
+//! markdown docs, both on the UI thread; the word index of a large file
 //! on a worker, and the word candidates and visible-line scan at menu
 //! open on the UI thread; the database's items at menu open and the
 //! schema cache taking a read, on the UI thread.
@@ -11,8 +10,7 @@ use divan::{Bencher, black_box};
 use querion_config::Languages;
 use querion_core::Rope;
 use querion_db_protocol::{Catalog, CatalogColumn, CatalogTable, Names};
-use querion_editor::completion::{CompletionItem, Source, rank, sort_order};
-use querion_editor::completion_style::{Rules, Shown, Style};
+use querion_editor::completion::{CompletionItem, rank};
 use querion_editor::markup::Markup;
 use querion_editor::schema_complete::{Catalogs, DATABASE_ITEMS};
 use querion_editor::words::{self, WORD_CAP, WORD_ITEMS, WordSource};
@@ -21,7 +19,7 @@ fn main() {
     divan::main();
 }
 
-/// Labels like rust-analyzer's flyimport answer: many similar names.
+/// Many similar labels.
 fn items(count: usize) -> Vec<CompletionItem> {
     let stems = ["iter", "into", "len", "push", "map", "filter", "get", "set"];
     (0..count)
@@ -31,7 +29,6 @@ fn items(count: usize) -> Vec<CompletionItem> {
                 stems[n % stems.len()],
                 stems[(n / 8) % stems.len()]
             ),
-            sort_text: Some(format!("{:08}", n % 97)),
             ..CompletionItem::default()
         })
         .collect()
@@ -40,68 +37,11 @@ fn items(count: usize) -> Vec<CompletionItem> {
 #[divan::bench(args = ["i", "it", "iter_ma"])]
 fn refilter_5000(bencher: Bencher, query: &str) {
     let items = items(5000);
-    let order = sort_order(&items);
-    bencher.bench(|| rank(black_box(&items), &order, black_box(query)));
+    bencher.bench(|| rank(black_box(&items), black_box(query)));
 }
 
-/// Methods as rust-analyzer sends them.
-fn methods(count: usize) -> Vec<CompletionItem> {
-    let signatures = [
-        "fn(&mut self, T)",
-        "const fn(&self) -> usize",
-        "fn(self, F) -> Map<Self, F>",
-        "const fn(&self, I) -> Option<&<I as SliceIndex<[T]>>::Output>",
-    ];
-    (0..count)
-        .map(|n| {
-            let about = signatures[n % signatures.len()];
-            CompletionItem {
-                source: Source::Server,
-                label: format!("method_{n}(…)"),
-                kind: Some(2),
-                label_detail: (n % 3 == 0).then(|| "(as Iterator)".to_owned()),
-                label_description: Some(about.to_owned()),
-                detail: Some(about.to_owned()),
-                ..CompletionItem::default()
-            }
-        })
-        .collect()
-}
-
-const RUST_ANALYZER: Style = Style {
-    on: true,
-    rules: Rules::RustAnalyzer,
-};
-
-#[divan::bench]
-fn shown_text_5000(bencher: Bencher) {
-    let items = methods(5000);
-    bencher.bench(|| {
-        black_box(&items)
-            .iter()
-            .map(|item| Shown::new(item, RUST_ANALYZER))
-            .collect::<Vec<_>>()
-    });
-}
-
-#[divan::bench]
-fn highlight_20_rows(bencher: Bencher) {
-    let shown: Vec<Shown> = methods(20)
-        .iter()
-        .map(|item| Shown::new(item, RUST_ANALYZER))
-        .collect();
-    bencher
-        .with_inputs(|| shown.clone())
-        .bench_values(|mut rows| {
-            for row in &mut rows {
-                row.highlight(Some(querion_syntax::Grammar::Rust));
-            }
-            rows
-        });
-}
-
-fn hover_markdown(lines: usize) -> String {
-    let mut text = String::from("```rust\npub fn example(value: &str) -> Option<usize>\n```\n\n");
+fn markdown(lines: usize) -> String {
+    let mut text = String::from("```sql\nselect example(value) from items\n```\n\n");
     for n in 0..lines {
         match n % 10 {
             0 => text.push_str("# A heading\n\n"),
@@ -109,7 +49,7 @@ fn hover_markdown(lines: usize) -> String {
                 "Some *prose* with `code` and a [link](https://example.com) that wraps at the width.\n",
             ),
             4 => text.push_str("\n- a list item\n  - nested item\n"),
-            5 => text.push_str("\n```rust\nlet x = example(\"a\").unwrap_or_default();\n```\n"),
+            5 => text.push_str("\n```sql\nselect coalesce(example('a'), 0);\n```\n"),
             _ => text.push_str("More text on its own line of the paragraph.\n"),
         }
     }
@@ -117,8 +57,8 @@ fn hover_markdown(lines: usize) -> String {
 }
 
 #[divan::bench]
-fn hover_layout_200_lines_no_fences(bencher: Bencher) {
-    let text: String = hover_markdown(200)
+fn markdown_layout_200_lines_no_fences(bencher: Bencher) {
+    let text: String = markdown(200)
         .split("```")
         .enumerate()
         .filter(|(n, _)| n % 2 == 0)
@@ -132,8 +72,8 @@ fn hover_layout_200_lines_no_fences(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn hover_layout_200_lines(bencher: Bencher) {
-    let text = hover_markdown(200);
+fn markdown_layout_200_lines(bencher: Bencher) {
+    let text = markdown(200);
     let languages = Languages::builtin();
     bencher.bench(|| {
         let markup = Markup::markdown(black_box(&text), &languages);

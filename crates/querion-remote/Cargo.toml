@@ -1,6 +1,6 @@
 [package]
 name = "querion-remote"
-description = "SSH targets and the SFTP v3 protocol, without I/O"
+description = "SSH targets and client config hosts, without I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use querion_remote::{Target, TargetPath};
-
 /// Entries a connection's `projects` has at most.
 pub const PROJECTS_MAX: usize = 64;
 
@@ -11,32 +9,17 @@ pub const PROJECTS_MAX: usize = 64;
 pub struct ProjectEntry {
     /// As written in the file.
     pub written: String,
-    pub place: EntryPlace,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EntryPlace {
-    Local {
-        /// The path with `~` expanded, once the home is known.
-        path: Option<PathBuf>,
-        /// The directory's real path, while it exists.
-        canonical: Option<PathBuf>,
-    },
-    Remote {
-        /// `ssh://[user@]host[:port]`, as a remote Querion's projects are
-        /// keyed by.
-        authority: String,
-        path: TargetPath,
-    },
+    /// The path with `~` expanded, once the home is known.
+    pub path: Option<PathBuf>,
+    /// The directory's real path, while it exists.
+    pub canonical: Option<PathBuf>,
 }
 
 /// The project a Querion works in.
 #[derive(Debug, Clone, Copy)]
 pub struct Here<'a> {
-    /// The authority of a remote Querion's target.
-    pub authority: Option<&'a str>,
     pub root: &'a Path,
-    /// The home directory of the machine the project is on, once known.
+    /// The home directory, once known.
     pub home: Option<&'a Path>,
 }
 
@@ -61,32 +44,19 @@ impl ProjectEntry {
         if written.chars().any(char::is_control) {
             return Err("has a control character".to_owned());
         }
-        let place = if querion_remote::is_target(written.as_bytes()) {
-            let rest = &written["ssh://".len()..];
-            if !rest.contains('/') {
-                return Err("is a target without a path".to_owned());
-            }
-            let target = Target::parse(written.as_bytes()).map_err(|err| err.to_string())?;
-            EntryPlace::Remote {
-                authority: target.authority(),
-                path: target.path,
-            }
+        let path = if written.starts_with("ssh://") {
+            return Err("is an ssh:// target; only local directories can be bound".to_owned());
         } else if written.starts_with('/') {
-            EntryPlace::Local {
-                path: Some(PathBuf::from(written)),
-                canonical: None,
-            }
+            Some(PathBuf::from(written))
         } else if written == "~" || written.starts_with("~/") {
-            EntryPlace::Local {
-                path: None,
-                canonical: None,
-            }
+            None
         } else {
-            return Err("is not a directory from / or ~/, or an ssh:// target".to_owned());
+            return Err("is not a directory from / or ~/".to_owned());
         };
         Ok(Self {
             written: written.to_owned(),
-            place,
+            path,
+            canonical: None,
         })
     }
 
@@ -96,36 +66,20 @@ impl ProjectEntry {
         home: Option<&Path>,
         canonical: &dyn Fn(&Path) -> Option<PathBuf>,
     ) {
-        let EntryPlace::Local {
-            path,
-            canonical: real,
-        } = &mut self.place
-        else {
-            return;
-        };
         if let Some(rest) = self.written.strip_prefix('~') {
-            *path = home.map(|home| home.join(rest.trim_start_matches('/')));
+            self.path = home.map(|home| home.join(rest.trim_start_matches('/')));
         }
-        *real = path.as_deref().and_then(canonical);
+        self.canonical = self.path.as_deref().and_then(canonical);
     }
 
     /// Whether it covers the project `here`: the root at or below its
     /// directory, whole components compared.
     #[must_use]
     pub fn covers(&self, here: &Here<'_>) -> bool {
-        match (&self.place, here.authority) {
-            (EntryPlace::Local { path, canonical }, None) => [path, canonical]
-                .into_iter()
-                .flatten()
-                .any(|dir| here.root.starts_with(dir)),
-            (EntryPlace::Remote { authority, path }, Some(at)) if authority == at => match path {
-                TargetPath::Absolute(dir) => here.root.starts_with(dir),
-                TargetPath::Home(_) => here
-                    .home
-                    .is_some_and(|home| here.root.starts_with(path.resolve(home))),
-            },
-            _ => false,
-        }
+        [&self.path, &self.canonical]
+            .into_iter()
+            .flatten()
+            .any(|dir| here.root.starts_with(dir))
     }
 }
 
@@ -168,17 +122,8 @@ mod tests {
 
     fn local(root: &str) -> Here<'_> {
         Here {
-            authority: None,
             root: Path::new(root),
             home: Some(Path::new("/home/me")),
-        }
-    }
-
-    fn remote<'a>(authority: &'a str, root: &'a str) -> Here<'a> {
-        Here {
-            authority: Some(authority),
-            root: Path::new(root),
-            home: Some(Path::new("/home/deploy")),
         }
     }
 
@@ -216,43 +161,16 @@ mod tests {
     }
 
     #[test]
-    fn remote_entries_need_the_same_authority() {
-        let shop = entry("ssh://deploy@example.com/srv/shop");
-        assert!(shop.covers(&remote("ssh://deploy@example.com", "/srv/shop")));
-        assert!(shop.covers(&remote("ssh://deploy@example.com", "/srv/shop/a")));
-        assert!(!shop.covers(&remote("ssh://example.com", "/srv/shop")));
-        assert!(!shop.covers(&remote("ssh://deploy@example.com:2222", "/srv/shop")));
-        assert!(!shop.covers(&local("/srv/shop")));
-        let port = entry("ssh://deploy@example.com:2222/srv/shop");
-        assert!(port.covers(&remote("ssh://deploy@example.com:2222", "/srv/shop")));
-        assert!(!port.covers(&remote("ssh://deploy@example.com", "/srv/shop")));
-        let home = entry("ssh://deploy@example.com/~/shop");
-        assert!(home.covers(&remote("ssh://deploy@example.com", "/home/deploy/shop")));
-        let no_home = Here {
-            home: None,
-            ..remote("ssh://deploy@example.com", "/home/deploy/shop")
-        };
-        assert!(!home.covers(&no_home));
-        let local_entry = resolved("/srv/shop", &[]);
-        assert!(!local_entry.covers(&remote("ssh://deploy@example.com", "/srv/shop")));
-    }
-
-    #[test]
     fn bad_entries_say_why() {
         for (written, why) in [
-            (
-                "code/shop",
-                "is not a directory from / or ~/, or an ssh:// target",
-            ),
-            (
-                "~me/shop",
-                "is not a directory from / or ~/, or an ssh:// target",
-            ),
-            ("", "is not a directory from / or ~/, or an ssh:// target"),
+            ("code/shop", "is not a directory from / or ~/"),
+            ("~me/shop", "is not a directory from / or ~/"),
+            ("", "is not a directory from / or ~/"),
             ("/a\nb", "has a control character"),
-            ("ssh://example.com", "is a target without a path"),
-            ("ssh:///srv", "the target names no host"),
-            ("ssh://h:x/srv", "\"x\" is not a port"),
+            (
+                "ssh://deploy@example.com/srv/shop",
+                "is an ssh:// target; only local directories can be bound",
+            ),
         ] {
             assert_eq!(
                 ProjectEntry::parse(written).map(|_| ()),

@@ -8,14 +8,14 @@ helper's process.
   documents, views, history, UI. It renders. Nothing else changes
   that state.
 - **Workers** (`Workers` in the `querion` binary, since change 017) do
-  anything that can block or take long: file read/write, LSP server
-  I/O, large Tree-sitter parses, project search, external commands,
-  session save. Pure crates start no lasting threads or pools; since
+  anything that can block or take long: file read/write, the database
+  helper's I/O, large Tree-sitter parses, file listings, external
+  commands, session save. Pure crates start no lasting threads or pools; since
   change 103 `picker::rank` may split its scoring over scoped threads,
   all joined before it returns, so it stays a plain call on the
   worker that runs it.
   - Async jobs (`spawn`) run on a `smol` executor polled by 2 threads
-    (`querion-worker-N`); more when LSP measurements ask for it.
+    (`querion-worker-N`).
   - Blocking jobs (`blocking`) get a thread of their own
     (`querion-job`) that exits when the job is done, so they never stall
     the async jobs. Not `smol::unblock`: in `blocking` 1.7 an idle
@@ -67,15 +67,13 @@ helper's process.
   the checked version with no save started since, and the reload
   change is computed on the worker so a 1 GB comparison stays off the
   UI thread.
-- **Remote files** (change [076](../plans/glyph/076-ssh-remote.md),
-  [remote.md](remote.md)): in a remote Querion the same file jobs run
-  over the process's `Backend`, still blocking jobs: every SFTP call
-  blocks the job's thread while the `querion-sftp` reader thread hands
-  each reply to its sender by id, up to 64 requests in flight. ssh's
-  stderr has its own `querion-ssh-stderr` thread. The connection's
-  states and askpass questions reach the UI thread as worker results
-  (`Outcome::Remote`), and answers go back on a channel per question.
-  A walk lists up to 16 directories at once on scoped threads.
+- **ssh** (change [076](../plans/glyph/076-ssh-remote.md)): the
+  OpenSSH master behind tunnels and Docker over ssh
+  ([remote.md](remote.md)) has its stderr read on a
+  `querion-ssh-stderr` thread; its askpass questions reach the UI
+  thread as worker results and answers go back on a channel per
+  question. Glyph's remote files over SFTP left in change
+  [002](../plans/changes/002-database-client-trim.md).
 - **Search hits** (change
   [031](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/031-search-and-replace.md)): a
   `Request::FindAll` is a blocking job over the rope clone it carries
@@ -142,32 +140,6 @@ helper's process.
   one not the newest asked. A panic after the text answer delivers a
   stopped parse, before it the `cannot read the file` message.
   `nucleo`'s own thread pool is not used.
-- **Grep** (change [082](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/082-picker-grep-and-prefixes.md),
-  [editing-model.md](editing-model.md#grep)): `Request::Grep { picker,
-  search, root, pattern, options, documents }` starts a blocking job
-  (`grep::GrepJob`) walking the root with `ignore`'s parallel walker
-  (the file picker's filters, on `min(available_parallelism, 8)`
-  threads of its own) and searching each file with ripgrep's
-  `grep-searcher` and `grep-regex` (`RegexMatcherBuilder`: literal
-  unless regex, smart case unless case sensitive, whole word). Each
-  walker thread keeps two searchers and matchers, one for files whose
-  first line ends in `\n` and one for `\r\n` (`$` before `\r\n`).
-  A file up to 64 MiB is read whole: its BOM dropped, skipped when it
-  holds a NUL byte, so each match knows its char in the file; a larger
-  one is searched as a stream (binary detection quits on a NUL) and
-  gives the line only. The paths of `documents` (the modified open
-  ones) are searched in their rope's text instead. Each match is one
-  `GrepMatch { path, line, text, range, start }`. Matches go through
-  the `Spawner` in batches of 512 or every 50 ms, a file's matches in
-  one batch, the rest as the job's result with `capped`; the walk
-  stops once `GREP_CAP` (10 000) matches are kept. A pattern that does
-  not parse answers `GrepAnswer::Failed` with the error's last line.
-  The job's stop flag (`App::listings.grep`, with picker and search)
-  is set by a newer `Request::Grep`, by `Request::CancelGrep { picker
-  }` (an empty query, freezing, closing the picker) and by
-  `check_walk` once the open overlay is not the search's picker.
-  `Editor::grep_result` drops answers of a closed picker or an older
-  search.
 - **Explorer** (change [073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md)):
   `Request::ListDir` is a blocking job (`list_dir::ListDir`) reading
   one directory with `ignore`'s `WalkBuilder` at depth 1 (the file
@@ -184,11 +156,9 @@ helper's process.
   [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md),
   [files.md](files.md#file-operations)): `Request::ResolveFileOps` and
   `Request::FileOp` are blocking jobs, one batch at a time (the editor
-  refuses a second while one runs or waits for servers); the batch job
-  also stats the moved documents' new paths. `Request::WillRenameFiles`
-  goes to the language server tasks; the UI side ends the wait at its
-  deadline in `Lsp::tick`. Answers carry the batch id, so a stale one
-  is dropped.
+  refuses a second while one runs); the batch job also stats the moved
+  documents' new paths. Answers carry the batch id, so a stale one is
+  dropped.
 - **Parses** (change
   [032](../plans/glyph/032-tree-sitter-highlighting.md),
   [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a
@@ -262,8 +232,7 @@ helper's process.
   its listener with it. The switch itself runs on the UI thread: the
   left session written with the next sequence number under the shared
   `Mutex` (so a running idle job of the left root writes nothing after
-  it), `leave_project`, the language servers stopped (`Lsp::stop_all`;
-  a late answer finds no server and is dropped), the old listener
+  it), `leave_project`, the old listener
   dropped only after the new one is bound, then
   `env::set_current_dir`, process-wide but only touched on this
   thread. A file read asked before a switch carries the switch count
@@ -290,42 +259,10 @@ helper's process.
   `WindowEvent` it activates that window's state, and requests queued
   meanwhile are drained before the next activation. Worker results go
   to the window that asked (by view, picker, popup, load or sequence
-  number). File listings and grep runs are kept per picker, so one
+  number). File listings are kept per picker, so one
   window's picker never stops another's; ranking and preview keep
   their newest-wins slot (`Latest`), and a window asks again on its
   next activation for what it did not get.
-- **Language servers** (change
-  [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md),
-  [lsp.md](lsp.md#servers-in-the-binary)): the
-  first async jobs (`Workers::spawn`). Each server is one task owning
-  its process, its `Client` and a `Framer`; it reads stdout
-  concurrently with writing stdin, so neither side blocks the other,
-  takes commands from an unbounded `smol::channel`, and delivers events
-  through a `Spawner` as they come, tagged with a generation so a
-  replaced process's results are dropped. All JSON is encoded and
-  decoded in the task; the UI thread sends ropes and change lists. The
-  project-root search stats files and is a blocking job. Restart
-  deadlines join `about_to_wait`'s `WaitUntil`. On quit, after the
-  event loop exits, the UI thread asks every task to shut down, waits
-  for their results at most 1 s, then `SIGKILL`s every server's
-  process group (`Groups`, a `Mutex`ed list the panic hook reads with
-  `try_lock`).
-- **Git** (change [056](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/056-git-backend.md),
-  [git.md](git.md)): discovery per document and the base read per repository are
-  blocking jobs running `git` in its own process group (added to
-  `Groups`, killed on timeout after 5 s and on quit). At most one
-  read runs per repository (`Latest<u64>`), a newer request waiting in
-  place of an older one; the editor drops a base older than the one it
-  has and the UI side one for a document that closed or moved. The
-  git-dir watcher is one async task on the executor owning the
-  inotify fd (`smol::Async`); the UI thread sends it watch and unwatch
-  commands over an unbounded channel and it delivers debounced changes
-  through a `Spawner`. It ends when `App` drops its handle. Since
-  change [060](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/060-diff-hunks.md) the changed lines
-  of a document are a blocking job over rope clones of its text and
-  base, at most one per document (`Diffs`, as parses), asked when the
-  base changes and 100 ms after the last edit; a result for another
-  version or base generation is dropped.
 - **Config reload** (change
   [117](../plans/glyph/117-config-reload.md),
   [config.md](config.md#reload)): a blocking job reads and parses the
@@ -333,39 +270,21 @@ helper's process.
   UI thread resolves the keymap and applies. At most one read runs
   (`config_watch::Reloads`); reads asked meanwhile wait as one and
   start after the running one applied. The config-dir watcher is a
-  second `watch::Watcher` task, apart from the git one. `:theme` reads
+  `watch::Watcher`, one async task on the executor owning the inotify
+  fd (`smol::Async`); the UI thread sends it watch and unwatch commands
+  over an unbounded channel and it delivers debounced changes through
+  a `Spawner`. It ends when `App` drops its handle. `:theme` reads
   its theme as a blocking job; a result older than the newest `:theme`
   or reload start is dropped.
-- **Git log** (change [059](../plans/glyph/059-git-log-view.md)):
-  at most one load runs, a
-  blocking job that discovers the repository, reads the refs, starts
-  `git log` without a time limit in its own process group and reads
-  its stdout in 64 KiB chunks. Each `LOG_BATCH` (2 000) commits are
-  laid out into the load's `SharedGraph` (an `Arc<Mutex<Graph>>`; the
-  UI thread locks it only to compute an ancestry) and delivered
-  through the `Spawner`; then the job blocks on a `sync_channel(1)`
-  until `Request::GitLogMore`, `git` held by pipe backpressure
-  meanwhile. A new load, the log closing or a reload sets the stop
-  flag, drops the channel's sender (the waiting job ends) and kills
-  the process group; batches of an older load are dropped by number.
-  The refs and one commit's details are short blocking jobs through
-  `Runner::run` (5 s).
-- **Push, pull, fetch** (change [069](../plans/glyph/069-git-sync.md)):
-  each a blocking job, one per repository (a shared
-  map of busy roots), without a time limit. The job reads git's stderr
-  on its own thread and delivers progress (at most every 100 ms) and
-  questions through a `Spawner`. Each git run has an askpass server
-  thread on a Unix socket: it hands a question to the UI thread with a
-  `Sender` for the answer, kept by `SyncJobs` by question id until
-  `Request::GitSyncAnswer`, and waits for it in 100 ms steps so the end
-  of the run (the server dropped: stop flag, a wake-up connection, the
-  thread joined) refuses it. Cancel marks the job in a shared map and
-  kills its process group.
 - **Database helper** (change
   [180](../plans/glyph/180-database-helper.md),
   [database.md](database.md)): `querion-db`, a process of its own, driven
-  by one async task as a language server is: commands in, framed stdout
-  out, stderr logged, its group in `Groups`. Requests name a session or
+  by one async task (`Workers::spawn`) owning the process: it reads
+  stdout concurrently with writing stdin, so neither side blocks the
+  other; commands in, framed stdout out, stderr logged, its group in
+  `Groups` (`groups.rs`, a `Mutex`ed list the panic hook reads with
+  `try_lock`; every group is killed on quit). External formatters'
+  groups are there too. Requests name a session or
   run, results the start they came from (a generation). Nothing of it
   exists before the first open. Inside the helper there is no executor:
   a reader, a writer and a thread per session.
@@ -374,23 +293,18 @@ helper's process.
   `crates/querion/src/activity.rs` starts one with `Loader::start` from
   any thread and gets a `Guard`; its drop ends the activity, so a
   return, a panic, a thread that does not start, a cancelled request
-  and a dead server end it alike. Start, label and end go to the UI
+  and a dead helper end it alike. Start, label and end go to the UI
   thread as results (`Outcome::Activity`), which alone changes
   `querion_editor::Activities` (pure, `Instant`s given in).
   `Spawner::blocking_held` drops the guard after the job's result is
   delivered, so the next job of a chain starts before the loader is
   empty. A guard belongs in the running job or where its answer is
-  waited for (`lsp::Waiting`), never in a queue. Several parts that
-  show as one (`Group`): the files of a restored session, the servers
-  asked one question, the servers starting for one document. `Origin`
-  says whose work it is (Querion's, a request's or, since change
-  [193](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/193-lsp-progress.md), a server's), for the
-  order and for joining a request with progress; new labels of one
-  server's works go in one event (`ActivityEvent::Progresses`).
+  waited for, never in a queue. Several parts that show as one
+  (`Group`): the files of a restored session.
   `activity::shown` says for every `Request` where its work shows, with
   no wildcard arm as `route`. Followed instead of guarded by a job, as
-  they span several: a paste, a file operation batch and a jump in the
-  git log, each held by `App::follow` while the editor waits for it.
+  they span several: a paste and a file operation batch, each held by
+  `App::follow` while the editor waits for it.
   The loader moves by a deadline in `about_to_wait` (`App::animate`,
   every 100 ms while a spinner shows, none otherwise), so an idle Querion
   has no wakeups.

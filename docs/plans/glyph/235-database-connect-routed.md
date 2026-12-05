@@ -17,7 +17,7 @@ takes that fix out of 196's record and closes the hole that let it
 happen.
 
 Roadmap row: [roadmap.md](../../roadmap.md#change-requests). Builds on
-[database.md](../../architecture/database.md#in-glyph), changes
+[database.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/database.md#in-glyph), changes
 [182](182-database-postgres.md) and
 [196](196-project-connections.md).
 

@@ -1,5 +1,6 @@
 ---
 source: crates/querion-ui/tests/scene.rs
+assertion_line: 646
 expression: case.snapshot(false)
 ---
 view top 0
@@ -7,25 +8,25 @@ background #1e1f22ff
 layer 0
 layer 1
   base #1e1f22ff
-  base 70.80 4.00 329.20 20.00 #26282eff
-  under 0.00 0.00 70.80 152.00 #1e1f22ff
-  under 0.00 4.00 70.80 20.00 #26282eff
-  under 105.45 42.00 6.30 2.00 #f75464ff
+  base 58.40 4.00 341.60 20.00 #26282eff
+  under 0.00 0.00 58.40 152.00 #1e1f22ff
+  under 0.00 4.00 58.40 20.00 #26282eff
+  under 93.05 42.00 6.30 2.00 #f75464ff
   under 0.00 152.00 400.00 24.00 #2b2d30ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #a1a3abff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 58.40 152.00 #a1a3abff
     0 "  1"
-  text 1..4 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
+  text 1..4 at 24.80 24.00 clip 0.00 0.00 58.40 152.00 #4b5059ff
     1 "  2"
     2 "  3"
     3 "  4"
-  text 4..5 at 8.00 24.00 clip 0.00 0.00 70.80 152.00 #f75464ff
+  text 4..5 at 8.00 24.00 clip 0.00 0.00 58.40 152.00 #f75464ff
     1 "\u{ea87}"
-  text 5..9 at 70.80 4.00 clip 70.80 0.00 329.20 152.00 #bcbec4ff
+  text 5..9 at 58.40 4.00 clip 58.40 0.00 341.60 152.00 #bcbec4ff
     0 "let total = parse(input) + offset;"
     1 "let x = 1;"
     2 "let y = 2;"
     3 ""
-  text 10..11 at 171.60 24.00 clip 171.60 24.00 228.40 20.00 #f75464b2
+  text 10..11 at 159.20 24.00 clip 159.20 24.00 240.80 20.00 #f75464b2
     1 "\u{ea87} with an icon"
   text 11..12 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
     0 "NOR  a.rs"

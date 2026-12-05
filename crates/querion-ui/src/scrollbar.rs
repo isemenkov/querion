@@ -1,9 +1,7 @@
 use std::cell::RefCell;
 
 use querion_core::RopeSlice;
-use querion_editor::{
-    Conflict, Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, RowMap, Severity, ViewId,
-};
+use querion_editor::{Diagnostic, Document, DocumentId, Hits, RowMap, Severity, ViewId};
 use querion_render::{Quad, Rect};
 
 use crate::component::{Frame, push_clipped};
@@ -133,8 +131,6 @@ pub(crate) fn draw_h(
 pub(crate) enum Tick {
     Diagnostic(Severity),
     Hit,
-    Conflict,
-    Diff(HunkKind),
 }
 
 /// The pixel row on a track `track` pixels tall of view row `row` among
@@ -152,15 +148,13 @@ fn pixel_of(row: usize, total: usize, track: u32) -> u32 {
 
 /// One tick per pixel row of a track `track` pixels tall, the most
 /// important of the lines there winning, in row order; lines sit at
-/// their rows among the view's `rows`. A conflict or a hunk ticks every
-/// pixel row its lines fall on.
+/// their rows among the view's `rows`.
 pub(crate) fn ticks(
     text: RopeSlice<'_>,
     (rows, total): (&RowMap, usize),
     track: u32,
     diagnostics: &[Diagnostic],
     hits: &[querion_core::Range],
-    (conflicts, hunks): (&[Conflict], &[Hunk]),
 ) -> Vec<(u32, Tick)> {
     let len = text.len_chars();
     let lines = text.len_lines();
@@ -183,20 +177,6 @@ pub(crate) fn ticks(
             out.push((row, Tick::Hit));
             last = Some(row);
         }
-    }
-    for conflict in conflicts {
-        let first = row_of(conflict.whole.start, total, track);
-        let last = row_of(conflict.whole.end - 1, total, track);
-        out.extend((first..=last).map(|row| (row, Tick::Conflict)));
-    }
-    for hunk in hunks {
-        let first = row_of(hunk.current.start, total, track);
-        let last = row_of(
-            hunk.current.end.saturating_sub(1).max(hunk.current.start),
-            total,
-            track,
-        );
-        out.extend((first..=last).map(|row| (row, Tick::Diff(hunk.kind))));
     }
     out.sort_unstable();
     out.dedup_by_key(|(row, _)| *row);
@@ -226,8 +206,6 @@ struct Key {
     document: DocumentId,
     version: u64,
     hits: Option<u64>,
-    conflicts: u64,
-    changes: u64,
     blocks: u64,
     total: usize,
     track: u32,
@@ -269,8 +247,6 @@ impl TickCache {
             document: id,
             version: document.version(),
             hits: hits.map(Hits::serial),
-            conflicts: document.git_conflicts_serial(),
-            changes: document.git_changes_serial(),
             blocks: rows.generation(),
             total,
             track,
@@ -287,12 +263,6 @@ impl TickCache {
                 track,
                 document.diagnostics(),
                 hits.map_or(&[], Hits::ranges),
-                (
-                    document.git_conflicts(),
-                    document
-                        .git_changes()
-                        .map_or(&[], |changes| changes.hunks.as_slice()),
-                ),
             ));
             match at {
                 Some(at) => entries[at] = (view, key, list),
@@ -335,8 +305,6 @@ pub(crate) fn draw(
             let color = match tick {
                 Tick::Diagnostic(severity) => theme.severity(severity),
                 Tick::Hit => theme.scrollbar_hit,
-                Tick::Conflict => theme.conflict,
-                Tick::Diff(kind) => theme.diff(kind),
             };
             let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
             push_clipped(quads, rect, color, text);
@@ -438,7 +406,6 @@ mod tests {
             message: String::new(),
             source: None,
             code: None,
-            docs: None,
             server: 0,
         }
     }
@@ -464,14 +431,7 @@ mod tests {
             Range::new(at(99), at(99) + 1),
         ];
         assert_eq!(
-            ticks(
-                text,
-                (&RowMap::default(), 101),
-                101,
-                &diagnostics,
-                &hits,
-                (&[], &[])
-            ),
+            ticks(text, (&RowMap::default(), 101), 101, &diagnostics, &hits,),
             [
                 (10, Tick::Diagnostic(Severity::Error)),
                 (30, Tick::Hit),
@@ -481,7 +441,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, (&RowMap::default(), 101), 50, &[], &hits, (&[], &[])),
+            ticks(text, (&RowMap::default(), 101), 50, &[], &hits),
             [
                 (4, Tick::Hit),
                 (14, Tick::Hit),
@@ -490,72 +450,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(
-                text,
-                (&RowMap::default(), 101),
-                0,
-                &diagnostics,
-                &[],
-                (&[], &[])
-            )
-            .len(),
+            ticks(text, (&RowMap::default(), 101), 0, &diagnostics, &[],).len(),
             1
-        );
-    }
-
-    fn hunk(current: std::ops::Range<usize>, kind: HunkKind) -> Hunk {
-        Hunk {
-            base: 0..0,
-            current,
-            kind,
-            stage: querion_editor::Stage::Unstaged,
-            words: None,
-        }
-    }
-
-    #[test]
-    fn hunks_tick_their_rows_under_diagnostics_and_hits() {
-        let rope = lines(100);
-        let text = rope.slice(..);
-        let at = |line: usize| text.line_to_char(line);
-        let diagnostics = [diagnostic(at(20), Severity::Hint)];
-        let hits = [Range::new(at(22), at(22) + 1)];
-        let hunks = [
-            hunk(5..6, HunkKind::Added),
-            hunk(10..10, HunkKind::Deleted),
-            hunk(19..24, HunkKind::Changed),
-        ];
-        let added = Tick::Diff(HunkKind::Added);
-        let changed = Tick::Diff(HunkKind::Changed);
-        assert_eq!(
-            ticks(
-                text,
-                (&RowMap::default(), 101),
-                101,
-                &diagnostics,
-                &hits,
-                (&[], &hunks)
-            ),
-            [
-                (5, added),
-                (10, Tick::Diff(HunkKind::Deleted)),
-                (19, changed),
-                (20, Tick::Diagnostic(Severity::Hint)),
-                (21, changed),
-                (22, Tick::Hit),
-                (23, changed),
-            ]
-        );
-        assert_eq!(
-            ticks(
-                text,
-                (&RowMap::default(), 101),
-                50,
-                &[],
-                &[],
-                (&[], &hunks[2..])
-            ),
-            [(9, changed), (10, changed), (11, changed)]
         );
     }
 
@@ -582,39 +478,6 @@ mod tests {
             ]
         );
         assert_eq!(runs(&[]), []);
-    }
-
-    #[test]
-    fn conflicts_tick_over_hunks() {
-        let rope = lines(100);
-        let text = rope.slice(..);
-        let conflicts = querion_editor::parse_conflicts(
-            Rope::from_str(&format!(
-                "{}<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n",
-                "x\n".repeat(10)
-            ))
-            .slice(..),
-        );
-        let hunks = [hunk(9..12, HunkKind::Changed)];
-        let changed = Tick::Diff(HunkKind::Changed);
-        assert_eq!(
-            ticks(
-                text,
-                (&RowMap::default(), 101),
-                101,
-                &[],
-                &[],
-                (&conflicts, &hunks)
-            ),
-            [
-                (9, changed),
-                (10, Tick::Conflict),
-                (11, Tick::Conflict),
-                (12, Tick::Conflict),
-                (13, Tick::Conflict),
-                (14, Tick::Conflict),
-            ]
-        );
     }
 
     #[test]
@@ -654,18 +517,5 @@ mod tests {
         cache.keep(&[]);
         assert_eq!(build(&editor, 110, 90), 5);
         assert_eq!(build(&editor, 110, 90), 5);
-        let version = editor
-            .document(id)
-            .unwrap_or_else(|err| panic!("{err}"))
-            .version();
-        let changes = querion_editor::Changes {
-            hunks: vec![hunk(1..2, HunkKind::Added)],
-            unstaged: Vec::new(),
-            staged: Vec::new(),
-            version,
-        };
-        assert!(editor.set_git_changes(id, version, 0, Some(changes)));
-        assert_eq!(build(&editor, 110, 90), 6);
-        assert_eq!(build(&editor, 110, 90), 6);
     }
 }

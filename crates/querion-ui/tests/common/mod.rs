@@ -1,5 +1,5 @@
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use querion_config::keymap::{self, KeymapFile};
@@ -8,9 +8,8 @@ use querion_core::search::{self, Query};
 use querion_core::{Rope, Selection};
 use querion_editor::DockSide;
 use querion_editor::{
-    Base, Block, BlockSource, Changes, Editor, FileText, GitHead, HIT_CAP, Hunk, Inlay,
-    InlaySource, KeyPress, Keymap, Measure, Mode, ObjectId, Place, RecentProjects, Repo, Request,
-    Side, ViewId,
+    Block, BlockSource, Editor, FileText, HIT_CAP, Inlay, InlaySource, KeyPress, Keymap, Measure,
+    Mode, Place, RecentProjects, Request, ViewId,
 };
 use querion_render::{
     CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
@@ -58,27 +57,8 @@ impl Case {
 
     pub(crate) fn themed(text: &str, path: Option<&str>, size: (f32, f32), theme: Theme) -> Self {
         let mut editor = Editor::with_builtin_commands();
-        editor.set_languages(without_servers());
+        editor.set_languages(with_rust());
         Self::open(editor, text, path, size, theme)
-    }
-
-    /// As `new` with a path, so the document asks for its repository.
-    pub(crate) fn git(text: &str, path: &str, theme: Theme) -> Self {
-        let mut editor = Editor::with_builtin_commands();
-        editor.set_languages(without_servers());
-        Self::open(editor, text, Some(path), SIZE, theme)
-    }
-
-    /// As `new`, with the built-in languages and their servers: the
-    /// pane has a sign column for a language with one.
-    pub(crate) fn served(text: &str, path: &str) -> Self {
-        Self::open(
-            Editor::with_builtin_commands(),
-            text,
-            Some(path),
-            SIZE,
-            Theme::default(),
-        )
     }
 
     fn open(
@@ -100,7 +80,7 @@ impl Case {
     /// Opens `file` as `querion` does a file from disk.
     pub(crate) fn file(file: FileText, path: &str) -> Self {
         let mut editor = Editor::with_builtin_commands();
-        editor.set_languages(without_servers());
+        editor.set_languages(with_rust());
         editor.open_file(PathBuf::from(path), file, Place::Focused);
         Self::show(editor, SIZE, Theme::default())
     }
@@ -110,7 +90,7 @@ impl Case {
     /// The dashboard with no project open, so without the project line.
     pub(crate) fn dashboard(size: (f32, f32), projects: &[&str]) -> Self {
         let mut editor = Editor::with_builtin_commands();
-        editor.set_languages(without_servers());
+        editor.set_languages(with_rust());
         let keymap = Keymap::resolve(
             &keymap::defaults(),
             &KeymapFile::default(),
@@ -244,34 +224,15 @@ impl Case {
         self
     }
 
-    /// Draws lines `line_height` high, as `line-height` in
-    /// `config.toml` makes the binary do, and resizes the views to it.
-    /// `root` open as the project, its `HEAD` read as `head`; `None`
-    /// for a root outside any repository.
-    pub(crate) fn project(mut self, root: &str, head: Option<GitHead>) -> Self {
+    /// `root` open as the project.
+    pub(crate) fn project(mut self, root: &str) -> Self {
         self.editor
             .set_directories(PathBuf::from("/w"), PathBuf::from(root));
-        let seq = self
-            .editor
-            .take_requests()
-            .into_iter()
-            .find_map(|request| match request {
-                Request::ProjectHead { seq, .. } => Some(seq),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no project read for {root}"));
-        let read = head.map(|head| {
-            let repo = Repo {
-                root: PathBuf::from(root),
-                git_dir: Path::new(root).join(".git"),
-                common_dir: Path::new(root).join(".git"),
-            };
-            (repo, Some(head))
-        });
-        assert!(self.editor.set_project_head(seq, Path::new(root), read));
         self
     }
 
+    /// Draws lines `line_height` high, as `line-height` in
+    /// `config.toml` makes the binary do, and resizes the views to it.
     pub(crate) fn line_height(mut self, line_height: f32) -> Self {
         let settings = TextSettings {
             line_height,
@@ -332,62 +293,6 @@ impl Case {
     /// Draws with `options`, the views sized again for them.
     pub(crate) fn options(mut self, options: Options) -> Self {
         self.compositor.set_options(options);
-        self.resize();
-        self
-    }
-
-    /// Gives the focused document `hunks` as its git changes.
-    pub(crate) fn hunks(mut self, hunks: Vec<Hunk>) -> Self {
-        let document = self.editor.focused_view().document();
-        let version = self.editor.focused_document().version();
-        let changes = Changes {
-            hunks,
-            unstaged: Vec::new(),
-            staged: Vec::new(),
-            version,
-        };
-        assert!(
-            self.editor
-                .set_git_changes(document, version, 0, Some(changes))
-        );
-        self.resize();
-        self
-    }
-
-    /// Puts the focused document of a `git` case in a repository with
-    /// `head` at `HEAD` and `index` staged, diffs it and shows its changes
-    /// inline.
-    pub(crate) fn inline(mut self, head: &str, index: &str) -> Self {
-        let document = self.editor.focused_view().document();
-        let path = self
-            .editor
-            .focused_document()
-            .path()
-            .map_or_else(|| panic!("no path"), Path::to_path_buf);
-        let repo = Repo {
-            root: PathBuf::from("/"),
-            git_dir: PathBuf::from("/.git"),
-            common_dir: PathBuf::from("/.git"),
-        };
-        assert!(self.editor.set_git_repo(document, &path, Some(repo)));
-        let side = |text: &str, digit: char| Side {
-            oid: ObjectId::parse(&digit.to_string().repeat(40)).unwrap_or_else(|| panic!("id")),
-            text: Some(Rope::from_str(text)),
-        };
-        let base = Base {
-            head: Some(side(head, '1')),
-            index: Some(side(index, if index == head { '1' } else { '2' })),
-        };
-        assert!(self.editor.set_git_base(document, 1, Some(base.clone())));
-        let doc = self.editor.focused_document();
-        let (version, generation) = (doc.version(), doc.git_base_generation());
-        let changes = Changes::compute(&base, doc.text(), version);
-        assert!(
-            self.editor
-                .set_git_changes(document, version, generation, changes)
-        );
-        let view = self.editor.focused();
-        assert_eq!(self.editor.toggle_changes(view), Ok(true));
         self.resize();
         self
     }
@@ -532,20 +437,6 @@ impl Case {
                     self.editor
                         .parse_result(document, version, tree, changed)
                         .is_ok()
-                );
-            } else if let Request::ParseBase {
-                document,
-                side,
-                generation,
-                grammar,
-                text,
-            } = request
-            {
-                let tree = querion_syntax::parse(grammar, &text, None)
-                    .unwrap_or_else(|| panic!("no tree"));
-                assert!(
-                    self.editor
-                        .base_parse_result(document, side, generation, grammar, tree)
                 );
             }
         }
@@ -708,9 +599,9 @@ impl Case {
     }
 }
 
-/// The built-in languages with no language server, so the pane has no
-/// sign column.
-fn without_servers() -> Languages {
+/// The built-in languages and `rust`, which the scenes name in the
+/// status bar.
+fn with_rust() -> Languages {
     let rust = Languages::parse(
         "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\n",
         std::path::Path::new("languages.toml"),

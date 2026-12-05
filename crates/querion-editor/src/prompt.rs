@@ -1,9 +1,7 @@
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use querion_db_protocol::{KeyringItem, SessionId};
-use querion_git::{ObjectId, Repo};
 
 use crate::line::{self, LineInput};
 
@@ -75,34 +73,19 @@ pub enum PromptKind {
     Recover,
     /// Whether to delete files: `y` deletes, any other key keeps them.
     FileQuestion,
-    /// Whether to abort the merge, rebase, cherry-pick or revert: `y`
-    /// aborts, any other key keeps it.
-    GitAbort,
-    /// Whether to detach `HEAD` of the repository at `root` at commit
-    /// `id`: `y` switches there, any other key keeps `HEAD`.
-    GitDetach { root: PathBuf, id: ObjectId },
-    /// Whether to reword commit `id` of `repo`, which a remote branch
-    /// contains: `y` opens its message, any other key does nothing.
-    GitReword { repo: Repo, id: ObjectId },
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
-    /// The new name of the symbol `rename_symbol` renames.
-    Rename,
-    /// The name of a branch to create.
-    Branch,
-    /// The `ssh://` target `ssh_connect` starts a Querion on.
-    SshTarget,
     /// The database file `database_open` opens.
     DatabaseFile,
     /// The statement `database_statement` runs in this connection; kept
     /// in memory only.
     Statement(SessionId),
-    /// An answer git or ssh asks for during a push, pull or fetch: a
-    /// username or a host-key `yes/no`.
+    /// An answer ssh asks for while it connects: a username or a
+    /// host-key `yes/no`.
     Answer,
-    /// A password, passphrase, PIN or token git, ssh or a database asks
-    /// for: nothing of it is drawn, as on a terminal; kept in no history, overwritten
-    /// when the prompt closes.
+    /// A password, passphrase, PIN or token ssh or a database asks for:
+    /// nothing of it is drawn, as on a terminal; kept in no history,
+    /// overwritten when the prompt closes.
     Secret,
     /// Whether to keep a database's password in the keyring: `y` keeps,
     /// `n` and `esc` do not.
@@ -153,9 +136,6 @@ impl PromptKind {
             Self::Command
             | Self::Search(_)
             | Self::SurroundTag(_)
-            | Self::Rename
-            | Self::Branch
-            | Self::SshTarget
             | Self::DatabaseFile
             | Self::Statement(_)
             | Self::Answer
@@ -167,9 +147,6 @@ impl PromptKind {
             Self::Quit { .. }
             | Self::Recover
             | Self::FileQuestion
-            | Self::GitAbort
-            | Self::GitDetach { .. }
-            | Self::GitReword { .. }
             | Self::KeepPassword
             | Self::ForgetPassword(_)
             | Self::BindOnly(_)
@@ -621,7 +598,7 @@ mod tests {
         assert!(PromptKind::Secret.takes_text());
         assert!(PromptKind::Search(SearchKind::Forward).takes_text());
         assert!(!PromptKind::Quit { save: true }.takes_text());
-        assert!(!PromptKind::GitAbort.takes_text());
+        assert!(!PromptKind::FileQuestion.takes_text());
     }
 
     #[test]

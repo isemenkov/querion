@@ -1,19 +1,17 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use querion_core::position::Encoding;
 use querion_core::{ChangeSet, Edit, Rope, Selection, Transaction};
-use querion_editor::symbols::{SymbolNode, SymbolSource};
 use querion_editor::{
     Axis, BreadcrumbPart, Breadcrumbs, DocumentId, Editor, Encoding as FileEncoding, FileIcon,
-    FileText, Invocation, Mode, Place, ReadOnly, Request, SYMBOLS_DEBOUNCE, ServerFeatures,
+    FileText, Invocation, Mode, Place, ReadOnly, Request, SYMBOLS_DEBOUNCE,
 };
 
 use crate::explorer::{answer, explorer};
 
 const ROOT: &str = "/home/u/p";
-const PATH: &str = "/home/u/p/src/a.rs";
-const SOURCE: &str = "mod a {\n    struct S {\n        f: u8,\n    }\n    impl S {\n        fn new() -> Self {\n            S { f: 0 }\n        }\n    }\n}\nfn main() {}\n";
+const PATH: &str = "/home/u/p/src/a.json";
+const SOURCE: &str = "{\n  \"a\": {\n    \"S\": {\n      \"f\": 8\n    },\n    \"impl S\": {\n      \"new\": 0\n    }\n  },\n  \"main\": {}\n}\n";
 
 /// The char of the first `needle` in `SOURCE`.
 fn at(needle: &str) -> usize {
@@ -58,7 +56,7 @@ fn asks(editor: &mut Editor) -> Vec<Request> {
                     .unwrap_or_else(|| panic!("no tree"));
                 assert!(editor.parse_result(document, version, tree, None).is_ok());
             }
-            request @ (Request::DocumentSymbols { .. } | Request::SyntaxSymbols { .. }) => {
+            request @ Request::SyntaxSymbols { .. } => {
                 kept.push(request);
             }
             _ => {}
@@ -89,55 +87,6 @@ fn answer_tree(editor: &mut Editor, request: Request) -> bool {
         panic!("no syntax request: {request:?}");
     };
     editor.syntax_symbols_result(seq, querion_syntax::symbols(grammar, &tree, &text))
-}
-
-fn seq_of(request: &Request) -> u64 {
-    match request {
-        Request::DocumentSymbols { seq, .. } | Request::SyntaxSymbols { seq, .. } => *seq,
-        _ => panic!("no symbols request: {request:?}"),
-    }
-}
-
-/// The server's symbols for `SOURCE`: `a` holding `S` and `new`, `main`.
-fn server_nodes() -> Vec<SymbolNode> {
-    let node = |name: &str, kind, start: usize, end: usize, children| SymbolNode {
-        name: name.to_owned(),
-        kind,
-        detail: None,
-        deprecated: false,
-        range: (start, end),
-        selection: (start, start + 1),
-        children,
-    };
-    vec![
-        node(
-            "a",
-            2,
-            0,
-            at("fn main"),
-            vec![
-                node("S", 23, at("    struct"), at("    impl"), vec![]),
-                node("new", 6, at("        fn new"), at("    }\n}"), vec![]),
-            ],
-        ),
-        node("main", 12, at("fn main"), SOURCE.len(), vec![]),
-    ]
-}
-
-fn served(editor: &mut Editor, doc: DocumentId, symbols: bool) {
-    editor
-        .sync(doc, Encoding::Utf16)
-        .unwrap_or_else(|err| panic!("{err}"));
-    editor
-        .set_server_features(
-            doc,
-            ServerFeatures {
-                document_symbols: symbols,
-                hover: true,
-                ..ServerFeatures::default()
-            },
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 fn crumbs(editor: &Editor) -> Breadcrumbs {
@@ -184,7 +133,7 @@ fn move_to(editor: &mut Editor, pos: usize) {
 
 #[test]
 fn a_shown_document_asks_its_tree_once() {
-    let (mut editor, _) = editor(at("f: u8"));
+    let (mut editor, _) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     assert!(matches!(request, Request::SyntaxSymbols { .. }));
     assert_eq!(asks(&mut editor).len(), 0);
@@ -202,8 +151,8 @@ fn nothing_is_asked_with_the_breadcrumbs_off_or_for_a_hidden_document() {
     assert_eq!(asks(&mut editor).len(), 0);
     assert_eq!(asks(&mut editor).len(), 0);
     let hidden = editor.open_document(
-        Rope::from_str("fn b() {}\n"),
-        Some(PathBuf::from("/home/u/p/b.rs")),
+        Rope::from_str("{\"b\": 1}\n"),
+        Some(PathBuf::from("/home/u/p/b.json")),
     );
     editor.set_breadcrumbs(true);
     let request = ask(&mut editor);
@@ -216,11 +165,11 @@ fn nothing_is_asked_with_the_breadcrumbs_off_or_for_a_hidden_document() {
 
 #[test]
 fn edits_ask_again_once_typing_pauses() {
-    let (mut editor, doc) = editor(at("f: u8"));
+    let (mut editor, doc) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     let start = Instant::now();
-    insert(&mut editor, doc, at("f: u8"), "g: u8, ");
+    insert(&mut editor, doc, at("\"f\": 8"), "\"g\": 8, ");
     assert_eq!(asks(&mut editor).len(), 0);
     assert!(
         editor
@@ -232,7 +181,7 @@ fn edits_ask_again_once_typing_pauses() {
     pause(&mut editor);
     let request = ask(&mut editor);
     assert!(answer_tree(&mut editor, request));
-    move_to(&mut editor, at("f: u8") + 1);
+    move_to(&mut editor, at("\"f\": 8") + 1);
     assert_eq!(chain(&editor), ["a", "S", "g"]);
     pause(&mut editor);
     assert_eq!(asks(&mut editor).len(), 0);
@@ -240,7 +189,7 @@ fn edits_ask_again_once_typing_pauses() {
 
 #[test]
 fn one_request_is_out_and_a_newer_text_asks_when_it_lands() {
-    let (mut editor, doc) = editor(at("f: u8"));
+    let (mut editor, doc) = editor(at("\"f\": 8"));
     let first = ask(&mut editor);
     answer_tree(&mut editor, first);
     insert(&mut editor, doc, 0, "// one\n");
@@ -260,23 +209,23 @@ fn one_request_is_out_and_a_newer_text_asks_when_it_lands() {
 
 #[test]
 fn the_ranges_follow_every_edit_before_the_answer() {
-    let (mut editor, doc) = editor(at("f: u8"));
+    let (mut editor, doc) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     let top = "// top\n".len();
     insert(&mut editor, doc, 0, "// top\n");
-    move_to(&mut editor, at("f: u8") + top);
+    move_to(&mut editor, at("\"f\": 8") + top);
     assert_eq!(chain(&editor), ["a", "S", "f"]);
     move_to(&mut editor, 2);
     assert_eq!(chain(&editor), Vec::<String>::new());
-    insert(&mut editor, doc, at("fn new") + top, "x");
-    move_to(&mut editor, at("fn new") + top);
+    insert(&mut editor, doc, at("\"new\"") + top, "x");
+    move_to(&mut editor, at("\"new\"") + top);
     assert_eq!(chain(&editor), ["a", "impl S"]);
-    move_to(&mut editor, at("fn new") + top + 1);
+    move_to(&mut editor, at("\"new\"") + top + 1);
     assert_eq!(chain(&editor), ["a", "impl S", "new"]);
     let view = editor.focused();
     let len = editor.document(doc).map_or(0, |doc| doc.text().len_chars());
-    let (from, to) = (at("struct S") + top, at("    impl") + top);
+    let (from, to) = (at("\"S\"") + top, at("    \"impl") + top);
     let changes =
         ChangeSet::from_edits(len, [Edit::delete(from, to)]).unwrap_or_else(|err| panic!("{err}"));
     editor
@@ -289,41 +238,6 @@ fn the_ranges_follow_every_edit_before_the_answer() {
 }
 
 #[test]
-fn the_server_answers_and_an_empty_or_failed_answer_asks_the_tree() {
-    let (mut editor, doc) = editor(at("f: u8"));
-    let tree = ask(&mut editor);
-    served(&mut editor, doc, true);
-    assert!(!answer_tree(&mut editor, tree));
-    let request = ask(&mut editor);
-    assert!(matches!(request, Request::DocumentSymbols { .. }));
-    assert!(editor.document_symbols_result(seq_of(&request), Ok(Vec::new())));
-    let fallback = ask(&mut editor);
-    assert!(matches!(fallback, Request::SyntaxSymbols { .. }));
-    assert!(answer_tree(&mut editor, fallback));
-    assert_eq!(chain(&editor), ["a", "S", "f"]);
-    insert(&mut editor, doc, 0, "// x\n");
-    asks(&mut editor);
-    pause(&mut editor);
-    let request = ask(&mut editor);
-    assert!(matches!(request, Request::DocumentSymbols { .. }));
-    assert!(editor.document_symbols_result(seq_of(&request), Err("broken".into())));
-    let fallback = ask(&mut editor);
-    assert!(answer_tree(&mut editor, fallback));
-    assert_eq!(chain(&editor), ["a", "S", "f"]);
-}
-
-#[test]
-fn a_server_answer_to_the_trees_ask_is_dropped() {
-    let (mut editor, _) = editor(at("f: u8"));
-    let request = ask(&mut editor);
-    assert!(matches!(request, Request::SyntaxSymbols { .. }));
-    assert!(!editor.document_symbols_result(seq_of(&request), Ok(server_nodes())));
-    assert_eq!(chain(&editor), Vec::<String>::new());
-    assert!(answer_tree(&mut editor, request));
-    assert_eq!(chain(&editor), ["a", "S", "f"]);
-}
-
-#[test]
 fn the_setting_reads_back() {
     let (mut editor, _) = editor(0);
     assert!(editor.breadcrumbs_on());
@@ -332,18 +246,8 @@ fn the_setting_reads_back() {
 }
 
 #[test]
-fn a_server_answer_replaces_the_trees() {
-    let (mut editor, doc) = editor(at("fn new"));
-    served(&mut editor, doc, true);
-    let request = ask(&mut editor);
-    assert!(editor.document_symbols_result(seq_of(&request), Ok(server_nodes())));
-    assert_eq!(chain(&editor), ["a", "new"]);
-    assert_eq!(crumbs(&editor).symbols[1].kind, 6);
-}
-
-#[test]
 fn an_empty_tree_answer_empties_the_chain() {
-    let (mut editor, _) = editor(at("f: u8"));
+    let (mut editor, _) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     let Request::SyntaxSymbols { seq, .. } = request else {
         panic!("{request:?}");
@@ -364,12 +268,12 @@ fn answers_for_a_closed_document_or_an_unknown_ask_are_dropped() {
         .close_document(doc)
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(!answer_tree(&mut editor, request));
-    assert!(!editor.document_symbols_result(9999, Ok(server_nodes())));
+    assert!(!editor.syntax_symbols_result(9999, Vec::new()));
 }
 
 #[test]
 fn every_view_has_its_own_chain_and_windows_share_the_symbols() {
-    let (mut editor, _) = editor(at("f: u8"));
+    let (mut editor, _) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     let first = editor.focused();
@@ -377,7 +281,7 @@ fn every_view_has_its_own_chain_and_windows_share_the_symbols() {
         .split_view(Axis::Vertical)
         .unwrap_or_else(|err| panic!("{err}"));
     let second = editor.focused();
-    move_to(&mut editor, at("fn main") + 3);
+    move_to(&mut editor, at("\"main\"") + 3);
     let names = |view| -> Vec<String> {
         editor
             .breadcrumbs(view)
@@ -395,17 +299,15 @@ fn every_view_has_its_own_chain_and_windows_share_the_symbols() {
 
 #[test]
 fn the_outline_opens_from_fresh_symbols_and_feeds_them() {
-    let (mut editor, doc) = editor(at("f: u8"));
+    let (mut editor, doc) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     outline(&mut editor);
     assert_eq!(asks(&mut editor).len(), 0);
-    let shown = editor.picker().and_then(|picker| {
-        picker
-            .outline()
-            .map(|outline| (outline.len(), outline.source()))
-    });
-    assert_eq!(shown, Some((6, Some(SymbolSource::Syntax))));
+    let shown = editor
+        .picker()
+        .and_then(|picker| picker.outline().map(querion_editor::symbols::Outline::len));
+    assert_eq!(shown, Some(6));
     editor.close_picker();
     insert(&mut editor, doc, 0, "// x\n");
     asks(&mut editor);
@@ -416,11 +318,6 @@ fn the_outline_opens_from_fresh_symbols_and_feeds_them() {
     assert_eq!(asks(&mut editor).len(), 0);
     pause(&mut editor);
     assert_eq!(asks(&mut editor).len(), 0);
-    served(&mut editor, doc, true);
-    asks(&mut editor);
-    outline(&mut editor);
-    let request = ask(&mut editor);
-    assert!(matches!(request, Request::DocumentSymbols { .. }));
 }
 
 #[test]
@@ -430,8 +327,8 @@ fn the_path_starts_at_the_root_home_or_slash_with_its_marks() {
     let dirs: Vec<&str> = shown.dirs.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(dirs, ["src"]);
     assert_eq!(shown.dirs[0].1, Path::new("/home/u/p/src"));
-    assert_eq!(shown.file, "a.rs");
-    assert_eq!(shown.icon, Some(FileIcon::Rust));
+    assert_eq!(shown.file, "a.json");
+    assert_eq!(shown.icon, Some(FileIcon::Json));
     assert!(!shown.modified && !shown.read_only);
     insert(&mut editor, doc, 0, "x");
     assert!(crumbs(&editor).modified);
@@ -469,7 +366,7 @@ fn the_path_starts_at_the_root_home_or_slash_with_its_marks() {
 
 #[test]
 fn a_symbol_click_opens_the_outline_on_it() {
-    let (mut editor, _) = editor(at("f: u8"));
+    let (mut editor, _) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     let view = editor.focused();
@@ -490,7 +387,7 @@ fn a_symbol_click_opens_the_outline_on_it() {
 
 #[test]
 fn a_click_in_insert_mode_leaves_it_and_focuses_the_view() {
-    let (mut editor, _) = editor(at("f: u8"));
+    let (mut editor, _) = editor(at("\"f\": 8"));
     let request = ask(&mut editor);
     answer_tree(&mut editor, request);
     let first = editor.focused();
@@ -520,7 +417,7 @@ fn file_and_directory_clicks_open_the_explorer_on_the_next_part() {
         Ok(true)
     );
     assert_eq!(
-        answer(&mut editor, &["a.rs", "b.rs"]),
+        answer(&mut editor, &["a.json", "b.json"]),
         Path::new("/home/u/p/src")
     );
     assert_eq!(
@@ -530,7 +427,10 @@ fn file_and_directory_clicks_open_the_explorer_on_the_next_part() {
         Some(PathBuf::from(PATH))
     );
     editor.close_explorer();
-    let deep = editor.open_document(Rope::new(), Some(PathBuf::from("/home/u/p/src/ui/x/b.rs")));
+    let deep = editor.open_document(
+        Rope::new(),
+        Some(PathBuf::from("/home/u/p/src/ui/x/b.json")),
+    );
     editor
         .show_document(deep)
         .unwrap_or_else(|err| panic!("{err}"));
@@ -556,13 +456,13 @@ fn file_and_directory_clicks_open_the_explorer_on_the_next_part() {
         Ok(true)
     );
     assert_eq!(
-        answer(&mut editor, &["a.rs", "b.rs"]),
+        answer(&mut editor, &["a.json", "b.json"]),
         Path::new("/home/u/p/src/ui/x")
     );
     assert_eq!(
         explorer(&editor)
             .selected_path()
             .map(|(path, _)| path.to_path_buf()),
-        Some(PathBuf::from("/home/u/p/src/ui/x/b.rs"))
+        Some(PathBuf::from("/home/u/p/src/ui/x/b.json"))
     );
 }

@@ -50,7 +50,6 @@ pub struct Picked {
     running: Running,
     engine: Engine,
     context: Option<String>,
-    ssh: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,11 +76,6 @@ pub(crate) fn in_docker(place: &Place) -> bool {
 }
 
 impl Editor {
-    /// The ssh host docker runs on: the project's, in a remote Querion.
-    fn docker_ssh(&self) -> Option<String> {
-        self.current_project_at().target
-    }
-
     fn docker_job(&mut self, job: Job) -> u64 {
         let state = &mut self.database.docker;
         state.next += 1;
@@ -92,11 +86,11 @@ impl Editor {
     /// `database_docker`: lists the running containers that hold a
     /// database.
     pub(crate) fn docker_picker(&mut self) {
-        let ssh = self.docker_ssh();
         let job = self.docker_job(Job::List {
             window: self.window.id,
         });
-        self.requests.push(Request::DatabaseDockerList { job, ssh });
+        self.requests
+            .push(Request::DatabaseDockerList { job, ssh: None });
     }
 
     /// The containers listed for `job`, and the context when the daemon
@@ -131,12 +125,12 @@ impl Editor {
         if host.is_empty() || host.starts_with('/') || host.parse::<std::net::IpAddr>().is_ok() {
             return;
         }
-        let ssh = self.docker_ssh();
         let job = self.docker_job(Job::Env {
             window: self.window.id,
             host: host.to_owned(),
         });
-        self.requests.push(Request::DatabaseDockerList { job, ssh });
+        self.requests
+            .push(Request::DatabaseDockerList { job, ssh: None });
     }
 
     /// Takes `compose` in place of the form's host when `host` is a
@@ -173,7 +167,6 @@ impl Editor {
                 && Path::new(&running.working_dir).starts_with(&root)
         };
         running.sort_by_key(|running| !ours(running));
-        let ssh = self.docker_ssh();
         let rows: picker::Items = running
             .into_iter()
             .filter_map(|running| {
@@ -193,7 +186,6 @@ impl Editor {
                     running,
                     engine,
                     context: context.clone(),
-                    ssh: ssh.clone(),
                 };
                 Some(Item::new(cells, Target::Container(Box::new(picked))))
             })
@@ -217,7 +209,7 @@ impl Editor {
         let container = picked.running.container();
         let configured = self.database.connections.iter().find(|connection| {
             matches!(&connection.place, Place::Server(server)
-                if server.ssh == picked.ssh
+                if server.ssh.is_none()
                     && server.docker.as_ref().is_some_and(|docker| docker.container == container))
         });
         if let Some(connection) = configured {
@@ -225,7 +217,7 @@ impl Editor {
             self.connect(&name);
             return;
         }
-        let (id, engine, ssh) = (picked.running.id.clone(), picked.engine, picked.ssh.clone());
+        let (id, engine) = (picked.running.id.clone(), picked.engine);
         let job = self.docker_job(Job::Account {
             window: self.window.id,
             picked: Box::new(picked),
@@ -234,7 +226,7 @@ impl Editor {
             job,
             id,
             engine,
-            ssh,
+            ssh: None,
         });
     }
 
@@ -293,7 +285,7 @@ impl Editor {
                 ca: None,
                 client: None,
                 keyring: false,
-                ssh: picked.ssh.clone(),
+                ssh: None,
                 docker: Some(Box::new(Docker {
                     container,
                     context: picked.context.clone(),

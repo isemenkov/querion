@@ -1,6 +1,6 @@
 use querion_core::RopeSlice;
-use querion_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
-use querion_editor::{CurrentProject, Dashboard, DashboardAction, DashboardRow, Editor};
+use querion_core::grapheme::snap_to_grapheme_next;
+use querion_editor::{CurrentProject, Dashboard, DashboardRow, Editor};
 use querion_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
@@ -21,17 +21,12 @@ const MARGIN: usize = 1;
 /// The dashboard over the panes, centred in their area on the window's
 /// background: the logo when the area has `LOGO_MIN_LINES` lines (at
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
-/// image is not there yet), the version, the open project with its
-/// branch in `git-branch` when there is one (a remote Querion's connection
-/// until its project is known, why there is none in `diagnostic-error`),
-/// the menu, then the recent
-/// projects under a heading, each after the folder icon, or the remote
-/// icon for one on an ssh host, with icons on. A row is its key in
-/// `picker-match`, its label and its keys in the status text color; the
-/// selected row lies on the selection color. Lines that do not fit are
-/// cut from the bottom, a label too long for the window from the left
-/// after a `…`, a remote one after its `ssh://` authority; the project
-/// line drops its branch first.
+/// image is not there yet), the version, the open project when there is
+/// one, the menu, then the recent projects under a heading, each after
+/// the folder icon with icons on. A row is its key in `picker-match`, its
+/// label and its keys in the status text color; the selected row lies on
+/// the selection color. Lines that do not fit are cut from the bottom, a
+/// label too long for the window from the left after a `…`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DashboardBox;
 
@@ -230,18 +225,11 @@ impl DashboardBox {
         } else {
             0
         };
-        let remote = matches!(&row.action, DashboardAction::Project(at) if at.is_remote());
         if prefix_cells > 0 {
-            let icon = if remote { Icon::Remote } else { Icon::Project };
-            text.push_str(icon.show(true));
+            text.push_str(Icon::Project.show(true));
             text.push(' ');
         }
-        let cells = plan.label_cells - prefix_cells;
-        let label = if remote {
-            cut_target(&row.label, cells)
-        } else {
-            cut_left(&row.label, cells)
-        };
+        let label = cut_left(&row.label, plan.label_cells - prefix_cells);
         let len = prefix_cells + label.chars().count();
         text.push_str(&label);
         if !row.keys.is_empty() {
@@ -275,21 +263,8 @@ impl Component for DashboardBox {
             return;
         };
         lines.push(0, VERSION);
-        if let Some((text, failed)) = editor.connection_line() {
-            let text = cut_right(&text, plan.room);
-            let spans = [ColorSpan {
-                bytes: 0..text.len(),
-                color: if failed {
-                    frame.theme.error
-                } else {
-                    frame.theme.status_foreground
-                },
-                face: Face::Regular,
-            }];
-            lines.push_colored(1, RopeSlice::from(text.as_str()), spans);
-        } else if let Some(project) = &editor.current_project() {
-            let (text, spans) = project_text(project, plan.room, frame);
-            lines.push_colored(1, RopeSlice::from(text.as_str()), spans);
+        if let Some(project) = &editor.current_project() {
+            lines.push(1, &project_text(project, plan.room, frame));
         }
         let skip = first_row(&plan);
         for (n, line) in block(dashboard).into_iter().take(plan.lines).enumerate() {
@@ -412,10 +387,9 @@ impl Component for DashboardBox {
     }
 }
 
-/// Whether the project line is there: a project, or a remote Querion's
-/// connection until its project is known.
+/// Whether the project line is there.
 fn has_project(editor: &Editor) -> bool {
-    editor.connection_line().is_some() || editor.current_project().is_some()
+    editor.current_project().is_some()
 }
 
 /// The shaped line the rows start at: after the version and the project
@@ -424,51 +398,19 @@ fn first_row(plan: &Plan) -> usize {
     if plan.project_y.is_some() { 2 } else { 1 }
 }
 
-/// The project line in at most `cells` chars: the folder icon, the root
-/// and, when it fits, the branch after its icon. Too long without the
-/// branch, the root is cut from the left after a `…`.
-fn project_text(
-    project: &CurrentProject,
-    cells: usize,
-    frame: &Frame<'_>,
-) -> (String, Vec<ColorSpan>) {
-    let icons = frame.options.icons;
-    let prefix = prefix_cells(frame);
-    let path = project.label.chars().count();
-    let branch = project
-        .head
-        .as_ref()
-        .map(|head| {
-            let mut text = String::new();
-            if icons {
-                text.push_str(Icon::Branch.show(true));
-                text.push(' ');
-            }
-            text.push_str(&head.label());
-            text
-        })
-        .filter(|branch| prefix + path + GAP.len() + branch.chars().count() <= cells);
+/// The project line in at most `cells` chars: the folder icon and the
+/// root, cut from the left after a `…` when too long.
+fn project_text(project: &CurrentProject, cells: usize, frame: &Frame<'_>) -> String {
     let mut text = String::new();
-    if icons {
+    if frame.options.icons {
         text.push_str(Icon::Project.show(true));
         text.push(' ');
     }
     text.push_str(&cut_left(
         &project.label,
-        cells.saturating_sub(prefix).max(1),
+        cells.saturating_sub(prefix_cells(frame)).max(1),
     ));
-    let mut spans = Vec::new();
-    if let Some(branch) = branch {
-        text.push_str(GAP);
-        let start = text.len();
-        text.push_str(&branch);
-        spans.push(ColorSpan {
-            bytes: start..text.len(),
-            color: frame.theme.git_branch,
-            face: Face::Regular,
-        });
-    }
-    (text, spans)
+    text
 }
 
 /// The cells before a project's path: the folder icon and a space with
@@ -491,45 +433,11 @@ fn cut_left(text: &str, cells: usize) -> String {
     format!("…{rest}")
 }
 
-/// `text` in at most `cells` chars, cut at the right before a `…`.
-fn cut_right(text: &str, cells: usize) -> String {
-    let len = text.chars().count();
-    if len <= cells {
-        return text.to_owned();
-    }
-    let kept = snap_to_grapheme_prev(RopeSlice::from(text), cells.saturating_sub(1));
-    let mut shown: String = text.chars().take(kept).collect();
-    shown.push('…');
-    shown
-}
-
-/// An `ssh://` target in at most `cells` chars: its authority and the
-/// `/` after it kept and the path cut from the left after a `…`, or the
-/// whole cut so when the authority leaves no room.
-fn cut_target(text: &str, cells: usize) -> String {
-    let len = text.chars().count();
-    if len <= cells {
-        return text.to_owned();
-    }
-    let scheme = "ssh://";
-    let head = text
-        .strip_prefix(scheme)
-        .and_then(|rest| rest.find('/'))
-        .map(|slash| scheme.len() + slash + 1);
-    match head {
-        Some(head) if text[..head].chars().count() < cells => {
-            let kept = text[..head].chars().count();
-            format!("{}{}", &text[..head], cut_left(&text[head..], cells - kept))
-        }
-        _ => cut_left(text, cells),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use querion_editor::ProjectAt;
+    use querion_editor::{DashboardAction, ProjectAt};
 
     use super::*;
     use crate::theme::Theme;
@@ -581,26 +489,11 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_row_has_the_remote_icon_and_keeps_its_host_when_narrow() {
-        let remote = row(
-            "ssh://box/srv/x/app",
-            ProjectAt::remote("ssh://box".to_owned(), PathBuf::from("/srv/x/app")),
-        );
-        assert_eq!(drawn(&remote, 21, true), "1  \u{eb3a} ssh://box/srv/x/app");
-        assert_eq!(drawn(&remote, 17, true), "1  \u{eb3a} ssh://box/…/app");
-        assert_eq!(drawn(&remote, 19, false), "1  ssh://box/srv/x/app");
+    fn a_project_row_has_the_folder_icon_and_is_cut_from_the_left() {
         let local = row("/srv/x/app", ProjectAt::local(PathBuf::from("/srv/x/app")));
         assert_eq!(drawn(&local, 12, true), "1  \u{ea83} /srv/x/app");
         assert_eq!(drawn(&local, 8, true), "1  \u{ea83} …x/app");
-    }
-
-    #[test]
-    fn a_remote_label_keeps_its_authority() {
-        assert_eq!(cut_target("ssh://box/srv/x/app", 19), "ssh://box/srv/x/app");
-        assert_eq!(cut_target("ssh://box/srv/x/app", 15), "ssh://box/…/app");
-        assert_eq!(cut_target("ssh://box/srv/x/app", 11), "ssh://box/…");
-        assert_eq!(cut_target("ssh://box/srv/x/app", 10), "…srv/x/app");
-        assert_eq!(cut_target("ssh://box", 5), "…/box");
+        assert_eq!(drawn(&local, 10, false), "1  /srv/x/app");
     }
 
     #[test]

@@ -433,11 +433,7 @@ pub(crate) fn load_languages(
     problems: &mut Vec<String>,
 ) -> Languages {
     let path = dir.join(LANGUAGES_FILE);
-    let names: Vec<&str> = GRAMMARS
-        .into_iter()
-        .filter(|grammar| !grammar.injected_only())
-        .map(Grammar::name)
-        .collect();
+    let names: Vec<&str> = GRAMMARS.into_iter().map(Grammar::name).collect();
     let user = match read(&path) {
         Ok(None) => Ok(Languages::default()),
         Ok(Some(source)) => Languages::parse(&source, &path, &names).map_err(lines),
@@ -974,7 +970,7 @@ mod tests {
             problems,
             [
                 format!(
-                    "{}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, markdown, php, python, rust, scss, sql, toml, tsx, typescript, vue",
+                    "{}:3: py: no built-in grammar \"cobol\", use one of json, sql, toml",
                     path.display()
                 ),
                 format!(

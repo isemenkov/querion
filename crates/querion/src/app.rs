@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
 use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -15,11 +14,12 @@ use querion_config::{
     Breadcrumbs, Color, Colors, Config, Databases, Languages, LineNumbers, PanelDock, TabBar,
     Threshold,
 };
+use querion_core::{ChangeSet, Rope};
 use querion_editor::{
-    ChangesBase, CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode,
-    Focus, InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
-    PickerId, Place, PreviewFile, ProjectAt, ProjectOpen, PromptKind, Request, SelectionTarget,
-    Severity, Unit, Workspace, grapheme_column, hex,
+    CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
+    FormatSource, InlineDiagnostics, Keymap, Measure, Mode, PanelSettings, PasteError, PickerId,
+    Place, PreviewFile, ProjectAt, ProjectOpen, PromptKind, Request, SelectionTarget, Severity,
+    Unit, Workspace, grapheme_column,
 };
 use querion_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -47,30 +47,20 @@ use crate::config_files::{self, Changes, Loaded as ConfigLoaded, Read, Settings}
 use crate::config_watch::{self, ConfigKey, Reloads};
 use crate::database::{Database, DatabaseDone};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
-use crate::file::{self as file_io, Loaded, ReadAs, SaveError};
+use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
-use crate::git::{Git, GitDone, Runner};
-use crate::git_branch::{BranchDone, BranchJobs};
-use crate::git_commit::{CommitDone, CommitJobs};
-use crate::git_conflict::OperationJobs;
-use crate::git_log::{GitLogJobs, LogDone};
-use crate::git_reword::{RewordDone, RewordJobs};
-use crate::git_status::{StatusDone, StatusJobs};
-use crate::git_sync::{SyncDone, SyncJobs};
-use crate::grep::{GrepJob, Grepped};
-use crate::laravel::{self, Laravel};
+use crate::groups::Groups;
 use crate::link;
 use crate::list_dir::{self, DirListed, ListDir};
 use crate::logo::{self, Logo};
-use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer, Shape};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
-use crate::remote::{Backend, Remote};
 use crate::session::{self, Saver, SessionWrite};
+use crate::ssh::config as ssh_config;
 use crate::switch::{Claimed, Next, Switch};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::watch::{self, Changed, Watcher};
@@ -78,16 +68,12 @@ use crate::words::{Indexes, WordsDone, WordsJob};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{instance, keys, log_file, paths, project, walk};
 
-mod ssh;
-
-use self::ssh::{RemoteApp, RemoteEvent};
-
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
 /// How long one step of a spinner shows.
 const SPIN_STEP: Duration = Duration::from_millis(100);
-/// How long quitting waits for the language servers to exit before
-/// their process groups are killed.
+/// How long quitting waits for the database helper to exit before the
+/// children's process groups are killed.
 const SERVER_EXIT_WAIT: Duration = Duration::from_secs(1);
 
 #[allow(clippy::too_many_lines)]
@@ -108,7 +94,6 @@ pub(crate) fn run(
         workspace,
         activation,
         instance,
-        remote,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -130,7 +115,6 @@ pub(crate) fn run(
     let settings = &config_state.settings;
     let config = &settings.config;
     apply_settings(&mut editor, config);
-    editor.set_remote(remote.as_ref());
     load_fonts(&workers, config)?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
@@ -138,24 +122,12 @@ pub(crate) fn run(
     let ui_options = options(config);
     compositor.set_options(ui_options);
     let first = editor.active_window();
-    let (git_sync, git_branch, git_conflict, git_reword) = sync_jobs(&groups);
     let loader = {
         let spawner = workers.spawner();
         Loader::new(Arc::new(move |event| {
             spawner.deliver(Outcome::Activity(event));
         }))
     };
-    let backend = match remote {
-        Some(target) => Backend::Remote(Remote {
-            client: ssh::client(&target, groups.clone(), &workers.spawner(), loader.clone()),
-            target,
-        }),
-        None => Backend::Local,
-    };
-    let host = backend.remote().map(|remote| remote.host().to_owned());
-    let laravel = Laravel::new(groups.clone());
-    let mut lsp = Lsp::new(groups.clone());
-    laravel.configure(&mut lsp, &config.experimental);
     let mut app = App {
         started,
         forced,
@@ -196,17 +168,8 @@ pub(crate) fn run(
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
         listings: Listings::default(),
         parses: Parses::default(),
-        git: Git::new(groups.clone()),
-        git_log: GitLogJobs::new(Runner::new(groups.clone())),
-        git_status: StatusJobs::new(Runner::new(groups.clone())),
-        git_commit: CommitJobs::new(Runner::new(groups.clone())),
-        git_branch,
-        git_conflict,
-        git_reword,
-        git_sync,
         database: Database::new(groups.clone()),
-        lsp,
-        laravel,
+        groups,
         saver: Saver::new(session),
         quit_write: None,
         activation,
@@ -216,18 +179,13 @@ pub(crate) fn run(
         switch: Switch::default(),
         logo: Logo::default(),
         config: config_state,
-        backend,
-        remote: RemoteApp::default(),
-        restoring: loader.group(activity::restored(host)),
+        restoring: loader.group(activity::restored),
         loader,
         followed: Followed::default(),
         saves: Saves::default(),
         spin: None,
     };
     app.share_loader();
-    app.start_remote();
-    app.lsp
-        .set_snippets(app.editor.experiment(querion_editor::snippet::EXPERIMENT));
     app.watch_config();
     app.requests();
     app.scan_recovery(false);
@@ -286,8 +244,8 @@ pub(crate) struct ConfigFiles {
 }
 
 /// Where the log goes, the recovery session and the session files, all
-/// in the state dir, the workspace read to restore, the language
-/// servers' process groups the panic hook kills, and the activation
+/// in the state dir, the workspace read to restore, the children's
+/// process groups the panic hook kills, and the activation
 /// token the window takes the focus with.
 #[derive(Debug)]
 pub(crate) struct StateFiles {
@@ -299,8 +257,6 @@ pub(crate) struct StateFiles {
     pub(crate) activation: Option<ActivationToken>,
     /// The socket other starts in the project hand their files to.
     pub(crate) instance: Option<crate::instance::Listening>,
-    /// The `ssh://` target of a remote Querion.
-    pub(crate) remote: Option<querion_remote::Target>,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -318,30 +274,6 @@ fn end_session(shared: &Shared, saving: bool) {
 
 /// The system clipboard on a Wayland connection of its own; without one
 /// `+` and `*` stay inside Querion.
-/// The push, pull and fetch jobs, with this program as their askpass
-/// and its sockets in the runtime dir; when that cannot be made, nothing
-/// can be asked. Then the branch jobs and the continue and abort jobs,
-/// refused while a sync runs.
-fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs, OperationJobs, RewordJobs) {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR");
-    let sockets = match crate::askpass::socket_dir(runtime.as_deref(), rustix::process::getuid()) {
-        Ok(dir) => Some(dir),
-        Err(err) => {
-            warn!("no directory for askpass sockets: {err}");
-            None
-        }
-    };
-    let sync = SyncJobs::new(
-        Runner::new(groups.clone()).untimed(),
-        std::env::current_exe().ok(),
-        sockets,
-    );
-    let branch = BranchJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
-    let operation = OperationJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
-    let reword = RewordJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
-    (sync, branch, operation, reword)
-}
-
 fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
     let connected = Connection::connect_to_env()
         .map_err(|e| format!("cannot connect to the Wayland display: {e}"))
@@ -397,7 +329,6 @@ fn completion_settings(config: &Config) -> CompletionSettings {
         delay: Duration::from_millis(u64::from(config.completion_delay)),
         words: config.word_completion,
         paths: config.path_completion,
-        syntax: config.syntax_completion,
     }
 }
 
@@ -438,7 +369,6 @@ pub(crate) fn theme(
         info: rgba(colors.info),
         hint: rgba(colors.hint),
         picker_background: rgba(colors.picker_background),
-        picker_group: rgba(colors.picker_group),
         picker_match: rgba(colors.picker_match),
         tree_guide: rgba(colors.tree_guide),
         gutter_background: rgba(colors.gutter_background),
@@ -452,35 +382,9 @@ pub(crate) fn theme(
         markup_heading: rgba(colors.markup_heading),
         markup_code: rgba(colors.markup_code),
         markup_link: rgba(colors.markup_link),
-        signature_active: rgba(colors.signature_active),
         explorer_dir: rgba(colors.explorer_dir),
         explorer_error: rgba(colors.explorer_error),
         panel_background: rgba(colors.panel_background),
-        git_lanes: [
-            rgba(colors.git_lane_1),
-            rgba(colors.git_lane_2),
-            rgba(colors.git_lane_3),
-            rgba(colors.git_lane_4),
-            rgba(colors.git_lane_5),
-            rgba(colors.git_lane_6),
-            rgba(colors.git_lane_7),
-            rgba(colors.git_lane_8),
-        ],
-        git_head: rgba(colors.git_head),
-        git_branch: rgba(colors.git_branch),
-        git_remote: rgba(colors.git_remote),
-        git_tag: rgba(colors.git_tag),
-        diff_added: rgba(colors.diff_added),
-        diff_changed: rgba(colors.diff_changed),
-        diff_deleted: rgba(colors.diff_deleted),
-        diff_added_background: rgba(colors.diff_added_background),
-        diff_added_word: rgba(colors.diff_added_word),
-        diff_deleted_background: rgba(colors.diff_deleted_background),
-        diff_deleted_word: rgba(colors.diff_deleted_word),
-        conflict: rgba(colors.conflict),
-        conflict_ours_background: rgba(colors.conflict_ours_background),
-        conflict_theirs_background: rgba(colors.conflict_theirs_background),
-        conflict_base_background: rgba(colors.conflict_base_background),
         code_blocks: [
             rgba(colors.code_block_1),
             rgba(colors.code_block_2),
@@ -492,7 +396,6 @@ pub(crate) fn theme(
         jump_label_background: rgba(colors.jump_label_background),
         jump_label_preview: rgba(colors.jump_label_preview),
         jump_target: rgba(colors.jump_target),
-        snippet_tabstop: rgba(colors.snippet_tabstop),
         inlay_foreground: rgba(colors.inlay_foreground),
         inlay_background: rgba(colors.inlay_background),
         file_icons: [
@@ -668,9 +571,6 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         PromptKind::Command
         | PromptKind::Search(_)
         | PromptKind::SurroundTag(_)
-        | PromptKind::Rename
-        | PromptKind::Branch
-        | PromptKind::SshTarget
         | PromptKind::DatabaseFile
         | PromptKind::Statement(_)
         | PromptKind::Answer
@@ -680,9 +580,6 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         PromptKind::Quit { .. }
         | PromptKind::Recover
         | PromptKind::FileQuestion
-        | PromptKind::GitAbort
-        | PromptKind::GitDetach { .. }
-        | PromptKind::GitReword { .. }
         | PromptKind::Secret
         | PromptKind::FormSecret(_)
         | PromptKind::KeepPassword
@@ -697,20 +594,14 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
     }
 }
 
+/// `<name> — Querion`, the name left out without one.
+fn title(name: Option<&str>) -> String {
+    name.map_or_else(|| "Querion".to_owned(), |name| format!("{name} — Querion"))
+}
+
 /// Wakes the event loop to take worker results.
 #[derive(Debug, Clone, Copy)]
 struct Wake;
-
-/// A document's file read again by `hex_toggle`.
-#[derive(Debug)]
-struct RereadDone {
-    window: querion_editor::WindowId,
-    document: DocumentId,
-    version: u64,
-    path: PathBuf,
-    /// `None` for a file over the dump's limit.
-    result: io::Result<Option<Loaded>>,
-}
 
 /// A finished worker job.
 #[derive(Debug)]
@@ -728,7 +619,6 @@ enum Outcome {
         result: io::Result<Loaded>,
         project: Option<PathBuf>,
     },
-    Reread(RereadDone),
     Saved(SaveDone),
     Checked(Vec<Checked>),
     Clipboard(ClipboardEvent),
@@ -747,7 +637,6 @@ enum Outcome {
         entries: Vec<querion_editor::DirEntry>,
     },
     Listed(Listed),
-    Grepped(Grepped),
     DirListed(DirListed),
     Ranked(RankDone),
     Previewed(PreviewDone),
@@ -757,7 +646,6 @@ enum Outcome {
         seq: u64,
         symbols: Vec<querion_syntax::SyntaxSymbol>,
     },
-    Lsp(LspDone),
     Database(DatabaseDone),
     /// The path of `databases.toml`, or why it cannot be made.
     DatabasesMade(Result<PathBuf, String>),
@@ -798,15 +686,6 @@ enum Outcome {
         ops: Vec<querion_editor::FileOp>,
     },
     FileOps(FileOpDone),
-    Git(GitDone),
-    GitLog(LogDone),
-    GitStatus(StatusDone),
-    GitCommit(CommitDone),
-    GitReword(RewordDone),
-    GitSync(SyncDone),
-    GitBranch(BranchDone),
-    GitOperation(OperationOutcome),
-    Watched(Changed<PathBuf>),
     /// The config files read again; `asked` by a command.
     ConfigRead {
         asked: bool,
@@ -828,7 +707,13 @@ enum Outcome {
     Activity(ActivityEvent),
     /// Whether the browser opener started; `Err` is the message to show.
     LinkOpened(Result<(), String>),
-    Remote(RemoteEvent),
+    /// A document's text formatted for request `seq`, as the change to
+    /// make, or why not.
+    Formatted {
+        document: DocumentId,
+        seq: u64,
+        result: Result<ChangeSet, String>,
+    },
     /// The ssh config's hosts, read for the prompt of read `seq`.
     SshHosts {
         seq: u64,
@@ -836,69 +721,9 @@ enum Outcome {
     },
 }
 
-impl From<LogDone> for Outcome {
-    fn from(done: LogDone) -> Self {
-        Self::GitLog(done)
-    }
-}
-
-impl From<SyncDone> for Outcome {
-    fn from(done: SyncDone) -> Self {
-        Self::GitSync(done)
-    }
-}
-
-impl From<OperationOutcome> for Outcome {
-    fn from(outcome: OperationOutcome) -> Self {
-        Self::GitOperation(outcome)
-    }
-}
-
-impl From<BranchDone> for Outcome {
-    fn from(done: BranchDone) -> Self {
-        Self::GitBranch(done)
-    }
-}
-
-impl From<RewordDone> for Outcome {
-    fn from(done: RewordDone) -> Self {
-        Self::GitReword(done)
-    }
-}
-
-impl From<CommitDone> for Outcome {
-    fn from(done: CommitDone) -> Self {
-        Self::GitCommit(done)
-    }
-}
-
-impl From<StatusDone> for Outcome {
-    fn from(done: StatusDone) -> Self {
-        Self::GitStatus(done)
-    }
-}
-
-impl From<GitDone> for Outcome {
-    fn from(done: GitDone) -> Self {
-        Self::Git(done)
-    }
-}
-
-impl From<Changed<PathBuf>> for Outcome {
-    fn from(changed: Changed<PathBuf>) -> Self {
-        Self::Watched(changed)
-    }
-}
-
 impl From<DatabaseDone> for Outcome {
     fn from(done: DatabaseDone) -> Self {
         Self::Database(done)
-    }
-}
-
-impl From<LspDone> for Outcome {
-    fn from(done: LspDone) -> Self {
-        Self::Lsp(done)
     }
 }
 
@@ -909,12 +734,12 @@ impl From<ClipboardEvent> for Outcome {
 }
 
 /// The profile row a job's outcome is timed under; `None` for results
-/// that are not one job's answer (language servers, file watches, the
-/// clipboard's own events).
+/// that are not one job's answer (file watches, the clipboard's own
+/// events).
 fn job_kind(outcome: &Outcome) -> Option<JobKind> {
     Some(match outcome {
         Outcome::Fonts(_) => JobKind::Fonts,
-        Outcome::Opened { .. } | Outcome::Reread(_) => JobKind::Open,
+        Outcome::Opened { .. } => JobKind::Open,
         Outcome::Saved(_) => JobKind::Save,
         Outcome::Checked(_) => JobKind::Check,
         Outcome::RecoveryWritten(_) => JobKind::RecoveryWrite,
@@ -924,37 +749,26 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::Found(_) => JobKind::Find,
         Outcome::Words(_) => JobKind::Words,
         Outcome::Listed(_) => JobKind::ListFiles,
-        Outcome::Grepped(_) => JobKind::Grep,
         Outcome::DirListed(_) | Outcome::PathListed { .. } => JobKind::ListDir,
         Outcome::Ranked(_) => JobKind::Rank,
         Outcome::Previewed(_) => JobKind::Preview,
         Outcome::Parsed(_) => JobKind::Parse,
         Outcome::Symbols { .. } => JobKind::Symbols,
         Outcome::FileOpsResolved { .. } | Outcome::FileOps(_) => JobKind::FileOps,
-        Outcome::Git(_) => JobKind::Git,
-        Outcome::GitStatus(_) => JobKind::GitStatus,
-        Outcome::GitLog(_) => JobKind::GitLog,
-        Outcome::GitCommit(_) => JobKind::GitCommit,
-        Outcome::GitReword(_) => JobKind::GitReword,
-        Outcome::GitBranch(_) => JobKind::GitBranch,
-        Outcome::GitSync(_) => JobKind::GitSync,
-        Outcome::GitOperation(_) => JobKind::GitOperation,
+        Outcome::Formatted { .. } => JobKind::Format,
         Outcome::Logo(..) | Outcome::LogoResized(..) => JobKind::Logo,
         Outcome::ConfigRead { .. } | Outcome::ThemeRead { .. } => JobKind::Config,
         Outcome::Clipboard(_)
-        | Outcome::Lsp(_)
         | Outcome::Database(_)
         | Outcome::DatabasesMade(_)
         | Outcome::DatabasesEdited { .. }
         | Outcome::ConsoleMade(_)
         | Outcome::ExportPath { .. }
         | Outcome::EnvRead { .. }
-        | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
         | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
-        | Outcome::Remote(_)
         | Outcome::Activity(_)
         | Outcome::SshHosts { .. }
         | Outcome::Claimed { .. } => {
@@ -1023,17 +837,9 @@ struct App {
     /// The running file listing's picker and its stop flag.
     listings: Listings,
     parses: Parses,
-    lsp: Lsp,
-    laravel: Laravel,
     database: Database,
-    git: Git,
-    git_log: GitLogJobs,
-    git_status: StatusJobs,
-    git_commit: CommitJobs,
-    git_reword: RewordJobs,
-    git_sync: SyncJobs,
-    git_branch: BranchJobs,
-    git_conflict: OperationJobs,
+    /// The children's process groups, killed at quit.
+    groups: Groups,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -1051,9 +857,6 @@ struct App {
     switch: Switch,
     logo: Logo,
     config: ConfigState,
-    /// Where the files are: local, or the host of a remote Querion.
-    backend: Backend,
-    remote: RemoteApp,
     loader: Loader,
     /// The files of a restored session, shown as one activity.
     restoring: Group,
@@ -1064,12 +867,11 @@ struct App {
 }
 
 /// What shows while the editor waits for it, whatever jobs it takes: a
-/// paste, a batch of file operations and a jump in the git log.
+/// paste and a batch of file operations.
 #[derive(Debug, Default)]
 struct Followed {
     paste: Option<Guard>,
     file_ops: Option<(u64, Guard)>,
-    log_jump: Option<Guard>,
 }
 
 impl Followed {
@@ -1138,12 +940,10 @@ impl ConfigState {
     }
 }
 
-/// The file listings and the grep searches running, by picker, with
-/// what stops each.
+/// The file listings running, by picker, with what stops each.
 #[derive(Debug, Default)]
 struct Listings {
     walk: BTreeMap<PickerId, Arc<AtomicBool>>,
-    grep: BTreeMap<PickerId, (u64, Arc<AtomicBool>)>,
 }
 
 /// A project waiting for the activation token asked for it, until
@@ -1433,7 +1233,6 @@ impl App {
                     debug!("dropped {}, opened for a project left", path.display());
                 }
             }
-            Outcome::Reread(done) => self.reread_done(done),
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -1461,7 +1260,6 @@ impl App {
             Outcome::Found(done) => self.found(done),
             Outcome::Words(done) => self.words_indexed(done),
             Outcome::Listed(listed) => self.listed(listed),
-            Outcome::Grepped(done) => self.grepped(done),
             Outcome::DirListed(listed) => self.dir_listed(listed),
             Outcome::PathListed { seq, entries } => self.path_listed(seq, entries),
             Outcome::Ranked(done) => self.ranked(done),
@@ -1471,10 +1269,6 @@ impl App {
                 if self.editor.syntax_symbols_result(seq, symbols) {
                     self.redraw_soon();
                 }
-            }
-            Outcome::Lsp(done) => {
-                self.lsp.finished(&mut self.editor, &self.workers, done);
-                self.redraw_soon();
             }
             Outcome::Database(done) => {
                 self.database
@@ -1512,15 +1306,6 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::FileOps(done) => self.file_ops_done(done),
-            Outcome::Git(done) => self.git_done(done),
-            Outcome::GitLog(done) => self.git_log_done(done),
-            Outcome::GitStatus(done) => self.git_status_done(done),
-            Outcome::GitCommit(done) => self.git_commit_done(done),
-            Outcome::GitReword(done) => self.git_reword_done(done),
-            Outcome::GitSync(done) => self.git_sync_done(done),
-            Outcome::GitBranch(done) => self.git_branch_done(done),
-            Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
-            Outcome::Watched(changed) => self.watched(changed),
             Outcome::ConfigRead { asked, read } => self.config_read(asked, read),
             Outcome::ThemeRead { seq, name, result } => self.theme_read(seq, &name, result),
             Outcome::ConfigWatched(changed) => self.config_watched(changed),
@@ -1528,9 +1313,21 @@ impl App {
             Outcome::LinkOpened(result) => self.link_opened(result),
             Outcome::Joined(joined) => self.joined(joined),
             Outcome::Claimed { root, claim } => self.claimed(&root, claim),
-            Outcome::Remote(event) => self.remote_event(event),
             Outcome::Activity(event) => event.apply(&mut self.editor),
             Outcome::SshHosts { seq, hosts } => self.editor.set_ssh_hosts(seq, hosts),
+            Outcome::Formatted {
+                document,
+                seq,
+                result,
+            } => {
+                if self
+                    .editor
+                    .format_result(document, seq, result, Instant::now())
+                {
+                    self.requests();
+                }
+                self.redraw_soon();
+            }
         }
     }
 
@@ -1549,79 +1346,14 @@ impl App {
             if app.disk.opened(&mut app.editor, path, place, result)
                 && let Some(root) = project
             {
-                let at = ProjectAt {
-                    target: app.editor.current_project_at().target,
-                    root,
-                };
-                app.editor.touch_project(at, project::now());
+                app.editor
+                    .touch_project(ProjectAt::local(root), project::now());
             }
             app.requests();
         });
         self.opening = false;
         self.release_offer();
         self.redraw_soon();
-    }
-
-    fn reread_done(&mut self, done: RereadDone) {
-        let RereadDone {
-            window,
-            document,
-            version,
-            path,
-            result,
-        } = done;
-        let window = Some(window)
-            .filter(|&id| self.editor.window_number(id).is_some())
-            .unwrap_or(self.focused);
-        self.in_window(window, false, |app| {
-            app.disk
-                .reread(&mut app.editor, document, version, &path, result);
-            app.requests();
-        });
-        self.redraw_soon();
-    }
-
-    /// Reads a document's file again on a worker, as its hex dump with
-    /// `hex`; a file over the dump's limit is not read.
-    fn reread(&mut self, document: DocumentId, version: u64, path: PathBuf, hex: bool) {
-        let window = self.editor.active_window();
-        let failed = path.clone();
-        let backend = self.backend.clone();
-        let shown = self.loader.start(activity::opening(&path, self.host()));
-        let started = self.workers.blocking_held(
-            shown,
-            move || {
-                let over = hex
-                    && !backend.is_remote()
-                    && fs::metadata(&path).is_ok_and(|meta| meta.len() > hex::HEX_LIMIT);
-                let read_as = if hex { ReadAs::Hex } else { ReadAs::Text };
-                let result = if over {
-                    Ok(None)
-                } else {
-                    backend.read(&path, read_as).map(Some)
-                };
-                Outcome::Reread(RereadDone {
-                    window,
-                    document,
-                    version,
-                    path,
-                    result,
-                })
-            },
-            move |message| {
-                Outcome::Reread(RereadDone {
-                    window,
-                    document,
-                    version,
-                    path: failed,
-                    result: Err(io::Error::other(message)),
-                })
-            },
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.editor.set_message(message);
-        }
     }
 
     fn logo_decoded(&mut self, window: querion_editor::WindowId, result: Result<Image, String>) {
@@ -1685,129 +1417,6 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-        }
-    }
-
-    /// A status read or a write finished; a write moved the index the
-    /// open documents' bases are read from.
-    fn git_status_done(&mut self, done: StatusDone) {
-        if self
-            .git_status
-            .finished(&mut self.editor, &self.workers, done)
-        {
-            self.git.refresh_all(&mut self.editor, &self.workers);
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// A commit message was written or a commit ran; a commit moves
-    /// `HEAD` and the index, and git rewrites the message file. A commit
-    /// that failed cancels a pending quit, so its message is seen.
-    fn git_commit_done(&mut self, done: CommitDone) {
-        if let Some(committed) = self
-            .git_commit
-            .finished(&mut self.editor, &self.workers, done)
-        {
-            if !committed && self.quitting.take().is_some() {
-                info!("quit cancelled: the commit failed");
-            }
-            self.git.refresh_all(&mut self.editor, &self.workers);
-            self.editor.refresh_git_log();
-            self.check_files();
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// A reword's message was written or a reword ran; it moves `HEAD`,
-    /// and hooks may change files. One that failed cancels a pending
-    /// quit, so its message is seen.
-    fn git_reword_done(&mut self, done: RewordDone) {
-        if let Some(reworded) = self
-            .git_reword
-            .finished(&mut self.editor, &self.workers, done)
-        {
-            if !reworded && self.quitting.take().is_some() {
-                info!("quit cancelled: the reword failed");
-            }
-            self.git.refresh_all(&mut self.editor, &self.workers);
-            self.editor.refresh_git_log();
-            self.check_files();
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// Whether a commit or a reword runs.
-    const fn committing(&self) -> bool {
-        self.git_commit.busy() || self.git_reword.busy()
-    }
-
-    fn git_done(&mut self, done: GitDone) {
-        self.git.finished(&mut self.editor, &self.workers, done);
-        self.redraw_soon();
-    }
-
-    /// A sync told its progress, asked or ended; a push, pull or fetch
-    /// that ended may have moved refs, `HEAD` and the files.
-    fn git_sync_done(&mut self, done: SyncDone) {
-        if self.git_sync.finished(&mut self.editor, done) {
-            self.git.refresh_all(&mut self.editor, &self.workers);
-            self.editor.refresh_git_log();
-            self.check_files();
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// A branch job answered; a switch or create moved `HEAD` and may
-    /// have changed the files.
-    fn git_branch_done(&mut self, done: BranchDone) {
-        if BranchJobs::finished(&mut self.editor, done) {
-            self.git.refresh_all(&mut self.editor, &self.workers);
-            self.editor.refresh_git_log();
-            self.check_files();
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// A continue or abort finished; git may have moved `HEAD`, the
-    /// index and files.
-    fn git_operation_done(&mut self, outcome: OperationOutcome) {
-        if OperationJobs::finished(&mut self.editor, outcome) {
-            self.git.refresh_all(&mut self.editor, &self.workers);
-            self.editor.refresh_git_log();
-            self.check_files();
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    fn git_log_done(&mut self, done: LogDone) {
-        self.git_log.finished(&mut self.editor, done);
-        self.git
-            .watch_log(&self.workers, self.editor.git_log_repo());
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// A git dir changed; the git log reads its refs again when it is its
-    /// repository's, the explorer its marks and the dashboard the branch.
-    fn watched(&mut self, changed: Changed<PathBuf>) {
-        let touched = self.git.watched(&mut self.editor, &self.workers, changed);
-        if touched.log {
-            self.editor.refresh_git_log();
-        }
-        if touched.explorer {
-            self.editor.refresh_explorer_git();
-        }
-        if touched.project {
-            self.editor.refresh_project_head();
-        }
-        if touched.log || touched.explorer || touched.project || touched.commit {
-            self.requests();
         }
     }
 
@@ -1900,14 +1509,13 @@ impl App {
         }
     }
 
-    /// Reads the project's `.env` at `path` on a worker, through the
-    /// project's backend, for the connection form.
+    /// Reads the project's `.env` at `path` on a worker for the
+    /// connection form.
     fn read_env(&mut self, id: u64, path: PathBuf) {
-        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || Outcome::EnvRead {
                 id,
-                read: crate::database::env::read(&backend, &path),
+                read: crate::database::env::read(&path),
             },
             move |message| Outcome::EnvRead {
                 id,
@@ -1916,6 +1524,63 @@ impl App {
         );
         if let Err(message) = started {
             self.editor.database_env_read(id, Err(message));
+        }
+    }
+
+    /// Reads the hosts of the ssh config on a worker for the prompt of
+    /// read `seq`; one that fails offers none.
+    fn read_ssh_hosts(&self, seq: u64) {
+        let home = env::var_os("HOME").map(PathBuf::from);
+        let started = self.workers.blocking(
+            move || Outcome::SshHosts {
+                seq,
+                hosts: ssh_config::hosts(home.as_deref(), Path::new(ssh_config::SYSTEM)),
+            },
+            move |message| {
+                debug!("cannot read the ssh hosts: {message}");
+                Outcome::SshHosts {
+                    seq,
+                    hosts: Vec::new(),
+                }
+            },
+        );
+        if let Err(message) = started {
+            debug!("{message}");
+        }
+    }
+
+    /// Runs the document's external formatter on a worker.
+    fn start_format(&mut self, document: DocumentId, seq: u64, text: Rope, source: FormatSource) {
+        let FormatSource::External { command, args, dir } = source;
+        let name = self
+            .editor
+            .document(document)
+            .map_or_else(|_| String::new(), querion_editor::Document::name);
+        let groups = self.groups.clone();
+        let started = self.workers.blocking_held(
+            self.loader.start(format!("formatting {name}")),
+            move || Outcome::Formatted {
+                document,
+                seq,
+                result: crate::format::external(
+                    &command,
+                    &args,
+                    &dir,
+                    &text,
+                    &groups,
+                    crate::format::FORMAT_TIMEOUT,
+                ),
+            },
+            move |message| Outcome::Formatted {
+                document,
+                seq,
+                result: Err(message),
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor
+                .format_result(document, seq, Err(message), Instant::now());
         }
     }
 
@@ -1928,7 +1593,7 @@ impl App {
             return;
         };
         let path = dir.join(config_files::DATABASES_FILE);
-        if !self.backend.is_remote() && crate::database::edit::unsaved(&self.editor, &path) {
+        if crate::database::edit::unsaved(&self.editor, &path) {
             self.editor
                 .database_edited(id, None, "databases.toml has unsaved changes".to_owned());
             return;
@@ -2064,40 +1729,21 @@ impl App {
             ..
         } = loaded;
         let theme = settings.config.theme.clone();
-        let experiments = settings.config.experimental.clone();
         self.apply_config(settings);
         if changes.keymap {
             self.editor.set_keymap(keymap);
         }
-        let effective = laravel::languages(&languages, &experiments);
+        if languages != *self.editor.languages() {
+            self.editor.set_languages(languages.clone());
+        }
         self.config.languages = languages;
-        self.laravel.configure(&mut self.lsp, &experiments);
-        let mut restarted = Vec::new();
-        let snippets = self.editor.experiment(querion_editor::snippet::EXPERIMENT);
-        let languages_changed = effective != *self.editor.languages();
-        if languages_changed || snippets != self.lsp.snippets() {
-            self.lsp.set_snippets(snippets);
-            restarted = self
-                .lsp
-                .reconfigure(&mut self.editor, &self.workers, &effective);
-        }
-        if languages_changed {
-            self.editor.set_languages(effective);
-        }
         self.editor.set_databases(databases);
         self.editor.set_theme_names(theme_names);
-        let mut message = config_files::reload_message(&problems, changes, &theme, asked);
+        let message = config_files::reload_message(&problems, changes, &theme, asked);
         if changes != Changes::default()
             && let Some(message) = &message
         {
             info!("{message}");
-        }
-        if !restarted.is_empty() {
-            let restarting = format!("restarting {}", restarted.join(", "));
-            message = Some(match message {
-                Some(message) => format!("{message}; {restarting}"),
-                None => restarting,
-            });
         }
         if let Some(message) = message {
             self.editor.set_message(message);
@@ -2203,21 +1849,10 @@ impl App {
         self.redraw_soon();
     }
 
-    /// A save finished; git hooks may have moved the index or `HEAD`.
     fn saved(&mut self, done: SaveDone) {
         self.saves.running.remove(&done.document);
-        let committed = done.result.is_ok().then_some(done.document);
-        if committed.is_some() {
-            self.git
-                .saved(&mut self.editor, &self.workers, done.document);
-        }
         if let Some(next) = self.disk.saved(&mut self.editor, done) {
             self.start_save(next);
-        }
-        if let Some(document) = committed {
-            self.editor.commit_saved(document);
-            self.editor.conflict_saved(document);
-            self.requests();
         }
         self.redraw_soon();
     }
@@ -2349,7 +1984,7 @@ impl App {
     }
 
     /// The documents follow a finished batch, with their stamps and
-    /// recovery files, and the language servers hear of it.
+    /// recovery files.
     fn file_ops_done(&mut self, done: FileOpDone) {
         if let Some(failure) = &done.outcome.failed {
             warn!("file operation failed: {}", failure.message);
@@ -2370,42 +2005,25 @@ impl App {
         self.recovery
             .moved(followed.moved.iter().map(|(id, _)| *id));
         self.recovery.sync(&self.editor, Instant::now(), false);
-        self.lsp.did_file_ops(&done.outcome.done);
         self.requests();
         self.redraw_soon();
     }
 
     /// Hands a tree to the editor and starts the waiting parse of the
-    /// same document text.
+    /// same document.
     fn parsed(&mut self, done: ParseDone) {
         let (document, version, changed) = (done.document, done.version, done.changed);
-        match (done.tree, done.side) {
-            (Ok(tree), Some(side)) => {
-                if self
-                    .editor
-                    .base_parse_result(document, side, version, done.grammar, tree)
-                {
-                    self.requests();
-                    self.redraw_soon();
-                }
-            }
-            (Ok(tree), None) => match self.editor.parse_result(document, version, tree, changed) {
+        match done.tree {
+            Ok(tree) => match self.editor.parse_result(document, version, tree, changed) {
                 Ok(replaced) => {
                     self.parses.free(replaced);
                     self.redraw_soon();
                 }
                 Err(tree) => self.parses.free(tree),
             },
-            (Err(message), Some(side)) => {
-                let text = match side {
-                    ChangesBase::Head => "HEAD",
-                    ChangesBase::Index => "staged",
-                };
-                warn!("cannot parse the {text} text of document {document}: {message}");
-            }
-            (Err(message), None) => warn!("cannot parse document {document}: {message}"),
+            Err(message) => warn!("cannot parse document {document}: {message}"),
         }
-        if let Some(next) = self.parses.finished(document, done.side) {
+        if let Some(next) = self.parses.finished(document) {
             self.start_parse(next);
         }
     }
@@ -2607,11 +2225,10 @@ impl App {
     /// Reads a directory path completion lists on a worker; one that
     /// cannot start or fails answers with no entries.
     fn start_path_dir(&mut self, seq: u64, dir: PathBuf) {
-        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || Outcome::PathListed {
                 seq,
-                entries: list_dir::path_entries(&backend, &dir),
+                entries: list_dir::path_entries(&dir),
             },
             move |message| {
                 debug!("path completion: {message}");
@@ -2628,7 +2245,7 @@ impl App {
     }
 
     fn path_listed(&mut self, seq: u64, entries: Vec<querion_editor::DirEntry>) {
-        if self.editor.path_dir_result(seq, entries, Instant::now()) {
+        if self.editor.path_dir_result(seq, entries) {
             self.redraw_soon();
         }
     }
@@ -2671,29 +2288,6 @@ impl App {
     }
 
     /// Asks for a preview, stopping the parse of an older one.
-    /// The preview job a `Request::PreviewDiff` asks for.
-    fn diff_preview(&self, request: Request) -> Option<PreviewJob> {
-        let Request::PreviewDiff {
-            picker,
-            generation,
-            root,
-            path,
-            old,
-            staged,
-        } = request
-        else {
-            return None;
-        };
-        let runner = self.git_status.runner().clone();
-        let work = PreviewWork::Diff {
-            runner,
-            root,
-            old,
-            staged,
-        };
-        Some(PreviewJob::new(picker, generation, path, work))
-    }
-
     fn request_preview(&mut self, mut job: PreviewJob) {
         job.names = self.editor.language_names().clone();
         self.preview_stop.0 = Some(job.picker);
@@ -2759,13 +2353,6 @@ impl App {
             wanted
         });
         let open = self.editor.overlay_ids();
-        self.listings.grep.retain(|picker, (_, stop)| {
-            let wanted = open.contains(picker);
-            if !wanted {
-                stop.store(true, Ordering::Relaxed);
-            }
-            wanted
-        });
         if self
             .preview_stop
             .0
@@ -2786,10 +2373,9 @@ impl App {
         let walk = Walk::new(picker, root);
         let failed = walk.clone();
         let spawner = self.workers.spawner();
-        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || {
-                let last = backend.walk(&walk, &stop, |batch| {
+                let last = walk.run(&stop, |batch| {
                     spawner.deliver(Outcome::Listed(batch));
                 });
                 Outcome::Listed(last)
@@ -2800,75 +2386,6 @@ impl App {
             warn!("{message}");
             self.listings.walk.remove(&picker);
             self.editor.picker_error(picker, &message);
-        }
-    }
-
-    /// Starts or stops a grep search.
-    fn grep(&mut self, request: Request) {
-        match request {
-            Request::Grep {
-                picker,
-                search,
-                root,
-                pattern,
-                options,
-                documents,
-            } => self.start_grep(GrepJob::new(
-                picker, search, root, pattern, options, documents,
-            )),
-            Request::CancelGrep { picker } => {
-                if let Some((_, stop)) = self.listings.grep.remove(&picker) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Searches on a thread of its own, stopping the search that runs for
-    /// the same picker.
-    fn start_grep(&mut self, job: GrepJob) {
-        let stop = Arc::new(AtomicBool::new(false));
-        let running = (job.search, Arc::clone(&stop));
-        if let Some((_, old)) = self.listings.grep.insert(job.picker, running) {
-            old.store(true, Ordering::Relaxed);
-        }
-        let picker = job.picker;
-        let failed = job.clone();
-        let refused = job.clone();
-        let spawner = self.workers.spawner();
-        let started = self.workers.blocking(
-            move || {
-                let last = job.run(&stop, |batch| spawner.deliver(Outcome::Grepped(batch)));
-                Outcome::Grepped(last)
-            },
-            move |message| Outcome::Grepped(failed.failed(message)),
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.listings.grep.remove(&picker);
-            self.grepped(refused.failed(message));
-        }
-    }
-
-    /// Hands grep matches to the picker.
-    fn grepped(&mut self, done: Grepped) {
-        if let querion_editor::GrepAnswer::Matches { done: true, .. }
-        | querion_editor::GrepAnswer::Failed(_) = &done.answer
-            && self
-                .listings
-                .grep
-                .get(&done.picker)
-                .is_some_and(|(search, _)| *search == done.search)
-        {
-            self.listings.grep.remove(&done.picker);
-        }
-        if self
-            .editor
-            .grep_result(done.picker, done.search, done.answer)
-        {
-            self.requests();
-            self.redraw_soon();
         }
     }
 
@@ -2891,29 +2408,21 @@ impl App {
         }
     }
 
-    /// Asks every language server and the database helper to exit, waits
-    /// for them at most `SERVER_EXIT_WAIT`, then kills their process
-    /// groups.
+    /// Asks the database helper to exit, waits for it at most
+    /// `SERVER_EXIT_WAIT`, then kills the children's process groups.
     fn stop_servers(&mut self) {
-        self.lsp.shutdown();
         self.database.shutdown();
         let deadline = Instant::now() + SERVER_EXIT_WAIT;
-        while (self.lsp.running() || self.database.running()) && Instant::now() < deadline {
+        while self.database.running() && Instant::now() < deadline {
             for outcome in self.workers.take() {
-                match outcome {
-                    Outcome::Lsp(done) => {
-                        self.lsp.finished(&mut self.editor, &self.workers, done);
-                    }
-                    Outcome::Database(done) => {
-                        self.database
-                            .finished(&mut self.editor, done, Instant::now());
-                    }
-                    _ => {}
+                if let Outcome::Database(done) = outcome {
+                    self.database
+                        .finished(&mut self.editor, done, Instant::now());
                 }
             }
             thread::sleep(Duration::from_millis(5));
         }
-        self.lsp.kill_all();
+        self.groups.kill_all();
     }
 
     /// Looks for crashed sessions' documents on a worker.
@@ -2926,11 +2435,10 @@ impl App {
         };
         let root = shared.root().to_path_buf();
         let own = shared.name().to_owned();
-        let target = shared.target().map(str::to_owned);
         let started = self.workers.blocking(
             move || Outcome::Scanned {
                 manual,
-                found: recovery::scan_on(&root, &own, target.as_deref()),
+                found: recovery::scan(&root, &own),
             },
             move |_| Outcome::Scanned {
                 manual,
@@ -2984,10 +2492,9 @@ impl App {
                 Some((path, open))
             })
             .collect();
-        let backend = self.backend.clone();
         let started = self.workers.blocking_held(
             self.loader.start("restoring documents"),
-            move || Outcome::Restored(recovery::restore_in(&backend, found, &open)),
+            move || Outcome::Restored(recovery::restore(found, &open)),
             |message| {
                 Outcome::Restored(Restored {
                     failures: vec![format!("cannot restore: {message}")],
@@ -3174,6 +2681,11 @@ impl App {
         self.redraw_soon();
     }
 
+    /// `<name> — Querion`, or `Querion` without a project.
+    fn title(&self) -> String {
+        title(self.editor.project_name().as_deref())
+    }
+
     /// Titles every OS window after the project, which they share.
     fn retitle(&self) {
         let title = self.title();
@@ -3196,17 +2708,8 @@ impl App {
     fn requests(&mut self) {
         self.sync_window();
         for request in self.editor.take_requests() {
-            let Some(request) = self.route_remote(request) else {
-                continue;
-            };
             match request {
                 Request::Open { path, place } => self.open_file(&path, place),
-                Request::Reread {
-                    document,
-                    version,
-                    path,
-                    hex,
-                } => self.reread(document, version, path, hex),
                 request @ Request::Save { .. } => {
                     let home = env::var_os("HOME");
                     if let Some(job) = self.disk.save(&mut self.editor, request, home.as_deref()) {
@@ -3218,18 +2721,8 @@ impl App {
                 }
                 Request::NewWindow { window } => self.ask_window_token(window),
                 Request::CloseWindow { window } => self.close_window(window),
-                Request::OpenProject { project, how } => {
-                    let how = if self.backend.is_remote() && !project.is_remote() {
-                        ProjectOpen::NewWindow
-                    } else {
-                        how
-                    };
-                    self.open_project(project, how);
-                }
-                Request::SshConnect { target } => self.ssh_connect(target),
+                Request::OpenProject { project, how } => self.open_project(project, how),
                 Request::SshHosts { seq } => self.read_ssh_hosts(seq),
-                Request::SshReconnect => self.ssh_reconnect(),
-                Request::RemoteAnswer { ask, answer } => self.remote_answer(ask, answer),
                 Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
@@ -3254,59 +2747,10 @@ impl App {
                 Request::OpenUrl { url } => self.open_link(url),
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::ReloadConfig => self.reload_config(true),
-                Request::Run { command, document } => {
-                    self.laravel
-                        .run(&mut self.lsp, &mut self.editor, command, document);
-                }
                 Request::SetTheme { name } => self.switch_theme(name),
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),
-                request @ (Request::GitRepo { .. }
-                | Request::GitForget { .. }
-                | Request::GitDiff { .. }
-                | Request::GitWriteIndex { .. }
-                | Request::ProjectHead { .. }) => {
-                    self.git.request(&self.workers, request);
-                }
-                request @ (Request::GitStatus { .. }
-                | Request::ExplorerGitStatus { .. }
-                | Request::GitStageFiles { .. }) => {
-                    self.git_status.request(&self.workers, request);
-                }
-                request @ (Request::GitCommitMessage { .. }
-                | Request::GitCommitComments { .. }
-                | Request::GitCommit { .. }) => {
-                    self.git_commit.request(&self.workers, request);
-                }
-                request @ (Request::GitRewordMessage { .. } | Request::GitReword(_)) => {
-                    self.git_reword.request(&self.workers, request);
-                }
-                request @ (Request::GitSwitchRefs { .. }
-                | Request::GitSwitch { .. }
-                | Request::GitBranchCreate { .. }) => {
-                    self.git_branch.request(&self.workers, request);
-                }
-                request @ Request::GitOperation { .. } => {
-                    self.git_conflict.request(&self.workers, request);
-                }
-                request @ (Request::GitSync { .. }
-                | Request::GitSyncAnswer { .. }
-                | Request::GitSyncCancel { .. }) => {
-                    self.git_sync.request(&self.workers, request);
-                }
-                request @ (Request::GitLogLoad { .. }
-                | Request::GitLogMore { .. }
-                | Request::GitLogStop { .. }
-                | Request::GitLogRefs { .. }
-                | Request::GitLogShow { .. }
-                | Request::GitCommitFiles { .. }
-                | Request::GitCommitFile { .. }) => {
-                    if matches!(request, Request::GitLogStop { .. }) {
-                        self.git.watch_log(&self.workers, None);
-                    }
-                    self.git_log.request(&self.workers, request);
-                }
                 Request::DatabaseExportPath { id, path, base } => {
                     self.check_export_path(id, path, base);
                 }
@@ -3338,55 +2782,26 @@ impl App {
                         home.as_deref(),
                     );
                 }
-                Request::WillRenameFiles { op, files } => {
-                    self.lsp
-                        .will_rename(&mut self.editor, op, &files, Instant::now());
-                }
+                Request::Format {
+                    document,
+                    seq,
+                    text,
+                    source,
+                    ..
+                } => self.start_format(document, seq, text, source),
                 request @ (Request::FindAll { .. }
                 | Request::IndexWords { .. }
                 | Request::Parse { .. }
-                | Request::ParseBase { .. }
                 | Request::ListFiles { .. }
-                | Request::Grep { .. }
-                | Request::CancelGrep { .. }
                 | Request::ListDir { .. }
                 | Request::ListPathDir { .. }
                 | Request::RankPicker { .. }
                 | Request::Preview { .. }
                 | Request::PreviewDir { .. }
-                | Request::PreviewDiff { .. }
-                | Request::PreviewCommit { .. }
                 | Request::PreviewColors { .. }
                 | Request::SyntaxSymbols { .. }) => self.job(request),
-                request @ (Request::LanguageServer { .. }
-                | Request::DidChange { .. }
-                | Request::DidSave { .. }
-                | Request::DidClose { .. }
-                | Request::Hover { .. }
-                | Request::Completion { .. }
-                | Request::Resolve { .. }
-                | Request::SignatureHelp { .. }
-                | Request::RestartLanguageServer { .. }
-                | Request::DocumentSymbols { .. }
-                | Request::WorkspaceSymbols { .. }
-                | Request::Goto { .. }
-                | Request::PrepareRename { .. }
-                | Request::Rename { .. }
-                | Request::CodeActions { .. }
-                | Request::ChooseAction { .. }
-                | Request::Format { .. }
-                | Request::EditDone { .. }
-                | Request::DocumentColors { .. }) => {
-                    self.lsp.request(&mut self.editor, &self.workers, request);
-                }
             }
         }
-        self.git
-            .watch_explorer(&self.workers, self.editor.explorer_repo());
-        self.git
-            .watch_project(&self.workers, self.editor.project_repo());
-        self.git
-            .watch_commit(&self.workers, self.editor.commit_repo());
     }
 
     /// Starts the worker job a request asks for, or queues it behind the
@@ -3426,13 +2841,12 @@ impl App {
                     self.start_words(job);
                 }
             }
-            request @ (Request::Parse { .. } | Request::ParseBase { .. }) => {
+            request @ Request::Parse { .. } => {
                 if let Some(job) = ParseJob::of(request).and_then(|job| self.parses.request(job)) {
                     self.start_parse(job);
                 }
             }
             Request::ListFiles { picker, root } => self.start_walk(picker, root),
-            request @ (Request::Grep { .. } | Request::CancelGrep { .. }) => self.grep(request),
             Request::SyntaxSymbols {
                 seq,
                 grammar,
@@ -3446,11 +2860,7 @@ impl App {
                 dir,
                 hidden,
             } => {
-                let job = ListDir::new(explorer, generation, dir, hidden).within(
-                    self.backend.clone(),
-                    self.editor.project_root().to_path_buf(),
-                );
-                self.start_list_dir(job);
+                self.start_list_dir(ListDir::new(explorer, generation, dir, hidden));
             }
             Request::ListPathDir { seq, dir } => self.start_path_dir(seq, dir),
             Request::PreviewDir {
@@ -3458,12 +2868,12 @@ impl App {
                 generation,
                 path,
                 hidden,
-            } => self.request_preview(
-                PreviewJob::new(picker, generation, path, PreviewWork::List { hidden }).within(
-                    self.backend.clone(),
-                    self.editor.project_root().to_path_buf(),
-                ),
-            ),
+            } => self.request_preview(PreviewJob::new(
+                picker,
+                generation,
+                path,
+                PreviewWork::List { hidden },
+            )),
             Request::RankPicker {
                 picker,
                 generation,
@@ -3489,33 +2899,12 @@ impl App {
                 generation,
                 path,
                 grammar,
-            } => self.request_preview(
-                PreviewJob::new(picker, generation, path, PreviewWork::Read(grammar)).within(
-                    self.backend.clone(),
-                    self.editor.project_root().to_path_buf(),
-                ),
-            ),
-            request @ Request::PreviewDiff { .. } => {
-                if let Some(job) = self.diff_preview(request) {
-                    self.request_preview(job);
-                }
-            }
-            Request::PreviewCommit {
+            } => self.request_preview(PreviewJob::new(
                 picker,
                 generation,
-                root,
                 path,
-                blob,
-                grammar,
-            } => {
-                let work = PreviewWork::Commit {
-                    runner: self.git_status.runner().clone(),
-                    root,
-                    blob,
-                    grammar,
-                };
-                self.request_preview(PreviewJob::new(picker, generation, path, work));
-            }
+                PreviewWork::Read(grammar),
+            )),
             Request::PreviewColors {
                 picker,
                 generation,
@@ -3535,20 +2924,13 @@ impl App {
     /// Shows the document open at the resolved path at `place`, or reads
     /// the file on a worker.
     fn open_file(&mut self, typed: &std::path::Path, place: Place) {
-        let resolved = if self.backend.is_remote() {
-            self.remote_typed(typed)
-        } else {
-            paths::typed(typed, env::var_os("HOME").as_deref())
-        };
-        let path = match resolved {
+        let path = match paths::typed(typed, env::var_os("HOME").as_deref()) {
             Ok(path) => path,
             Err(err) => {
                 warn!("cannot open {}: {err}", typed.display());
                 if place == Place::Restored {
                     self.editor.restore_failed(typed);
                     self.release_offer();
-                } else if place == Place::Hidden {
-                    self.editor.hidden_open_failed(typed, &err.to_string());
                 } else {
                     self.editor
                         .set_message(format!("cannot open {}: {err}", typed.display()));
@@ -3565,15 +2947,10 @@ impl App {
         let failed = path.clone();
         let restored = path.clone();
         let session_root = self.editor.project_root().to_path_buf();
-        let home = if self.backend.is_remote() {
-            self.remote.home.clone()
-        } else {
-            env::var_os("HOME").map(PathBuf::from)
-        };
+        let home = env::var_os("HOME").map(PathBuf::from);
         let window = self.editor.active_window();
         let epoch = self.switch.epoch();
-        let backend = self.backend.clone();
-        let label = activity::opening(&path, self.host());
+        let label = activity::opening(&path);
         let shown = if place == Place::Restored {
             (None, Some(self.restoring.part(label)))
         } else {
@@ -3582,16 +2959,8 @@ impl App {
         let started = self.workers.blocking_held(
             shown,
             move || {
-                let result = backend.read(&path, ReadAs::BinaryAsHex);
-                let project = (place != Place::Hidden)
-                    .then(|| {
-                        if backend.is_remote() {
-                            project::under_root(&path, &session_root, home.as_deref())
-                        } else {
-                            project::recorded_root(&path, &session_root, home.as_deref())
-                        }
-                    })
-                    .flatten();
+                let result = file_io::read(&path);
+                let project = project::recorded_root(&path, &session_root, home.as_deref());
                 Outcome::Opened {
                     window,
                     epoch,
@@ -3615,8 +2984,6 @@ impl App {
             if place == Place::Restored {
                 self.editor.restore_failed(&restored);
                 self.release_offer();
-            } else if place == Place::Hidden {
-                self.editor.hidden_open_failed(&restored, &message);
             } else {
                 self.editor.set_message(message);
             }
@@ -3625,27 +2992,15 @@ impl App {
 
     /// Goes to the project `at`: this Querion switches to it, or it opens
     /// in a new window. Its own project only closes the dashboard on a
-    /// switch, and opens a linked window otherwise. A project on another
-    /// ssh target, or any in a remote Querion, starts a new Querion there.
+    /// switch, and opens a linked window otherwise.
     fn open_project(&mut self, at: ProjectAt, how: ProjectOpen) {
-        if at.is_remote() {
-            match project::remote_opening(&at, &self.editor.current_project_at()) {
-                project::RemoteOpening::Own => self.stay_in_own_project(how),
-                project::RemoteOpening::Launch(target) => self.ssh_connect(target),
-                project::RemoteOpening::Bad(err) => {
-                    let label = self.editor.project_label(&at);
-                    self.editor.set_message(format!("{label}: {err}"));
-                }
-            }
-            return;
-        }
         let root = at.root;
         if !root.is_dir() {
             info!("{} no longer exists", root.display());
             self.editor.project_gone(&ProjectAt::local(root));
             return;
         }
-        let own = !self.backend.is_remote() && project::is_own(&root, self.editor.project_root());
+        let own = project::is_own(&root, self.editor.project_root());
         match how {
             _ if own => self.stay_in_own_project(how),
             ProjectOpen::Switch => {
@@ -3710,10 +3065,6 @@ impl App {
         token: Option<String>,
         shown: Guard,
     ) {
-        if let Some(target) = self.remote.launch.take() {
-            self.launch_ssh(root, &target, token.as_deref());
-            return;
-        }
         match how {
             ProjectOpen::NewWindow => self.launch(root, token.as_deref()),
             ProjectOpen::Switch => self.claim(root.to_path_buf(), token, shown),
@@ -3772,15 +3123,15 @@ impl App {
         self.redraw_soon();
     }
 
-    /// Goes on with a waiting switch once no save, commit or other start
-    /// runs: modified documents cancel it, else the token is asked for.
+    /// Goes on with a waiting switch once no save or other start runs:
+    /// modified documents cancel it, else the token is asked for.
     /// A quit asked meanwhile drops it.
     fn settle_switch(&mut self) {
         if self.quitting.is_some() {
             self.switch.stay();
             return;
         }
-        let busy = self.launch.is_some() || self.committing();
+        let busy = self.launch.is_some();
         match self
             .switch
             .settle(self.disk.quit_step(&self.editor, false), busy)
@@ -3850,7 +3201,7 @@ impl App {
             Some(instance::Claim::Alone) => (false, None),
         };
         let step = self.disk.quit_step(&self.editor, false);
-        let busy = self.committing() || self.quitting.is_some();
+        let busy = self.quitting.is_some();
         match self.switch.claimed(root, joined, step, busy) {
             Claimed::Drop => {}
             Claimed::Quit => {
@@ -3867,8 +3218,7 @@ impl App {
     }
 
     /// Makes this Querion the one of `root`, in the focused window: the
-    /// session left is written, the language servers stop, everything of
-    /// it closes, and the new project's session is restored, or the
+    /// session left is written, everything of it closes, and the new project's session is restored, or the
     /// dashboard shown.
     fn switch_to(&mut self, root: &std::path::Path, listening: Option<instance::Listening>) {
         info!("switching to {}", root.display());
@@ -3886,7 +3236,6 @@ impl App {
         self.switch.switched();
         self.opening = false;
         self.requests();
-        self.lsp.stop_all(&mut self.editor);
         if let Some(listening) = &listening {
             let spawner = self.workers.spawner();
             listening.deliver(move |joined| spawner.deliver(Outcome::Joined(joined)));
@@ -3946,44 +3295,19 @@ impl App {
         }
     }
 
-    /// The host of a remote Querion.
-    fn host(&self) -> Option<&str> {
-        self.backend.remote().map(Remote::host)
-    }
-
     /// Gives the job runners what shows their work.
     fn share_loader(&mut self) {
-        let loader = &self.loader;
-        self.lsp.set_loader(loader.clone());
-        self.database.set_loader(loader.clone());
-        self.git.set_loader(loader.clone());
-        self.git_log.set_loader(loader.clone());
-        self.git_status.set_loader(loader.clone());
-        self.git_commit.set_loader(loader.clone());
-        self.git_reword.set_loader(loader.clone());
-        self.git_sync.set_loader(loader.clone());
-        self.git_branch.set_loader(loader.clone());
-        self.git_conflict.set_loader(loader.clone());
+        self.database.set_loader(self.loader.clone());
     }
 
     /// Starts and ends what shows while the editor waits for it.
     fn follow(&mut self) {
-        let Followed {
-            paste,
-            file_ops,
-            log_jump,
-        } = &mut self.followed;
+        let Followed { paste, file_ops } = &mut self.followed;
         Followed::follow(
             paste,
             self.paste_deadline.is_some(),
             &self.loader,
             "pasting",
-        );
-        Followed::follow(
-            log_jump,
-            self.editor.git_log_jumping(),
-            &self.loader,
-            "loading history",
         );
         let batch = self.editor.file_ops_label();
         file_ops.take_if(|(op, _)| batch.as_ref().is_none_or(|(now, _)| now != op));
@@ -3996,11 +3320,6 @@ impl App {
     /// of the focused window every `SPIN_STEP` while a spinner shows;
     /// every window gets one when what is said changed.
     fn animate(&mut self, now: Instant) {
-        let silent = self.backend.remote().and_then(|remote| {
-            let since = remote.client.silent_since(now)?;
-            Some((format!("{} is not answering", remote.host()), since))
-        });
-        self.editor.activities_mut().set_silent(silent);
         let changed = self.editor.tick_activities(now);
         if changed {
             self.redraw_soon();
@@ -4028,15 +3347,12 @@ impl App {
         usize::try_from(steps % querion_ui::SPINNER_STEPS as u128).unwrap_or_default()
     }
 
-    /// Exits for a pending quit once no save or commit runs, unless it is not forced
-    /// and documents are still modified, which cancels it.
+    /// Exits for a pending quit once no save runs, unless it is not
+    /// forced and documents are still modified, which cancels it.
     fn settle_quit(&mut self, event_loop: &ActiveEventLoop) {
         let Some(force) = self.quitting else {
             return;
         };
-        if self.committing() {
-            return;
-        }
         match self.disk.quit_step(&self.editor, force) {
             QuitStep::Wait => {}
             QuitStep::Exit => self.exit(event_loop),
@@ -4150,7 +3466,7 @@ impl App {
         let mut next = Some(job);
         while let Some(mut job) = next.take() {
             job.names = self.editor.language_names().clone();
-            let (document, side) = (job.document, job.side);
+            let document = job.document;
             let panicked = job.clone();
             let started = self.workers.blocking(
                 move || Outcome::Parsed(job.run()),
@@ -4160,7 +3476,7 @@ impl App {
                 Ok(()) => return,
                 Err(message) => {
                     warn!("{message}");
-                    next = self.parses.finished(document, side);
+                    next = self.parses.finished(document);
                 }
             }
         }
@@ -4169,7 +3485,6 @@ impl App {
     fn start_save(&mut self, job: SaveJob) {
         let unstarted = job.clone();
         let panicked = job.clone();
-        let backend = self.backend.clone();
         let name = activity::name(&job.path);
         let shown = self.loader.start(self.saves.wait.label(&name));
         self.saves
@@ -4177,7 +3492,7 @@ impl App {
             .insert(job.document, (name, shown.handle()));
         let started = self.workers.blocking_held(
             shown,
-            move || Outcome::Saved(job.run_in(&backend)),
+            move || Outcome::Saved(job.run()),
             move |message| Outcome::Saved(panicked.done(failure(message))),
         );
         if let Err(message) = started {
@@ -4195,10 +3510,9 @@ impl App {
         if checks.is_empty() {
             return;
         }
-        let backend = self.backend.clone();
         let started = self.workers.blocking_held(
             self.loader.start("checking open files"),
-            move || Outcome::Checked(disk::check_in(&backend, checks)),
+            move || Outcome::Checked(disk::check(checks)),
             |_| Outcome::Checked(Vec::new()),
         );
         if let Err(message) = started {
@@ -4922,10 +4236,7 @@ impl ApplicationHandler<Wake> for App {
                     self.focused = window;
                     self.in_window(window, true, |app| {
                         app.check_files();
-                        app.git.refresh_all(&mut app.editor, &app.workers);
-                        app.editor.refresh_git_log();
                         app.editor.refresh_explorer();
-                        app.editor.refresh_explorer_git();
                         app.requests();
                         app.redraw_soon();
                     });
@@ -4952,10 +4263,6 @@ impl ApplicationHandler<Wake> for App {
         self.settle(event_loop);
         self.write_recovery(now);
         self.write_session(now);
-        if self.lsp.tick(&mut self.editor, &self.workers, now) {
-            self.requests();
-            self.redraw_soon();
-        }
         if self.editor.deadline().is_some_and(|due| due <= now) {
             self.editor.tick(now);
             self.requests();
@@ -4969,7 +4276,6 @@ impl ApplicationHandler<Wake> for App {
             paste,
             self.recovery.deadline(),
             self.saver.deadline(),
-            self.lsp.deadline(),
             self.editor.deadline(),
             self.spin,
             self.editor.activity_deadline(now),
@@ -5003,8 +4309,6 @@ mod tests {
             PromptKind::Command,
             PromptKind::Search(SearchKind::Forward),
             PromptKind::SurroundTag(TagAction::Add),
-            PromptKind::Rename,
-            PromptKind::Branch,
             PromptKind::Answer,
         ] {
             assert!(ime_prompt(&kind), "{kind:?}");
@@ -5013,7 +4317,6 @@ mod tests {
             PromptKind::Quit { save: true },
             PromptKind::Recover,
             PromptKind::FileQuestion,
-            PromptKind::GitAbort,
             PromptKind::Secret,
             PromptKind::FormSecret(querion_editor::FormSecret::Url),
             PromptKind::KeepPassword,
@@ -5317,7 +4620,6 @@ mod tests {
             info: Color::rgba(12, 0, 0, 12),
             hint: Color::rgba(13, 0, 0, 13),
             picker_background: Color::rgba(14, 0, 0, 14),
-            picker_group: Color::rgba(93, 0, 0, 93),
             picker_match: Color::rgba(15, 0, 0, 15),
             tree_guide: Color::rgba(94, 0, 0, 94),
             gutter_background: Color::rgba(65, 0, 0, 65),
@@ -5331,33 +4633,9 @@ mod tests {
             markup_heading: Color::rgba(26, 0, 0, 26),
             markup_code: Color::rgba(27, 0, 0, 27),
             markup_link: Color::rgba(28, 0, 0, 28),
-            signature_active: Color::rgba(29, 0, 0, 29),
             explorer_dir: Color::rgba(30, 0, 0, 30),
             explorer_error: Color::rgba(31, 0, 0, 31),
             panel_background: Color::rgba(32, 0, 0, 32),
-            git_lane_1: Color::rgba(33, 0, 0, 33),
-            git_lane_2: Color::rgba(34, 0, 0, 34),
-            git_lane_3: Color::rgba(35, 0, 0, 35),
-            git_lane_4: Color::rgba(36, 0, 0, 36),
-            git_lane_5: Color::rgba(37, 0, 0, 37),
-            git_lane_6: Color::rgba(38, 0, 0, 38),
-            git_lane_7: Color::rgba(39, 0, 0, 39),
-            git_lane_8: Color::rgba(40, 0, 0, 40),
-            git_head: Color::rgba(41, 0, 0, 41),
-            git_branch: Color::rgba(42, 0, 0, 42),
-            git_remote: Color::rgba(43, 0, 0, 43),
-            git_tag: Color::rgba(44, 0, 0, 44),
-            diff_added: Color::rgba(45, 0, 0, 45),
-            diff_changed: Color::rgba(46, 0, 0, 46),
-            diff_deleted: Color::rgba(47, 0, 0, 47),
-            diff_added_background: Color::rgba(48, 0, 0, 48),
-            diff_added_word: Color::rgba(49, 0, 0, 49),
-            diff_deleted_background: Color::rgba(50, 0, 0, 50),
-            diff_deleted_word: Color::rgba(51, 0, 0, 51),
-            conflict: Color::rgba(52, 0, 0, 52),
-            conflict_ours_background: Color::rgba(53, 0, 0, 53),
-            conflict_theirs_background: Color::rgba(54, 0, 0, 54),
-            conflict_base_background: Color::rgba(55, 0, 0, 55),
             code_block_1: Color::rgba(56, 0, 0, 56),
             code_block_2: Color::rgba(57, 0, 0, 57),
             code_block_3: Color::rgba(58, 0, 0, 58),
@@ -5367,7 +4645,6 @@ mod tests {
             jump_label_background: Color::rgba(62, 0, 0, 62),
             jump_label_preview: Color::rgba(63, 0, 0, 63),
             jump_target: Color::rgba(64, 0, 0, 64),
-            snippet_tabstop: Color::rgba(90, 0, 0, 90),
             inlay_foreground: Color::rgba(91, 0, 0, 91),
             inlay_background: Color::rgba(92, 0, 0, 92),
             file_icon: Color::rgba(67, 0, 0, 67),
@@ -5414,7 +4691,6 @@ mod tests {
                 info: Rgba::new(12, 0, 0, 12),
                 hint: Rgba::new(13, 0, 0, 13),
                 picker_background: Rgba::new(14, 0, 0, 14),
-                picker_group: Rgba::new(93, 0, 0, 93),
                 picker_match: Rgba::new(15, 0, 0, 15),
                 tree_guide: Rgba::new(94, 0, 0, 94),
                 gutter_background: Rgba::new(65, 0, 0, 65),
@@ -5428,33 +4704,15 @@ mod tests {
                 markup_heading: Rgba::new(26, 0, 0, 26),
                 markup_code: Rgba::new(27, 0, 0, 27),
                 markup_link: Rgba::new(28, 0, 0, 28),
-                signature_active: Rgba::new(29, 0, 0, 29),
                 explorer_dir: Rgba::new(30, 0, 0, 30),
                 explorer_error: Rgba::new(31, 0, 0, 31),
                 panel_background: Rgba::new(32, 0, 0, 32),
-                git_lanes: [33, 34, 35, 36, 37, 38, 39, 40].map(|n| Rgba::new(n, 0, 0, n)),
-                git_head: Rgba::new(41, 0, 0, 41),
-                git_branch: Rgba::new(42, 0, 0, 42),
-                git_remote: Rgba::new(43, 0, 0, 43),
-                git_tag: Rgba::new(44, 0, 0, 44),
-                diff_added: Rgba::new(45, 0, 0, 45),
-                diff_changed: Rgba::new(46, 0, 0, 46),
-                diff_deleted: Rgba::new(47, 0, 0, 47),
-                diff_added_background: Rgba::new(48, 0, 0, 48),
-                diff_added_word: Rgba::new(49, 0, 0, 49),
-                diff_deleted_background: Rgba::new(50, 0, 0, 50),
-                diff_deleted_word: Rgba::new(51, 0, 0, 51),
-                conflict: Rgba::new(52, 0, 0, 52),
-                conflict_ours_background: Rgba::new(53, 0, 0, 53),
-                conflict_theirs_background: Rgba::new(54, 0, 0, 54),
-                conflict_base_background: Rgba::new(55, 0, 0, 55),
                 code_blocks: [56, 57, 58, 59].map(|n| Rgba::new(n, 0, 0, n)),
                 code_block_scope: Rgba::new(60, 0, 0, 60),
                 jump_label: Rgba::new(61, 0, 0, 61),
                 jump_label_background: Rgba::new(62, 0, 0, 62),
                 jump_label_preview: Rgba::new(63, 0, 0, 63),
                 jump_target: Rgba::new(64, 0, 0, 64),
-                snippet_tabstop: Rgba::new(90, 0, 0, 90),
                 inlay_foreground: Rgba::new(91, 0, 0, 91),
                 inlay_background: Rgba::new(92, 0, 0, 92),
                 file_icons: std::array::from_fn(|n| {
@@ -5477,19 +4735,6 @@ mod tests {
         config.word_completion = true;
         apply_settings(&mut editor, &config);
         assert!(editor.popups().settings().words);
-    }
-
-    #[test]
-    fn syntax_completion_follows_the_config() {
-        let mut config = Config::defaults();
-        assert!(completion_settings(&config).syntax);
-        let mut editor = Editor::with_builtin_commands();
-        config.syntax_completion = false;
-        apply_settings(&mut editor, &config);
-        assert!(!editor.popups().settings().syntax);
-        config.syntax_completion = true;
-        apply_settings(&mut editor, &config);
-        assert!(editor.popups().settings().syntax);
     }
 
     #[test]

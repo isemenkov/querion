@@ -324,7 +324,8 @@ Since change 014 (S09). Modules `querion_render::scene`, `quad`, `shape`,
   premultiplied blending), the rect snapped to physical pixels like a
   quad. No clip: the UI fits the rect.
 - Shapes (change [057](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/057-shape-pipeline.md), for
-  the git log graph): `Shape::Segment { from, to, width, color }` (round
+  Glyph's git log graph; now the picker's tree guides and the code
+  block boxes): `Shape::Segment { from, to, width, color }` (round
   caps), `Curve { from, c1, c2, to, width, color }` (a cubic Bézier),
   `Circle { center, radius, ring: Option<f32>, color }` (a disc, or a
   ring that wide centered on the radius) and `RoundBox { rect, radius,
@@ -824,10 +825,10 @@ Change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
   result of `blocking` and `spawn` with the time from start to
   delivery, and the binary files it under its kind (fonts, open, save,
   disk check, recovery, session write, search, word index, file and
-  directory list, picker rank, preview, parse, file operations, git); a system
-  paste is timed from the request to its answer. Language server
-  messages, file watches and the clipboard's own events are not jobs
-  and are not timed. The rings allocate once.
+  directory list, picker rank, preview, parse, symbols, file
+  operations, format, logo, config); a system paste is timed from the
+  request to its answer. Database helper messages, file watches and
+  the clipboard's own events are not jobs and are not timed. The rings allocate once.
 - **`:profile`** shows key to present p50 / p99, the frame count and the
   build kind (`debug` or `release`) in the status bar, writes the whole
   table (p50, p99, max and samples per phase and job kind, startup to
@@ -975,7 +976,7 @@ Change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
 
 | Area | Plan |
 |---|---|
-| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Querion needs nothing more from Locus. The `winit` IME is allowed in insert mode (change 016), in a picker, the explorer's and a panel's filter, and in the text prompts: `:`, search, surround tag, rename (change 096), branch name and git's answer prompt. It stays off in normal mode, where it would route command keys through the input method; in the one-key prompts (quit, recover, file question), where it would hold the key in preedit; and in the secret prompt, since an input method sees and may store what is typed (prediction, history), so a password must not reach it. `ime_prompt` in `app.rs` decides each prompt kind in an exhaustive `match`. `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
+| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Querion needs nothing more from Locus. The `winit` IME is allowed in insert mode (change 016), in a picker, the explorer's and a panel's filter, and in the text prompts: `:`, search, surround tag, the database's file, statement, container user, export path and form field prompts, and ssh's answer prompt. It stays off in normal mode, where it would route command keys through the input method; in the one-key prompts (quit, recover, file question, the database's questions), where it would hold the key in preedit; and in the secret prompts, since an input method sees and may store what is typed (prediction, history), so a password must not reach it. `ime_prompt` in `app.rs` decides each prompt kind in an exhaustive `match`. `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
 | Clipboard | `winit` has no clipboard API and does not hand out its connection safely. Since change 023 the `querion` binary's `clipboard` module is a client of its own on a second Wayland connection: it binds `wl_seat` and `ext_data_control_manager_v1` (v1) and gets a data device, so neither window focus nor an input serial is needed. A `querion-clipboard` thread runs `blocking_dispatch` and tracks the current clipboard and primary offers with their MIME types; the UI thread creates sources, calls `set_selection` / `receive` and flushes, never dispatches (a full socket is flushed again from a job). Querion offers `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` and accepts the first of them offered (charset compared ignoring case). An app pasting Querion's text gets it written chunk by chunk on a blocking job; a paste is read from a std pipe on a blocking job, at most 256 MiB, UTF-8 only. `cancelled` of the current source ends Querion's ownership. Without the global or the connection, `+` and `*` stay registers inside Querion. No `unsafe`, no new package in the runtime tree (`smithay-clipboard` needed an `unsafe` display pointer, `wl-clipboard-rs` more crates). |
 | Decorations | None drawn; Locus draws borders. |
 | Accessibility | AccessKit (`accesskit_winit`) is the likely route; validate with a spike. |

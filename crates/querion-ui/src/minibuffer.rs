@@ -296,12 +296,7 @@ impl Component for Minibuffer {
                 color: frame.theme.status_inactive_foreground,
             });
         }
-        let warning = editor.loader().is_some_and(|loader| loader.warning);
-        let color = if warning {
-            frame.theme.warning
-        } else {
-            frame.theme.status_foreground
-        };
+        let color = frame.theme.status_foreground;
         if let Some((at, x)) = right.loader.filter(|&(at, _)| at < shaped.len()) {
             layer.text.push(TextRun {
                 lines: first + at..first + at + 1,

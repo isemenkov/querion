@@ -14,7 +14,9 @@ Querion starts as the code of Glyph, a modal text editor, at 0.12.30
 (change [001](../plans/changes/001-import-from-glyph.md)). The editor
 core stays: the SQL console, `.sql` scripts, scratch documents for
 long values and the config files are edited with Helix-style
-selection-first modal editing. What only a code editor needs leaves in
+selection-first modal editing. What only a code editor needed (git,
+language servers, global search, remote projects, the hex view and
+markdown preview, grammars other than SQL, JSON and TOML) left in
 change [002](../plans/changes/002-database-client-trim.md).
 
 ## Feature priorities

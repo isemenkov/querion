@@ -1,7 +1,6 @@
-//! Completion items from a directory's entries, a database's schema, a
-//! language server and the words of the open documents: ranking against
-//! the typed word, snippet text made plain, and the edits accepting one
-//! makes.
+//! Completion items from a directory's entries, a database's schema and
+//! the words of the open documents: ranking against the typed word,
+//! snippet text made plain, and the edits accepting one makes.
 
 use std::cmp::Reverse;
 
@@ -13,15 +12,6 @@ use crate::motion::{Class, class_of};
 use crate::path_complete;
 use crate::popup::Doc;
 
-/// The text from `start` to `end` replaced by `text`, in chars of the
-/// text the request was made on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextEdit {
-    pub start: usize,
-    pub end: usize,
-    pub text: String,
-}
-
 /// Where a menu item comes from; the menu shows them in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Source {
@@ -30,10 +20,7 @@ pub enum Source {
     /// A name of the schema of the database a document is bound to.
     Database,
     #[default]
-    Server,
     Words,
-    /// An option of a snippet's choice tabstop.
-    Choice,
 }
 
 /// The `CompletionItemKind` of text, which word items show.
@@ -57,16 +44,11 @@ pub struct CompletionItem {
     /// The item's `detail`, such as its type.
     pub detail: Option<String>,
     pub documentation: Option<Doc>,
-    pub deprecated: bool,
     pub preselect: bool,
-    pub sort_text: Option<String>,
     pub filter_text: Option<String>,
     pub insert_text: Option<String>,
     /// The text is snippet syntax.
     pub snippet: bool,
-    pub edit: Option<TextEdit>,
-    /// Edits elsewhere, such as an import.
-    pub additional: Vec<TextEdit>,
 }
 
 impl CompletionItem {
@@ -103,10 +85,6 @@ impl CompletionItem {
         self.filter_text.as_deref().unwrap_or(&self.label)
     }
 
-    fn sort(&self) -> &str {
-        self.sort_text.as_deref().unwrap_or(&self.label)
-    }
-
     /// A word item: `word` with `detail`, the document it is from.
     #[must_use]
     pub fn word(word: String, detail: Option<String>) -> Self {
@@ -119,14 +97,10 @@ impl CompletionItem {
         }
     }
 
-    /// The text accepting inserts, as the server gave it.
+    /// The text accepting inserts.
     #[must_use]
     pub fn new_text(&self) -> &str {
-        self.edit
-            .as_ref()
-            .map(|edit| edit.text.as_str())
-            .or(self.insert_text.as_deref())
-            .unwrap_or(&self.label)
+        self.insert_text.as_deref().unwrap_or(&self.label)
     }
 }
 
@@ -163,40 +137,14 @@ pub const fn kind_tag(kind: u32) -> &'static str {
     }
 }
 
-/// Each item's place by source, then by sort text (path and word items
-/// keep their order), then by order; computed once per answer so ranking
-/// compares numbers.
-#[must_use]
-pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
-    let mut by_sort: Vec<usize> = (0..items.len()).collect();
-    by_sort.sort_by(|&a, &b| {
-        let (x, y) = (&items[a], &items[b]);
-        x.source
-            .cmp(&y.source)
-            .then_with(|| match x.source {
-                Source::Server => x.sort().cmp(y.sort()),
-                Source::Path | Source::Database | Source::Words | Source::Choice => {
-                    std::cmp::Ordering::Equal
-                }
-            })
-            .then(a.cmp(&b))
-    });
-    let mut order = vec![0; items.len()];
-    for (place, n) in by_sort.into_iter().enumerate() {
-        order[n] = u32::try_from(place).unwrap_or(u32::MAX);
-    }
-    order
-}
-
 /// What an item ranks by, in order, with its index last.
-type Ranked = (Source, u8, bool, bool, Reverse<u32>, u32, usize);
+type Ranked = (Source, u8, bool, bool, Reverse<u32>, usize);
 
 /// The items matching `query` as indices, best first: by source, then
-/// tier, folders before files among path items, then by score, then by
-/// `order` (from `sort_order`); with an empty query the preselected
-/// first.
+/// tier, folders before files among path items, then by score, then in
+/// their order; with an empty query the preselected first.
 #[must_use]
-pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> {
+pub fn rank(items: &[CompletionItem], query: &str) -> Vec<usize> {
     let mut matcher = Matcher::new(Config::DEFAULT);
     let pattern = Pattern::new(
         query,
@@ -215,20 +163,18 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
             } else {
                 pattern.score(haystack(item.filter(), &mut buf), &mut matcher)?
             };
-            let place = order.get(n).copied().unwrap_or(u32::MAX);
             Some((
                 item.source,
                 item.tier,
                 item.source == Source::Path && !path_complete::is_folder(item),
                 !(empty && item.preselect),
                 Reverse(score),
-                place,
                 n,
             ))
         })
         .collect();
     scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, _, _, _, n)| n).collect()
+    scored.into_iter().map(|(_, _, _, _, _, n)| n).collect()
 }
 
 /// The chars of `label` the query matches, sorted.
@@ -317,8 +263,7 @@ pub fn plain_snippet(snippet: &str) -> (String, Option<usize>) {
 
 /// The edits accepting `text` makes: `start..cursor` of the primary
 /// cursor replaced, then the same at every other cursor whose text
-/// before it is the primary's replaced text, then `additional` where it
-/// does not overlap them; sorted, with the index of each cursor edit.
+/// before it is the primary's replaced text; sorted, none overlapping.
 #[must_use]
 pub fn accept_edits(
     text: RopeSlice<'_>,
@@ -326,8 +271,7 @@ pub fn accept_edits(
     primary: usize,
     others: &[usize],
     new_text: &str,
-    additional: &[TextEdit],
-) -> (Vec<Edit>, Vec<usize>) {
+) -> Vec<Edit> {
     let start = start.min(primary);
     let replaced: String = text.slice(start..primary).chars().collect();
     let len = primary - start;
@@ -343,39 +287,15 @@ pub fn accept_edits(
     }
     main.sort_unstable();
     main.dedup();
-    let mut kept: Vec<(usize, usize)> = Vec::new();
-    for (from, to) in main {
-        if kept.last().is_none_or(|&(_, end)| from >= end) {
-            kept.push((from, to));
-        }
-    }
-    let overlaps = |from: usize, to: usize| kept.iter().any(|&(a, b)| from < b && a < to);
-    let mut edits: Vec<(Edit, bool)> = kept
-        .iter()
-        .map(|&(from, to)| (Edit::replace(from, to, new_text), true))
-        .collect();
-    let len_chars = text.len_chars();
-    for edit in additional {
-        let (from, to) = (edit.start.min(len_chars), edit.end.min(len_chars));
-        if from <= to && !overlaps(from, to) {
-            edits.push((Edit::replace(from, to, edit.text.clone()), false));
-        }
-    }
-    edits.sort_by_key(|(edit, main)| (edit.from, edit.to, *main));
-    let mut out: Vec<Edit> = Vec::new();
-    let mut mains = Vec::new();
+    let mut edits: Vec<Edit> = Vec::new();
     let mut end = 0;
-    for (edit, main) in edits {
-        if edit.from < end {
-            continue;
+    for (from, to) in main {
+        if edits.is_empty() || from >= end {
+            edits.push(Edit::replace(from, to, new_text));
+            end = to;
         }
-        end = edit.to;
-        if main {
-            mains.push(out.len());
-        }
-        out.push(edit);
     }
-    (out, mains)
+    edits
 }
 
 #[cfg(test)]
@@ -392,49 +312,48 @@ mod tests {
     }
 
     fn labels(items: &[CompletionItem], query: &str) -> Vec<String> {
-        rank(items, &sort_order(items), query)
+        rank(items, query)
             .into_iter()
             .map(|n| items[n].label.clone())
             .collect()
     }
 
     #[test]
-    fn ranked_by_score_then_sort_text_then_order() {
+    fn ranked_by_score_then_order() {
         let items = vec![
             item("into_iter"),
             item("iter"),
-            CompletionItem {
-                sort_text: Some("0".to_owned()),
-                ..item("iter_mut")
-            },
+            item("iter_mut"),
             item("len"),
             CompletionItem {
                 filter_text: Some("zz".to_owned()),
                 ..item("iterate")
             },
         ];
-        assert_eq!(labels(&items, "iter"), ["iter_mut", "iter", "into_iter"]);
+        assert_eq!(labels(&items, "iter"), ["iter", "iter_mut", "into_iter"]);
         assert_eq!(labels(&items, "zz"), ["iterate"]);
         assert_eq!(labels(&items, "qq"), Vec::<String>::new());
         let same = vec![item("b"), item("a"), item("b")];
-        assert_eq!(rank(&same, &sort_order(&same), ""), [1, 0, 2]);
-        assert_eq!(sort_order(&same), [1, 0, 2]);
+        assert_eq!(rank(&same, ""), [0, 1, 2]);
     }
 
     #[test]
-    fn server_items_come_before_words_which_keep_their_order() {
+    fn database_items_come_before_words_which_keep_their_order() {
+        let database = |label: &str| CompletionItem {
+            source: Source::Database,
+            ..item(label)
+        };
         let items = vec![
             CompletionItem::word("iterate".to_owned(), None),
             CompletionItem::word("item".to_owned(), Some("b.md".to_owned())),
-            item("zitem"),
-            item("item_mut"),
+            database("zitem"),
+            database("item_mut"),
         ];
-        assert_eq!(sort_order(&items), [2, 3, 1, 0]);
         assert_eq!(
             labels(&items, "it"),
             ["item_mut", "zitem", "iterate", "item"]
         );
-        assert_eq!(labels(&items, ""), ["item_mut", "zitem", "iterate", "item"]);
+        assert_eq!(labels(&items, ""), ["zitem", "item_mut", "iterate", "item"]);
         assert_eq!(items[1].kind_tag(), "tx");
         assert_eq!(items[1].shown_detail().as_deref(), Some("b.md"));
         assert_eq!(items[1].new_text(), "item");
@@ -580,81 +499,17 @@ mod tests {
     fn accept_replaces_the_word_at_matching_cursors() {
         let rope = Rope::from_str("ab x ab y ac");
         let text = rope.slice(..);
-        let (edits, mains) = accept_edits(text, 0, 2, &[7, 12], "abc", &[]);
+        let edits = accept_edits(text, 0, 2, &[7, 12], "abc");
         assert_eq!(
             edits,
             [Edit::replace(0, 2, "abc"), Edit::replace(5, 7, "abc")]
         );
-        assert_eq!(mains, [0, 1]);
-    }
-
-    #[test]
-    fn additional_edits_go_where_they_do_not_overlap() {
-        let rope = Rope::from_str("use a;\nfo");
-        let text = rope.slice(..);
-        let import = TextEdit {
-            start: 0,
-            end: 0,
-            text: "use b;\n".to_owned(),
-        };
-        let clash = TextEdit {
-            start: 8,
-            end: 9,
-            text: "x".to_owned(),
-        };
-        let (edits, mains) = accept_edits(text, 7, 9, &[], "foo", &[import, clash]);
-        assert_eq!(
-            edits,
-            [Edit::insert(0, "use b;\n"), Edit::replace(7, 9, "foo")]
-        );
-        assert_eq!(mains, [1]);
     }
 
     #[test]
     fn cursors_before_the_primary_word_are_skipped() {
         let rope = Rope::from_str("x ab");
-        let (edits, mains) = accept_edits(rope.slice(..), 2, 4, &[1, 4], "abc", &[]);
+        let edits = accept_edits(rope.slice(..), 2, 4, &[1, 4], "abc");
         assert_eq!(edits, [Edit::replace(2, 4, "abc")]);
-        assert_eq!(mains, [0]);
-    }
-
-    #[test]
-    fn additional_edits_touching_the_word_stay_and_overlapping_ones_go() {
-        let rope = Rope::from_str("abcdefghij");
-        let text = rope.slice(..);
-        let edit = |start, end| TextEdit {
-            start,
-            end,
-            text: "x".to_owned(),
-        };
-        let accept = |additional: &[TextEdit]| accept_edits(text, 4, 6, &[], "w", additional);
-        assert_eq!(
-            accept(&[edit(2, 4), edit(6, 8)]),
-            (
-                vec![
-                    Edit::replace(2, 4, "x"),
-                    Edit::replace(4, 6, "w"),
-                    Edit::replace(6, 8, "x")
-                ],
-                vec![1]
-            )
-        );
-        assert_eq!(
-            accept(&[edit(4, 4), edit(6, 6)]),
-            (
-                vec![
-                    Edit::insert(4, "x"),
-                    Edit::replace(4, 6, "w"),
-                    Edit::insert(6, "x")
-                ],
-                vec![1]
-            )
-        );
-        let only_the_word = (vec![Edit::replace(4, 6, "w")], vec![0]);
-        assert_eq!(accept(&[edit(3, 5)]), only_the_word);
-        assert_eq!(accept(&[edit(5, 7)]), only_the_word);
-        assert_eq!(accept(&[edit(5, 5)]), only_the_word);
-        assert_eq!(accept(&[edit(4, 6)]), only_the_word);
-        assert_eq!(accept(&[edit(7, 6)]), only_the_word);
     }
 }

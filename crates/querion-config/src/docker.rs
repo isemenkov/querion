@@ -12,8 +12,6 @@ use serde::Deserialize;
 /// The labels compose puts on the containers it makes.
 pub const PROJECT_LABEL: &str = "com.docker.compose.project";
 pub const SERVICE_LABEL: &str = "com.docker.compose.service";
-pub const ONEOFF_LABEL: &str = "com.docker.compose.oneoff";
-pub const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
 
 /// Bytes a `_FILE` password has at most.
 pub const SECRET_FILE_LIMIT: usize = 4096;

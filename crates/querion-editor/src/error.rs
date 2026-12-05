@@ -52,7 +52,6 @@ pub enum EditorError {
     /// No range of the selection has the named text object around it.
     NoTextObject(&'static str),
     UnknownTextObject(char),
-    NoLanguageServer,
     UnknownSurround(char),
     /// No range of the selection has the named pair around it.
     NoSurround(String),
@@ -107,7 +106,6 @@ impl fmt::Display for EditorError {
             Self::SyntaxNotReady => write!(f, "the syntax tree is not ready yet"),
             Self::NoTextObject(name) => write!(f, "no {name} here"),
             Self::UnknownTextObject(c) => write!(f, "unknown text object: {c}"),
-            Self::NoLanguageServer => write!(f, "no language server for this file"),
             Self::UnknownSurround(c) => write!(f, "unknown surround character: {c}"),
             Self::NoSurround(name) => write!(f, "no surrounding {name} here"),
             Self::SurroundOverlap => write!(f, "surround pairs overlap"),
@@ -282,10 +280,6 @@ mod tests {
             (
                 EditorError::UnknownTextObject('x'),
                 "unknown text object: x",
-            ),
-            (
-                EditorError::NoLanguageServer,
-                "no language server for this file",
             ),
             (
                 EditorError::UnknownSurround('w'),

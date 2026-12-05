@@ -9,9 +9,8 @@ use querion_db_protocol::{
 };
 use querion_editor::{
     Answer, DirEntry, DocumentId, Editor, EntryKind, Invocation, KeyPress, Mode, PickerKind,
-    PromptKind, ReadOnly, Request, SelectionTarget, SyncOutcome,
+    PromptKind, ReadOnly, Request, SelectionTarget,
 };
-use querion_remote::Target;
 
 const SESSION: SessionId = SessionId(1);
 const RUN: RunId = RunId(1);
@@ -514,19 +513,6 @@ fn leaving_the_project_closes_the_connections() {
     assert!(editor.prompt().is_none());
 }
 
-#[test]
-fn a_remote_querion_opens_no_file() {
-    let mut editor = editor();
-    let target = Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
-    editor.set_remote(Some(&target));
-    run(&mut editor, "database_open");
-    assert_eq!(
-        editor.message(),
-        Some("sqlite files are not available over ssh")
-    );
-    assert!(editor.prompt().is_none());
-}
-
 fn entry(name: &str, kind: EntryKind) -> DirEntry {
     DirEntry {
         name: name.to_owned(),
@@ -541,7 +527,7 @@ fn listed(editor: &mut Editor, dir: &str, entries: &[DirEntry]) {
         panic!("{requests:?}");
     };
     assert_eq!(asked, &PathBuf::from(dir));
-    assert!(editor.path_dir_result(*seq, entries.to_vec(), Instant::now()));
+    assert!(editor.path_dir_result(*seq, entries.to_vec()));
 }
 
 #[test]
@@ -875,37 +861,6 @@ fn the_question_of_a_closed_window_opens_again() {
             ask: ASK,
             answer: None,
         }]
-    );
-}
-
-#[test]
-fn a_git_question_and_a_password_take_turns() {
-    let mut editor = opening();
-    run(&mut editor, "git_fetch");
-    let job = editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::GitSync { job, .. } => Some(job),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no sync"));
-    editor.git_sync_ask(job, 1, "Password: ".to_owned());
-    editor.database_message(secret(SESSION, ASK));
-    type_text(&mut editor, "git");
-    key(&mut editor, "ret");
-    type_text(&mut editor, "db");
-    editor.git_sync_done(job, SyncOutcome::Cancelled);
-    key(&mut editor, "ret");
-    assert_eq!(
-        editor.take_requests(),
-        [
-            Request::GitSyncAnswer {
-                ask: 1,
-                answer: Some(Answer::new("git".to_owned())),
-            },
-            answered("db"),
-        ]
     );
 }
 
@@ -2020,35 +1975,6 @@ fn a_url_is_asked_in_secret_and_fills_the_form() {
             "URL not taken: the URL's scheme is not taken; postgres, mysql, mariadb and sqlite are"
         )
     );
-}
-
-#[test]
-fn a_remote_querion_s_env_reaches_its_hosts_through_the_project_s_target() {
-    let mut editor = new_server();
-    let target =
-        Target::parse(b"ssh://deploy@box:2222/srv/shop").unwrap_or_else(|err| panic!("{err}"));
-    editor.set_remote(Some(&target));
-    key(&mut editor, "A-v");
-    let id = requests_of(&mut editor, |request| match request {
-        Request::DatabaseEnv { id, .. } => Some(id),
-        _ => None,
-    });
-    editor.database_env_read(
-        id[0],
-        Ok(Answer::new(
-            "DB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_USERNAME=app\n".to_owned(),
-        )),
-    );
-    assert_eq!(
-        editor.message(),
-        Some("filled from .env; reached through ssh://deploy@box:2222")
-    );
-    let rows = form_rows(&editor);
-    assert!(
-        rows.contains(&"ssh  ssh://deploy@box:2222".to_owned()),
-        "{rows:?}"
-    );
-    assert!(rows.contains(&"host  127.0.0.1".to_owned()), "{rows:?}");
 }
 
 #[test]

@@ -16,7 +16,7 @@ good value"), [files.md](../../architecture/files.md#config-files)
 [010](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/010-config-and-keymap.md) (parse API taking the previous good
 value "so S34 only adds the trigger"), change
 [032](032-tree-sitter-highlighting.md) (themes, `:theme` deferred to
-S34), [lsp.md](../../architecture/lsp.md) (servers per language and
+S34), [lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md) (servers per language and
 root), [concurrency.md](../../architecture/concurrency.md) (workers,
 stale results dropped) and the inotify `Watcher` of
 `crates/glyph/src/watch.rs` (change 056).

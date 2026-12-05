@@ -22,7 +22,6 @@ use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
 use crate::mouse::Wanted;
-use crate::navigate;
 use crate::object;
 use crate::pairs;
 use crate::popup;
@@ -33,7 +32,6 @@ use crate::rows::{Top, ViewRows};
 use crate::search;
 use crate::select;
 use crate::surround;
-use crate::workspace_edit;
 
 /// Where a paste goes relative to each range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +44,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 60] = [
+const BUILTIN: [Command; 57] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -389,24 +387,6 @@ const BUILTIN: [Command; 60] = [
         run: toggle_code_blocks,
         scope: Scope::Global,
     },
-    Command {
-        name: "ssh_connect",
-        doc: "Start a Querion whose files are on an ssh host: ssh://[user@]host[:port]/path.",
-        run: ssh_connect,
-        scope: Scope::Global,
-    },
-    Command {
-        name: "ssh_reconnect",
-        doc: "Connect this Querion to its ssh host again after the connection was lost.",
-        run: ssh_reconnect,
-        scope: Scope::Global,
-    },
-    Command {
-        name: "hex_toggle",
-        doc: "Read the file again as its hex dump, or from the dump back as text.",
-        run: hex_toggle,
-        scope: Scope::Text,
-    },
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
@@ -424,24 +404,10 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(jump::BUILTIN)
         .chain(crate::label::BUILTIN)
         .chain(popup::BUILTIN)
-        .chain(crate::snippet::BUILTIN)
-        .chain(navigate::BUILTIN)
-        .chain(workspace_edit::BUILTIN)
         .chain(format::BUILTIN)
         .chain(crate::panels::BUILTIN)
         .chain(crate::database_tree::BUILTIN)
-        .chain(crate::git_log::BUILTIN)
-        .chain(crate::git_commit_files::BUILTIN)
-        .chain(crate::git_reword::BUILTIN)
-        .chain(crate::git_diff::BUILTIN)
-        .chain(crate::git_status::BUILTIN)
-        .chain(crate::git_commit::BUILTIN)
-        .chain(crate::git_sync::BUILTIN)
-        .chain(crate::git_branch::BUILTIN)
-        .chain(crate::git_conflict::BUILTIN)
         .chain(crate::symbols::BUILTIN)
-        .chain(crate::grep::BUILTIN)
-        .chain(crate::server_messages::BUILTIN)
         .chain(crate::database::BUILTIN)
         .chain(crate::database_console::BUILTIN)
         .chain(crate::database_export::BUILTIN)
@@ -621,24 +587,6 @@ fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let on = !editor.soft_wrap();
     editor.set_soft_wrap(on);
     editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn ssh_connect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ssh_connect_prompt();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn ssh_reconnect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ssh_reconnect();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn hex_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().hex_toggle();
     Ok(())
 }
 

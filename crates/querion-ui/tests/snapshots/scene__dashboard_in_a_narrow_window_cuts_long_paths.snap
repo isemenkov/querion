@@ -1,5 +1,6 @@
 ---
 source: crates/querion-ui/tests/scene.rs
+assertion_line: 1494
 expression: versionless(&mut case)
 ---
 view top 0
@@ -7,14 +8,14 @@ background #1e1f22ff
 layer 0
 layer 1
   base #1e1f22ff
-  base 70.80 4.00 129.20 20.00 #26282eff
-  under 0.00 0.00 70.80 252.00 #1e1f22ff
-  under 0.00 4.00 70.80 20.00 #26282eff
-  under 70.80 4.00 8.40 20.00 #5a5d63ff
+  base 58.40 4.00 141.60 20.00 #26282eff
+  under 0.00 0.00 58.40 252.00 #1e1f22ff
+  under 0.00 4.00 58.40 20.00 #26282eff
+  under 58.40 4.00 8.40 20.00 #5a5d63ff
   under 0.00 252.00 200.00 24.00 #2b2d30ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 252.00 #a1a3abff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 58.40 252.00 #a1a3abff
     0 "  1"
-  text 1..2 at 70.80 4.00 clip 70.80 0.00 129.20 252.00 #bcbec4ff
+  text 1..2 at 58.40 4.00 clip 58.40 0.00 141.60 252.00 #bcbec4ff
     0 ""
   text 2..3 at 8.00 254.00 clip 0.00 252.00 200.00 24.00 #9da0a8ff
     0 "NOR  [scratch]"

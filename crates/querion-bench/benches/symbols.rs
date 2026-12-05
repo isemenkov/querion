@@ -1,16 +1,15 @@
 #![allow(clippy::expect_used)]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::hint::black_box;
 
 use divan::Bencher;
 use querion_core::Rope;
 use querion_editor::Editor;
-use querion_editor::symbols::{Outline, SymbolNode, SymbolSource};
+use querion_editor::symbols::{Outline, SymbolNode};
 use querion_syntax::{Grammar, parse, symbols};
 
-/// Valid Rust, repeated to `LINES` lines.
-const SOURCE: &str = include_str!("../../querion-editor/src/editor.rs");
 const LINES: usize = 10_000;
 const SYMBOLS: usize = 5_000;
 
@@ -18,21 +17,28 @@ fn main() {
     divan::main();
 }
 
-fn rust_lines() -> Rope {
-    let mut rope = Rope::new();
-    while rope.len_lines() < LINES {
-        rope.insert(rope.len_chars(), SOURCE);
+/// A JSON object of nested records, one key per line, to `LINES` lines.
+fn json_lines() -> Rope {
+    let mut text = String::from("{\n");
+    let mut n = 0;
+    while text.lines().count() < LINES {
+        let _ = write!(
+            text,
+            "  \"record_{n}\": {{\n    \"id\": {n},\n    \"name\": \"r{n}\",\n    \"tags\": [\"a\", \"b\"],\n    \"owner\": {{\n      \"id\": 7,\n      \"active\": true\n    }}\n  }},\n"
+        );
+        n += 1;
     }
-    rope
+    text.push_str("  \"last\": null\n}\n");
+    Rope::from_str(&text)
 }
 
-/// The Tree-sitter outline of a 10 000-line Rust file, its tree parsed
+/// The Tree-sitter outline of a 10 000-line JSON file, its tree parsed
 /// before.
 #[divan::bench(sample_count = 20)]
 fn syntax_outline(bencher: Bencher) {
-    let rope = rust_lines();
-    let tree = parse(Grammar::Rust, &rope, None).expect("a tree");
-    bencher.bench(|| symbols(Grammar::Rust, black_box(&tree), black_box(&rope)));
+    let rope = json_lines();
+    let tree = parse(Grammar::Json, &rope, None).expect("a tree");
+    bencher.bench(|| symbols(Grammar::Json, black_box(&tree), black_box(&rope)));
 }
 
 /// 100 modules of 49 functions each, one symbol per line.
@@ -73,12 +79,7 @@ fn outline_rows(bencher: Bencher) {
     let (nodes, text) = nodes();
     bencher.bench_local(|| {
         let mut outline = outline();
-        outline.set_symbols(
-            black_box(nodes.clone()),
-            SymbolSource::Lsp,
-            text.slice(..),
-            1,
-        );
+        outline.set_symbols(black_box(nodes.clone()), text.slice(..), 1);
         outline.refresh("");
         outline.items()
     });
@@ -89,7 +90,7 @@ fn outline_rows(bencher: Bencher) {
 fn outline_query(bencher: Bencher, query: &str) {
     let (nodes, text) = nodes();
     let mut outline = outline();
-    outline.set_symbols(nodes, SymbolSource::Lsp, text.slice(..), 1);
+    outline.set_symbols(nodes, text.slice(..), 1);
     bencher.bench_local(|| {
         outline.refresh(black_box(query));
         outline.items()

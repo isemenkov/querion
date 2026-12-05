@@ -17,14 +17,6 @@ impl LineCol {
     }
 }
 
-/// Code unit a column is counted in, as in LSP `PositionEncodingKind`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Encoding {
-    Utf8,
-    Utf16,
-    Utf32,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PositionError {
     CharOutOfBounds { index: usize, len: usize },
@@ -143,111 +135,6 @@ pub fn byte_to_char(text: RopeSlice<'_>, byte_idx: usize) -> Result<usize, Posit
     }
 }
 
-/// Column of `pos` in code units of `encoding`, counted from the line start.
-///
-/// # Errors
-///
-/// As [`line_col_to_char`].
-pub fn line_col_to_encoded(
-    text: RopeSlice<'_>,
-    pos: LineCol,
-    encoding: Encoding,
-) -> Result<usize, PositionError> {
-    let char_idx = line_col_to_char(text, pos)?;
-    let start = text.line_to_char(pos.line);
-    Ok(units_before(text, char_idx, encoding) - units_before(text, start, encoding))
-}
-
-/// Inverse of [`line_col_to_encoded`]: `col` is in code units of `encoding`.
-///
-/// # Errors
-///
-/// `LineOutOfBounds`, `ColOutOfBounds`, or `NotCharBoundary` when `col`
-/// falls inside a char (a UTF-8 continuation byte or a low surrogate).
-pub fn encoded_to_line_col(
-    text: RopeSlice<'_>,
-    line: usize,
-    col: usize,
-    encoding: Encoding,
-) -> Result<LineCol, PositionError> {
-    check_line(text, line)?;
-    let start = text.line_to_char(line);
-    let end = start + text.line(line).len_chars();
-    let start_units = units_before(text, start, encoding);
-    let len = units_before(text, end, encoding) - start_units;
-    if col > len || (col == len && !is_last_line(text, line)) {
-        return Err(PositionError::ColOutOfBounds { line, col, len });
-    }
-    let target = start_units + col;
-    let char_idx = char_at_units(text, target, encoding);
-    if units_before(text, char_idx, encoding) == target {
-        Ok(LineCol::new(line, char_idx - start))
-    } else {
-        Err(PositionError::NotCharBoundary { offset: col })
-    }
-}
-
-/// The char at `line` and `col` code units of `encoding`, as language
-/// servers mean it but forgiving: a line past the end is the end of the
-/// text, a column past the line's end its end, a column inside a char
-/// that char's start.
-#[must_use]
-pub fn clamped_char(text: RopeSlice<'_>, line: usize, col: usize, encoding: Encoding) -> usize {
-    if line >= text.len_lines() {
-        return text.len_chars();
-    }
-    let start = text.line_to_char(line);
-    if col <= SCAN_UNITS {
-        return start + scanned(text.line(line), col, encoding);
-    }
-    let end = start + line_content_len(text, line).unwrap_or_default();
-    let units = units_before(text, start, encoding).saturating_add(col);
-    char_at_units(text, units.min(units_before(text, end, encoding)), encoding)
-}
-
-/// Columns up to this many units are found by walking the line's chars,
-/// which beats the rope's unit conversions on the short lines of code.
-const SCAN_UNITS: usize = 256;
-
-/// The chars of `line` before `col` units, stopping at its break and
-/// before a char `col` falls inside.
-fn scanned(line: RopeSlice<'_>, col: usize, encoding: Encoding) -> usize {
-    let mut units = 0;
-    let mut chars = 0;
-    for c in line.chars() {
-        if c == '\n' || c == '\r' {
-            break;
-        }
-        let width = match encoding {
-            Encoding::Utf8 => c.len_utf8(),
-            Encoding::Utf16 => c.len_utf16(),
-            Encoding::Utf32 => 1,
-        };
-        if units + width > col {
-            break;
-        }
-        units += width;
-        chars += 1;
-    }
-    chars
-}
-
-fn units_before(text: RopeSlice<'_>, char_idx: usize, encoding: Encoding) -> usize {
-    match encoding {
-        Encoding::Utf8 => text.char_to_byte(char_idx),
-        Encoding::Utf16 => text.char_to_utf16_cu(char_idx),
-        Encoding::Utf32 => char_idx,
-    }
-}
-
-fn char_at_units(text: RopeSlice<'_>, units: usize, encoding: Encoding) -> usize {
-    match encoding {
-        Encoding::Utf8 => text.byte_to_char(units),
-        Encoding::Utf16 => text.utf16_cu_to_char(units),
-        Encoding::Utf32 => units,
-    }
-}
-
 fn is_last_line(text: RopeSlice<'_>, line: usize) -> bool {
     line + 1 == text.len_lines()
 }
@@ -275,24 +162,6 @@ fn check_line(text: RopeSlice<'_>, line: usize) -> Result<(), PositionError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn clamped_chars_forgive_positions_off_the_text() {
-        let rope = crate::text::Rope::from_str("aé😀b\nxy\r\nz");
-        let text = rope.slice(..);
-        let at = |line, col, encoding| clamped_char(text, line, col, encoding);
-        assert_eq!(at(0, 3, Encoding::Utf8), 2);
-        assert_eq!(at(0, 4, Encoding::Utf8), 2);
-        assert_eq!(at(0, 7, Encoding::Utf8), 3);
-        assert_eq!(at(0, 3, Encoding::Utf16), 2);
-        assert_eq!(at(0, 4, Encoding::Utf16), 3);
-        assert_eq!(at(0, 2, Encoding::Utf32), 2);
-        assert_eq!(at(0, 99, Encoding::Utf16), 4);
-        assert_eq!(at(1, 9, Encoding::Utf32), 7);
-        assert_eq!(at(2, 0, Encoding::Utf8), 9);
-        assert_eq!(at(3, 0, Encoding::Utf8), rope.len_chars());
-        assert_eq!(at(usize::MAX, 0, Encoding::Utf8), rope.len_chars());
-        assert_eq!(at(0, usize::MAX, Encoding::Utf8), 4);
-    }
     use crate::text::Rope;
 
     fn lc(line: usize, col: usize) -> LineCol {
@@ -401,90 +270,6 @@ mod tests {
             Err(PositionError::ColOutOfBounds {
                 line: 0,
                 col: 2,
-                len: 2
-            })
-        );
-    }
-
-    #[test]
-    fn code_units_per_encoding() {
-        let rope = Rope::from_str("𝄞é!");
-        let text = rope.slice(..);
-        let units = |col, encoding| line_col_to_encoded(text, lc(0, col), encoding).unwrap();
-        assert_eq!([1, 2, 3].map(|col| units(col, Encoding::Utf8)), [4, 6, 7]);
-        assert_eq!([1, 2, 3].map(|col| units(col, Encoding::Utf16)), [2, 3, 4]);
-        assert_eq!([1, 2, 3].map(|col| units(col, Encoding::Utf32)), [1, 2, 3]);
-        for (encoding, cols) in [
-            (Encoding::Utf8, [0, 4, 6, 7]),
-            (Encoding::Utf16, [0, 2, 3, 4]),
-            (Encoding::Utf32, [0, 1, 2, 3]),
-        ] {
-            for (char_col, unit_col) in cols.into_iter().enumerate() {
-                assert_eq!(
-                    encoded_to_line_col(text, 0, unit_col, encoding),
-                    Ok(lc(0, char_col))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn encoded_column_inside_a_char_is_an_error() {
-        let rope = Rope::from_str("𝄞é\nx");
-        let text = rope.slice(..);
-        for col in 1..4 {
-            assert_eq!(
-                encoded_to_line_col(text, 0, col, Encoding::Utf8),
-                Err(PositionError::NotCharBoundary { offset: col })
-            );
-        }
-        assert_eq!(
-            encoded_to_line_col(text, 0, 5, Encoding::Utf8),
-            Err(PositionError::NotCharBoundary { offset: 5 })
-        );
-        assert_eq!(
-            encoded_to_line_col(text, 0, 1, Encoding::Utf16),
-            Err(PositionError::NotCharBoundary { offset: 1 })
-        );
-    }
-
-    #[test]
-    fn encoded_column_past_the_line_is_an_error() {
-        let rope = Rope::from_str("é\nx");
-        let text = rope.slice(..);
-        assert_eq!(
-            encoded_to_line_col(text, 0, 2, Encoding::Utf8),
-            Ok(lc(0, 1))
-        );
-        assert_eq!(
-            encoded_to_line_col(text, 0, 3, Encoding::Utf8),
-            Err(PositionError::ColOutOfBounds {
-                line: 0,
-                col: 3,
-                len: 3
-            })
-        );
-        assert_eq!(
-            encoded_to_line_col(text, 1, 1, Encoding::Utf16),
-            Ok(lc(1, 1))
-        );
-        assert_eq!(
-            encoded_to_line_col(text, 1, 2, Encoding::Utf32),
-            Err(PositionError::ColOutOfBounds {
-                line: 1,
-                col: 2,
-                len: 1
-            })
-        );
-        assert_eq!(
-            encoded_to_line_col(text, 2, 0, Encoding::Utf32),
-            Err(PositionError::LineOutOfBounds { line: 2, len: 2 })
-        );
-        assert_eq!(
-            line_col_to_encoded(text, lc(0, 3), Encoding::Utf8),
-            Err(PositionError::ColOutOfBounds {
-                line: 0,
-                col: 3,
                 len: 2
             })
         );

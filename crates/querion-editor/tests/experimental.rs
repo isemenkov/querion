@@ -181,10 +181,7 @@ fn every_experimental_builtin_command_has_its_experiment() {
         .filter(|name| known.of_command(name).is_none())
         .collect();
     assert_eq!(orphans, Vec::<&str>::new());
-    assert_eq!(
-        experimental,
-        ["exp_snippets_end", "exp_snippets_next", "exp_snippets_prev"]
-    );
+    assert_eq!(experimental, Vec::<&str>::new());
 }
 
 #[test]

@@ -14,8 +14,8 @@ fn check_in(path: &str, mode: Mode, before: &str, typed: &str, after: &str, afte
     );
 }
 
-fn rust(before: &str, typed: &str, after: &str) {
-    check_in("/a/main.rs", N, before, typed, after, N);
+fn sql(before: &str, typed: &str, after: &str) {
+    check_in("/a/main.sql", N, before, typed, after, N);
 }
 
 fn plain(before: &str, typed: &str, after: &str) {
@@ -31,54 +31,54 @@ fn error(path: &str, before: &str, typed: &str) -> EditorError {
     err
 }
 
-const CALL: &str = "fn f() {\n    g(#[a|]#);\n}\n";
+const CALL: &str = "select\n    g(#[a|]#);\n";
 
 #[test]
 fn expand_grows_and_shrink_returns() {
-    rust(CALL, "A-o", "fn f() {\n    g#[(a)|]#;\n}\n");
-    rust(CALL, "A-o A-o", "fn f() {\n    #[g(a)|]#;\n}\n");
-    rust(CALL, "A-up A-up A-up", "fn f() {\n    #[g(a);|]#\n}\n");
-    rust(CALL, "A-o A-o A-i", "fn f() {\n    g#[(a)|]#;\n}\n");
-    rust(CALL, "A-o A-o A-i A-down", CALL);
-    rust(CALL, "A-o A-i A-i", CALL);
-    rust(CALL, "2 A-o", "fn f() {\n    #[g(a)|]#;\n}\n");
-    rust(CALL, "2 A-o 2 A-i", CALL);
+    sql(CALL, "A-o", "select\n    #[g(a)|]#;\n");
+    sql(CALL, "A-o A-o", "#[select\n    g(a)|]#;\n");
+    sql(CALL, "A-up A-up A-up", "#[select\n    g(a);\n|]#");
+    sql(CALL, "A-o A-o A-i", "select\n    #[g(a)|]#;\n");
+    sql(CALL, "A-o A-o A-i A-down", CALL);
+    sql(CALL, "A-o A-i A-i", CALL);
+    sql(CALL, "2 A-o", "#[select\n    g(a)|]#;\n");
+    sql(CALL, "2 A-o 2 A-i", CALL);
 }
 
 #[test]
 fn shrink_without_history_takes_the_first_named_child() {
-    rust(CALL, "A-o A-o A-; A-i", "fn f() {\n    #[g|]#(a);\n}\n");
-    rust(CALL, "A-o A-o h A-i", "fn f() {\n    g(#[a|]#);\n}\n");
-    rust("#[fn f() {}|]#\n", "A-i", "fn #[f|]#() {}\n");
-    rust(CALL, "A-i", CALL);
+    sql(CALL, "A-o A-o A-; A-i", "#[select|]#\n    g(a);\n");
+    sql(CALL, "A-o A-o h A-i", "select\n    g(#[a|]#);\n");
+    sql("#[select 1;|]#\n", "A-i", "#[select 1|]#;\n");
+    sql(CALL, "A-i", CALL);
 }
 
 #[test]
 fn an_edit_forgets_the_expansions() {
-    let mut editor = file_editor(N, CALL, "/a/main.rs");
+    let mut editor = file_editor(N, CALL, "/a/main.sql");
     keys(&mut editor, "A-o A-o y P");
-    assert_eq!(state(&editor), "fn f() {\n    #[g(a)|]#g(a);\n}\n");
+    assert_eq!(state(&editor), "#[select\n    g(a)|]#select\n    g(a);\n");
     parse_trees(&mut editor);
     keys(&mut editor, "A-i");
-    assert_eq!(state(&editor), "fn f() {\n    #[g|]#(a)g(a);\n}\n");
+    assert_eq!(state(&editor), "#[select|]#\n    g(a)select\n    g(a);\n");
 }
 
 #[test]
 fn expand_every_range_and_in_select_mode() {
-    rust(
-        "fn f() {\n    g(#[a|]#);\n    h(#(b|)#);\n}\n",
+    sql(
+        "select\n    g(#[a|]#),\n    h(#(b|)#);\n",
         "A-o",
-        "fn f() {\n    g#[(a)|]#;\n    h#((b)|)#;\n}\n",
+        "select\n    #[g(a)|]#,\n    #(h(b)|)#;\n",
     );
     check_in(
-        "/a/main.rs",
+        "/a/main.sql",
         N,
         CALL,
         "v A-o A-o",
-        "fn f() {\n    #[g(a)|]#;\n}\n",
+        "#[select\n    g(a)|]#;\n",
         S,
     );
-    check_in("/a/main.rs", S, CALL, "A-o A-i", CALL, S);
+    check_in("/a/main.sql", S, CALL, "A-o A-i", CALL, S);
 }
 
 #[test]
@@ -95,18 +95,18 @@ fn syntax_commands_need_a_tree() {
 
 #[test]
 fn an_edited_tree_is_used_before_its_parse() {
-    let mut editor = file_editor(N, "fn #[f|]#() {}\n", "/a/main.rs");
+    let mut editor = file_editor(N, "select #[a|]#;\n", "/a/main.sql");
     keys(&mut editor, "i x esc m a f");
-    assert_eq!(state(&editor), "#[fn xf() {}|]#\n");
+    assert_eq!(state(&editor), "#[select xa|]#;\n");
 }
 
 #[test]
 fn before_the_first_parse_the_tree_is_not_ready() {
-    let (text, selection) = crate::common::parse("fn #[f|]#() {}\n");
+    let (text, selection) = crate::common::parse("select #[a|]#;\n");
     let mut editor = querion_editor::Editor::with_builtin_commands();
     let doc = editor.open_document(
         querion_core::Rope::from_str(&text),
-        Some(std::path::PathBuf::from("/a/main.rs")),
+        Some(std::path::PathBuf::from("/a/main.sql")),
     );
     let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
     editor
@@ -133,69 +133,56 @@ fn before_the_first_parse_the_tree_is_not_ready() {
 
 #[test]
 fn syntax_objects() {
-    rust(
-        "fn f() {\n    #[a|]#();\n}\n",
+    sql(
+        "create table t (\n    #[a|]# int\n);\n",
         "m i f",
-        "fn f() {\n    #[a();|]#\n}\n",
+        "create table t (\n    #[a int|]#\n);\n",
     );
-    rust(
-        "fn f() {\n    #[a|]#();\n}\n",
+    sql(
+        "create table t (\n    #[a|]# int\n);\n",
         "m a f",
-        "#[fn f() {\n    a();\n}|]#\n",
+        "create table t #[(\n    a int\n)|]#;\n",
     );
-    rust(
-        "fn f() {\n    g(#[a|]#, b);\n}\n",
-        "m a a",
-        "fn f() {\n    g(#[a, |]#b);\n}\n",
-    );
-    rust(
-        "fn f() {\n    g(a, #[b|]#);\n}\n",
-        "m a a",
-        "fn f() {\n    g(a#[, b|]#);\n}\n",
-    );
-    rust(
-        "fn f() {\n    g(a, #[b|]#c);\n}\n",
+    sql("select g(#[a|]#, b);\n", "m a a", "select g(#[a, |]#b);\n");
+    sql("select g(a, #[b|]#);\n", "m a a", "select g(a#[, b|]#);\n");
+    sql(
+        "select g(a, #[b|]#c);\n",
         "m i a",
-        "fn f() {\n    g(a, #[bc|]#);\n}\n",
+        "select g(a, #[bc|]#);\n",
     );
-    rust(
-        "// x\n// #[y|]#\nfn f() {}\n",
+    sql(
+        "-- x\n-- #[y|]#\nselect 1;\n",
         "m a c",
-        "#[// x\n// y|]#\nfn f() {}\n",
+        "#[-- x\n-- y|]#\nselect 1;\n",
     );
-    rust(
-        "struct S {\n    #[a|]#: u8,\n}\n",
-        "m i t",
-        "struct S {\n    #[a: u8,|]#\n}\n",
-    );
-    rust(
-        "fn f() {\n    g(#[a|]#, b);\n}\n",
+    sql(
+        "select g(#[a|]#, b);\n",
         "m a a m a a",
-        "fn f() {\n    g(#[a, |]#b);\n}\n",
+        "select g(#[a, |]#b);\n",
     );
 }
 
 #[test]
 fn ranges_without_an_object_stay() {
-    rust(
-        "fn f() {\n    g(#[x|]#y, b);\n    #(h|)#;\n}\n",
+    sql(
+        "select g(#[x|]#y, b);\ndelete from #(h|)#;\n",
         "m i a",
-        "fn f() {\n    g(#[xy|]#, b);\n    #(h|)#;\n}\n",
+        "select g(#[xy|]#, b);\ndelete from #(h|)#;\n",
     );
 }
 
 #[test]
 fn missing_and_unknown_objects() {
     assert_eq!(
-        error("/a/main.rs", "struct #[S|]#;\n", "m i f"),
+        error("/a/main.sql", "select #[a|]#;\n", "m i f"),
         EditorError::NoTextObject("function")
     );
     assert_eq!(
-        error("/a/main.rs", "struct #[S|]#;\n", "m i z"),
+        error("/a/main.sql", "select #[a|]#;\n", "m i z"),
         EditorError::UnknownTextObject('z')
     );
     assert_eq!(
-        error("/a/main.rs", "fn f() { g(#[x|]#); }\n", "m i k"),
+        error("/a/main.sql", "select g(#[x|]#);\n", "m i k"),
         EditorError::NoTextObject("key")
     );
     assert_eq!(
@@ -284,31 +271,31 @@ fn plain_objects_in_select_mode() {
         S,
     );
     check_in(
-        "/a/main.rs",
+        "/a/main.sql",
         S,
-        "fn f() {\n    g(#[a|]#, b);\n}\n",
+        "select g(#[a|]#, b);\n",
         "m a a",
-        "fn f() {\n    g(#[a, |]#b);\n}\n",
+        "select g(#[a, |]#b);\n",
         S,
     );
 }
 
 #[test]
 fn keys_and_values() {
-    rust(
-        "fn f() {\n    let x = #[a|]# + 1;\n}\n",
+    sql(
+        "update t set x = #[a|]# + 1;\n",
         "m i k",
-        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+        "update t set #[x|]# = a + 1;\n",
     );
-    rust(
-        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+    sql(
+        "update t set #[x|]# = a + 1;\n",
         "m a v",
-        "fn f() {\n    let x = #[a + 1;|]#\n}\n",
+        "update t set x = #[a + 1|]#;\n",
     );
-    rust(
-        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+    sql(
+        "update t set #[x|]# = a + 1;\n",
         "m a k",
-        "fn f() {\n    let #[x = |]#a + 1;\n}\n",
+        "update t set #[x = |]#a + 1;\n",
     );
     check_in(
         "/a/data.json",

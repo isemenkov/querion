@@ -8,7 +8,7 @@ Roadmap row: [change requests](../../roadmap.md#change-requests).
 Builds on changes [182](182-database-postgres.md),
 [183](183-database-mysql.md), [076](076-ssh-remote.md) (OpenSSH,
 askpass) and [069](069-git-sync.md),
-[remote.md](../../architecture/remote.md#connection).
+[remote.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/remote.md#connection).
 
 ## Scope recap
 

@@ -8,7 +8,7 @@ agrees.
 |---|---|
 | `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers, per-color overrides (`[colors]`) |
 | `keymap.toml` | Bindings per mode (keymap layers later), to command names |
-| `languages.toml` | File types, grammar, language server and its settings, formatter |
+| `languages.toml` | File types, grammar, auto-pairs, formatter, color formats |
 | `databases.toml` | Database connections ([below](#databasestoml)) |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
 
@@ -51,19 +51,18 @@ error.
 | `mouse` | `true`, `false`; `false` makes pointer buttons and the wheel do nothing, for touchpads that click by accident ([editing-model.md](editing-model.md#mouse), change [049](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/049-mouse.md)); the pointer shape still follows | `true` |
 | `soft-wrap` | `true`, `false`; `true` draws a line wider than its view on several rows instead of scrolling sideways, `j` / `k` moving by rows (change [125](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/125-soft-wrap.md)); `toggle_soft_wrap` (`space t w`) flips it until the next reload | `false` |
 | `code-blocks` | `true`, `false`; `true` tints each multi-line block of a document view by its nesting depth and rules the left edge of the cursor's block in the focused view (change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md)); `toggle_code_blocks` (`space t b`) flips it until the next reload | `true` |
-| `color-preview` | `true`, `false`; `true` shows a swatch before each color written in a file, found in the forms of its language's `color-formats` and given by its language server ([editing-model.md](editing-model.md#editor-state), change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md)); `false` shows none, server colors included; `toggle_color_preview` (`space t c`) flips it for the rest of the run, a reload leaving the toggle | `true` |
+| `color-preview` | `true`, `false`; `true` shows a swatch before each color written in a file, found in the forms of its language's `color-formats` ([editing-model.md](editing-model.md#editor-state), change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md)); `false` shows none; `toggle_color_preview` (`space t c`) flips it for the rest of the run, a reload leaving the toggle | `true` |
 | `scroll-lines` | integer 1 to 100; lines one wheel notch scrolls (touchpads scroll by their travel, one line per line height) (change 049); a sideways notch or Shift with a vertical one scrolls twice as many cells (change 124) | `3` |
 | `jump-labels` | string of at least two characters, each printable (no space or control character), a grapheme on its own and listed once; the characters a [label jump](editing-model.md#label-jump) labels with, in order of preference, so another keyboard layout can put its home row first (change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md)). A bad value names the character (`jump-labels: `a` is listed twice`) | `"sfnjklhodweimbuyvrgtaqpcxz"` |
 | `search-labels` | `true`, `false`; `true` labels the visible matches of `/` and `?` while the pattern is typed, typing a label accepting the search at that match ([editing-model.md](editing-model.md#search), change [130](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/130-search-labels.md)); `false` keeps typing in the prompt as pattern text only. Applied on reload | `false` |
-| `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask the language server for completions by itself: at once after a trigger character of the server, after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor ([editing-model.md](editing-model.md#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
+| `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask for completions by itself: after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor, and after a `.` in a document bound to a connection ([editing-model.md](editing-model.md#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
 | `completion-trigger-len` | integer 1 to 10; word chars before the cursor that start completion (change 050) | `2` |
 | `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
-| `word-completion` | `true`, `false`; `true` makes the completion menu also offer words from the open documents after the language server's items, and alone in a file without a server, by the same triggers ([editing-model.md](editing-model.md#popups), change [133](../plans/glyph/133-buffer-words.md)); `false` indexes nothing and leaves the menu the server's | `true` |
-| `path-completion` | `true`, `false`; `true` makes the completion menu offer a directory's entries after a path starting with `/`, `./`, `../` or `~/`, relative paths taken from the document's directory, before the language server's items and in place of words ([editing-model.md](editing-model.md#popups), change [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md)); `false` reads no directory | `true` |
-| `syntax-completion` | `true`, `false`; `true` makes completion menu rows show items as the code they read as, colored by the document's grammar and the syntax table (rust-analyzer's `push(…)` reads `push(&mut self, T)` with the name in the function color), for gopls, lua-language-server and Intelephense too, and labels colored by their kind for other servers ([ui.md](ui.md#popup), change [141](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/141-syntax-completion.md)); `false` shows plain labels with their detail dimmed | `true` |
+| `word-completion` | `true`, `false`; `true` makes the completion menu also offer words from the open documents, after the schema's names in a bound document, by the same triggers ([editing-model.md](editing-model.md#popups), change [133](../plans/glyph/133-buffer-words.md)); `false` indexes nothing | `true` |
+| `path-completion` | `true`, `false`; `true` makes the completion menu offer a directory's entries after a path starting with `/`, `./`, `../` or `~/`, relative paths taken from the document's directory, first and in place of words ([editing-model.md](editing-model.md#popups), change [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md)); `false` reads no directory | `true` |
 | `restore-session` | `true`, `false`; `true` makes a start without a file bring back the project's last layout, views, jump lists and marks, and keeps them at quit ([files.md](files.md#sessions), change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
-| `dashboard-on-last-close` | `true`, `false`; `true` makes closing the last open document (`:bc`, a tab's middle click, the buffer picker, a commit closing its message) show the [dashboard](editing-model.md#dashboard) over the new scratch in that window (change [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); `false` leaves the bare scratch | `true` |
-| `auto-format` | `true`, `false`; `true` makes saving format the document first, with its language's `formatter` or its language server ([editing-model.md](editing-model.md#formatting), change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)); a language's own `auto-format` in `languages.toml` wins | `false` |
+| `dashboard-on-last-close` | `true`, `false`; `true` makes closing the last open document (`:bc`, a tab's middle click, the buffer picker) show the [dashboard](editing-model.md#dashboard) over the new scratch in that window (change [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); `false` leaves the bare scratch | `true` |
+| `auto-format` | `true`, `false`; `true` makes saving format the document first, with its language's `formatter` ([editing-model.md](editing-model.md#formatting), change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)); a language's own `auto-format` in `languages.toml` wins | `false` |
 | `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
 | `breadcrumbs` | `full`, `file`, `symbols`, `off`; what the [breadcrumbs](ui.md#breadcrumbs) row over each pane shows: the directories, the file and the symbols around the cursor; the file and the symbols; the symbols alone; no row, the text taking it back and no symbols asked for (change [140](../plans/glyph/140-breadcrumbs.md)) | `full` |
@@ -147,16 +146,14 @@ promoting and removing one are in
 [process.md](../process.md#experimental-features). The start
 dashboard of change [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md) was
 promoted in change [054](../plans/glyph/054-dashboard-core.md); the
-explorer (`explorer`), git (`git`, `git_diff`, `git_log`) and symbol
-pickers (`symbols`) in change
-[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md); the hex view
-(`hex`) and ssh projects (`ssh`) in change
-[197](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/197-hex-ssh-core.md). Current experiments:
+explorer (`explorer`) and symbol pickers (`symbols`) in change
+[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md).
+Glyph's `laravel` and `snippets` experiments left in change
+[002](../plans/changes/002-database-client-trim.md). There are no
+current experiments.
 
 | Experiment | What it turns on | What decides keeping it | Change |
 |---|---|---|---|
-| `laravel` | Laravel projects: routes, views, config, env, translations and Inertia pages from Laravel's language server, a routes picker. | A month of daily use on the maintainer's Laravel projects: completion and go to definition of route names, config keys and Inertia pages work in the Docker projects, Intelephense's answers are not crowded out, and no stuck or crashing server | [203](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/203-laravel-experiment.md) |
-| `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `querion-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,
@@ -244,47 +241,28 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `info` | information diagnostics, and unknown severities | `#56a8f5` |
 | `hint` | hint diagnostics | `#868a91` |
 | `picker-background` | the picker's box (change [037](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
-| `picker-group` | the band of a git status group's header row (change [201](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/201-git-status-groups.md)) | `#33353a` |
 | `picker-match` | chars of a picker row the query matched | `#548af7` |
-| `tree-guide` | the lines of the git status and outline pickers' tree rows (change [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md)) | `#6f737a` |
-| `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)) | `#1e1f22` |
+| `tree-guide` | the lines of the outline picker's tree rows (change [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md)) | `#6f737a` |
+| `gutter-background` | the [gutter](ui.md#gutter) of every view (change [145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)) | `#1e1f22` |
 | `line-number` | gutter line numbers (change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |
 | `mark` | mark letters in the gutter's sign cell | `#b189f5` |
 | `scrollbar` | scrollbar thumb of a view without focus | `#ffffff26` (15 %) |
 | `scrollbar-focused` | scrollbar thumb of the focused view | `#ffffff4d` (30 %) |
 | `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | `#72d6d6` |
-| `popup-background` | the box of the hover popup, the completion menu and its documentation, signature help (change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | `#2b2d30` |
+| `popup-background` | the box of the hover popup, the completion menu and its documentation (change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | `#2b2d30` |
 | `markup-heading` | headings in hover text and documentation | `#cf8e6d` |
 | `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | `#d5b778` |
 | `markup-link` | links in hover text and documentation | `#548af7` |
-| `signature-active` | the active parameter in signature help | `#83acfc` |
 | `explorer-dir` | directory names, `▸` and with icons the folder icon in the file explorer (change [073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md)) | `#dfe1e5` |
 | `explorer-error` | a file explorer row whose typed name cannot be used (change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md)) | `#f75464` |
 | `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/glyph/080-panels.md)) | `#2b2d30` |
-| `git-lane-1` … `git-lane-8` | the git log graph's branch colors by color index, `git-lane-1` for `HEAD`'s branch (change [059](../plans/glyph/059-git-log-view.md)) | `#548af7`, `#cf8e6d`, `#73bd79`, `#c77dbb`, `#f2c55c`, `#2aacb8`, `#f75464`, `#fa7db1` |
-| `git-head` | the badge of the branch `HEAD` points to in the git log | `#73bd79` |
-| `git-branch` | a local branch's badge in the git log | `#548af7` |
-| `git-remote` | a remote branch's badge in the git log | `#c77dbb` |
-| `git-tag` | a tag's badge in the git log | `#f2c55c` |
-| `diff-added` | added lines in the gutter's diff column and on the scrollbar (change [061](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/061-diff-signs.md)) | `#549159` |
-| `diff-changed` | changed lines in the diff column and on the scrollbar | `#375fad` |
-| `diff-deleted` | deleted lines' boundary in the diff column and on the scrollbar | `#f75464` |
-| `diff-added-background` | the lines of added and changed hunks with the inline changes shown (change [065](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/065-inline-changes.md)) | `#5491592e` (18 %) |
-| `diff-added-word` | changed words on those lines | `#54915966` (40 %) |
-| `diff-deleted-background` | the old rows above a change with the inline changes shown | `#f754641f` (12 %) |
-| `diff-deleted-word` | changed words on the old rows | `#f754644d` (30 %) |
-| `conflict` | merge conflict bars in the diff column, scrollbar ticks, side badges and the operation in the status line (change [071](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/071-git-conflicts.md)) | `#de6a66` |
-| `conflict-ours-background` | a conflict's `ours` lines | `#548af71f` (12 %) |
-| `conflict-theirs-background` | a conflict's `theirs` lines | `#c77dbb1f` (12 %) |
-| `conflict-base-background` | a conflict's base lines (diff3) | `#868a911a` (10 %) |
 | `code-block-1` … `code-block-4` | the tint of a code block by depth (change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md)), going back and forth past the fourth, 1 2 3 4 3 2 1 2 …, so neighbouring depths always differ by one step (change [156](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/156-code-block-tint-bounce.md)); a ramp of cool grays, lighter per depth, so nesting reads as elevation without competing with syntax colors; (change [154](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/154-gray-code-blocks.md)); even steps of ΔE 6 to 8 between neighbouring depths, text keeping 4.5 : 1 through depth 3 and 3.7 : 1 on the rare depth 4 (change [155](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/155-code-block-gray-steps.md)) | `#a8adb80a` (4 %), `#a8adb817` (9 %), `#a8adb826` (15 %), `#a8adb838` (22 %) |
 | `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#868a91` |
 | `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md)) | `#1e1f22` |
 | `jump-label-background` | the cell under a label | `#cf8e6d` |
 | `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
 | `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
-| `snippet-tabstop` | the line under each tabstop of the snippet being filled in (experiment `snippets`, change [134](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/134-snippet-tabstops.md)) | `#56a8f5` (the `info` hue) |
 | `inlay-foreground` | text shown inside lines that is not part of the file, such as inlay hints (change [138](../plans/glyph/138-inline-virtual-text.md)) | `#7a7e85` (the `comment` color) |
 | `inlay-background` | the box under that text | `#2142834d` (`selection` at 30 %) |
 | `file-icon` | any other file's icon (`cod-file`) in the explorer and the file pickers ([ui.md](ui.md#icons), change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)) | `#9da0a8` |
@@ -363,8 +341,8 @@ constant = { color = "#c77dbb", italic = true }
   [150](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/150-call-highlights.md) it draws
   `function.call` and `function.method.call` in the text color, as the
   scheme draws calls, and declarations in `function`'s blue. Since
-  change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md) Markdown's `markup.*`
-  names: `markup.heading` bold orange (every level), `markup.strong`
+  change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md) the `markup.*`
+  names, which rendered Markdown (completion documentation) uses: `markup.heading` bold orange (every level), `markup.strong`
   bold and `markup.italic` italic in the text color, `markup.quote`
   italic grey, `markup.raw` green, `markup.link` blue with
   `markup.link.url` grey, `markup.list` cyan, `markup.strikethrough`
@@ -407,15 +385,12 @@ apply while Querion runs:
   options and theme in every window, the font (every window lays out
   again), `log-level` (`QUERION_LOG` still wins), `mouse`,
   `scroll-lines`, the keymap (pending keys dropped) and the languages
-  (each document takes its language again; language servers whose
-  settings changed restart, ones whose language lost its server stop,
-  [lsp.md](lsp.md)), and the connections (sessions open keep theirs).
+  (each document takes its language again), and the connections (sessions open keep theirs).
   `restore-session` decides from then on whether the
   workspace is written; restoring stays a start-only act.
 - Message: the first problem with ` (N more in the log)`; else
   `reloaded <files>` naming the files whose result changed
-  (`reloaded config.toml, theme <name>, keymap.toml`), with `;
-  restarting <command>` per restarted server; else `config unchanged`
+  (`reloaded config.toml, theme <name>, keymap.toml`); else `config unchanged`
   for `:config-reload` and nothing for a watch.
 
 ## `languages.toml`
@@ -429,187 +404,47 @@ name = "jsonc"
 grammar = "json"            # a compiled-in grammar (list below)
 file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
 file-names = [".babelrc"]   # whole file names
-roots = ["package.json"]    # file names marking a project root
 auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"' }   # or false
 formatter = { command = "prettier", args = ["--stdin-filepath", "%{path}"] }
 auto-format = true          # format on save; left out: config.toml's auto-format
 color-formats = ["hex", "functions"]   # forms that get a color swatch
-
-[language.language-server]  # the server of the [[language]] above
-command = "vscode-json-language-server"   # in PATH, or a path
-args = ["--stdio"]                         # default empty
-[language.language-server.initialization-options]   # any table, sent as JSON
-provideFormatter = false
 ```
 
-- Grammars: `css`, `go`, `html`, `javascript` (parses JSX too),
-  `json`, `lua`, `markdown`, `php` (HTML around `<?php` as plain
-  text), `python`, `rust`, `scss`, `sql`, `toml`, `tsx`, `typescript`,
-  `vue` ([syntax.md](syntax.md#grammars)). `markdown_inline`, which only
-  Markdown injects, is refused as a language's grammar.
-- Built in (`crates/querion-config/src/default_languages.toml`), names
-  being the LSP `languageId`s Querion sends; the servers are installed by
-  the user, Querion ships none:
+- Grammars: `json`, `sql`, `toml` ([syntax.md](syntax.md#grammars)).
+  Glyph's other grammars and the language server keys (`roots`,
+  `[language.language-server]` and its entries) left in change
+  [002](../plans/changes/002-database-client-trim.md); a file still
+  using them is rejected at the key's line, as any unknown key.
+- Built in (`crates/querion-config/src/default_languages.toml`):
 
-  | Language | Grammar | File types | Roots | Server |
-  |---|---|---|---|---|
-  | `css` | `css` | `css` | | `vscode-css-language-server --stdio` |
-  | `go` | `go` | `go` | `go.work`, `go.mod` | `gopls` |
-  | `html` | `html` | `html`, `htm` | | `vscode-html-language-server --stdio` |
-  | `javascript` | `javascript` | `js`, `mjs`, `cjs` | `package.json`, `jsconfig.json` | `typescript-language-server --stdio` |
-  | `javascriptreact` | `javascript` | `jsx` | as `javascript` | as `javascript` |
-  | `json` | `json` | `json` | | |
-  | `lua` | `lua` | `lua` | `.luarc.json`, `.luarc.jsonc`, `.stylua.toml`, `stylua.toml` | `lua-language-server` |
-  | `markdown` | `markdown` | `md`, `markdown` | `.marksman.toml` | `marksman server` |
-  | `php` | `php` | `php`, `phtml` | `composer.json` | `intelephense --stdio` |
-  | `python` | `python` | `py`, `pyi` | `pyproject.toml`, `setup.py`, `setup.cfg`, `pyrightconfig.json`, `requirements.txt` | `pyright-langserver --stdio` |
-  | `rust` | `rust` | `rs` | `Cargo.toml` | `rust-analyzer` |
-  | `scss` | `scss` | `scss` | | as `css` |
-  | `sql` | `sql` | `sql`, `psql`, `mysql`, `pgsql`, `ddl`, `dml` | | |
-  | `toml` | `toml` | `toml`, `Cargo.lock` | | |
-  | `typescript` | `typescript` | `ts`, `mts`, `cts` | `package.json`, `tsconfig.json` | as `javascript` |
-  | `typescriptreact` | `tsx` | `tsx` | as `typescript` | as `javascript` |
-  | `vue` | `vue` | `vue` | `package.json`, `vue.config.js`, `vite.config.js`, `vite.config.ts` | Vue before 2.7: `vls --stdio`; else `vue-language-server --stdio` and `typescript-language-server --stdio` |
+  | Language | Grammar | File types |
+  |---|---|---|
+  | `json` | `json` | `json` |
+  | `sql` | `sql` | `sql`, `psql`, `mysql`, `pgsql`, `ddl`, `dml` |
+  | `toml` | `toml` | `toml`, and the file `Cargo.lock` |
 
-  The four JavaScript and TypeScript languages of one root share one
-  `typescript-language-server` ([lsp.md](lsp.md#servers-in-the-binary)).
-  Since change [122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md) it is started with the
-  `@vue/typescript-plugin` plugin (`initialization-options.plugins`,
-  location `/usr/lib/node_modules/@vue/language-server`, npm's global
-  prefix on Arch), so `.vue` files share it too. A project whose
-  installed `vue` is older than 2.7 gets Vetur's `vls` (npm `vls`), with
-  the settings it needs at start, in the root of its own `roots` (a
-  nested Vue app keeps its `@/` paths); its template service is on
-  (hover, go to definition in `<template>`) and its template expression
-  check off, since Vetur cannot type Vuex's helpers and reports each
-  computed or method of a component using them as missing (change
-  [171](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/171-vetur-template-features.md)); go to
-  definition on a component tag, its `components:` name, its import or
-  its path, which Vetur answers with its virtual file or the import
-  line, reaches the component's file through Querion's own lookup
-  (change [174](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/174-vue-component-definition.md),
-  [lsp.md](lsp.md#features)); Volar 3 (`@vue/language-server`) gives
-  `any` and false errors for Vue 2.6 templates. Others get Volar, whose
-  TypeScript work the TypeScript server does
-  ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g
-  @vue/language-server` (it brings the plugin) or `npm i -g vls`.
-  Markdown (change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md)) pairs
-  brackets, `"` and `` ` `` but not `'`, an apostrophe in prose; its
-  server is marksman (links, references, heading completion and rename,
-  broken-link diagnostics), Arch `extra` `marksman`; without it the
-  highlights, outline and objects still work from the grammar.
-  Arch packages: `gopls`, `pyright`, `lua-language-server`,
-  `typescript-language-server` with `typescript`,
-  `vscode-html-languageserver`, `vscode-css-languageserver` (change
-  [121](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/121-injections.md); both get
-  `provideFormatter = true` in their `initialization-options`, which
-  they need to format, the HTML one also `embeddedLanguages` for CSS
-  and JavaScript inside HTML); Intelephense from npm
-  (`npm i -g intelephense`), its licence key in its own `licence.txt`
-  (`~/intelephense/licence.txt`), never in Querion's files. Pyright does
-  not format; a Ruff formatter is one entry away:
+  A user entry with a built-in `name` replaces it in place, whole; a
+  new name comes after the built-in ones. An SQL formatter is one entry
+  away:
 
   ```toml
   [[language]]
-  name = "python"
-  grammar = "python"
-  file-types = ["py", "pyi"]
-  roots = ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json", "requirements.txt"]
-  auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "'" = "'" }
-  formatter = { command = "ruff", args = ["format", "--stdin-filename", "%{path}", "-"] }
-
-  [language.language-server]
-  command = "pyright-langserver"
-  args = ["--stdio"]
+  name = "sql"
+  grammar = "sql"
+  file-types = ["sql", "psql", "mysql", "pgsql", "ddl", "dml"]
+  formatter = { command = "pg_format", args = ["-"] }
   ```
 
-  A user entry with a built-in `name` replaces it in place, whole: a
-  `rust` entry without `[language.language-server]` turns the server
-  off (so the example repeats the built-in keys); a new name comes
-  after the built-in ones. A user `vue` entry with another plugin
-  location repeats the three servers and the JavaScript and TypeScript
-  entries, so all four keep sharing one process.
 - A file's language is the last entry naming its file name, else the
   last one with a matching extension (case-sensitive; a dot file such
-  as `.rs` has no extension).
-- `name` and `grammar` are required; `file-types`, `file-names` and
-  `roots` default to empty. Every unknown grammar, repeated `name` and
-  empty server `command` is reported with its line (`py: no built-in
-  grammar "cobol", use one of css, go, html, javascript, json, lua,
-  markdown, php, python, rust, scss, sql, toml, tsx, typescript, vue`), a
-  syntax error
-  or unknown key alone.
+  as `.sql` has no extension).
+- `name` and `grammar` are required; `file-types` and `file-names`
+  default to empty. Every unknown grammar and repeated `name` is
+  reported with its line (`py: no built-in grammar "cobol", use one of
+  json, sql, toml`), a syntax error or unknown key alone.
 - `querion-config` takes the list of grammar names from the caller and
   knows no grammar; the binary passes the names of
-  `querion_syntax::GRAMMARS` but the injected-only ones.
-- Since change [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md):
-  `roots` and `[language.language-server]` (`command` required, `args`,
-  `initialization-options`). The options table is read straight into a
-  `serde_json::Value` (`serde_json` is the LSP crate's JSON, so no TOML
-  to JSON converter); a TOML date or time in it has no JSON form and is
-  an error at the table's line (`a date or time cannot be sent to a
-  language server`). How servers run: [lsp.md](lsp.md).
-- Since change [122](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/122-vue.md) a language may list
-  several servers as `[[language.language-server]]`, in priority order;
-  the single table stays valid and is a list of one. Each entry takes
-  three more keys:
-
-  ```toml
-  [[language.language-server]]
-  command = "vls"
-  args = ["--stdio"]
-  when-package = { vue = "<2.7" }      # only where vue < 2.7 is installed
-
-  [[language.language-server]]
-  command = "vue-language-server"
-  args = ["--stdio"]
-  unless-package = { vue = "<2.7" }    # not where vue < 2.7 is installed
-
-  [[language.language-server]]
-  command = "typescript-language-server"
-  args = ["--stdio"]
-  except-features = ["diagnostics"]    # or features = ["hover", …]
-  ```
-
-  `features` / `except-features` name what the entry is used for, or
-  not, from `diagnostics`, `completion`, `hover`, `signature-help`,
-  `goto-definition`, `goto-declaration`, `goto-type-definition`,
-  `goto-implementation`, `references`, `rename`, `code-action`,
-  `format`, `document-symbols`, `workspace-symbols`, `document-colors`;
-  another word is an error with its line (`language.language-server.features:
-  "lint" is not a feature, use one of …`), and an entry takes one of
-  the two keys (`a: x takes features or except-features, not both`).
-  `when-package` / `unless-package` map npm package names to version
-  requirements (Cargo's syntax, read by `semver`; a bad one is `a:
-  "two" is not a version requirement of vue: …` at its line). The
-  version is the one installed for the file: the nearest
-  `node_modules/<name>/package.json` from the file's directory up to
-  the project root, else the lowest version the nearest `package.json`
-  naming it as a dependency allows (`^2.6.12` is 2.6.12); a pre-release
-  counts as its release. An entry with `when-package` runs only where
-  every named package is found and matches; one with `unless-package`
-  does not run where a named package is found and matches. The
-  versions are read on a worker when the document gets its servers;
-  Querion runs no command of the project to learn them. An entry naming
-  the same command, args and options as an earlier one of the language
-  is left out.
-- Since change [172](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/172-server-roots.md) an entry
-  takes `roots`, file names marking its own project root in place of
-  the language's, found by the same rule (highest directory up to the
-  nearest `.git` holding one); no marker found, or `roots = []`, gives
-  the language's root. Not a list of strings is an error at its line
-  (`language.language-server.roots: invalid type: …, expected a
-  sequence`). The built-in `vls` has `roots = ["vetur.config.js",
-  "vue.config.js", "jsconfig.json", "tsconfig.json"]`, since Vetur
-  reads `jsconfig.json` / `tsconfig.json` only at its root.
-- Since change [203](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/203-laravel-experiment.md)
-  `roots-required = true` makes the markers a requirement: the entry
-  runs only where one of its `roots`, or the language's when it names
-  none, is found, and not at all elsewhere. Default `false`; not a
-  boolean is an error at its line
-  (`language.language-server.roots-required: invalid type: …, expected
-  a boolean`). Meant for a tool server tied to a project kind, such as
-  `laravel-lsp` with `roots = ["artisan"]`.
+  `querion_syntax::GRAMMARS`.
 - Since change [040](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/040-auto-pairs.md):
   `auto-pairs = false` turns pairing off for the language, a table of
   opening to closing character (`auto-pairs = { "(" = ")", "<" = ">" }`)
@@ -619,23 +454,20 @@ provideFormatter = false
   character "/*" of a pair is not one character`, with its line); `true` and an empty table are errors
   (`true is the default, use false or a table of pairs …`, `a:
   auto-pairs is empty, use false to turn it off`); TOML itself rejects
-  an opener given twice. The built-in `rust` entry has the default
-  pairs without `'`, so lifetimes (`&'a`) do not get a closer; `python`
-  and `lua` have them without the backticks, which neither language
-  uses.
+  an opener given twice.
   `Language::auto_pairs` is `None` (default pairs), `Some(empty)` (off)
   or the pairs in file order; the toml crate reads tables sorted, so
   the entries are put back in order by their spans.
 - Since change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md):
-  `formatter = { command, args }` formats the language's documents
-  instead of its language server: the text on stdin, the formatted
+  `formatter = { command, args }` formats the language's documents:
+  the text on stdin, the formatted
   text on stdout ([editing-model.md](editing-model.md#formatting)).
   `command` is required and not blank (`a: the formatter command is
   empty`); `%{path}` in an argument becomes the document's absolute
   path, any other `%{…}` is an error at the table's line (`a: unknown
   placeholder %{file} in a formatter argument, use %{path}`). A value
   that is not a table reads `language.formatter: invalid type: …,
-  expected a table such as { command = "rustfmt", args = [] }`.
+  expected a table such as { command = "pg_format", args = [] }`.
   `auto-format = true` / `false` formats before every save of the
   language's documents, or never; left out, the global `auto-format`
   of `config.toml` applies (`Language::auto_format` is `Option<bool>`,
@@ -649,10 +481,8 @@ provideFormatter = false
   named colors and `transparent`). Another word names the list
   (`language.color-formats: "rgb" is not a color format, use hex,
   hex-short, functions or names`). Left out, and for files with no
-  language, it is `["hex", "functions"]`; `[]` finds none, while the
-  language server's colors still show. The built-in `css` and `scss`
-  take all four, `html` all but `names` (prose words such as `red`
-  would get swatches). Applied on reload.
+  language, it is `["hex", "functions"]`; `[]` finds none. Applied on
+  reload.
 
 ## `databases.toml`
 
@@ -676,7 +506,7 @@ client-key = "~/certs/me.key"
 read-only = true
 commit = "manual"         # or "auto"
 keyring = false
-projects = ["~/code/shop", "ssh://deploy@example.com/srv/shop"]
+projects = ["~/code/shop", "/srv/shop"]
 
 [connections.orders]
 engine = "mysql"          # MySQL or MariaDB
@@ -748,8 +578,9 @@ path = "~/data/local.db"
   `"x" is not a mode, use manual or auto`.
 - `projects` (change
   [196](../plans/glyph/196-project-connections.md)): the projects the
-  connection belongs to, each an absolute or `~/` directory or an
-  `ssh://` target with a path, covering the projects at or below it.
+  connection belongs to, each an absolute or `~/` directory, covering
+  the projects at or below it; an `ssh://` entry is refused, as
+  projects are local.
   Without the key a connection is every project's; `[]` is none's.
   Anything else, or more than 64 entries, is an error naming line and
   key. What binding does is in [database.md](database.md#projects).
@@ -778,16 +609,15 @@ u = ""
   only what differs from normal mode: select mode uses the normal-mode
   bindings with the `[select]` entries over them, and `""` there
   unbinds an inherited key in select mode alone
-  ([editing-model.md](editing-model.md#keymap)). `git-log` (change
-  [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)) holds the keys of
-  the git log: looked up first while the focused view shows the log in
-  normal or select mode, any command, the digit and `"` checks of
-  normal mode; keys it leaves unbound reach that mode's bindings.
-  `database-grid` (change [184](../plans/glyph/184-result-grid.md))
-  is the same for a result grid. `database-tree` (change
+  ([editing-model.md](editing-model.md#keymap)). `database-grid`
+  (change [184](../plans/glyph/184-result-grid.md)) holds the keys of
+  a result grid: looked up first while the focused view shows a grid
+  in normal or select mode, before any command and the digit and `"`
+  checks of normal mode; keys it leaves unbound reach that mode's
+  bindings. `database-tree` (change
   [187](../plans/glyph/187-schema-tree.md)) is looked up before
   `[panel]` while the Database panel is focused. An unknown table is
-  `no mode named <name>, use normal, select, insert, panel, git-log,
+  `no mode named <name>, use normal, select, insert, panel,
   database-grid or database-tree`. Per-language and other minor-mode layers come
   with the first feature that needs one.
 - `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`

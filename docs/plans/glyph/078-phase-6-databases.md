@@ -14,7 +14,7 @@ Roadmap row: [change requests](../../roadmap.md#change-requests).
 Builds on [scope.md](../../architecture/scope.md),
 [implementation-plan.md](../../implementation-plan.md),
 [concurrency.md](../../architecture/concurrency.md) (workers, stale
-results), [lsp.md](../../architecture/lsp.md) (a child process spoken to
+results), [lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md) (a child process spoken to
 over stdio), and changes [054](054-dashboard-core.md) (start screen),
 [059](059-git-log-view.md) (a generated document drawn its own way),
 [080](080-panels.md) (docks and panels), [076](076-ssh-remote.md) (OpenSSH, askpass) and

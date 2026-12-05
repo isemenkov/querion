@@ -38,7 +38,6 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .into_iter()
         .flat_map(|mode| keymap.bindings(mode).map(|(_, name)| name))
         .chain(keymap.panel_bindings().map(|(_, name)| name))
-        .chain(keymap.git_log_bindings().map(|(_, name)| name))
         .chain(keymap.grid_bindings().map(|(_, name)| name))
         .chain(keymap.tree_bindings().map(|(_, name)| name))
         .collect();
@@ -51,46 +50,20 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 477);
+    assert_eq!(keymap.len(), 390);
 }
 
 #[test]
-fn explorer_symbols_and_git_have_default_keys() {
+fn explorer_and_symbols_have_default_keys() {
     let keymap = builtin();
     let n = |k| keymap.lookup(Mode::Normal, &keys(k));
     let core_keys = [
         ("space e", "file_explorer"),
         ("space E", "file_explorer_in_current_buffer_directory"),
         ("space s", "symbol_picker"),
-        ("space S", "workspace_symbol_picker"),
-        ("space g g", "git_status"),
-        ("space g l", "git_log"),
-        ("] g", "goto_next_change"),
-        ("[ g", "goto_prev_change"),
-        ("] G", "goto_last_change"),
-        ("[ G", "goto_first_change"),
     ];
     for (k, command) in core_keys {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
-    }
-}
-
-#[test]
-fn hex_and_ssh_have_default_keys() {
-    let keymap = builtin();
-    for (k, command) in [
-        ("space t h", "hex_toggle"),
-        ("space O", "ssh_connect"),
-        ("space R", "ssh_reconnect"),
-    ] {
-        for mode in [Mode::Normal, Mode::Select] {
-            assert_eq!(
-                keymap.lookup(mode, &keys(k)),
-                Lookup::Command(command),
-                "{k}"
-            );
-        }
-        assert_eq!(keymap.lookup(Mode::Insert, &keys(k)), Lookup::None, "{k}");
     }
 }
 
@@ -375,7 +348,7 @@ fn unknown_mode_has_file_and_line() {
     assert_eq!(
         resolve("[normal]\nh = \"undo\"\n\n[visual]\nx = \"undo\"\n").err(),
         Some(vec![format!(
-            "{USER}:4: no mode named visual, use normal, select, insert, panel, git-log, database-grid or database-tree"
+            "{USER}:4: no mode named visual, use normal, select, insert, panel, database-grid or database-tree"
         )])
     );
 }
@@ -387,7 +360,7 @@ fn every_problem_is_reported_and_the_keymap_rejected() {
         Some(vec![
             format!("{USER}:2: no command named nope"),
             format!(
-                "{USER}:3: no mode named Insert, use normal, select, insert, panel, git-log, database-grid or database-tree"
+                "{USER}:3: no mode named Insert, use normal, select, insert, panel, database-grid or database-tree"
             ),
             format!("{USER}:5: no command named also_nope"),
         ])
@@ -402,7 +375,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(306));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(253));
 }
 
 #[test]
@@ -443,20 +416,21 @@ fn normal_mode_bindings_cannot_start_with_a_digit() {
 }
 
 #[test]
-fn the_git_log_layer_is_checked() {
+fn the_result_grid_layer_is_checked() {
     assert_eq!(
-        resolve("[git-log]\n5 = \"undo\"\n\"\\\"\" = \"redo\"\nq = \"nope\"\n").err(),
+        resolve("[database-grid]\n5 = \"undo\"\n\"\\\"\" = \"redo\"\nq = \"nope\"\n").err(),
         Some(vec![
-            format!("{USER}:2: 5 is the count prefix in the git log"),
-            format!("{USER}:3: \" is the register prefix in the git log"),
+            format!("{USER}:2: 5 is the count prefix in the result grid"),
+            format!("{USER}:3: \" is the register prefix in the result grid"),
             format!("{USER}:4: no command named nope"),
         ])
     );
-    let keymap = resolve("[git-log]\nret = \"\"\nq = \"git_log_order\"\n").unwrap_or_default();
-    let g = |k| keymap.lookup_git_log(&keys(k));
+    let keymap =
+        resolve("[database-grid]\nret = \"\"\nq = \"database_column_fit\"\n").unwrap_or_default();
+    let g = |k| keymap.lookup_grid(&keys(k));
     assert_eq!(g("ret"), Lookup::None);
-    assert_eq!(g("q"), Lookup::Command("git_log_order"));
-    assert_eq!(g("y"), Lookup::Command("git_log_copy_hash"));
+    assert_eq!(g("q"), Lookup::Command("database_column_fit"));
+    assert_eq!(g("y"), Lookup::Command("database_copy_tsv"));
     assert_eq!(
         keymap.lookup(Mode::Normal, &keys("y")),
         Lookup::Command("yank")
@@ -468,14 +442,7 @@ fn redesigned_keys_run_their_commands() {
     let keymap = builtin();
     let n = |k| keymap.lookup(Mode::Normal, &keys(k));
     let i = |k| keymap.lookup(Mode::Insert, &keys(k));
-    let g = |k| keymap.lookup_git_log(&keys(k));
     let normal = [
-        ("space g c", "git_commit"),
-        ("space g P", "git_push"),
-        ("space g ret", "git_continue"),
-        ("m g", "git_select_hunk"),
-        ("] x", "git_conflict_next"),
-        ("[ x", "git_conflict_prev"),
         ("] l", "next_location"),
         ("[ l", "prev_location"),
         ("] b", "buffer_next"),
@@ -496,7 +463,7 @@ fn redesigned_keys_run_their_commands() {
     for (k, command) in normal {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
     }
-    assert_eq!(n("space g"), Lookup::Prefix);
+    assert_eq!(n("space g"), Lookup::None);
     assert_eq!(n("space t"), Lookup::Prefix);
     assert_eq!(n("space w"), Lookup::None);
     assert_eq!(n("space i"), Lookup::None);
@@ -505,7 +472,7 @@ fn redesigned_keys_run_their_commands() {
     assert_eq!(n("[ q"), Lookup::None);
     assert_eq!(i("C-space"), Lookup::Command("completion"));
     assert_eq!(i("C-x"), Lookup::Command("completion"));
-    assert_eq!(i("C-k"), Lookup::Command("signature_help"));
+    assert_eq!(i("C-k"), Lookup::None);
     assert_eq!(
         keymap.lookup_panel(&keys("C-n")),
         Lookup::Command("panel_down")
@@ -514,10 +481,6 @@ fn redesigned_keys_run_their_commands() {
         keymap.lookup_panel(&keys("C-p")),
         Lookup::Command("panel_up")
     );
-    assert_eq!(g("ret"), Lookup::Command("git_log_details"));
-    assert_eq!(g("p"), Lookup::Command("git_log_branches"));
-    assert_eq!(g("P"), Lookup::Command("git_log_filter"));
-    assert_eq!(g("j"), Lookup::None);
 }
 
 type Tables = BTreeMap<String, BTreeSet<(String, String)>>;

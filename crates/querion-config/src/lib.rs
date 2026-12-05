@@ -20,8 +20,8 @@ pub use config::{
 };
 pub use databases::{
     Belongs, ClientCertificate, CommitMode, Connection, DatabaseEdit, Databases, EditError, Engine,
-    EntryPlace, Fill, FillEngine, Here, KeyProblem, KeyValue, PROJECTS_MAX, Place, ProjectEntry,
-    SSH_HOST, Server, TlsMode, parse_env, parse_url, ssh_target,
+    Fill, FillEngine, Here, KeyProblem, KeyValue, PROJECTS_MAX, Place, ProjectEntry, SSH_HOST,
+    Server, TlsMode, parse_env, parse_url, ssh_target,
 };
 pub use error::{ConfigError, Location};
 pub use experimental::{
@@ -30,7 +30,7 @@ pub use experimental::{
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
 pub use languages::{
-    ColorFormat, DEFAULT_COLOR_FORMATS, DEFAULT_PAIRS, Formatter, Language, LanguageServer,
-    Languages, PATH_PLACEHOLDER, PackageVersion, Pairs, SERVER_FEATURES, ServerFeature,
+    ColorFormat, DEFAULT_COLOR_FORMATS, DEFAULT_PAIRS, Formatter, Language, Languages,
+    PATH_PLACEHOLDER, Pairs,
 };
 pub use theme::{DEFAULT_THEME, SyntaxStyle, Theme, ThemeFile};

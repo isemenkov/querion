@@ -11,7 +11,7 @@ use querion_editor::{
 
 use crate::common::{file_editor, parse_trees, run, setup};
 
-const RUST: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
+const JSON: &str = "{\n    \"a\": [\n        {\n            \"y\": 1\n        }\n    ], \"b\": [\n        2\n    ]\n}\n";
 
 fn blocks(editor: &Editor, lines: std::ops::Range<usize>) -> CodeBlocks {
     editor.code_blocks(editor.focused(), lines)
@@ -43,10 +43,10 @@ fn cursor_at(editor: &mut Editor, line: usize) -> Option<(usize, usize)> {
 }
 
 #[test]
-fn rust_blocks_nest_by_distinct_line_ranges() {
-    let editor = file_editor(Mode::Normal, "#[|f]#n f() { g(1); }\n", "/p/a.rs");
+fn json_blocks_nest_by_distinct_line_ranges() {
+    let editor = file_editor(Mode::Normal, "#[|{]#\"a\": [1]}\n", "/p/a.json");
     assert!(blocks(&editor, 0..2).blocks.is_empty());
-    let editor = rust_editor();
+    let editor = json_editor();
     assert_eq!(
         shown(&blocks(&editor, 0..10)),
         [(0, 8, 1, 0), (1, 5, 2, 4), (2, 4, 3, 8), (5, 7, 2, 4)]
@@ -55,7 +55,7 @@ fn rust_blocks_nest_by_distinct_line_ranges() {
 
 #[test]
 fn the_cursor_block_is_the_one_a_header_opens_and_its_closer_closes() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     assert_eq!(cursor_at(&mut editor, 0), Some((0, 8)));
     assert_eq!(cursor_at(&mut editor, 1), Some((1, 5)));
     assert_eq!(cursor_at(&mut editor, 3), Some((2, 4)));
@@ -67,7 +67,7 @@ fn the_cursor_block_is_the_one_a_header_opens_and_its_closer_closes() {
 
 #[test]
 fn a_cursor_off_the_lines_finds_its_block_on_its_own_line() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     let view = editor.focused();
     let pos = editor.focused_document().text().line_to_char(3);
     assert_eq!(
@@ -88,7 +88,7 @@ fn a_cursor_off_the_lines_finds_its_block_on_its_own_line() {
 
 #[test]
 fn blocks_are_kept_until_the_text_or_lines_change() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     let first = blocks(&editor, 0..9);
     assert!(Arc::ptr_eq(&first.blocks, &blocks(&editor, 0..9).blocks));
     let _ = cursor_at(&mut editor, 6);
@@ -124,8 +124,8 @@ fn text_without_a_grammar_gets_blocks_by_indentation() {
 fn a_grammar_shows_no_blocks_until_its_first_tree() {
     let mut editor = Editor::with_builtin_commands();
     let doc = editor.open_document(
-        querion_core::Rope::from_str(RUST),
-        Some(std::path::PathBuf::from("/p/a.rs")),
+        querion_core::Rope::from_str(JSON),
+        Some(std::path::PathBuf::from("/p/a.json")),
     );
     editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
     assert!(blocks(&editor, 0..9).blocks.is_empty());
@@ -143,7 +143,7 @@ fn tabs_count_at_the_tab_width() {
 
 #[test]
 fn toggling_turns_every_views_blocks_off_and_on() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     assert!(editor.code_blocks_on());
     run(&mut editor, "toggle_code_blocks", 1, Instant::now());
     assert!(!editor.code_blocks_on());
@@ -154,9 +154,9 @@ fn toggling_turns_every_views_blocks_off_and_on() {
     assert_eq!(blocks(&editor, 0..9).blocks.len(), 4);
 }
 
-fn rust_editor() -> Editor {
-    let marked = format!("#[|{}]#{}", &RUST[..1], &RUST[1..]);
-    file_editor(Mode::Normal, &marked, "/p/a.rs")
+fn json_editor() -> Editor {
+    let marked = format!("#[|{}]#{}", &JSON[..1], &JSON[1..]);
+    file_editor(Mode::Normal, &marked, "/p/a.json")
 }
 
 fn gaps(editor: &Editor, lines: usize) -> Vec<(usize, usize, usize)> {
@@ -168,7 +168,7 @@ fn gaps(editor: &Editor, lines: usize) -> Vec<(usize, usize, usize)> {
 
 #[test]
 fn gaps_open_where_blocks_start_and_end() {
-    let editor = rust_editor();
+    let editor = json_editor();
     assert_eq!(
         gaps(&editor, 10),
         [
@@ -183,22 +183,26 @@ fn gaps_open_where_blocks_start_and_end() {
             (1, 0, 0),
             (1, 0, 0)
         ],
-        "the if block ends above the else block, a separator between them"
+        "the a array ends above the b array, a separator between them"
     );
 }
 
 #[test]
 fn consecutive_siblings_get_a_separator_and_parents_and_children_none() {
-    let source = "fn a() {
-    x
-}
-fn b() {
-    if c {
-        d
-    }
-}
+    let source = "[
+    1
+]
+[
+    [
+        2
+    ]
+]
 ";
-    let editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &source[1..]), "/p/a.rs");
+    let editor = file_editor(
+        Mode::Normal,
+        &format!("#[|{}]#{}", &source[..1], &source[1..]),
+        "/p/a.json",
+    );
     assert_eq!(
         gaps(&editor, 9),
         [
@@ -247,21 +251,25 @@ c:
 
 #[test]
 fn a_boundary_holds_two_units_at_most_and_one_of_each_kind() {
-    let closed = "fn f() {\n    if a {\n        if b {\n            c\n        }}}\nx\n";
-    let editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &closed[1..]), "/p/a.rs");
-    assert_eq!(gaps(&editor, 6)[5], (MAX_GAP, 0, 0));
-    let reopened = format!("{}fn g() {{\n    d\n}}\n", &closed[..closed.len() - 2]);
+    let closed = "[\n    [\n        [\n            1\n        ]]]\n2\n";
     let editor = file_editor(
         Mode::Normal,
-        &format!("#[|f]#{}", &reopened[1..]),
-        "/p/a.rs",
+        &format!("#[|{}]#{}", &closed[..1], &closed[1..]),
+        "/p/a.json",
+    );
+    assert_eq!(gaps(&editor, 6)[5], (MAX_GAP, 0, 0));
+    let reopened = format!("{}[\n    3\n]\n", &closed[..closed.len() - 2]);
+    let editor = file_editor(
+        Mode::Normal,
+        &format!("#[|{}]#{}", &reopened[..1], &reopened[1..]),
+        "/p/a.json",
     );
     assert_eq!(gaps(&editor, 6)[5], (1, 1, 1));
 }
 
 #[test]
 fn a_blocks_gap_lies_below_the_virtual_rows_above_its_first_line() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     let view = editor.focused();
     let block = Block {
         line: 1,
@@ -280,8 +288,12 @@ fn a_blocks_gap_lies_below_the_virtual_rows_above_its_first_line() {
 
 #[test]
 fn no_gap_inside_a_wrapped_line() {
-    let long = format!("fn f() {{\n    {}\n}}\n", "a ".repeat(40));
-    let mut editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &long[1..]), "/p/a.rs");
+    let long = format!("[\n    \"{}\"\n]\n", "a ".repeat(40));
+    let mut editor = file_editor(
+        Mode::Normal,
+        &format!("#[|{}]#{}", &long[..1], &long[1..]),
+        "/p/a.json",
+    );
     let view = editor.focused();
     assert_eq!(editor.set_view_size(view, 20, 20), Ok(()));
     assert_eq!(editor.set_view_width(view, 201.0), Ok(()));
@@ -304,14 +316,14 @@ fn no_gap_inside_a_wrapped_line() {
 
 #[test]
 fn code_blocks_off_leave_no_gaps() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     editor.set_code_blocks(false);
     assert!(gaps(&editor, 10).iter().all(|&gap| gap == (0, 0, 0)));
 }
 
 #[test]
 fn unit_walks_count_the_gaps_but_the_first_rows() {
-    let editor = rust_editor();
+    let editor = json_editor();
     let layout = editor
         .view_rows(editor.focused())
         .unwrap_or_else(|err| panic!("{err}"));
@@ -339,7 +351,7 @@ fn unit_walks_count_the_gaps_but_the_first_rows() {
 
 #[test]
 fn the_cursor_stays_on_screen_with_the_gaps_above_it() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     let view = editor.focused();
     assert_eq!(editor.set_view_size(view, 5, 80), Ok(()));
     let text = editor.focused_document().text().clone();
@@ -359,7 +371,7 @@ fn the_cursor_stays_on_screen_with_the_gaps_above_it() {
 
 #[test]
 fn turning_code_blocks_off_keeps_the_cursor_on_screen() {
-    let mut editor = rust_editor();
+    let mut editor = json_editor();
     let view = editor.focused();
     assert_eq!(editor.set_view_size(view, 4, 80), Ok(()));
     let pos = editor.focused_document().text().line_to_char(7);
@@ -417,9 +429,8 @@ impl Rng {
     }
 }
 
-/// About `lines` lines of braces, `end` and colon blocks up to four
-/// deep, with blank lines and `} else {` among them, often back at the
-/// top.
+/// About `lines` lines of braces, brackets and colon blocks up to four
+/// deep, with blank lines and `}, {` among them, often back at the top.
 fn program(rng: &mut Rng, lines: usize) -> String {
     let mut out = String::new();
     let mut open: Vec<&str> = Vec::new();
@@ -427,19 +438,15 @@ fn program(rng: &mut Rng, lines: usize) -> String {
         let pad = "    ".repeat(open.len());
         let roll = rng.below(20);
         if roll < 4 && open.len() < 4 {
-            let (head, close) = [
-                ("fn f() {", "}"),
-                ("do", "end"),
-                ("block:", ""),
-                ("if a {", "}"),
-            ][rng.below(4)];
+            let (head, close) =
+                [("{", "}"), ("[", "]"), ("block:", ""), ("\"a\": {", "}")][rng.below(4)];
             let _ = writeln!(out, "{pad}{head}");
             open.push(close);
         } else if roll < 9 && !open.is_empty() {
             let close = open.pop().unwrap_or_default();
             let pad = "    ".repeat(open.len());
             if close == "}" && rng.below(3) == 0 {
-                let _ = writeln!(out, "{pad}}} else {{");
+                let _ = writeln!(out, "{pad}}}, {{");
                 open.push("}");
             } else if !close.is_empty() {
                 let _ = writeln!(out, "{pad}{close}");
@@ -447,7 +454,7 @@ fn program(rng: &mut Rng, lines: usize) -> String {
         } else if roll < 10 {
             out.push('\n');
         } else {
-            let _ = writeln!(out, "{pad}call(1, 2);");
+            let _ = writeln!(out, "{pad}\"c\": [1, 2],");
         }
     }
     while let Some(close) = open.pop() {
@@ -463,10 +470,10 @@ fn paste(rng: &mut Rng) -> String {
         .map(|_| {
             let pad = " ".repeat(rng.below(5) * 2);
             match rng.below(4) {
-                0 => format!("{pad}if b {{\n"),
-                1 => format!("{pad}}}\n"),
+                0 => format!("{pad}\"b\": [\n"),
+                1 => format!("{pad}]\n"),
                 2 => "\n".to_owned(),
-                _ => format!("{pad}call(3);\n"),
+                _ => format!("{pad}3,\n"),
             }
         })
         .collect()
@@ -643,7 +650,7 @@ fn edge_walk(path: &str, seed: u64) {
 #[test]
 fn kept_edges_match_fresh_ones_with_a_tree() {
     for seed in 1u64..=3 {
-        edge_walk("/p/a.rs", seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        edge_walk("/p/a.json", seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
     }
 }
 
@@ -658,7 +665,7 @@ fn kept_edges_match_fresh_ones_by_indentation() {
 fn a_reload_maps_the_edges_through_its_changes() {
     let mut rng = Rng(7);
     let text = program(&mut rng, 300);
-    for path in ["/p/a.rs", "/p/a.txt"] {
+    for path in ["/p/a.json", "/p/a.txt"] {
         let mut kept = walk_editor(&text, path);
         let mut fresh = walk_editor(&text, path);
         touch(&kept, 150, 0);

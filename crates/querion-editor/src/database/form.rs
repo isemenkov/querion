@@ -7,8 +7,8 @@ use querion_config::{
     TlsMode,
 };
 
-use crate::git_sync::Answer;
 use crate::picker::{self, CellStyle, Item, Target};
+use crate::question::Answer;
 
 /// A field of the connection form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,20 +78,6 @@ impl ConnectionField {
         ALL.into_iter()
             .find(|field| field.key() == key)
             .unwrap_or(Self::Name)
-    }
-
-    /// Whether `ret` steps its value rather than asking for one.
-    #[must_use]
-    pub const fn is_choice(self) -> bool {
-        matches!(
-            self,
-            Self::Engine
-                | Self::Tls
-                | Self::Password
-                | Self::DockerPassword
-                | Self::ReadOnly
-                | Self::Commit
-        )
     }
 }
 
@@ -490,12 +476,6 @@ impl Form {
             .as_ref()
             .map(|password| Answer::new(password.as_str().to_owned()));
         self.field = ConnectionField::Host;
-    }
-
-    /// Reaches the server through `ssh`, the target of a remote Querion's
-    /// project, whose `.env` names hosts as seen from there.
-    pub(crate) fn set_ssh(&mut self, ssh: &str) {
-        ssh.clone_into(&mut self.values.ssh);
     }
 
     /// Whether a value differs from what the form was opened with.

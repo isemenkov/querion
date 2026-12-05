@@ -79,8 +79,7 @@ pub(crate) const BUILTIN: [Command; 8] = [
     },
 ];
 
-/// The place of a console's errors among a document's diagnostics, apart
-/// from its servers'.
+/// The source of a console's errors among a document's diagnostics.
 pub(crate) const DATABASE_DIAGNOSTICS: usize = usize::MAX;
 const LOG_NAME: &str = "database messages";
 /// Lines the log keeps; the older half goes past it.
@@ -432,21 +431,10 @@ impl Editor {
     }
 
     /// `database_console` with the connection `name` picked: its console
-    /// file opened, or in a remote Querion a scratch bound to it.
+    /// file opened.
     pub(crate) fn open_console(&mut self, name: &str) {
-        let Some(connection) = self.database.connections.get(name).cloned() else {
+        if self.database.connections.get(name).is_none() {
             self.set_message(format!("databases.toml has no connection {name}"));
-            return;
-        };
-        if self.remote.is_some() {
-            let document = self.open_document(Rope::new(), None);
-            self.database
-                .console
-                .bindings
-                .insert(document, Binding::new(connection));
-            self.show_document(document).ok();
-            self.console_session(document);
-            self.load_completion(name);
             return;
         }
         let Some(dir) = self.database.console.consoles.clone() else {
@@ -839,7 +827,6 @@ impl Editor {
             message,
             source: Some("database".to_owned()),
             code: error.code.clone(),
-            docs: None,
             server: DATABASE_DIAGNOSTICS,
         };
         if let Some(binding) = self.database.console.bindings.get_mut(&document) {

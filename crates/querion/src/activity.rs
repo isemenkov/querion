@@ -1,6 +1,6 @@
 //! What the loader says about the binary's jobs. A job's `Guard` starts
 //! an activity and its drop ends it, so return, panic, a thread that does
-//! not start, a cancelled request and a dead server all end it alike.
+//! not start and a cancelled request all end it alike.
 
 use std::fmt;
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use querion_editor::{ActivityId, DocumentId, Editor, OperationStep, Origin, Request};
+use querion_editor::{ActivityId, DocumentId, Editor, Request};
 
 /// What happened to an activity, for the editor on the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,15 +16,12 @@ pub(crate) enum ActivityEvent {
     Started {
         id: ActivityId,
         label: String,
-        origin: Origin,
         at: Instant,
     },
     Progress {
         id: ActivityId,
         label: String,
     },
-    /// The new labels of several activities.
-    Progresses(Vec<(ActivityId, String)>),
     Ended(ActivityId),
 }
 
@@ -32,18 +29,8 @@ impl ActivityEvent {
     pub(crate) fn apply(self, editor: &mut Editor) {
         let activities = editor.activities_mut();
         match self {
-            Self::Started {
-                id,
-                label,
-                origin,
-                at,
-            } => activities.start_from(id, label, origin, at),
+            Self::Started { id, label, at } => activities.start(id, label, at),
             Self::Progress { id, label } => activities.progress(id, label),
-            Self::Progresses(labels) => {
-                for (id, label) in labels {
-                    activities.progress(id, label);
-                }
-            }
             Self::Ended(id) => activities.end(id),
         }
     }
@@ -79,15 +66,10 @@ impl Loader {
     }
 
     pub(crate) fn start(&self, label: impl Into<String>) -> Guard {
-        self.start_from(label, Origin::Querion)
-    }
-
-    pub(crate) fn start_from(&self, label: impl Into<String>, origin: Origin) -> Guard {
         let id = ActivityId(self.next.fetch_add(1, Ordering::Relaxed));
         self.send(ActivityEvent::Started {
             id,
             label: label.into(),
-            origin,
             at: Instant::now(),
         });
         Guard {
@@ -96,20 +78,10 @@ impl Loader {
         }
     }
 
-    /// New labels of several activities, in one event.
-    pub(crate) fn progresses<'a>(&self, labels: impl IntoIterator<Item = (&'a Guard, String)>) {
-        self.send(ActivityEvent::Progresses(
-            labels
-                .into_iter()
-                .map(|(guard, label)| (guard.id, label))
-                .collect(),
-        ));
-    }
-
     /// The activity of a request whose label the table gives; none for
     /// the others.
     pub(crate) fn of(&self, request: &Request) -> Option<Guard> {
-        match shown(request, None) {
+        match shown(request) {
             Shown::Label(label) => Some(self.start(label)),
             _ => None,
         }
@@ -121,18 +93,9 @@ impl Loader {
         &self,
         join: impl Fn(&[&str], usize) -> String + Send + Sync + 'static,
     ) -> Group {
-        self.group_from(join, Origin::Querion)
-    }
-
-    pub(crate) fn group_from(
-        &self,
-        join: impl Fn(&[&str], usize) -> String + Send + Sync + 'static,
-        origin: Origin,
-    ) -> Group {
         Group {
             shared: Arc::new(Shared {
                 loader: self.clone(),
-                origin,
                 join: Box::new(join),
                 state: Mutex::default(),
             }),
@@ -196,7 +159,6 @@ pub(crate) struct Group {
 
 struct Shared {
     loader: Loader,
-    origin: Origin,
     join: Join,
     state: Mutex<Parts>,
 }
@@ -212,8 +174,6 @@ struct Parts {
     /// The text of each part in order, `None` once it ended.
     texts: Vec<Option<String>>,
     guard: Option<Guard>,
-    /// Ended as a whole: later parts show nothing.
-    over: bool,
 }
 
 impl Parts {
@@ -230,14 +190,11 @@ impl Group {
         let mut state = shared.lock();
         let index = state.texts.len();
         state.texts.push(Some(text.into()));
-        if !state.over
-            && let Some(label) = state.label(&shared.join)
-        {
+        if let Some(label) = state.label(&shared.join) {
             if let Some(guard) = &state.guard {
                 guard.progress(label);
             } else {
-                let origin = shared.origin.clone();
-                state.guard = Some(shared.loader.start_from(label, origin));
+                state.guard = Some(shared.loader.start(label));
             }
         }
         drop(state);
@@ -245,13 +202,6 @@ impl Group {
             shared: Arc::clone(shared),
             index,
         }
-    }
-
-    /// Ends the activity, whatever parts still run.
-    pub(crate) fn end(&self) {
-        let mut state = self.shared.lock();
-        state.over = true;
-        state.guard = None;
     }
 }
 
@@ -286,27 +236,12 @@ impl Drop for Part {
     }
 }
 
-/// The text of the first part still running.
-pub(crate) fn first(running: &[&str], _: usize) -> String {
-    running.first().map_or_default(|&text| text.to_owned())
-}
-
-/// `starting` the servers still starting.
-pub(crate) fn starting(running: &[&str], _: usize) -> String {
-    format!("starting {}", running.join(", "))
-}
-
 /// The files of a restored session: how far their opening is, or the one
 /// file's own text.
-pub(crate) fn restored(
-    host: Option<String>,
-) -> impl Fn(&[&str], usize) -> String + Send + Sync + 'static {
-    move |running, total| {
-        let on = host.as_ref().map_or_default(|host| format!(" on {host}"));
-        match running {
-            [only] if total == 1 => (*only).to_owned(),
-            _ => format!("opening {}/{total} files{on}", total - running.len() + 1),
-        }
+pub(crate) fn restored(running: &[&str], total: usize) -> String {
+    match running {
+        [only] if total == 1 => (*only).to_owned(),
+        _ => format!("opening {}/{total} files", total - running.len() + 1),
     }
 }
 
@@ -317,8 +252,6 @@ pub(crate) enum Shown {
     Label(String),
     /// In the loader, `formatting` the document.
     Formatting(DocumentId),
-    /// In the loader, after the name of the server asked.
-    Asked(&'static str),
     /// In the loader, by the project it is for.
     Project,
     /// In the loader while the editor waits for it, over several jobs.
@@ -336,35 +269,26 @@ pub(crate) fn name(path: &Path) -> String {
         .into_owned()
 }
 
-/// `opening <name>`, with the `host` of a remote Querion.
-pub(crate) fn opening(path: &Path, host: Option<&str>) -> String {
-    let name = name(path);
-    match host {
-        Some(host) => format!("opening {name} on {host}"),
-        None => format!("opening {name}"),
-    }
+pub(crate) fn opening(path: &Path) -> String {
+    format!("opening {}", name(path))
 }
 
 fn connecting(name: &str) -> String {
     format!("connecting to {name}")
 }
 
-/// Where the work of every request shows, `host` being a remote Querion's.
+/// Where the work of every request shows.
 /// No wildcard: a new request needs a decision here. `Nothing` is work
 /// nobody waits for, that starts by itself while typing or that ends at
 /// once.
-#[allow(clippy::too_many_lines)]
-pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
+pub(crate) fn shown(request: &Request) -> Shown {
     let label = |label: &str| Shown::Label(label.to_owned());
     match request {
-        Request::Open { path, .. } | Request::Reread { path, .. } => {
-            Shown::Label(opening(path, host))
+        Request::Open { path, .. } | Request::DatabaseOpen { path, .. } => {
+            Shown::Label(opening(path))
         }
         Request::Save { path, .. } => Shown::Label(format!("saving {}", name(path))),
         Request::Recover { restore: true } => label("restoring documents"),
-        Request::SshConnect { target } => Shown::Label(format!("starting Querion on {target}")),
-        Request::SshReconnect => Shown::Label(connecting(host.unwrap_or_default())),
-        Request::DatabaseOpen { path, .. } => Shown::Label(opening(path, None)),
         Request::DatabaseConnect { connection, .. } => Shown::Label(connecting(&connection.name)),
         Request::DatabaseRun { .. } => label("running the statement"),
         Request::DatabaseExport { .. } => label("exporting rows"),
@@ -380,50 +304,14 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseExportPath { .. } => label("checking the export path"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
-        Request::Paste { .. }
-        | Request::ResolveFileOps { .. }
-        | Request::WillRenameFiles { .. }
-        | Request::FileOp { .. }
-        | Request::GitLogMore { .. } => Shown::Followed,
-        Request::GitSync { command, .. } => Shown::Label(format!("git {}", command.name())),
-        Request::GitCommitMessage { .. } | Request::GitRewordMessage { .. } => {
-            label("opening the commit message")
+        Request::Paste { .. } | Request::ResolveFileOps { .. } | Request::FileOp { .. } => {
+            Shown::Followed
         }
-        Request::GitCommit { .. } => label("committing"),
-        Request::GitReword(_) => label("rewording"),
-        Request::GitSwitchRefs { .. } => label("reading branches"),
-        Request::GitSwitch { to, .. } => Shown::Label(format!("switching to {}", to.label())),
-        Request::GitBranchCreate { name, .. } => Shown::Label(format!("creating {name}")),
-        Request::GitOperation { step, .. } => label(match step {
-            OperationStep::Continue => "continuing",
-            OperationStep::CheckAbort | OperationStep::Abort => "aborting",
-        }),
-        Request::GitStageFiles { unstage, .. } | Request::GitWriteIndex { unstage, .. } => {
-            label(if *unstage { "unstaging" } else { "staging" })
-        }
-        Request::GitLogLoad { .. } => label("loading the log"),
-        Request::GitLogRefs { .. } => label("reading refs"),
-        Request::GitLogShow { .. } => label("reading the commit"),
-        Request::GitCommitFiles { .. } => label("reading the commit's files"),
-        Request::GitCommitFile { file, .. } => {
-            Shown::Label(format!("reading {}", name(file.shown_path())))
-        }
-        Request::Hover { .. } => Shown::Asked("hover"),
-        Request::Goto { kind, .. } => Shown::Asked(kind.feature()),
-        Request::PrepareRename { .. } | Request::Rename { .. } => Shown::Asked("rename"),
-        Request::CodeActions { .. } => Shown::Asked("code actions"),
-        Request::ChooseAction { .. } => Shown::Asked("code action"),
         Request::ListFiles { .. }
-        | Request::Grep { .. }
-        | Request::GitStatus { .. }
-        | Request::DocumentSymbols { .. }
         | Request::SyntaxSymbols { .. }
-        | Request::WorkspaceSymbols { .. }
         | Request::ListDir { .. }
         | Request::Preview { .. }
-        | Request::PreviewDir { .. }
-        | Request::PreviewDiff { .. }
-        | Request::PreviewCommit { .. } => Shown::Rows,
+        | Request::PreviewDir { .. } => Shown::Rows,
         Request::Recover { restore: false }
         | Request::Quit { .. }
         | Request::NewWindow { .. }
@@ -452,29 +340,6 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::IndexWords { .. }
         | Request::ListPathDir { .. }
         | Request::Parse { .. }
-        | Request::ParseBase { .. }
-        | Request::LanguageServer { .. }
-        | Request::DidChange { .. }
-        | Request::DidSave { .. }
-        | Request::DidClose { .. }
-        | Request::GitRepo { .. }
-        | Request::GitForget { .. }
-        | Request::GitDiff { .. }
-        | Request::ProjectHead { .. }
-        | Request::ExplorerGitStatus { .. }
-        | Request::RemoteAnswer { .. }
-        | Request::GitSyncAnswer { .. }
-        | Request::GitSyncCancel { .. }
-        | Request::GitLogStop { .. }
-        | Request::GitCommitComments { .. }
-        | Request::RestartLanguageServer { .. }
-        | Request::Run { .. }
-        | Request::Completion { .. }
-        | Request::Resolve { .. }
-        | Request::SignatureHelp { .. }
-        | Request::DocumentColors { .. }
-        | Request::EditDone { .. }
-        | Request::CancelGrep { .. }
         | Request::RankPicker { .. }
         | Request::PreviewColors { .. } => Shown::Nothing,
     }
@@ -485,10 +350,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use querion_editor::{
-        FileOp, GotoKind, ObjectId, PickerId, Place, ProjectAt, ProjectOpen, RefKind, RefsFor,
-        Repo, Reword, RewordHead, StatusAt, SwitchRef, SyncCommand,
-    };
+    use querion_editor::{FileOp, PickerId, Place, ProjectAt, ProjectOpen};
 
     use super::*;
     use crate::workers::{Spawner, Workers};
@@ -519,13 +381,6 @@ pub(crate) mod tests {
                 .clone()
         }
 
-        /// The events to bring an editor's loader up to.
-        pub(crate) fn apply(&self, editor: &mut Editor) {
-            for event in self.events() {
-                event.apply(editor);
-            }
-        }
-
         /// The labels of the activities running, oldest first.
         pub(crate) fn running(&self) -> Vec<String> {
             fn progress(running: &mut [(ActivityId, String)], id: ActivityId, label: String) {
@@ -538,11 +393,6 @@ pub(crate) mod tests {
                 match event {
                     ActivityEvent::Started { id, label, .. } => running.push((id, label)),
                     ActivityEvent::Progress { id, label } => progress(&mut running, id, label),
-                    ActivityEvent::Progresses(labels) => {
-                        for (id, label) in labels {
-                            progress(&mut running, id, label);
-                        }
-                    }
                     ActivityEvent::Ended(id) => running.retain(|(other, _)| *other != id),
                 }
             }
@@ -556,25 +406,9 @@ pub(crate) mod tests {
                 .flat_map(|event| match event {
                     ActivityEvent::Started { label, .. }
                     | ActivityEvent::Progress { label, .. } => vec![label],
-                    ActivityEvent::Progresses(labels) => {
-                        labels.into_iter().map(|(_, label)| label).collect()
-                    }
                     ActivityEvent::Ended(_) => Vec::new(),
                 })
                 .collect()
-        }
-
-        /// How many events told new labels.
-        pub(crate) fn updates(&self) -> usize {
-            self.events()
-                .iter()
-                .filter(|event| {
-                    matches!(
-                        event,
-                        ActivityEvent::Progress { .. } | ActivityEvent::Progresses(_)
-                    )
-                })
-                .count()
         }
 
         pub(crate) fn started(&self) -> usize {
@@ -689,67 +523,35 @@ pub(crate) mod tests {
 
     #[test]
     fn a_group_is_one_activity_named_by_the_parts_still_running() {
+        let first = |running: &[&str], _| running.first().map_or_default(|&text| text.to_owned());
         let (loader, recorder) = Recorder::new();
         let group = loader.group(first);
-        let one = group.part("a: hover");
-        let two = group.part("b: hover");
-        assert_eq!(recorder.running(), ["a: hover"]);
+        let one = group.part("reading a");
+        let two = group.part("reading b");
+        assert_eq!(recorder.running(), ["reading a"]);
         drop(one);
-        assert_eq!(recorder.running(), ["b: hover"]);
+        assert_eq!(recorder.running(), ["reading b"]);
         drop(two);
         assert_eq!(recorder.running(), Vec::<String>::new());
         assert_eq!(recorder.started(), 1);
-
-        let group = loader.group(starting);
-        let one = group.part("a");
-        let two = group.part("b");
-        assert_eq!(recorder.running(), ["starting a, b"]);
-        drop((one, two));
-        assert_eq!(recorder.running(), Vec::<String>::new());
-
-        let group = loader.group(first);
-        let part = group.part("a: hover");
-        group.end();
-        assert_eq!(recorder.running(), Vec::<String>::new());
-        drop((part, group.part("late")));
-        assert_eq!(recorder.running(), Vec::<String>::new());
     }
 
     #[test]
     fn restored_files_count_up_and_one_is_named() {
         let (loader, recorder) = Recorder::new();
-        let group = loader.group(restored(Some("box".to_owned())));
-        let one = group.part(opening(Path::new("/w/a"), Some("box")));
-        assert_eq!(recorder.running(), ["opening a on box"]);
-        let two = group.part(opening(Path::new("/w/b"), Some("box")));
-        let three = group.part(opening(Path::new("/w/c"), Some("box")));
-        assert_eq!(recorder.running(), ["opening 1/3 files on box"]);
+        let group = loader.group(restored);
+        let one = group.part(opening(Path::new("/w/a")));
+        assert_eq!(recorder.running(), ["opening a"]);
+        let two = group.part(opening(Path::new("/w/b")));
+        let three = group.part(opening(Path::new("/w/c")));
+        assert_eq!(recorder.running(), ["opening 1/3 files"]);
         drop(two);
-        assert_eq!(recorder.running(), ["opening 2/3 files on box"]);
+        assert_eq!(recorder.running(), ["opening 2/3 files"]);
         drop((one, three));
         assert_eq!(recorder.running(), Vec::<String>::new());
-        let again = group.part(opening(Path::new("/w/d"), Some("box")));
-        assert_eq!(recorder.running(), ["opening d on box"], "a new batch");
+        let again = group.part(opening(Path::new("/w/d")));
+        assert_eq!(recorder.running(), ["opening d"], "a new batch");
         drop(again);
-    }
-
-    fn at() -> StatusAt {
-        StatusAt {
-            path: None,
-            dir: PathBuf::from("/w"),
-        }
-    }
-
-    fn commit() -> ObjectId {
-        ObjectId::parse(&"1".repeat(40)).unwrap_or_else(|| panic!("no id"))
-    }
-
-    fn repo() -> Repo {
-        Repo {
-            root: PathBuf::from("/w"),
-            git_dir: PathBuf::from("/w/.git"),
-            common_dir: PathBuf::from("/w/.git"),
-        }
     }
 
     fn open(place: Place) -> Request {
@@ -776,207 +578,42 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn files_are_named_with_the_host_of_a_remote_querion() {
-        let label = |request: &Request, host| match shown(request, host) {
+    fn files_and_restores_are_named() {
+        let label = |request: &Request| match shown(request) {
             Shown::Label(label) => label,
             other => panic!("{other:?}"),
         };
-        assert_eq!(label(&open(Place::Focused), None), "opening main.rs");
+        assert_eq!(label(&open(Place::Focused)), "opening main.rs");
+        assert_eq!(label(&open(Place::Tab)), "opening main.rs");
         assert_eq!(
-            label(&open(Place::Hidden), Some("box")),
-            "opening main.rs on box"
-        );
-        let reread = Request::Reread {
-            document: document(),
-            version: 1,
-            path: PathBuf::from("/w/a.bin"),
-            hex: true,
-        };
-        assert_eq!(label(&reread, None), "opening a.bin");
-        assert_eq!(
-            label(&Request::Recover { restore: true }, None),
+            label(&Request::Recover { restore: true }),
             "restoring documents"
         );
-        assert_eq!(
-            label(
-                &Request::SshConnect {
-                    target: "ssh://box/x".to_owned()
-                },
-                None
-            ),
-            "starting Querion on ssh://box/x"
-        );
-        assert_eq!(
-            label(&Request::SshReconnect, Some("box")),
-            "connecting to box"
-        );
     }
 
     #[test]
-    fn git_work_is_named() {
-        let sync = Request::GitSync {
-            job: 1,
-            command: SyncCommand::Pull,
-            at: at(),
-            remote: None,
-            modified: Vec::new(),
-        };
-        let switch = Request::GitSwitch {
-            root: PathBuf::from("/w"),
-            to: SwitchRef::Ref {
-                kind: RefKind::Local,
-                name: "dev".to_owned(),
-            },
-            modified: Vec::new(),
-        };
-        let operation = |step| Request::GitOperation {
-            step,
-            at: at(),
-            modified: Vec::new(),
-        };
-        let stage = |unstage| Request::GitStageFiles {
-            repo: repo(),
-            head: true,
-            unstage,
-            files: Vec::new(),
-            resolve: None,
-        };
-        let cases = [
-            (sync, "git pull"),
-            (switch, "switching to dev"),
-            (
-                Request::GitBranchCreate {
-                    at: at(),
-                    name: "dev".to_owned(),
-                },
-                "creating dev",
-            ),
-            (
-                Request::GitSwitchRefs {
-                    seq: 1,
-                    at: at(),
-                    modified: Vec::new(),
-                },
-                "reading branches",
-            ),
-            (
-                Request::GitCommitMessage {
-                    seq: 1,
-                    at: at(),
-                    amend: false,
-                    open: Vec::new(),
-                },
-                "opening the commit message",
-            ),
-            (
-                Request::GitCommit {
-                    repo: repo(),
-                    file: PathBuf::new(),
-                    comment: "#".to_owned(),
-                    amend: false,
-                },
-                "committing",
-            ),
-            (operation(OperationStep::Continue), "continuing"),
-            (operation(OperationStep::Abort), "aborting"),
-            (stage(false), "staging"),
-            (stage(true), "unstaging"),
-            (
-                Request::GitLogRefs {
-                    load: 1,
-                    repo: repo(),
-                    purpose: RefsFor::Refresh,
-                },
-                "reading refs",
-            ),
-        ];
-        for (request, label) in cases {
-            assert_eq!(shown(&request, None), Shown::Label(label.to_owned()));
-        }
-    }
-
-    #[test]
-    fn rewording_is_named() {
-        let cases = [
-            (
-                Request::GitRewordMessage {
-                    seq: 1,
-                    repo: repo(),
-                    id: commit(),
-                    confirmed: false,
-                },
-                "opening the commit message",
-            ),
-            (
-                Request::GitReword(Box::new(Reword {
-                    repo: repo(),
-                    id: commit(),
-                    file: PathBuf::new(),
-                    comment: "#".to_owned(),
-                    head: RewordHead {
-                        id: commit(),
-                        branch: None,
-                    },
-                })),
-                "rewording",
-            ),
-        ];
-        for (request, label) in cases {
-            assert_eq!(shown(&request, None), Shown::Label(label.to_owned()));
-        }
-    }
-
-    #[test]
-    fn server_requests_listings_and_followed_work_show_elsewhere() {
-        let doc = document();
-        let position = querion_core::position::LineCol { line: 0, col: 0 };
-        let goto = Request::Goto {
-            document: doc,
-            version: 1,
-            seq: 1,
-            kind: GotoKind::TypeDefinition,
-            position,
-        };
-        assert_eq!(shown(&goto, None), Shown::Asked("type definition"));
-        let rename = Request::Rename {
-            document: doc,
-            version: 1,
-            seq: 1,
-            position,
-            new_name: String::new(),
-        };
-        assert_eq!(shown(&rename, None), Shown::Asked("rename"));
+    fn projects_listings_and_followed_work_show_elsewhere() {
         let project = Request::OpenProject {
             project: ProjectAt::local(PathBuf::from("/w")),
             how: ProjectOpen::Switch,
         };
-        assert_eq!(shown(&project, None), Shown::Project);
+        assert_eq!(shown(&project), Shown::Project);
         for request in [
             Request::ResolveFileOps {
                 op: 1,
                 ops: Vec::<FileOp>::new(),
             },
-            Request::WillRenameFiles {
-                op: 1,
-                files: Vec::new(),
-            },
             Request::FileOp {
                 op: 1,
                 ops: Vec::new(),
             },
-            Request::GitLogMore { load: 1 },
         ] {
-            assert_eq!(shown(&request, None), Shown::Followed, "{request:?}");
+            assert_eq!(shown(&request), Shown::Followed, "{request:?}");
         }
         for request in [
             Request::ListFiles {
                 picker: picker(),
                 root: PathBuf::new(),
-            },
-            Request::GitStatus {
-                seq: 1,
-                at: at(),
-                glob: None,
             },
             Request::ListDir {
                 explorer: picker(),
@@ -985,7 +622,7 @@ pub(crate) mod tests {
                 hidden: false,
             },
         ] {
-            assert_eq!(shown(&request, None), Shown::Rows, "{request:?}");
+            assert_eq!(shown(&request), Shown::Rows, "{request:?}");
         }
     }
 
@@ -1007,21 +644,9 @@ pub(crate) mod tests {
                 version: 1,
                 text: querion_core::Rope::new(),
             },
-            Request::DidSave { document: doc },
-            Request::GitForget { document: doc },
-            Request::ProjectHead {
-                seq: 1,
-                root: PathBuf::new(),
-            },
-            Request::ExplorerGitStatus {
-                explorer: picker(),
-                generation: 1,
-                dir: PathBuf::new(),
-            },
-            Request::GitSyncCancel { jobs: Vec::new() },
-            Request::CancelGrep { picker: picker() },
+            Request::OpenLog,
         ] {
-            assert_eq!(shown(&request, None), Shown::Nothing, "{request:?}");
+            assert_eq!(shown(&request), Shown::Nothing, "{request:?}");
         }
     }
 }

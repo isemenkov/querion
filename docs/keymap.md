@@ -7,26 +7,23 @@ the explorer, popups and prompts and cannot be changed.
 
 Keys are written in [key notation](architecture/config.md#key-notation):
 `C-` is Ctrl, `A-` Alt, `S-` Shift on a named key, and keys separated
-by spaces are pressed one after another (`space g c`).
+by spaces are pressed one after another (`space q r`).
 
 ## Design rules
 
 1. **One job per prefix.** `space` opens pickers and runs
-   project-wide actions, `space g` is git, `space q` is databases
+   project-wide actions, `space q` is databases
    (query), `space t` toggles what views show, `g` goes to, `]` / `[`
    go to the next / previous thing, `m` selects by structure, `C-w`
    works on views and docks.
 2. **A bracket letter names a kind** and matches its picker where one
-   exists: `d` diagnostics (`space d`), `g` changes (`space g g`), `l`
-   locations (`space l`), `b` tabs (`space b`), `x` conflicts, `p`
-   paragraphs. Upper case goes to the first or last one.
-3. **Shift is the stronger or reverse form** of the same letter: `c`
-   commit / `C` amend, `p` pull / `P` push, `b` switch / `B` create.
+   exists: `d` diagnostics (`space d`), `l` locations (`space l`), `b`
+   tabs (`space b`), `p` paragraphs.
+3. **Shift is the stronger or reverse form** of the same letter: `w`
+   word / `W` long word, `n` next match / `N` previous.
 4. **Every built-in command has a key**, `insert_register` aside (it
    runs from `C-r` in insert mode) and experimental `exp_` commands,
-   which no default key binds. Repository writes sit behind the
-   three-key `space g` prefix, so no single key writes; `git_abort`
-   still asks first.
+   which no default key binds.
 5. **Lists move the same way.** Every list takes `up` / `down`,
    `C-p` / `C-n`, and lists without a text input also `k` / `j`;
    `esc` leaves, `ret` acts.
@@ -86,11 +83,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `g b` | `goto_window_bottom` | Go to the bottom line on screen, or count lines above it |
 | `g n` | `buffer_next` | Show the next tab's document, or count tabs on |
 | `g p` | `buffer_previous` | Show the previous tab's document, or count tabs back |
-| `g d` | `goto_definition` | Go to the definition of the symbol under the cursor; several open a picker |
-| `g D` | `goto_declaration` | Go to the declaration of the symbol under the cursor |
-| `g y` | `goto_type_definition` | Go to the definition of the type of the symbol under the cursor |
-| `g i` | `goto_implementation` | Go to the implementations of the symbol under the cursor |
-| `g r` | `goto_references` | Pick from the references to the symbol under the cursor |
 | `g w` | `goto_label` | Jump to a place on screen: type its first two characters, then its label |
 
 ### Next and previous (`]` / `[`)
@@ -101,12 +93,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `[ p` | `goto_prev_paragraph` | Select back to the start of the paragraph |
 | `] d` | `goto_next_diagnostic` | Select the next diagnostic, wrapping at the end |
 | `[ d` | `goto_prev_diagnostic` | Select the previous diagnostic, wrapping at the start |
-| `] g` | `goto_next_change` | Move each cursor to the start of the next changed hunk |
-| `[ g` | `goto_prev_change` | Move each cursor to the start of the previous changed hunk |
-| `] G` | `goto_last_change` | Move the cursor to the start of the last changed hunk |
-| `[ G` | `goto_first_change` | Move the cursor to the start of the first changed hunk |
-| `] x` | `git_conflict_next` | Move each cursor to the start of the next merge conflict |
-| `[ x` | `git_conflict_prev` | Move each cursor to the start of the previous merge conflict |
 | `] l` | `next_location` | Go to the next kept location, wrapping |
 | `[ l` | `prev_location` | Go to the previous kept location, wrapping |
 | `] b` | `buffer_next` | Show the next tab's document, or count tabs on |
@@ -123,7 +109,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `m s` | `surround_add` | Wrap each selection in the pair of the character typed next |
 | `m d` | `surround_delete` | Delete the pair of the character typed next around each selection |
 | `m r` | `surround_replace` | Replace the pair of the character typed first with the pair of the one typed second |
-| `m g` | `git_select_hunk` | Select the lines of the changed hunks each selection touches |
 | `A-o`, `A-up` | `expand_selection` | Grow each selection to the syntax node around it |
 | `A-i`, `A-down` | `shrink_selection` | Shrink each selection back to where expanding started |
 
@@ -163,7 +148,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `p` | `paste_after` | Paste the register after each selection |
 | `P` | `paste_before` | Paste the register before each selection |
 | `R` | `replace_with_yanked` | Replace each selection with the register |
-| `=` | `format_selections` | Format each selected range through the language server |
 | `A-k` | `move_text_up` | Move the lines of each selection up, reindented; a run of moves undoes at once |
 | `A-j` | `move_text_down` | Move the lines of each selection down, reindented |
 | `A-h` | `move_text_left` | Move a selection left inside its line; for a cursor or selected lines, dedent them |
@@ -201,27 +185,19 @@ Not in `keymap.toml`; no binding may start with them.
 | `space f` | `file_picker` | Pick a file under the project root to open |
 | `space b` | `buffer_picker` | Pick an open document to show |
 | `space o` | `project_picker` | Open a recent project in a new Querion |
-| `space O` | `ssh_connect` | Start a Querion whose files are on an ssh host |
-| `space R` | `ssh_reconnect` | Connect this Querion to its ssh host again |
 | `space ?` | `command_palette` | Open the command palette |
 | `space j` | `jump_picker` | Pick a place from the jump list |
 | `space J` | `save_selection` | Add the selection to the jump list |
 | `space '` | `marks_picker` | Pick a mark |
 | `space .` | `picker_resume` | Open the last closed picker again with its query, selection and marks |
-| `space /` | `global_search` | Search the text of the files under the project root |
 | `space s` | `symbol_picker` | Pick from the focused file's symbols, shown as its outline |
-| `space S` | `workspace_symbol_picker` | Search the symbols of the workspace through the language server |
 | `space e` | `file_explorer` | Browse the project in the file explorer, where it was left last |
 | `space E` | `file_explorer_in_current_buffer_directory` | Browse the focused document's directory in the file explorer |
 | `space d` | `problems_panel` | Show the problems of the open files |
 | `space D` | `copy_diagnostic` | Copy the diagnostic under the cursor |
 | `space l` | `locations_panel` | Show the kept locations |
-| `space L` | `lsp_messages` | List the language servers, their states and their messages |
-| `space k` | `hover` | Show the diagnostics and the language server's documentation under the cursor |
-| `space K` | `open_diagnostic_docs` | Open the documentation link of the diagnostic under the cursor |
-| `space r` | `rename_symbol` | Rename the symbol under the cursor in every file |
-| `space a` | `code_action` | Pick from the language server's code actions at the selection |
-| `space =` | `format` | Format the whole document with its formatter or language server |
+| `space k` | `hover` | Show the diagnostics under the cursor |
+| `space =` | `format` | Format the whole document with its language's formatter |
 | `space y` | `yank_to_clipboard` | Copy each selection to the system clipboard |
 | `space Y` | `copy_location` | Copy where each selection is as `path:line` or `path:start-end` |
 | `space p` | `paste_clipboard_after` | Paste the system clipboard after each selection |
@@ -244,7 +220,6 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 | `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
 | `space t c` | `toggle_color_preview` | Show swatches before the colors written in files, or stop showing them |
-| `space t h` | `hex_toggle` | Read the file again as its hex dump, or from the dump back as text |
 
 ### Databases (`space q`)
 
@@ -275,32 +250,6 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q d` | `database_disconnect` | Close the database of the focused console or result, else the one opened last |
 | `space q k` | `database_forget_password` | Pick a database password in the keyring to delete |
 | `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
-
-### Git (`space g`)
-
-| Keys | Command | What it does |
-|---|---|---|
-| `space g g` | `git_status` | List the changed files to open, stage and unstage them |
-| `space g l` | `git_log` | Show the git log of the focused document's repository |
-| `space g s` | `git_stage_hunk` | Stage the changed hunks the selections touch |
-| `space g u` | `git_unstage_hunk` | Unstage the changed hunks the selections touch |
-| `space g r` | `git_revert_hunk` | Revert the changed hunks the selections touch (undoable) |
-| `space g d` | `git_diff_toggle` | Show or hide the file's changes in the view |
-| `space g c` | `git_commit` | Open a commit message for the staged changes; saving it commits |
-| `space g C` | `git_commit_amend` | Open the last commit's message to amend it; saving it amends |
-| `space g f` | `git_fetch` | Fetch the branch's remote, or every remote without one |
-| `space g p` | `git_pull` | Pull the branch's upstream, fast-forward only |
-| `space g P` | `git_push` | Push the branch to its upstream; without one, pick a remote |
-| `space g x` | `git_cancel` | Stop the running push, pull or fetch |
-| `space g b` | `git_switch` | Switch to a branch, a remote branch or a tag |
-| `space g B` | `git_branch_create` | Create a branch at HEAD and switch to it |
-| `space g o` | `git_conflict_ours` | Resolve the conflicts the selections touch with our side |
-| `space g t` | `git_conflict_theirs` | Resolve the conflicts the selections touch with their side |
-| `space g O` | `git_conflict_both` | Resolve with our side, then theirs |
-| `space g T` | `git_conflict_both_reverse` | Resolve with their side, then ours |
-| `space g m` | `git_conflict_base` | Resolve the conflicts the selections touch with the merge base |
-| `space g ret` | `git_continue` | Continue the merge, rebase, cherry-pick or revert |
-| `space g A` | `git_abort` | Abort the merge, rebase, cherry-pick or revert, after asking |
 
 ### Views, windows and docks (`C-w`)
 
@@ -349,8 +298,7 @@ Keys without a binding, `C-` or `A-` type their text.
 | `end` | `goto_line_end` | Move each cursor to the end of its line |
 | `pagedown` | `page_down` | Scroll a page down, the cursors moving with the text |
 | `pageup` | `page_up` | Scroll a page up, the cursors moving with the text |
-| `C-space`, `C-x` | `completion` | Show completions at the cursor: a directory's entries after a path, the language server's, then words from open documents |
-| `C-k` | `signature_help` | Show the signature of the call around the cursor |
+| `C-space`, `C-x` | `completion` | Show completions at the cursor: a directory's entries after a path, the database's names, then words from open documents |
 | `C-s` | `write` | Save the document to its file |
 
 ## Panels (`[panel]`)
@@ -380,29 +328,6 @@ The panel filter line edits as the `:` line does and takes `down` /
 `C-n`, `up` / `C-p` to move; `ret` keeps the filter, `esc` and `C-c`
 clear it.
 
-## Git log (`[git-log]`)
-
-Looked up first while the focused view shows the git log, in normal
-and select mode; keys it leaves free are the mode's own, so motions,
-search and `space` keys work in the log. A `[git-log]` key hides a
-longer mode key starting with it there (`p` hides a `p x` of yours).
-The command palette shows these keys after the others, marked
-`(git log)`.
-
-| Keys | Command | What it does |
-|---|---|---|
-| `ret` | `git_log_details` | Show the details of the commit under the cursor |
-| `y` | `git_log_copy_hash` | Copy the full hash of the commit under each cursor |
-| `r` | `git_log_refresh` | Load the log again if a branch, tag or HEAD moved |
-| `p` | `git_log_branches` | Pick a branch or tag and go to its commit |
-| `P` | `git_log_filter` | Pick a branch or tag and show only its history |
-| `o` | `git_log_order` | Switch between topological and date order |
-| `c` | `git_log_switch` | Switch to the branch or tag on the commit, or detach `HEAD` there |
-| `d` | `git_log_files` | Pick a file the commit changed and open it as it was in that commit |
-| `R` | `git_log_reword` | Change the message of a commit of the current branch |
-
-`esc` stops a jump that is still loading the commit it goes to.
-
 ## Schema tree (`[database-tree]`)
 
 Looked up before the `[panel]` keys while the Database panel is focused;
@@ -426,7 +351,9 @@ on the selected row's connection.
 ## Result grid (`[database-grid]`)
 
 Looked up first while the focused view shows a result grid, in normal
-and select mode, as `[git-log]` is in the log. The grid is read-only, so
+and select mode; keys it leaves free are the mode's own. A
+`[database-grid]` key hides a longer mode key starting with it there.
+The grid is read-only, so
 the mode keys it hides only edit text there, but for `x`, `y` and `K`,
 whose grid forms mean the same, and `tab` (`jump_forward` is still
 `C-i`); `space y` still copies the text as shown. The command palette
@@ -558,14 +485,7 @@ marked *many* applies to all of them):
 | Commands (`space ?`) | `ret` run |
 | Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
 | Projects (`space o`) | `ret` switch this Querion to it, `C-o` open in a new window, `A-d` forget |
-| Locations, references | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-J` / `A-K` first row of the next / previous file |
-| Code actions (`space a`) | `ret` apply |
-| Symbols (`space s`, `space S`) | `ret` go to, `C-v` / `C-s` split; outline: `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
-| Project search (`space /`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-r` regex, `A-c` case, `A-w` whole word, `A-f` freeze / search again; `A-J` / `A-K` first match of the next / previous file |
-| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many; a folder row takes its files); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all; `A-j` / `A-k` next / previous group; `A-J` / `A-K` next / previous file |
-| Commit files (log `d`) | `ret` open (a folder: fold); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all; `A-J` / `A-K` next / previous file |
-| Branches (`space g b`, log `p`, `P`) | `ret` switch / go to / show |
-| Remotes (`space g P` without upstream) | `ret` push |
+| Outline (`space s`) | `ret` go to, `C-v` / `C-s` split; `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-o` every connection or the project's again, `A-b` bind / unbind, `A-n` add, `A-e` edit, `A-d` remove |
 | Bind (`space q b`) | `ret` bind to this project or unbind |
 | Export formats (`space q e`) | `ret` export in that format |
@@ -616,15 +536,13 @@ marked *many* applies to all of them):
 | `down` / `C-n`, `up` / `C-p` | Completion menu: next / previous item |
 | `tab` | Completion menu: insert the item |
 | `ret` | Completion menu: insert the item once one was chosen, else a line break |
-| `tab` / `S-tab` | Snippet (experiment `snippets`, no menu open): next / previous tabstop; from the last, to the snippet's end. Its commands `exp_snippets_next`, `exp_snippets_prev`, `exp_snippets_end` take no default key |
-| `A-n` / `A-p` | Signature help: next / previous signature |
-| `esc` | Close the completion menu or signature help |
+| `esc` | Close the completion menu |
 
 ### The `:` line and other prompts
 
 | Keys | What it does |
 |---|---|
-| `ret` | Run the line, search, rename or answer |
+| `ret` | Run the line, search or answer |
 | `esc`, `C-c` | Close without running |
 | `backspace` / `del` | Delete before / after the cursor; `backspace` on an empty line closes |
 | `left` `right`, `home` / `C-a`, `end` / `C-e` | Move the cursor |
@@ -641,8 +559,7 @@ marked *many* applies to all of them):
 | Quit with unsaved files | `y` save and quit, `n` quit without saving, `esc` / `C-c` stay |
 | Restore unsaved documents from a crash | `y` restore, `n` discard, `esc` / `C-c` later (the files stay) |
 | A file operation (overwrite, move to trash) | `y` yes, any other key no |
-| Abort the merge, rebase, … | `y` abort, any other key keeps it |
-| Git asks (password, passphrase) | Type or paste (`C-v`, `C-r`) the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
+| ssh asks (password, passphrase, host key) | Type or paste (`C-v`, `C-r`) the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
 
 ### Mouse
 
@@ -682,8 +599,7 @@ argument.
 | `new-window` | | Open another window on this project |
 | `goto` *number* | `g` | Go to that line; past the end, the last line |
 | `replace` `/pattern/replacement/` | `s` | Replace each regex match inside each selection; any delimiter, `$1` and `${name}` for groups |
-| `grep` *text* | | Search the text of the files under the project root |
-| `format` | `fmt` | Format the document with its formatter or language server |
+| `format` | `fmt` | Format the document with its language's formatter |
 | `copy-location` | | Copy each selection as `path:line` or `path:start-end` |
 | `picker-resume` | | Open the last closed picker again |
 | `problems` / `locations` | | Show the problems / the kept locations |
@@ -691,9 +607,6 @@ argument.
 | `explorer-move` *path* | | Move or rename the file |
 | `explorer-copy` *path* | | Copy the file as saved on disk |
 | `explorer-delete` | | Move the file to the trash, after asking |
-| `git-add` *glob* | | Stage the changed files the glob matches from the repository root |
-| `git-unstage` *glob* | | Unstage the staged files the glob matches |
-| `lsp-restart` | | Start the file's language server again |
 | `config-reload` | | Read `config.toml`, the theme, `keymap.toml` and `languages.toml` again |
 | `theme` [*name*] | | Use a theme until the next reload; without a name show the one in use |
 | `recover` | | Look for unsaved documents a crash left and offer to restore them |
@@ -708,11 +621,11 @@ default for those keys, and `""` removes one:
 
 ```toml
 [normal]
-"space g g" = ""
-"space G" = "git_status"
+"space f" = ""
+"space F" = "file_picker"
 
-[git-log]
-i = "git_log_details"
+[database-grid]
+i = "database_show_cell"
 ```
 
 A key cannot both run a command and start a longer sequence in the

@@ -154,7 +154,6 @@ fn far_moves_push_once() {
             message: "bad".into(),
             source: None,
             code: None,
-            docs: None,
             server: 0,
         };
         e.set_diagnostics(doc, vec![item])

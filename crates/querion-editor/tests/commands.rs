@@ -15,7 +15,7 @@ use querion_editor::{
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 255] = [
+const NAMES: [&str; 199] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -43,12 +43,6 @@ const NAMES: [&str; 255] = [
     "paste_clipboard_after",
     "paste_clipboard_before",
     "insert_register",
-    "exp_snippets_next",
-    "exp_snippets_prev",
-    "exp_snippets_end",
-    "ssh_connect",
-    "ssh_reconnect",
-    "hex_toggle",
     "database_open",
     "database_connect",
     "database_bind",
@@ -127,19 +121,10 @@ const NAMES: [&str; 255] = [
     "goto_next_diagnostic",
     "goto_next_paragraph",
     "goto_prev_diagnostic",
-    "open_diagnostic_docs",
     "copy_diagnostic",
     "goto_prev_paragraph",
     "hover",
-    "goto_definition",
-    "goto_declaration",
-    "goto_type_definition",
-    "goto_implementation",
-    "goto_references",
-    "rename_symbol",
-    "code_action",
     "format",
-    "format_selections",
     "goto_file_start",
     "goto_line",
     "goto_last_line",
@@ -167,7 +152,6 @@ const NAMES: [&str; 255] = [
     "remove_selections",
     "expand_selection",
     "shrink_selection",
-    "signature_help",
     "select_node_label",
     "select_textobject_inner",
     "select_textobject_around",
@@ -177,46 +161,8 @@ const NAMES: [&str; 255] = [
     "file_picker",
     "buffer_picker",
     "picker_resume",
-    "global_search",
     "file_explorer_in_current_buffer_directory",
     "file_explorer",
-    "git_log",
-    "git_log_refresh",
-    "git_log_branches",
-    "git_log_filter",
-    "git_log_details",
-    "git_log_copy_hash",
-    "git_log_order",
-    "git_log_switch",
-    "git_log_files",
-    "git_log_reword",
-    "goto_next_change",
-    "goto_prev_change",
-    "goto_first_change",
-    "goto_last_change",
-    "git_select_hunk",
-    "git_revert_hunk",
-    "git_stage_hunk",
-    "git_unstage_hunk",
-    "git_diff_toggle",
-    "git_status",
-    "git_commit",
-    "git_commit_amend",
-    "git_push",
-    "git_pull",
-    "git_fetch",
-    "git_cancel",
-    "git_switch",
-    "git_branch_create",
-    "git_conflict_next",
-    "git_conflict_prev",
-    "git_conflict_ours",
-    "git_conflict_theirs",
-    "git_conflict_base",
-    "git_conflict_both",
-    "git_conflict_both_reverse",
-    "git_continue",
-    "git_abort",
     "project_picker",
     "dashboard",
     "buffer_next",
@@ -250,7 +196,6 @@ const NAMES: [&str; 255] = [
     "toggle_color_preview",
     "problems_panel",
     "locations_panel",
-    "lsp_messages",
     "next_location",
     "prev_location",
     "grow_dock",
@@ -270,14 +215,11 @@ const NAMES: [&str; 255] = [
     "panel_close",
     "panel_leave",
     "symbol_picker",
-    "workspace_symbol_picker",
 ];
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 108] = [
-    "ssh_connect",
-    "ssh_reconnect",
+const GLOBAL: [&str; 83] = [
     "database_open",
     "database_connect",
     "database_bind",
@@ -312,34 +254,12 @@ const GLOBAL: [&str; 108] = [
     "database_forget_password",
     "write",
     "command_mode",
-    "global_search",
     "file_picker",
     "buffer_picker",
     "project_picker",
     "picker_resume",
     "file_explorer_in_current_buffer_directory",
     "file_explorer",
-    "git_log",
-    "git_log_refresh",
-    "git_log_branches",
-    "git_log_filter",
-    "git_log_details",
-    "git_log_copy_hash",
-    "git_log_order",
-    "git_log_switch",
-    "git_log_files",
-    "git_log_reword",
-    "git_status",
-    "git_commit",
-    "git_commit_amend",
-    "git_push",
-    "git_pull",
-    "git_fetch",
-    "git_cancel",
-    "git_switch",
-    "git_branch_create",
-    "git_continue",
-    "git_abort",
     "dashboard",
     "buffer_next",
     "buffer_previous",
@@ -365,7 +285,6 @@ const GLOBAL: [&str; 108] = [
     "toggle_color_preview",
     "problems_panel",
     "locations_panel",
-    "lsp_messages",
     "next_location",
     "prev_location",
     "grow_dock",
@@ -386,7 +305,7 @@ const GLOBAL: [&str; 108] = [
     "panel_leave",
 ];
 
-const PICKERS: [&str; 14] = [
+const PICKERS: [&str; 13] = [
     "database_connect",
     "database_console",
     "database_attach",
@@ -394,7 +313,6 @@ const PICKERS: [&str; 14] = [
     "database_edit",
     "database_remove",
     "file_picker",
-    "global_search",
     "buffer_picker",
     "project_picker",
     "command_palette",
@@ -844,25 +762,24 @@ fn two_cursors_in_one_gap_each_break_the_line() {
     for (before, after) in plain {
         case(I, before, "insert_newline", after);
     }
-    let rust = [
+    let sql = [
         (
-            "fn f() {\n    a();#[|]# #(|)# b();\n}\n",
-            "fn f() {\n    a();\n    #[|]#\n    #(|)#b();\n}\n",
+            "create table t (\n    a int,#[|]# #(|)# b int\n);\n",
+            "create table t (\n    a int,\n    #[|]#\n    #(|)#b int\n);\n",
         ),
         (
-            "fn f() {\n    a();#[|]# #(|)# #(|)# b();\n}\n",
-            "fn f() {\n    a();\n    #[|]#\n    #(|)#\n    #(|)#b();\n}\n",
-        ),
-        (
-            "fn f() {#[|]# #(|)#}\n",
-            "fn f() {\n    #[|]#\n    #(|)#\n}\n",
+            "create table t (\n    a int,#[|]# #(|)# #(|)# b int\n);\n",
+            "create table t (\n    a int,\n    #[|]#\n    #(|)#\n    #(|)#b int\n);\n",
         ),
     ];
-    for (before, after) in rust {
-        let mut editor = file_editor(I, before, "/a/main.rs");
+    for (before, after) in sql {
+        let mut editor = file_editor(I, before, "/a/main.sql");
         run(&mut editor, "insert_newline", 1, Instant::now());
         assert_eq!(state(&editor), after, "insert_newline on {before:?}");
     }
+    let mut editor = file_editor(I, "[#[|]# #(|)#]\n", "/a/data.json");
+    run(&mut editor, "insert_newline", 1, Instant::now());
+    assert_eq!(state(&editor), "[\n    #[|]#\n    #(|)#\n]\n");
 }
 
 #[test]

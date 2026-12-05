@@ -20,8 +20,8 @@ use std::thread::{self, JoinHandle};
 use log::debug;
 
 use super::docker::Runner;
-use crate::git::kill;
-use crate::lsp::Groups;
+use crate::groups::Groups;
+use crate::groups::kill;
 
 /// What runs inside the container.
 pub(crate) const SCRIPT: &str = include_str!("relay.sh");

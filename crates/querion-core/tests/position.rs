@@ -4,21 +4,13 @@ mod common;
 use common::{char_byte_offsets, line_starts, text};
 use proptest::prelude::*;
 use querion_core::position::{
-    Encoding, LineCol, PositionError, byte_to_char, char_to_byte, char_to_line_col,
-    encoded_to_line_col, line_col_to_char, line_col_to_encoded, line_content_len,
+    LineCol, PositionError, byte_to_char, char_to_byte, char_to_line_col, line_col_to_char,
+    line_content_len,
 };
 
 fn model_line_col(starts: &[usize], char_idx: usize) -> LineCol {
     let line = starts.partition_point(|&start| start <= char_idx) - 1;
     LineCol::new(line, char_idx - starts[line])
-}
-
-fn units(text: &str, encoding: Encoding) -> usize {
-    match encoding {
-        Encoding::Utf8 => text.len(),
-        Encoding::Utf16 => text.encode_utf16().count(),
-        Encoding::Utf32 => text.chars().count(),
-    }
 }
 
 proptest! {
@@ -80,29 +72,6 @@ proptest! {
             byte_to_char(slice, model.len() + 1),
             Err(PositionError::ByteOutOfBounds { index: model.len() + 1, len: model.len() })
         );
-    }
-
-    #[test]
-    fn encoded_columns_round_trip((model, rope) in text()) {
-        let slice = rope.slice(..);
-        let starts = line_starts(&model);
-        let chars: Vec<char> = model.chars().collect();
-        for encoding in [Encoding::Utf8, Encoding::Utf16, Encoding::Utf32] {
-            for idx in 0..=chars.len() {
-                let pos = model_line_col(&starts, idx);
-                let prefix: String = chars[starts[pos.line]..idx].iter().collect();
-                let col = units(&prefix, encoding);
-                prop_assert_eq!(line_col_to_encoded(slice, pos, encoding), Ok(col));
-                prop_assert_eq!(encoded_to_line_col(slice, pos.line, col, encoding), Ok(pos));
-                let width = chars.get(idx).map_or(0, |ch| units(&ch.to_string(), encoding));
-                for inner in 1..width {
-                    prop_assert_eq!(
-                        encoded_to_line_col(slice, pos.line, col + inner, encoding),
-                        Err(PositionError::NotCharBoundary { offset: col + inner })
-                    );
-                }
-            }
-        }
     }
 
     #[test]

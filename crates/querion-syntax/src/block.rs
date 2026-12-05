@@ -126,7 +126,6 @@ mod tests {
     #[test]
     fn the_walk_finds_what_the_blocks_query_matches() {
         let samples = [
-            (Grammar::Rust, include_str!("parse.rs")),
             (
                 Grammar::Json,
                 "{\n  \"a\": [\n    1,\n    {\"b\": [\n      2\n    ]}\n  ]\n}\n",
@@ -155,47 +154,30 @@ mod tests {
     }
 
     #[test]
-    fn nested_rust_blocks_nest() {
-        let source = "fn f(x: u8) {\n    if x > 1 {\n        match x {\n            2 => {}\n            _ => {}\n        }\n    }\n}\n";
-        assert_eq!(all(Grammar::Rust, source), [(0, 7), (1, 6), (2, 5)]);
+    fn nested_sql_blocks_nest() {
+        let source = "select (\n  select (\n    1\n  )\n);\n";
+        assert_eq!(all(Grammar::Sql, source), [(0, 4), (1, 3)]);
     }
 
     #[test]
     fn single_line_blocks_are_left_out() {
-        assert_eq!(all(Grammar::Rust, "fn f() { g(1, 2); }\nfn h() {}\n"), []);
-        assert_eq!(all(Grammar::Rust, ""), []);
+        assert_eq!(all(Grammar::Sql, "select (1);\nselect f(1, 2);\n"), []);
+        assert_eq!(all(Grammar::Sql, ""), []);
     }
 
     #[test]
-    fn a_closure_in_a_call_gives_two_ranges_on_the_same_lines() {
-        let source = "fn f() {\n    g(|x| {\n        x\n    });\n}\n";
-        assert_eq!(all(Grammar::Rust, source), [(0, 4), (1, 3), (1, 3)]);
-    }
-
-    #[test]
-    fn else_gives_two_siblings_meeting_on_one_line() {
-        let source = "fn f() {\n    if a {\n        b();\n    } else {\n        c();\n    }\n}\n";
-        assert_eq!(all(Grammar::Rust, source), [(0, 6), (1, 3), (3, 5)]);
-    }
-
-    #[test]
-    fn a_range_inside_a_long_function_gives_the_function_too() {
-        let body = (0..200).fold(String::new(), |mut out, n| {
-            let _ = writeln!(out, "    let v{n} = {n};");
+    fn a_range_inside_a_long_table_gives_the_table_too() {
+        let columns = (0..200).fold(String::new(), |mut out, n| {
+            let _ = writeln!(out, "    c{n} int,");
             out
         });
-        let source = format!("mod m {{\nfn f() {{\n{body}    g(\n        1,\n    );\n}}\n}}\n");
+        let source =
+            format!("create table t (\n{columns}    c int check (\n        c > 1\n    )\n);\n");
         let text = Rope::from_str(&source);
         let from = text.line_to_byte(100);
-        let to = text.line_to_byte(205);
-        assert_eq!(
-            lines(Grammar::Rust, &source, from..to),
-            [(0, 206), (1, 205), (202, 204)]
-        );
-        assert_eq!(
-            lines(Grammar::Rust, &source, from..from + 1),
-            [(0, 206), (1, 205)]
-        );
+        let to = text.line_to_byte(204);
+        assert_eq!(lines(Grammar::Sql, &source, from..to), [(0, 204)]);
+        assert_eq!(lines(Grammar::Sql, &source, from..from + 1), [(0, 204)]);
     }
 
     #[test]
@@ -208,19 +190,5 @@ mod tests {
     fn toml_tables_run_from_their_header_to_their_last_key() {
         let source = "top = 1\n\n[a]\nx = 1\ny = [\n  1,\n]\nz = { w = 1 }\n\n[[b]]\nk = 2\n";
         assert_eq!(all(Grammar::Toml, source), [(2, 7), (4, 6), (9, 10)]);
-    }
-
-    #[test]
-    fn new_grammars_box_their_bodies() {
-        let python = "class A:\n    def f(self):\n        if x:\n            a()\n        else:\n            b()\n";
-        assert_eq!(all(Grammar::Python, python), [(0, 5), (1, 5), (2, 5)]);
-        let lua = "function f()\n  for i = 1, 2 do\n    a()\n  end\nend\n";
-        assert_eq!(all(Grammar::Lua, lua), [(0, 4), (1, 3)]);
-        let go = "type P struct {\n\tX int\n}\n\nfunc f() {\n\tg(\n\t\t1,\n\t)\n}\n";
-        assert_eq!(all(Grammar::Go, go), [(0, 2), (4, 8), (5, 7)]);
-        let tsx = "interface P {\n  a: number;\n}\nconst v = (\n  <div>\n    {a}\n  </div>\n);\n";
-        assert_eq!(all(Grammar::Tsx, tsx), [(0, 2), (4, 6)]);
-        let php = "<?php\nclass A {\n    function f() {\n        g();\n    }\n}\n";
-        assert_eq!(all(Grammar::Php, php), [(1, 5), (2, 4)]);
     }
 }

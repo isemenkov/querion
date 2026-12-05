@@ -1,6 +1,6 @@
 use querion_editor::completion::kind_tag;
 use querion_editor::symbols::kind_tag as symbol_tag;
-use querion_editor::{ChangeGroup, FileIcon, GitMark, Severity, TreeIcon};
+use querion_editor::{FileIcon, Severity, TreeIcon};
 
 /// A mark the UI draws: an icon from the bundled icon face, or with
 /// icons off the text mark Querion showed before icons.
@@ -16,11 +16,6 @@ pub enum Icon {
     Secret,
     /// Before each recent project on the dashboard.
     Project,
-    /// Before a recent project on an ssh host, on the dashboard and in
-    /// the project picker.
-    Remote,
-    /// Before the open project's branch on the dashboard.
-    Branch,
     /// An LSP `CompletionItemKind`.
     Kind(u32),
     /// An LSP `SymbolKind`.
@@ -31,16 +26,12 @@ pub enum Icon {
     },
     /// After a folded outline row's name.
     Folded,
-    /// An explorer entry's git state.
-    Git(GitMark),
     /// Before the window number in the minibuffer of linked windows.
     Windows,
     /// A file's type or a directory, before its name.
     File(FileIcon),
     /// Between two parts of the breadcrumbs.
     Crumb,
-    /// Before a git status group's name on its header row.
-    Group(ChangeGroup),
     /// Before the name of a key column of a result grid.
     Key,
     /// Before a row of the schema tree.
@@ -72,10 +63,9 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project, a remote project, a
-    /// branch, a window number or a git status group, a git state's
-    /// letter, nothing before a schema tree row, `▸` for a directory, nothing for a file and `›` between
-    /// breadcrumbs.
+    /// two-letter tag, nothing before a project, a window number or a
+    /// schema tree row, `▸` for a directory, nothing for a file and `›`
+    /// between breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -83,18 +73,12 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project
-            | Self::Remote
-            | Self::Branch
-            | Self::Windows
-            | Self::Group(_)
-            | Self::Tree(_) => "",
+            Self::Project | Self::Windows | Self::Tree(_) => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
             Self::Fold { open: false } => "▸",
             Self::Folded => "…",
-            Self::Git(mark) => mark.letter(),
             Self::File(icon) => icon.text(),
             Self::Crumb => "›",
             Self::Key => "*",
@@ -120,12 +104,8 @@ impl Icon {
             Self::Fold { open: true } => "\u{eab4}",
             Self::Fold { open: false } | Self::Crumb => "\u{eab6}",
             Self::Folded => "\u{ea7c}",
-            Self::Git(mark) => git_glyph(mark),
             Self::Windows => "\u{eb23}",
-            Self::Remote => "\u{eb3a}",
-            Self::Branch => "\u{ec6f}",
             Self::File(icon) => file_glyph(icon),
-            Self::Group(group) => group_glyph(group),
             Self::Key => "\u{eb11}",
             Self::Tree(icon) => tree_glyph(icon),
             Self::Kind(kind) => match kind {
@@ -171,31 +151,6 @@ const fn tree_glyph(icon: TreeIcon) -> &'static str {
         TreeIcon::Index => "\u{eb05}",
         TreeIcon::Key => "\u{eb11}",
         TreeIcon::Trigger => "\u{ea86}",
-    }
-}
-
-/// The codicon of a git state: `diff_modified`, `diff_renamed`,
-/// `diff_added` for an added or untracked file, `diff_removed`, `warning`
-/// for a conflict.
-const fn git_glyph(mark: GitMark) -> &'static str {
-    match mark {
-        GitMark::Changed => "\u{eade}",
-        GitMark::Renamed => "\u{eae0}",
-        GitMark::Added | GitMark::Untracked => "\u{eadc}",
-        GitMark::Deleted => "\u{eadf}",
-        GitMark::Conflict => "\u{ea6c}",
-    }
-}
-
-/// The codicon of a git status group: `warning` for conflicts, `check`
-/// for staged changes, `edit` for work tree changes, `question` for
-/// untracked files.
-const fn group_glyph(group: ChangeGroup) -> &'static str {
-    match group {
-        ChangeGroup::Conflicts => "\u{ea6c}",
-        ChangeGroup::Staged => "\u{eab2}",
-        ChangeGroup::Changes => "\u{ea73}",
-        ChangeGroup::Untracked => "\u{eb32}",
     }
 }
 
@@ -284,8 +239,6 @@ mod tests {
             Icon::ReadOnly,
             Icon::Secret,
             Icon::Project,
-            Icon::Remote,
-            Icon::Branch,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
         icons.extend((1..=26).map(Icon::Symbol));
@@ -294,10 +247,8 @@ mod tests {
             Icon::Fold { open: false },
             Icon::Folded,
         ]);
-        icons.extend(GIT_MARKS.map(Icon::Git));
         icons.extend([Icon::Windows, Icon::Crumb, Icon::Key]);
         icons.extend(FILE_ICONS.map(Icon::File));
-        icons.extend(ChangeGroup::ALL.map(Icon::Group));
         icons.extend(TreeIcon::ALL.map(Icon::Tree));
         icons
     }
@@ -348,39 +299,6 @@ mod tests {
         assert_eq!(Icon::File(FileIcon::Cargo).querion(), '\u{e7a8}');
     }
 
-    const GIT_MARKS: [GitMark; 6] = [
-        GitMark::Changed,
-        GitMark::Renamed,
-        GitMark::Added,
-        GitMark::Untracked,
-        GitMark::Deleted,
-        GitMark::Conflict,
-    ];
-
-    #[test]
-    fn git_states_take_their_codicon_or_letter() {
-        let shown: Vec<(u32, &str)> = GIT_MARKS
-            .iter()
-            .map(|&mark| {
-                (
-                    u32::from(Icon::Git(mark).querion()),
-                    Icon::Git(mark).show(false),
-                )
-            })
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                (0xeade, "M"),
-                (0xeae0, "R"),
-                (0xeadc, "A"),
-                (0xeadc, "?"),
-                (0xeadf, "D"),
-                (0xea6c, "U")
-            ]
-        );
-    }
-
     #[test]
     fn every_icon_is_one_char_of_the_icon_face() {
         for icon in all() {
@@ -409,19 +327,8 @@ mod tests {
         assert_eq!(Icon::Modified.show(false), "[+]");
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
         assert_eq!(Icon::Project.show(false), "");
-        assert_eq!(Icon::Branch.show(false), "");
-        assert_eq!(Icon::Remote.show(false), "");
-        assert_eq!(Icon::Remote.querion(), '\u{eb3a}');
-        assert_eq!(Icon::Branch.querion(), '\u{ec6f}');
         assert_eq!(Icon::Windows.show(false), "");
         assert_eq!(Icon::Windows.querion(), '\u{eb23}');
-        for group in ChangeGroup::ALL {
-            assert_eq!(Icon::Group(group).show(false), "");
-        }
-        assert_eq!(
-            ChangeGroup::ALL.map(|group| u32::from(Icon::Group(group).querion())),
-            [0xea6c, 0xeab2, 0xea73, 0xeb32]
-        );
         for kind in 0..=26 {
             assert_eq!(Icon::for_kind(kind).show(false), kind_tag(kind));
         }

@@ -54,12 +54,12 @@ fn roomy() -> Editor {
 #[test]
 fn an_open_document_previews_its_unsaved_text_and_the_spot_range() {
     let mut editor = roomy();
-    open(&mut editor, "/w/a.rs", "one\ntwo\nthree\n");
+    open(&mut editor, "/w/a.sql", "one\ntwo\nthree\n");
     keys(&mut editor, "j i X esc");
     keys(&mut editor, "space b");
     assert_eq!(
         shown(&editor),
-        Some(("a.rs:2".to_owned(), "one\nXtwo\nthree\n".to_owned()))
+        Some(("a.sql:2".to_owned(), "one\nXtwo\nthree\n".to_owned()))
     );
     assert_eq!(previews(&mut editor), []);
     keys(&mut editor, "esc g e space j");
@@ -75,18 +75,18 @@ fn an_open_document_previews_its_unsaved_text_and_the_spot_range() {
 #[test]
 fn a_closed_file_is_asked_once_and_kept() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs", "b.txt"], true);
+    let picker = listed(&mut editor, &["a.sql", "b.txt"], true);
     let asked = previews(&mut editor);
     assert_eq!(
         asked,
-        [(picker, 1, PathBuf::from("/w/a.rs"), Some(Grammar::Rust))]
+        [(picker, 1, PathBuf::from("/w/a.sql"), Some(Grammar::Sql))]
     );
-    assert_eq!(shown(&editor), Some(("a.rs:1".to_owned(), "…".to_owned())));
+    assert_eq!(shown(&editor), Some(("a.sql:1".to_owned(), "…".to_owned())));
     assert_eq!(previews(&mut editor), []);
     keys(&mut editor, "down");
     let asked = previews(&mut editor);
     assert_eq!(asked, [(picker, 2, PathBuf::from("/w/b.txt"), None)]);
-    assert!(!editor.preview_result(picker, 1, PathBuf::from("/w/a.rs"), text("old")));
+    assert!(!editor.preview_result(picker, 1, PathBuf::from("/w/a.sql"), text("old")));
     assert!(editor.preview_result(picker, 2, PathBuf::from("/w/b.txt"), text("bee\n")));
     assert_eq!(
         shown(&editor),
@@ -95,7 +95,7 @@ fn a_closed_file_is_asked_once_and_kept() {
     keys(&mut editor, "up");
     let asked = previews(&mut editor);
     assert_eq!(asked.len(), 1);
-    assert!(editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.rs"), text("fn a")));
+    assert!(editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.sql"), text("fn a")));
     keys(&mut editor, "down");
     assert_eq!(previews(&mut editor), []);
     assert_eq!(
@@ -118,10 +118,10 @@ fn a_closed_file_is_asked_once_and_kept() {
 #[test]
 fn an_answer_for_a_closed_picker_is_dropped() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs"], true);
+    let picker = listed(&mut editor, &["a.sql"], true);
     let asked = previews(&mut editor);
     keys(&mut editor, "esc");
-    assert!(!editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.rs"), text("x")));
+    assert!(!editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.sql"), text("x")));
 }
 
 #[test]
@@ -131,8 +131,8 @@ fn the_preview_scroll_resets_on_a_new_selection() {
         let _ = writeln!(body, "line {n}");
         body
     });
-    open(&mut editor, "/w/a.rs", &body);
-    open(&mut editor, "/w/b.rs", &body);
+    open(&mut editor, "/w/a.sql", &body);
+    open(&mut editor, "/w/b.sql", &body);
     keys(&mut editor, "space b");
     let top = |editor: &Editor| match editor.picker_preview().map(|pane| pane.body) {
         Some(PreviewBody::Text { top, .. }) => top,
@@ -155,7 +155,7 @@ fn the_preview_scroll_resets_on_a_new_selection() {
 fn without_the_preview_nothing_is_read() {
     let mut editor = roomy();
     editor.set_picker_preview(false);
-    listed(&mut editor, &["a.rs"], true);
+    listed(&mut editor, &["a.sql"], true);
     assert_eq!(previews(&mut editor), []);
     assert!(editor.picker_preview().is_none());
     keys(&mut editor, "A-p");
@@ -164,7 +164,7 @@ fn without_the_preview_nothing_is_read() {
     assert!(editor.picker_preview().is_none());
     let mut narrow = crate::picker::editor();
     narrow.set_picker_room(10, None);
-    listed(&mut narrow, &["a.rs"], true);
+    listed(&mut narrow, &["a.sql"], true);
     assert_eq!(previews(&mut narrow), []);
 }
 
@@ -195,7 +195,7 @@ fn colors_asked(requests: &[Request]) -> Vec<(PickerId, u64, PathBuf, String)> {
                 picker,
                 generation,
                 path,
-                grammar: Grammar::Rust,
+                grammar: Grammar::Sql,
                 text,
             } => Some((*picker, *generation, path.clone(), text.to_string())),
             _ => None,
@@ -210,23 +210,23 @@ fn colored(editor: &Editor) -> Option<bool> {
     }
 }
 
-fn rust() -> Syntax {
-    Syntax::new(Grammar::Rust)
+fn sql() -> Syntax {
+    Syntax::new(Grammar::Sql)
 }
 
 #[test]
 fn plain_text_shows_at_once_and_its_colors_follow() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs", "b.rs"], true);
-    let a = PathBuf::from("/w/a.rs");
+    let picker = listed(&mut editor, &["a.sql", "b.sql"], true);
+    let a = PathBuf::from("/w/a.sql");
     let asked = previews(&mut editor);
     assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
     assert_eq!(colored(&editor), Some(false));
-    assert!(!editor.preview_colors(picker, asked[0].1 - 1, &a, Some(rust())));
-    assert!(!editor.preview_colors(picker, asked[0].1, Path::new("/w/b.rs"), Some(rust())));
-    assert!(editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    assert!(!editor.preview_colors(picker, asked[0].1 - 1, &a, Some(sql())));
+    assert!(!editor.preview_colors(picker, asked[0].1, Path::new("/w/b.sql"), Some(sql())));
+    assert!(editor.preview_colors(picker, asked[0].1, &a, Some(sql())));
     assert_eq!(colored(&editor), Some(true));
-    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(sql())));
     keys(&mut editor, "down up");
     let requests = editor.take_requests();
     assert_eq!(colors_asked(&requests), []);
@@ -235,8 +235,8 @@ fn plain_text_shows_at_once_and_its_colors_follow() {
 #[test]
 fn a_stopped_parse_is_asked_again_on_coming_back() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs", "b.txt"], true);
-    let a = PathBuf::from("/w/a.rs");
+    let picker = listed(&mut editor, &["a.sql", "b.txt"], true);
+    let a = PathBuf::from("/w/a.sql");
     let asked = previews(&mut editor);
     assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
     keys(&mut editor, "down");
@@ -249,26 +249,26 @@ fn a_stopped_parse_is_asked_again_on_coming_back() {
     assert_eq!(colored(&editor), Some(false));
     keys(&mut editor, "down up");
     assert_eq!(colors_asked(&editor.take_requests()), []);
-    assert!(editor.preview_colors(picker, again[0].1, &a, Some(rust())));
+    assert!(editor.preview_colors(picker, again[0].1, &a, Some(sql())));
     assert_eq!(colored(&editor), Some(true));
 }
 
 #[test]
 fn files_without_colors_never_ask_for_them() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs", "b.txt", "bin.rs"], true);
+    let picker = listed(&mut editor, &["a.sql", "b.txt", "bin.sql"], true);
     let big = "x".repeat(PREVIEW_PARSE_BYTES + 1);
     let mut answers = vec![
         text(&big),
         text("bee"),
         PreviewFile::Message("binary file".to_owned()),
     ];
-    let paths = ["/w/a.rs", "/w/b.txt", "/w/bin.rs"];
+    let paths = ["/w/a.sql", "/w/b.txt", "/w/bin.sql"];
     for path in paths {
         let asked = previews(&mut editor);
         let file = answers.remove(0);
         assert!(editor.preview_result(picker, asked[0].1, PathBuf::from(path), file));
-        assert!(!editor.preview_colors(picker, asked[0].1, Path::new(path), Some(rust())));
+        assert!(!editor.preview_colors(picker, asked[0].1, Path::new(path), Some(sql())));
         keys(&mut editor, "down");
     }
     keys(&mut editor, "up up up");
@@ -278,11 +278,11 @@ fn files_without_colors_never_ask_for_them() {
 #[test]
 fn closing_the_picker_drops_the_colors_asked() {
     let mut editor = roomy();
-    let picker = listed(&mut editor, &["a.rs"], true);
-    let a = PathBuf::from("/w/a.rs");
+    let picker = listed(&mut editor, &["a.sql"], true);
+    let a = PathBuf::from("/w/a.sql");
     let asked = previews(&mut editor);
     assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
     keys(&mut editor, "esc");
-    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(sql())));
     assert!(editor.picker_preview().is_none());
 }

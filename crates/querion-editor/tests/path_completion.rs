@@ -2,11 +2,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use querion_editor::words;
-use querion_editor::{
-    CompletionSettings, DirEntry, DocumentId, Editor, EntryKind, Request, ServerFeatures,
-};
+use querion_editor::{CompletionSettings, DirEntry, DocumentId, Editor, EntryKind, Request};
 
-use crate::popups::{features, item, keys, labels, served, text, typed};
+use crate::popups::{keys, labels, served, text, typed};
 
 fn settings(auto: bool, paths: bool) -> CompletionSettings {
     CompletionSettings {
@@ -16,37 +14,24 @@ fn settings(auto: bool, paths: bool) -> CompletionSettings {
     }
 }
 
-/// `served` at `/w/a.rs` with path completion as `paths` says.
-fn pathed(
-    text: &str,
-    cursor: usize,
-    features: Option<ServerFeatures>,
-    auto: bool,
-    paths: bool,
-) -> (Editor, DocumentId) {
-    let (mut editor, doc) = served(text, cursor, features);
+/// `served` with path completion as `paths` says.
+fn pathed(text: &str, cursor: usize, auto: bool, paths: bool) -> (Editor, DocumentId) {
+    let (mut editor, doc) = served(text, cursor);
     editor.set_completion_settings(settings(auto, paths));
     editor.take_requests();
     (editor, doc)
 }
 
-/// The directories asked since the last call, as (seq, dir), and the
-/// completion requests' seqs.
-fn requests(editor: &mut Editor) -> (Vec<(u64, PathBuf)>, Vec<u64>) {
-    let mut dirs = Vec::new();
-    let mut completions = Vec::new();
-    for request in editor.take_requests() {
-        match request {
-            Request::ListPathDir { seq, dir } => dirs.push((seq, dir)),
-            Request::Completion { seq, .. } => completions.push(seq),
-            _ => {}
-        }
-    }
-    (dirs, completions)
-}
-
+/// The directories asked since the last call, as (seq, dir).
 fn listed(editor: &mut Editor) -> Vec<(u64, PathBuf)> {
-    requests(editor).0
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ListPathDir { seq, dir } => Some((seq, dir)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The one directory asked since the last call.
@@ -79,14 +64,14 @@ fn tree() -> Vec<DirEntry> {
 #[test]
 fn a_dot_slash_lists_the_document_directory_and_folders_walk_down() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "[a](.", now);
     assert_eq!(listed(&mut editor), []);
     typed(&mut editor, "/", now);
     let seq = asked_dir(&mut editor, "/w");
     assert!(editor.popups().menu().is_none());
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     assert_eq!(labels(&editor), ["docs/", "src/", "main.rs", "notes.md"]);
     let menu = editor.popups().menu().unwrap_or_else(|| panic!("no menu"));
     assert_eq!(menu.anchor(), 6);
@@ -101,7 +86,7 @@ fn a_dot_slash_lists_the_document_directory_and_folders_walk_down() {
     keys(&mut editor, "C-n tab", now);
     assert_eq!(text(&editor), "[a](./src/)\n");
     let seq = asked_dir(&mut editor, "/w/src");
-    assert!(editor.path_dir_result(seq, vec![entry("lib.rs", EntryKind::File)], now));
+    assert!(editor.path_dir_result(seq, vec![entry("lib.rs", EntryKind::File)]));
     assert_eq!(labels(&editor), ["lib.rs"]);
     keys(&mut editor, "tab", now);
     assert_eq!(text(&editor), "[a](./src/lib.rs)\n");
@@ -112,11 +97,11 @@ fn a_dot_slash_lists_the_document_directory_and_folders_walk_down() {
 #[test]
 fn the_query_filters_with_file_name_chars_without_reading_again() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "./", now);
     let seq = asked_dir(&mut editor, "/w");
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     typed(&mut editor, "n", now);
     assert_eq!(labels(&editor), ["notes.md", "main.rs"]);
     typed(&mut editor, "otes.", now);
@@ -139,7 +124,7 @@ fn the_query_filters_with_file_name_chars_without_reading_again() {
 #[test]
 fn hidden_entries_only_on_a_dot_query() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "~/", now);
     assert_eq!(listed(&mut editor), []);
@@ -147,7 +132,7 @@ fn hidden_entries_only_on_a_dot_query() {
     keys(&mut editor, "backspace", now);
     typed(&mut editor, "/", now);
     let seq = asked_dir(&mut editor, "/home/u");
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     assert_eq!(labels(&editor), ["docs/", "src/", "main.rs", "notes.md"]);
     typed(&mut editor, ".", now);
     let shown = labels(&editor);
@@ -163,38 +148,38 @@ fn hidden_entries_only_on_a_dot_query() {
 #[test]
 fn a_newer_request_or_leaving_the_path_drops_the_listing() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "./sr", now);
     let first = asked_dir(&mut editor, "/w");
     typed(&mut editor, "c/", now);
     let second = asked_dir(&mut editor, "/w/src");
-    assert!(!editor.path_dir_result(first, tree(), now));
+    assert!(!editor.path_dir_result(first, tree()));
     assert!(editor.popups().menu().is_none());
-    assert!(editor.path_dir_result(second, vec![entry("lib.rs", EntryKind::File)], now));
+    assert!(editor.path_dir_result(second, vec![entry("lib.rs", EntryKind::File)]));
     assert_eq!(labels(&editor), ["lib.rs"]);
     typed(&mut editor, " ../", now);
     assert!(editor.popups().menu().is_none());
     let third = asked_dir(&mut editor, "/w/..");
     typed(&mut editor, " ", now);
-    assert!(!editor.path_dir_result(third, tree(), now));
+    assert!(!editor.path_dir_result(third, tree()));
     assert!(editor.popups().menu().is_none());
 }
 
 #[test]
 fn leaving_the_path_closes_the_menu() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "./", now);
     let seq = asked_dir(&mut editor, "/w");
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     assert!(editor.popups().menu().is_some());
     typed(&mut editor, " ", now);
     assert!(editor.popups().menu().is_none());
     keys(&mut editor, "backspace", now);
     let seq = asked_dir(&mut editor, "/w");
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     assert!(editor.popups().menu().is_some());
     keys(&mut editor, "esc", now);
     assert!(editor.popups().menu().is_none());
@@ -203,13 +188,13 @@ fn leaving_the_path_closes_the_menu() {
 #[test]
 fn a_lone_slash_waits_for_the_next_char() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, true);
+    let (mut editor, _) = pathed("\n", 0, true, true);
     keys(&mut editor, "i", now);
     typed(&mut editor, "a / b x /= y", now);
     assert_eq!(listed(&mut editor), []);
     typed(&mut editor, " /u", now);
     asked_dir(&mut editor, "/");
-    let (mut manual, _) = pathed("\n", 0, None, false, true);
+    let (mut manual, _) = pathed("\n", 0, false, true);
     keys(&mut manual, "i", now);
     typed(&mut manual, "/u", now);
     assert_eq!(listed(&mut manual), []);
@@ -222,40 +207,9 @@ fn a_lone_slash_waits_for_the_next_char() {
 }
 
 #[test]
-fn path_items_come_before_the_servers_whichever_answers_first() {
-    let now = Instant::now();
-    for path_first in [true, false] {
-        let (mut editor, doc) = pathed("\n", 0, Some(features()), true, true);
-        keys(&mut editor, "i", now);
-        typed(&mut editor, "./", now);
-        let dir = asked_dir(&mut editor, "/w");
-        keys(&mut editor, "C-x", now);
-        let (dirs, completions) = requests(&mut editor);
-        assert_eq!(dirs, []);
-        let [seq] = completions[..] else {
-            panic!("asked {completions:?}");
-        };
-        if path_first {
-            assert!(editor.path_dir_result(dir, tree(), now));
-        }
-        assert!(editor.completion_result(doc, seq, false, vec![item("mod_a")], now));
-        if !path_first {
-            assert_eq!(labels(&editor), ["mod_a"]);
-            assert!(editor.path_dir_result(dir, tree(), now));
-        }
-        assert_eq!(
-            labels(&editor),
-            ["docs/", "src/", "main.rs", "notes.md", "mod_a"]
-        );
-        typed(&mut editor, "m", now);
-        assert_eq!(labels(&editor), ["main.rs", "notes.md", "mod_a"]);
-    }
-}
-
-#[test]
 fn words_are_left_out_on_a_path() {
     let now = Instant::now();
-    let (mut editor, _) = served("main mainly\n", 12, None);
+    let (mut editor, _) = served("main mainly\n", 12);
     editor.set_completion_settings(CompletionSettings {
         words: true,
         paths: true,
@@ -281,7 +235,7 @@ fn words_are_left_out_on_a_path() {
     keys(&mut editor, "C-x", now);
     assert_eq!(listed(&mut editor), []);
     assert!(editor.popups().menu().is_none());
-    assert!(editor.path_dir_result(seq, tree(), now));
+    assert!(editor.path_dir_result(seq, tree()));
     assert_eq!(labels(&editor), ["main.rs"]);
     typed(&mut editor, " ma", now);
     keys(&mut editor, "C-x", now);
@@ -291,7 +245,7 @@ fn words_are_left_out_on_a_path() {
 #[test]
 fn turned_off_no_directory_is_listed() {
     let now = Instant::now();
-    let (mut editor, _) = pathed("\n", 0, None, true, false);
+    let (mut editor, _) = pathed("\n", 0, true, false);
     keys(&mut editor, "i", now);
     typed(&mut editor, "./s", now);
     keys(&mut editor, "C-x", now);

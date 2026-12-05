@@ -13,7 +13,6 @@ use querion_core::{Rope, RopeSlice};
 use querion_syntax::{Grammar, Syntax};
 
 use crate::diagnostic::Severity;
-use crate::git_diff::DiffMark;
 
 /// Fenced code larger than this is shown without highlighting.
 const HIGHLIGHT_LIMIT: usize = 64 * 1024;
@@ -33,15 +32,8 @@ pub enum Role {
     /// Quote bars, a diagnostic's source and code.
     Dim,
     Severity(Severity),
-    /// The active parameter of a signature.
-    Active,
     /// A highlight name such as `function.method`.
     Syntax(&'static str),
-    /// A background of the inline git changes, half strong when `staged`.
-    Diff {
-        mark: DiffMark,
-        staged: bool,
-    },
 }
 
 /// Bytes of a row drawn in a role other than `Text`.
@@ -144,11 +136,6 @@ impl Markup {
             return;
         }
         self.push_block(Body::Wrap(pieces), 0, 0, "");
-    }
-
-    /// A line across the width.
-    pub fn push_rule(&mut self) {
-        self.push_block(Body::Rule, 0, 0, "");
     }
 
     /// The other markup's blocks after these.
@@ -935,14 +922,14 @@ mod tests {
 
     #[test]
     fn fences_of_known_languages_are_highlighted() {
-        for fence in ["rust", "rs"] {
-            let markup = md(&format!("```{fence}\nfn main() {{}}\n```"));
+        for fence in ["sql", "pgsql"] {
+            let markup = md(&format!("```{fence}\nselect 1;\n```"));
             let rows = markup.rows(40);
-            assert_eq!(rows[0].text, "fn main() {}");
+            assert_eq!(rows[0].text, "select 1;");
             assert!(
                 roles(&rows[0])
                     .iter()
-                    .any(|(text, role)| *text == "fn" && matches!(role, Role::Syntax(_))),
+                    .any(|(text, role)| *text == "select" && matches!(role, Role::Syntax(_))),
                 "{:?}",
                 roles(&rows[0])
             );
@@ -980,7 +967,7 @@ mod tests {
             (": bad\nthing".to_owned(), Role::Text),
             (" (rustc)".to_owned(), Role::Dim),
         ]);
-        markup.push_rule();
+        markup.push_block(Body::Rule, 0, 0, "");
         markup.append(Markup::plain("doc"));
         let rows = markup.rows(12);
         let shown: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
@@ -1004,8 +991,8 @@ mod tests {
 
     #[test]
     fn grammars_by_name_or_file_type() {
-        assert_eq!(grammar_for(&languages(), "rust"), Some(Grammar::Rust));
-        assert_eq!(grammar_for(&languages(), "RS"), Some(Grammar::Rust));
+        assert_eq!(grammar_for(&languages(), "sql"), Some(Grammar::Sql));
+        assert_eq!(grammar_for(&languages(), "PGSQL"), Some(Grammar::Sql));
         assert_eq!(grammar_for(&languages(), "cobol"), None);
     }
 }

@@ -11,8 +11,8 @@ use querion_render::Shape;
 /// the background, against `tests/png/guides_2.png`.
 #[test]
 fn tree_guides_at_scale_2_match_their_reference() {
-    let code = "mod outer {\n    struct Point {\n        x: f32,\n        y: f32,\n    }\n    fn length() {}\n}\nfn main() {}\n";
-    let mut case = Case::sized(code, Some("/w/a.rs"), (400.0, 240.0))
+    let code = "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1,\n      \"y\": 2\n    },\n    \"length\": []\n  },\n  \"main\": {}\n}\n";
+    let mut case = Case::sized(code, Some("/w/a.json"), (400.0, 240.0))
         .scaled(2.0)
         .parsed()
         .with_picker();

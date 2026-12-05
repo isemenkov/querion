@@ -1,12 +1,11 @@
 //! The start dashboard: a menu of commands and the recent projects,
 //! drawn over the panes without being a document.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use querion_config::{Key, KeyCode, Modifiers};
 use querion_core::Rope;
-use querion_git::{Head, Repo};
 
 use crate::command::Invocation;
 use crate::document::DocumentId;
@@ -28,20 +27,6 @@ pub const DASHBOARD_PROJECTS: usize = 9;
 pub struct CurrentProject {
     /// The root as the project rows show it.
     pub label: String,
-    /// `HEAD` of the root's repository once read; `None` before that and
-    /// outside a repository.
-    pub head: Option<Head>,
-}
-
-/// The newest `HEAD` read of the project root's repository.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ProjectHead {
-    /// The number of the last read asked for.
-    seq: u64,
-    /// The root `repo` and `head` were read for.
-    root: PathBuf,
-    repo: Option<Repo>,
-    head: Option<Head>,
 }
 
 /// What choosing a dashboard row does.
@@ -279,7 +264,6 @@ impl Editor {
             dashboard: Dashboard::new(menu, projects),
             under: self.under(),
         });
-        self.read_project_head();
     }
 
     /// The open project: `None` when the root is empty, `/` or the home
@@ -293,73 +277,9 @@ impl Editor {
         if !open {
             return None;
         }
-        let read = &self.project_head;
         Some(CurrentProject {
             label: self.root_label(root),
-            head: (read.root == *root).then(|| read.head.clone()).flatten(),
         })
-    }
-
-    /// Reads the project's `HEAD` again while a window shows the
-    /// dashboard.
-    pub fn refresh_project_head(&mut self) {
-        if self.any_dashboard() {
-            self.read_project_head();
-        }
-    }
-
-    fn any_dashboard(&self) -> bool {
-        self.window.dashboard.is_some()
-            || self
-                .parked
-                .values()
-                .any(|window| window.dashboard.is_some())
-    }
-
-    /// Queues one read of the project's `HEAD`, in place of one queued
-    /// before.
-    fn read_project_head(&mut self) {
-        if self.current_project().is_none() {
-            return;
-        }
-        self.requests
-            .retain(|request| !matches!(request, Request::ProjectHead { .. }));
-        self.project_head.seq += 1;
-        self.requests.push(Request::ProjectHead {
-            seq: self.project_head.seq,
-            root: self.project_root.clone(),
-        });
-    }
-
-    /// The answer to `Request::ProjectHead`: the repository holding
-    /// `root` and its `HEAD`, `None` outside one or when it could not be
-    /// read. Dropped unless it is the newest read and `root` is still the
-    /// project root; true when taken.
-    pub fn set_project_head(
-        &mut self,
-        seq: u64,
-        root: &Path,
-        read: Option<(Repo, Option<Head>)>,
-    ) -> bool {
-        if seq != self.project_head.seq || root != self.project_root {
-            return false;
-        }
-        let (repo, head) = read.map_or((None, None), |(repo, head)| (Some(repo), head));
-        self.project_head.root = root.to_path_buf();
-        self.project_head.repo = repo;
-        self.project_head.head = head;
-        true
-    }
-
-    /// The project's repository while a window shows the dashboard, to
-    /// watch for `HEAD` moves.
-    #[must_use]
-    pub fn project_repo(&self) -> Option<&Repo> {
-        let read = &self.project_head;
-        if !self.any_dashboard() || read.root != self.project_root {
-            return None;
-        }
-        read.repo.as_ref()
     }
 
     pub fn close_dashboard(&mut self) {
@@ -498,6 +418,8 @@ fn typed_keys(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn key(text: &str) -> Key {

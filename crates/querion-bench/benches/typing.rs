@@ -183,6 +183,34 @@ fn document() -> String {
     text
 }
 
+/// SQL statements of a schema script repeated to `DOCUMENT_LINES` lines.
+fn sql_document() -> String {
+    const SCRIPT: &str = "CREATE TABLE IF NOT EXISTS orders (
+    id bigint PRIMARY KEY,
+    customer varchar(80) NOT NULL,
+    total numeric(10, 2) DEFAULT 0,
+    created timestamp
+);
+INSERT INTO orders (id, customer, total, created) VALUES (42, 'O''Brien', 19.95, '2026-11-27');
+SELECT o.customer, sum(o.total) AS spent
+  FROM orders AS o
+ WHERE o.created >= '2026-01-01' AND o.total > 10
+ GROUP BY o.customer
+ ORDER BY spent DESC
+ LIMIT 20;
+UPDATE orders SET total = total * 1.1 WHERE customer LIKE 'A%';
+DELETE FROM orders WHERE created < '2020-01-01';
+";
+    let mut text: String = SCRIPT
+        .lines()
+        .cycle()
+        .take(DOCUMENT_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    text.push('\n');
+    text
+}
+
 /// The editor as the binary starts it, the document in place of the
 /// sample, with the binary's components: a second document open so the
 /// tab bar shows, and the hits of a search ticked on the scrollbar.
@@ -1081,13 +1109,17 @@ struct Session {
 
 impl Session {
     fn new(hits: Option<usize>, path: Option<&str>) -> Self {
+        Self::with_text(hits, path, &document())
+    }
+
+    fn with_text(hits: Option<usize>, path: Option<&str>, text: &str) -> Self {
         let mut editor = Editor::with_builtin_commands();
         let keymap = Keymap::resolve(&defaults(), &KeymapFile::default(), editor.registry())
             .expect("the default keymap");
         editor.set_keymap(keymap);
         editor.set_languages(Languages::builtin());
         let empty = editor.focused_view().document();
-        let document = editor.open_document(Rope::from_str(&document()), path.map(PathBuf::from));
+        let document = editor.open_document(Rope::from_str(text), path.map(PathBuf::from));
         editor.open_view(document).expect("a view");
         editor.close_document(empty).expect("closed scratch");
         let mut session = Self {
@@ -1325,12 +1357,12 @@ fn remap_d_pending_read<const EDITS: usize>(bencher: Bencher, hits: usize) {
     bencher.bench(|| black_box(&pending).overlapping(shown.clone()));
 }
 
-/// R3 (a): one typed char in a Rust document, the 200 lines' highlights
+/// R3 (a): one typed char in an SQL document, the 200 lines' highlights
 /// the next frame asks for, the worker's reparse and the highlights
 /// again with the new tree.
 #[divan::bench(sample_count = 30)]
 fn highlight_type_char(bencher: Bencher) {
-    let mut session = Session::new(None, Some("bench.rs"));
+    let mut session = Session::with_text(None, Some("bench.sql"), &sql_document());
     let view = session.editor.focused();
     assert!(
         session
@@ -1339,7 +1371,7 @@ fn highlight_type_char(bencher: Bencher) {
             .syntax()
             .and_then(Syntax::tree)
             .is_some(),
-        "the Rust document has a tree"
+        "the SQL document has a tree"
     );
     let lines = session.highlight_lines();
     black_box(session.editor.highlights(view, lines.clone()));
@@ -1373,7 +1405,7 @@ fn highlight_type_char(bencher: Bencher) {
     );
 }
 
-/// The typing document as Rust with its tree, one char typed at the
+/// The SQL typing document with its tree, one char typed at the
 /// middle of 200 lines, the text after it and the tree edited for it.
 struct Respan {
     rope: Rope,
@@ -1386,9 +1418,9 @@ struct Respan {
 }
 
 fn respan_input() -> Respan {
-    let rope = Rope::from_str(&document());
-    let mut syntax = Syntax::new(Grammar::Rust);
-    syntax.set_tree(parse(Grammar::Rust, &rope, None).expect("a tree"));
+    let rope = Rope::from_str(&sql_document());
+    let mut syntax = Syntax::new(Grammar::Sql);
+    syntax.set_tree(parse(Grammar::Sql, &rope, None).expect("a tree"));
     let line = (HIGHLIGHT_LINES..rope.len_lines())
         .find(|&line| rope.line(line).len_chars() > 30)
         .expect("a long line");
@@ -1439,8 +1471,8 @@ fn respan_b_changed_ranges(bencher: Bencher) {
     let input = respan_input();
     let mut parser = tree_sitter::Parser::new();
     parser
-        .set_language(&Grammar::Rust.language())
-        .expect("the Rust grammar");
+        .set_language(&Grammar::Sql.language())
+        .expect("the SQL grammar");
     let mut old = parser.parse(input.rope.to_string(), None).expect("a tree");
     for edit in input_edits(&input.changes, &input.rope, input.syntax.tree()) {
         old.edit(&edit);

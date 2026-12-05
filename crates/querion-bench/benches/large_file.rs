@@ -14,9 +14,7 @@ use divan::counter::BytesCount;
 use querion_core::grapheme::{
     SCAN_CAP, is_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
 };
-use querion_core::position::{
-    Encoding, char_to_line_col, encoded_to_line_col, line_col_to_char, line_col_to_encoded,
-};
+use querion_core::position::{char_to_line_col, line_col_to_char};
 use querion_core::{Edit, History, Rope, Selection, Transaction};
 
 #[global_allocator]
@@ -222,25 +220,6 @@ fn from_line_col(bencher: Bencher, input: Input) {
     bencher.bench(|| line_col_to_char(text, black_box(pos)).expect("in bounds"));
 }
 
-fn to_utf16(bencher: Bencher, input: Input) {
-    let fixture = fixture(input);
-    let text = fixture.rope.slice(..);
-    let pos = char_to_line_col(text, last_char(&fixture)).expect("in bounds");
-    bencher
-        .bench(|| line_col_to_encoded(text, black_box(pos), Encoding::Utf16).expect("in bounds"));
-}
-
-fn from_utf16(bencher: Bencher, input: Input) {
-    let fixture = fixture(input);
-    let text = fixture.rope.slice(..);
-    let pos = char_to_line_col(text, last_char(&fixture)).expect("in bounds");
-    let col = line_col_to_encoded(text, pos, Encoding::Utf16).expect("in bounds");
-    bencher.bench(|| {
-        encoded_to_line_col(text, black_box(pos.line), black_box(col), Encoding::Utf16)
-            .expect("in bounds")
-    });
-}
-
 fn grapheme_next(bencher: Bencher, input: Input) {
     let fixture = fixture(input);
     let text = fixture.rope.slice(..);
@@ -347,16 +326,6 @@ macro_rules! input_benches {
             #[divan::bench]
             fn from_line_col(bencher: Bencher) {
                 super::from_line_col(bencher, INPUT);
-            }
-
-            #[divan::bench]
-            fn to_utf16(bencher: Bencher) {
-                super::to_utf16(bencher, INPUT);
-            }
-
-            #[divan::bench]
-            fn from_utf16(bencher: Bencher) {
-                super::from_utf16(bencher, INPUT);
             }
 
             #[divan::bench]

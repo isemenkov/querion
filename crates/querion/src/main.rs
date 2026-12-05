@@ -11,36 +11,22 @@ mod file;
 mod file_op;
 mod find;
 mod format;
-mod git;
-mod git_branch;
-mod git_commit;
-mod git_commit_files;
-mod git_conflict;
-mod git_diff;
-mod git_log;
-mod git_reword;
-mod git_status;
-mod git_sync;
-mod grep;
+mod groups;
 mod instance;
 mod keys;
-mod laravel;
 mod link;
 mod list_dir;
 mod log_file;
 mod logo;
-mod lsp;
-mod module_path;
 mod mouse;
-mod package;
 mod parse;
 mod paths;
 mod preview;
 mod profile;
 mod project;
 mod recovery;
-mod remote;
 mod session;
+mod ssh;
 mod switch;
 #[cfg(test)]
 mod test_dir;
@@ -67,7 +53,7 @@ use crate::paths::{Paths, PathsError};
 use crate::recovery::Shared;
 use winit::window::ActivationToken;
 
-const USAGE: &str = "usage: querion [--] [FILE | ssh://[USER@]HOST[:PORT][/PATH]]";
+const USAGE: &str = "usage: querion [--] [FILE]";
 
 fn main() {
     if let Some(socket) = env::var_os(askpass::SOCKET_ENV) {
@@ -75,10 +61,8 @@ fn main() {
     }
     let started = Instant::now();
     let activation = project::take_activation_token();
-    let (file, target) = match parse_args(env::args_os().skip(1)) {
-        Ok(Some(Arg::File(file))) => (Some(file), None),
-        Ok(Some(Arg::Target(target))) => (None, Some(target)),
-        Ok(None) => (None, None),
+    let file = match parse_args(env::args_os().skip(1)) {
+        Ok(file) => file,
         Err(message) => {
             eprintln!("querion: {message}\n{USAGE}");
             process::exit(2);
@@ -94,17 +78,15 @@ fn main() {
     let paths = Paths::resolve(|name| env::var_os(name));
     let (env_level, log_path, panic_log) = init_logging(&paths);
     let dir = env::current_dir();
-    let authority = target.as_ref().map(remote::authority);
     let instance = dir
         .as_ref()
         .ok()
-        .filter(|_| target.is_none())
         .and_then(|dir| join_or_own(dir, file.as_deref(), activation.as_ref()));
     let shared = paths
         .as_ref()
         .ok()
-        .map(|paths| Shared::on(paths.recovery_dir(), authority.clone()));
-    let groups = lsp::Groups::default();
+        .map(|paths| Shared::new(paths.recovery_dir()));
+    let groups = groups::Groups::default();
     recovery::install_hook(
         shared.clone(),
         panic_log,
@@ -112,15 +94,9 @@ fn main() {
         groups.clone(),
     );
     let mut editor = Editor::with_builtin_commands();
-    if let Err(err) = laravel::register(&mut editor) {
-        warn!("{err}");
-    }
     let loaded = load_config(&paths, &mut editor, env_level);
     debug!("keymap has {} bindings", loaded.keymap.len());
-    editor.set_languages(laravel::languages(
-        &loaded.languages,
-        &loaded.settings.config.experimental,
-    ));
+    editor.set_languages(loaded.languages.clone());
     editor.set_databases(loaded.databases);
     editor.set_theme_names(loaded.theme_names);
     editor.set_theme_name(loaded.settings.config.theme.clone());
@@ -128,16 +104,12 @@ fn main() {
     if let Ok(paths) = &paths {
         editor.set_consoles_dir(paths.consoles_dir());
     }
-    let root = if target.is_some() {
-        None
-    } else {
-        set_directories(&mut editor, dir)
-    };
+    let root = set_directories(&mut editor, dir);
     let restore = loaded.settings.config.restore_session;
-    let session_files = paths.as_ref().ok().map(|paths| {
-        let files = session::Files::new(paths, root.as_deref(), restore, file.is_some());
-        files.on_target(authority)
-    });
+    let session_files = paths
+        .as_ref()
+        .ok()
+        .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
     let workspace = load_session(session_files.as_ref(), &mut editor);
     let config = app::ConfigFiles {
         dir: paths.as_ref().ok().map(|paths| paths.config.clone()),
@@ -160,7 +132,6 @@ fn main() {
             workspace,
             activation,
             instance,
-            remote: target,
         },
     );
     if let Err(message) = run {
@@ -283,13 +254,12 @@ fn load_session(
     loaded.workspace
 }
 
-/// The local projects whose root is no directory; remote ones are never
-/// looked up, a host being down meaning no gone project.
+/// The projects whose root is no directory.
 fn gone_projects(projects: &RecentProjects) -> BTreeSet<ProjectAt> {
     projects
         .projects
         .iter()
-        .filter(|project| !project.at.is_remote() && !project.at.root.is_dir())
+        .filter(|project| !project.at.root.is_dir())
         .map(|project| project.at.clone())
         .collect()
 }
@@ -313,16 +283,9 @@ fn keep_for_recovery(recovery: Option<&Shared>) {
     }
 }
 
-/// What the command line names.
-#[derive(Debug, PartialEq, Eq)]
-enum Arg {
-    File(PathBuf),
-    Target(querion_remote::Target),
-}
-
-/// The one optional file path or `ssh://` target; `--` ends options, so
-/// a file may start with `-`.
-fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<Arg>, String> {
+/// The one optional file path; `--` ends options, so a file may start
+/// with `-`.
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
     let mut found = None;
     let mut options = true;
     for arg in args {
@@ -336,14 +299,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<Arg>, S
         if found.is_some() {
             return Err("only one file can be opened".to_owned());
         }
-        let bytes = arg.as_encoded_bytes();
-        found = Some(if querion_remote::is_target(bytes) {
-            let target = querion_remote::Target::parse(bytes)
-                .map_err(|err| format!("{}: {err}", arg.to_string_lossy()))?;
-            Arg::Target(target)
-        } else {
-            Arg::File(PathBuf::from(arg))
-        });
+        found = Some(PathBuf::from(arg));
     }
     Ok(found)
 }
@@ -406,12 +362,7 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Option<PathBuf>, String> {
-        parse_args(args.iter().map(OsString::from)).map(|arg| {
-            arg.map(|arg| match arg {
-                Arg::File(file) => file,
-                Arg::Target(target) => panic!("{target} is not a file"),
-            })
-        })
+        parse_args(args.iter().map(OsString::from))
     }
 
     #[test]
@@ -429,20 +380,6 @@ mod tests {
     }
 
     #[test]
-    fn ssh_urls_are_targets_and_other_paths_files() {
-        let parsed = parse_args(["ssh://me@box:2222/srv"].map(OsString::from));
-        let Ok(Some(Arg::Target(target))) = parsed else {
-            panic!("{parsed:?}");
-        };
-        assert_eq!(target.authority(), "ssh://me@box:2222");
-        assert_eq!(parse(&["./ssh://x"]), Ok(Some(PathBuf::from("./ssh://x"))));
-        assert_eq!(
-            parse_args(["ssh://"].map(OsString::from)),
-            Err("ssh://: the target names no host".to_owned())
-        );
-    }
-
-    #[test]
     fn options_and_extra_paths_are_errors() {
         assert_eq!(parse(&["-x"]), Err("unknown option -x".to_owned()));
         assert_eq!(parse(&["--help"]), Err("unknown option --help".to_owned()));
@@ -457,13 +394,12 @@ mod tests {
     }
 
     #[test]
-    fn only_local_projects_whose_root_is_gone_are_hidden() {
+    fn projects_whose_root_is_gone_are_hidden() {
         let dir = crate::test_dir::TestDir::new("gone-projects");
         let mut projects = RecentProjects::default();
         let here = ProjectAt::local(dir.path().to_path_buf());
         let gone = ProjectAt::local(dir.path().join("gone"));
-        let remote = ProjectAt::remote("ssh://box".to_owned(), dir.path().join("gone"));
-        for (n, at) in [&here, &gone, &remote].into_iter().enumerate() {
+        for (n, at) in [&here, &gone].into_iter().enumerate() {
             projects.touch(at.clone(), n as u64);
         }
         assert_eq!(gone_projects(&projects), BTreeSet::from([gone]));

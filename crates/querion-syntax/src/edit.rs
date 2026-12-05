@@ -263,18 +263,18 @@ mod tests {
     }
 
     const ITEMS: [&str; 12] = [
-        "fn f() { let x = 1; }\n",
-        "fn g(a: u8) -> u8 { a + 1 }\r\n",
-        "struct S { a: u8, b: String }\n",
-        "struct Point { é: u8 }\n",
-        "// comment é\n",
+        "select 1;\n",
+        "select a, b from t where a = 1;\r\n",
+        "create table s (a int, b text);\n",
+        "create table point (x int primary key);\n",
+        "-- comment é\n",
         "/* block */\n",
-        "const C: &str = \"é€\";\n",
-        "use std::fmt;\n",
+        "select 'é€';\n",
+        "delete from s;\n",
         "\r",
-        "enum E { A, B(u8) }\n",
-        "impl S { fn new() -> Self { Self { a: 0, b: String::new() } } }\n",
-        "fn h() { println!(\"{}\", 1); }\n",
+        "insert into s values (1, 'x');\n",
+        "update s set a = 0 where b = 'é';\n",
+        "select count(*) from s group by a;\n",
     ];
 
     fn source(items: &[usize]) -> String {
@@ -324,7 +324,7 @@ mod tests {
     }
 
     fn parsed(text: &Rope, old: Option<&Tree>) -> Tree {
-        parse(Grammar::Rust, text, old).unwrap_or_else(|| panic!("no tree"))
+        parse(Grammar::Sql, text, old).unwrap_or_else(|| panic!("no tree"))
     }
 
     fn lexer_point(text: &str, byte: usize) -> Point {
@@ -348,8 +348,8 @@ mod tests {
     fn pieces() -> impl Strategy<Value = String> {
         prop::collection::vec(
             prop::sample::select(vec![
-                "a", "fn ", "x()", " ", "\n", "\r", "\r\n", "\"", "/*", "*/", "{", "}", ";", "//",
-                "1", "é",
+                "a", "select ", "x()", " ", "\n", "\r", "\r\n", "'", "/*", "*/", "(", ")", ";",
+                "--", "1", "é",
             ]),
             0..40,
         )
@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn points_before_the_first_token_and_after_the_last_count_from_the_text() {
-        let before = Rope::from_str("\r\n\r fn a() {}\r\n\r\n");
+        let before = Rope::from_str("\r\n\r select ab\r\n\r\n");
         let tree = parsed(&before, None);
         let changes = ChangeSet::from_edits(
             before.len_chars(),
@@ -453,7 +453,7 @@ mod tests {
             changes.apply(&mut after).unwrap_or_else(|err| panic!("{err}"));
             prop_assert_eq!(after.to_string(), after_text);
 
-            let mut syntax = Syntax::new(Grammar::Rust);
+            let mut syntax = Syntax::new(Grammar::Sql);
             syntax.set_tree(parsed(&before, None));
             syntax.edit(&input_edits(&changes, &before, syntax.tree()));
             let incremental = parsed(&after, syntax.tree());
@@ -472,7 +472,7 @@ mod tests {
             let changes = changes_of(&before, seeds);
             let mut after = before.clone();
             changes.apply(&mut after).unwrap_or_else(|err| panic!("{err}"));
-            let mut syntax = Syntax::new(Grammar::Rust);
+            let mut syntax = Syntax::new(Grammar::Sql);
             syntax.set_tree(parsed(&before, None));
             syntax.edit(&input_edits(&changes, &before, syntax.tree()));
             let edited = syntax.tree().unwrap_or_else(|| panic!("no tree"));

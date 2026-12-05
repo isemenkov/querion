@@ -376,13 +376,6 @@ impl History {
         self.jump_to(Revision(self.current.saturating_add(n).min(newest)), rope)
     }
 
-    /// The newest revision whose last edit was at or before `time`; the
-    /// root if there is none.
-    #[must_use]
-    pub fn revision_at(&self, time: Instant) -> Revision {
-        Revision(self.nodes[1..].partition_point(|node| node.created.is_some_and(|at| at <= time)))
-    }
-
     fn merges(&self, selection_before: &Selection, now: Instant) -> bool {
         let node = &self.nodes[self.current];
         self.open
@@ -875,26 +868,6 @@ mod tests {
         assert_eq!(tx.selection(), Some(&Selection::point(2)));
         doc.redo();
         assert_eq!(doc.rev(), 2);
-    }
-
-    #[test]
-    fn revision_at_finds_the_newest_before() {
-        let mut doc = Doc::new("");
-        let start = doc.now;
-        assert_eq!(doc.history.revision_at(start), Revision::ROOT);
-        doc.type_at(0, "a");
-        let first = doc.now;
-        doc.edit(Edit::insert(1, "b"));
-        let merged = doc.now;
-        doc.history.seal();
-        doc.edit(Edit::insert(2, "c"));
-        let second = doc.now;
-        assert_eq!(doc.history.revision_at(start), Revision::ROOT);
-        assert_eq!(doc.history.revision_at(first), Revision::ROOT);
-        assert_eq!(doc.history.revision_at(merged), Revision::new(1));
-        assert_eq!(doc.history.revision_at(merged + STEP / 2), Revision::new(1));
-        assert_eq!(doc.history.revision_at(second), Revision::new(2));
-        assert_eq!(doc.history.revision_at(second + STEP), Revision::new(2));
     }
 
     #[test]

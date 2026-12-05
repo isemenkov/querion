@@ -1,14 +1,8 @@
-//! The popups a language server's answers fill: hover with the
-//! diagnostics under the cursor, the completion menu and signature help.
-//! Each request carries a sequence number; an answer that is not the
-//! latest of its kind is dropped, as are hover and signature answers
-//! for a changed text. A completion answer survives typing inside the
-//! word it was asked in: its ranges are mapped through the changes since.
-//! The menu also offers the words of the open documents after the
-//! server's items, and alone for a document without a server. On a path
-//! before the cursor it offers that directory's entries first, read on a
-//! worker, and no words. In a document bound to a database it offers the
-//! schema's names first, from the cache at once.
+//! The hover popup with the diagnostics under the cursor and the
+//! completion menu. The menu offers the words of the open documents. On
+//! a path before the cursor it offers that directory's entries first,
+//! read on a worker, and no words. In a document bound to a database it
+//! offers the schema's names first, from the cache at once.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -17,13 +11,11 @@ use std::time::{Duration, Instant};
 
 use querion_config::{Key, KeyCode, Languages, Modifiers};
 use querion_core::grapheme::snap_to_grapheme_next;
-use querion_core::position::Encoding as PositionEncoding;
 use querion_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 
 use crate::command::{Command, Context, Scope};
 use crate::commands;
 use crate::completion::{self, CompletionItem, Source, is_word, word_start};
-use crate::completion_style::{Rules, Shown, Style};
 use crate::cursor;
 use crate::diagnostic;
 use crate::document::{Document, DocumentId};
@@ -37,29 +29,20 @@ use crate::motion::{Class, class_of};
 use crate::path_complete::{self, PathToken};
 use crate::request::Request;
 use crate::schema_complete::{DATABASE_ITEMS, Pool};
-use crate::server_messages::ServerFailure;
-use crate::signature::SignatureHelp;
-use crate::sync;
 use crate::view::ViewId;
 use crate::words::{self, WORD_ITEMS, WordSource};
 
-pub(crate) const BUILTIN: [Command; 3] = [
+pub(crate) const BUILTIN: [Command; 2] = [
     Command {
         name: "hover",
-        doc: "Show the diagnostics and the language server's documentation under the cursor.",
+        doc: "Show the diagnostics under the cursor.",
         run: hover,
         scope: Scope::Text,
     },
     Command {
         name: "completion",
-        doc: "Show completions at the cursor: a directory's entries after a path, the database's names in a bound document, the language server's, then words from open documents. Insert mode only.",
+        doc: "Show completions at the cursor: a directory's entries after a path, the database's names in a bound document, then words from open documents. Insert mode only.",
         run: completion,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "signature_help",
-        doc: "Show the signature of the call around the cursor. Insert mode only.",
-        run: signature_help,
         scope: Scope::Text,
     },
 ];
@@ -68,9 +51,8 @@ pub(crate) const BUILTIN: [Command; 3] = [
 pub const MENU_ROWS: usize = 10;
 /// Cells the completion menu is wide at most.
 pub const MENU_CELLS: usize = 60;
-const RESOLVE_DELAY: Duration = Duration::from_millis(100);
 
-/// Hover text or documentation as a server sent it.
+/// Documentation of a completion item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doc {
     pub markdown: bool,
@@ -86,49 +68,6 @@ impl Doc {
             Markup::plain(&self.text)
         }
     }
-}
-
-/// What a document's language server answers beyond sync.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-#[allow(clippy::struct_excessive_bools)]
-pub struct ServerFeatures {
-    /// The command the server was started with, which picks how its
-    /// completion items are shown.
-    pub server: String,
-    pub hover: bool,
-    /// Trigger strings, when the server completes.
-    pub completion: Option<Vec<String>>,
-    pub resolve: bool,
-    /// Trigger and retrigger strings, when the server has signature help.
-    pub signature: Option<(Vec<String>, Vec<String>)>,
-    pub definition: bool,
-    pub declaration: bool,
-    pub type_definition: bool,
-    pub implementation: bool,
-    pub references: bool,
-    /// Whether the server prepares a rename first, when it renames.
-    pub rename: Option<bool>,
-    pub code_action: bool,
-    pub formatting: bool,
-    pub range_formatting: bool,
-    pub document_symbols: bool,
-    pub workspace_symbols: bool,
-    pub document_colors: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CompletionTrigger {
-    Invoked,
-    Character(String),
-    /// Again, for a list the server marked incomplete.
-    Incomplete,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SignatureTrigger {
-    Invoked,
-    Character(String),
-    ContentChange,
 }
 
 /// When completion asks by itself.
@@ -148,9 +87,6 @@ pub struct CompletionSettings {
     /// until the config turns it on, so an editor without one reads no
     /// directory.
     pub paths: bool,
-    /// Whether menu rows show items as code colored by the grammar, or
-    /// labels colored by kind; off until the config turns it on.
-    pub syntax: bool,
 }
 
 impl Default for CompletionSettings {
@@ -161,20 +97,18 @@ impl Default for CompletionSettings {
             delay: Duration::from_millis(250),
             words: false,
             paths: false,
-            syntax: false,
         }
     }
 }
 
-/// The hover popup: the diagnostics under the cursor, then the server's
-/// documentation once it comes.
+/// The hover popup: the diagnostics under the cursor, or a command's
+/// information.
 #[derive(Debug, Clone)]
 pub struct HoverPopup {
     view: ViewId,
     document: DocumentId,
     anchor: usize,
     markup: Markup,
-    diagnostics: bool,
     scroll: usize,
 }
 
@@ -200,23 +134,6 @@ impl HoverPopup {
     pub const fn scroll(&self) -> usize {
         self.scroll
     }
-}
-
-#[derive(Debug, Clone)]
-struct Asking {
-    seq: u64,
-    view: ViewId,
-    document: DocumentId,
-    /// Where the word asked for starts in the text now: on a path, its
-    /// query.
-    start: usize,
-    /// From the text the request was made on to the text now.
-    since: ChangeSet,
-    incomplete: bool,
-    /// The directory of the path it was asked on.
-    path: Option<PathBuf>,
-    /// Whether the user asked with a command.
-    commanded: bool,
 }
 
 /// The directory of the path a menu is on.
@@ -260,20 +177,11 @@ struct DatabasePick {
 pub struct Menu {
     view: ViewId,
     document: DocumentId,
-    seq: u64,
     start: usize,
-    since: ChangeSet,
-    /// The path items, then the database's, then the server's, then the
-    /// word items.
+    /// The path items, then the database's, then the word items.
     items: Vec<CompletionItem>,
-    /// What each item's row shows.
-    shown: Vec<Shown>,
-    style: Style,
     /// The query the word items were picked for; `None` without words.
     words_query: Option<String>,
-    /// Each item's place by sort text.
-    order: Vec<u32>,
-    incomplete: bool,
     /// Indices into `items`, best first.
     ranked: Vec<usize>,
     query: String,
@@ -289,27 +197,13 @@ pub struct Menu {
 }
 
 impl Menu {
-    fn new(
-        view: ViewId,
-        document: DocumentId,
-        seq: u64,
-        start: usize,
-        since: ChangeSet,
-        items: Vec<CompletionItem>,
-        style: Style,
-    ) -> Self {
+    fn new(view: ViewId, document: DocumentId, start: usize, items: Vec<CompletionItem>) -> Self {
         Self {
             view,
             document,
-            seq,
             start,
-            since,
-            order: completion::sort_order(&items),
-            shown: items.iter().map(|item| Shown::new(item, style)).collect(),
-            style,
             items,
             words_query: None,
-            incomplete: false,
             ranked: Vec::new(),
             query: String::new(),
             selected: 0,
@@ -367,12 +261,6 @@ impl Menu {
         self.ranked.get(n).and_then(|&i| self.items.get(i))
     }
 
-    /// What the `n`th matching item's row shows.
-    #[must_use]
-    pub fn shown(&self, n: usize) -> Option<&Shown> {
-        self.ranked.get(n).and_then(|&i| self.shown.get(i))
-    }
-
     /// Cells of the widest row: kind, shown text and detail, at most
     /// `MENU_CELLS`.
     #[must_use]
@@ -386,40 +274,6 @@ impl Menu {
         self.doc.as_ref()
     }
 
-    /// Where the filter starts: on a path its query, else the first
-    /// item's edit, else the word.
-    fn query_start(&self) -> usize {
-        if self.path.is_some() {
-            return self.start;
-        }
-        self.items
-            .first()
-            .and_then(|item| item.edit.as_ref())
-            .map_or(self.start, |edit| {
-                self.since.map_pos(edit.start, Assoc::Before)
-            })
-    }
-
-    /// The item's additional edits mapped to the text now.
-    fn additional(&self, item: &CompletionItem) -> Vec<completion::TextEdit> {
-        item.additional
-            .iter()
-            .map(|edit| {
-                let start = self.since.map_pos(edit.start, Assoc::Before);
-                let end = if edit.end == edit.start {
-                    start
-                } else {
-                    self.since.map_pos(edit.end, Assoc::After)
-                };
-                completion::TextEdit {
-                    start,
-                    end,
-                    text: edit.text.clone(),
-                }
-            })
-            .collect()
-    }
-
     fn count(&self, source: Source) -> usize {
         self.items
             .iter()
@@ -427,16 +281,14 @@ impl Menu {
             .count()
     }
 
-    /// The database's and the server's items, which no word item
-    /// repeats.
+    /// The database's items, which no word item repeats.
     fn taken_items(&self) -> &[CompletionItem] {
         let from = self.count(Source::Path);
-        &self.items[from..from + self.count(Source::Database) + self.count(Source::Server)]
+        &self.items[from..from + self.count(Source::Database)]
     }
 
     fn word_items(&self) -> &[CompletionItem] {
-        let from =
-            self.count(Source::Path) + self.count(Source::Database) + self.count(Source::Server);
+        let from = self.count(Source::Path) + self.count(Source::Database);
         &self.items[from..]
     }
 
@@ -445,11 +297,6 @@ impl Menu {
     fn set_database(&mut self, query: String, items: Vec<CompletionItem>, full: bool) {
         let from = self.count(Source::Path);
         let to = from + self.count(Source::Database);
-        let shown: Vec<Shown> = items
-            .iter()
-            .map(|item| Shown::new(item, self.style))
-            .collect();
-        self.shown.splice(from..to, shown);
         self.items.splice(from..to, items);
         let taken: HashSet<String> = taken_texts(self.taken_items())
             .into_iter()
@@ -462,24 +309,17 @@ impl Menu {
             .collect();
         let mut keep = kept.iter();
         self.items.retain(|_| keep.next().copied().unwrap_or(true));
-        let mut keep = kept.iter();
-        self.shown.retain(|_| keep.next().copied().unwrap_or(true));
-        self.order = completion::sort_order(&self.items);
         if let Some(pick) = &mut self.database {
             pick.query = query;
             pick.full = full;
         }
     }
 
-    /// The path and server items followed by `words`.
+    /// The path and database items followed by `words`.
     fn set_words(&mut self, query: String, words: Vec<CompletionItem>) {
         let kept = self.items.len() - self.word_items().len();
         self.items.truncate(kept);
-        self.shown.truncate(kept);
-        self.shown
-            .extend(words.iter().map(|item| Shown::new(item, self.style)));
         self.items.extend(words);
-        self.order = completion::sort_order(&self.items);
         self.words_query = Some(query);
     }
 
@@ -487,20 +327,14 @@ impl Menu {
     /// when `hidden`.
     fn set_paths(&mut self, paths: Vec<CompletionItem>, hidden: bool) {
         let old = self.count(Source::Path);
-        let shown: Vec<Shown> = paths
-            .iter()
-            .map(|item| Shown::new(item, self.style))
-            .collect();
-        self.shown.splice(0..old, shown);
         self.items.splice(0..old, paths);
-        self.order = completion::sort_order(&self.items);
         if let Some(path) = &mut self.path {
             path.hidden = Some(hidden);
         }
     }
 
     fn refilter(&mut self, query: String) {
-        self.ranked = completion::rank(&self.items, &self.order, &query);
+        self.ranked = completion::rank(&self.items, &query);
         self.query = query;
         self.selected = 0;
         self.scroll = 0;
@@ -512,22 +346,11 @@ impl Menu {
         self.width = self
             .ranked
             .iter()
-            .filter_map(|&n| self.shown.get(n))
-            .map(|shown| 3 + shown.cells())
+            .filter_map(|&n| self.items.get(n))
+            .map(|item| 3 + cells(item))
             .max()
             .unwrap_or(0)
             .min(MENU_CELLS);
-    }
-
-    /// Highlights the code of the rows shown, `rows` from the scroll,
-    /// that are not yet.
-    fn highlight_rows(&mut self, grammar: Option<querion_syntax::Grammar>, rows: usize) {
-        let end = self.scroll.saturating_add(rows).min(self.ranked.len());
-        for &n in &self.ranked[self.scroll.min(end)..end] {
-            if let Some(shown) = self.shown.get_mut(n) {
-                shown.highlight(grammar);
-            }
-        }
     }
 
     fn step(&mut self, forward: bool, rows: usize) {
@@ -550,56 +373,6 @@ impl Menu {
     }
 }
 
-/// The signature help box.
-#[derive(Debug, Clone)]
-pub struct SignaturePopup {
-    view: ViewId,
-    document: DocumentId,
-    help: SignatureHelp,
-    active: usize,
-    markup: Markup,
-}
-
-impl SignaturePopup {
-    #[must_use]
-    pub const fn view(&self) -> ViewId {
-        self.view
-    }
-
-    #[must_use]
-    pub const fn markup(&self) -> &Markup {
-        &self.markup
-    }
-
-    #[must_use]
-    pub const fn help(&self) -> &SignatureHelp {
-        &self.help
-    }
-
-    /// The signature shown.
-    #[must_use]
-    pub const fn active(&self) -> usize {
-        self.active
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct SignatureAsk {
-    seq: u64,
-    document: DocumentId,
-    version: u64,
-    view: ViewId,
-    /// Whether the user asked with a command.
-    commanded: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct HoverAsk {
-    seq: u64,
-    document: DocumentId,
-    version: u64,
-}
-
 /// Every popup and the requests waiting for answers.
 #[derive(Debug, Default)]
 pub struct Popups {
@@ -607,16 +380,10 @@ pub struct Popups {
     /// Columns and rows a popup may take.
     size: (usize, usize),
     hover: Option<HoverPopup>,
-    hover_ask: Option<HoverAsk>,
     menu: Option<Menu>,
-    asking: Option<Asking>,
     /// When a delayed completion request is due, for the view and
     /// document it was typed in.
     due: Option<(Instant, ViewId, DocumentId)>,
-    resolve_due: Option<Instant>,
-    resolving: Option<(u64, u64, usize)>,
-    signature: Option<SignaturePopup>,
-    signature_ask: Option<SignatureAsk>,
     path_ask: Option<PathAsk>,
     listing: Option<Listing>,
     /// Where a menu found nothing while the database's names were being
@@ -633,11 +400,6 @@ impl Popups {
     #[must_use]
     pub const fn menu(&self) -> Option<&Menu> {
         self.menu.as_ref()
-    }
-
-    #[must_use]
-    pub const fn signature(&self) -> Option<&SignaturePopup> {
-        self.signature.as_ref()
     }
 
     /// The columns and rows a popup may take, as last set.
@@ -660,31 +422,23 @@ impl Popups {
     /// Whether anything is shown.
     #[must_use]
     pub const fn is_open(&self) -> bool {
-        self.hover.is_some() || self.menu.is_some() || self.signature.is_some()
+        self.hover.is_some() || self.menu.is_some()
     }
 
     /// Whether an answer with `seq` is one this window waits for.
     pub(crate) fn asked(&self, seq: u64) -> bool {
-        self.hover_ask.is_some_and(|ask| ask.seq == seq)
-            || self.asking.as_ref().is_some_and(|ask| ask.seq == seq)
-            || self.resolving.is_some_and(|(asked, _, _)| asked == seq)
-            || self.signature_ask.is_some_and(|ask| ask.seq == seq)
-            || self.path_ask.as_ref().is_some_and(|ask| ask.seq == seq)
+        self.path_ask.as_ref().is_some_and(|ask| ask.seq == seq)
     }
 
-    /// The menu and the server's request closed; a directory listed or
-    /// read stays.
+    /// The menu closed; a directory listed or read stays.
     fn close_menu(&mut self) {
         self.drop_menu();
-        self.asking = None;
         self.due = None;
         self.database_wait = None;
     }
 
     fn drop_menu(&mut self) {
         self.menu = None;
-        self.resolve_due = None;
-        self.resolving = None;
     }
 
     pub(crate) fn close_completion(&mut self) {
@@ -693,14 +447,8 @@ impl Popups {
         self.listing = None;
     }
 
-    fn close_signature(&mut self) {
-        self.signature = None;
-        self.signature_ask = None;
-    }
-
     fn close_hover(&mut self) {
         self.hover = None;
-        self.hover_ask = None;
     }
 
     fn hover_rows(&self) -> usize {
@@ -745,6 +493,12 @@ fn edits_within(changes: &ChangeSet, start: usize, end: usize) -> bool {
     inside
 }
 
+/// Cells of an item's label and its detail after a space.
+fn cells(item: &CompletionItem) -> usize {
+    let detail = item.shown_detail().map_or(0, |d| d.chars().count() + 1);
+    item.label.chars().count() + detail
+}
+
 fn is_key(press: &KeyPress, code: KeyCode, mods: Modifiers) -> bool {
     let key = Key::new(code, mods);
     press.key == key || press.fallback == Some(key)
@@ -773,26 +527,6 @@ impl Editor {
         }
     }
 
-    /// What the document's server answers; set once it runs, cleared by
-    /// `unsync`.
-    ///
-    /// # Errors
-    ///
-    /// `UnknownDocument`.
-    pub fn set_server_features(
-        &mut self,
-        document: DocumentId,
-        features: ServerFeatures,
-    ) -> Result<(), EditorError> {
-        let doc = self
-            .documents
-            .get_mut(&document)
-            .ok_or(EditorError::UnknownDocument(document))?;
-        doc.features = Some(features);
-        doc.symbols.ask_again();
-        Ok(())
-    }
-
     /// Scrolls the hover popup, or else the completion menu's rows, by
     /// `lines`, as the wheel over it does; false when nothing moved.
     pub fn scroll_popup(&mut self, lines: isize) -> bool {
@@ -811,7 +545,6 @@ impl Editor {
             let scroll = menu.scroll.saturating_add_signed(lines).min(max);
             let moved = scroll != menu.scroll;
             menu.scroll = scroll;
-            self.highlight_menu();
             return moved;
         }
         false
@@ -821,24 +554,17 @@ impl Editor {
     pub fn close_popups(&mut self) {
         self.window.popups.close_hover();
         self.window.popups.close_completion();
-        self.window.popups.close_signature();
     }
 
-    /// When `tick` has something to do: a delayed completion request,
-    /// the selected item's documentation, a save giving up on its
-    /// formatting, or the diff, words, server colors or symbols of an
+    /// When `tick` has something to do: a delayed completion request, a
+    /// save giving up on its formatting, or the words or symbols of an
     /// edited document.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
             self.window.popups.due.map(|(at, _, _)| at),
-            self.window.popups.resolve_due,
             self.held_deadline(),
-            self.git_diff_deadline(),
             self.words_deadline(),
-            self.workspace_deadline(),
-            self.grep_deadline(),
-            self.colors_deadline(),
             self.breadcrumbs_deadline(),
         ]
         .into_iter()
@@ -857,19 +583,11 @@ impl Editor {
                 && focused.document() == document
                 && self.window.mode == Mode::Insert
             {
-                self.ask_completion(CompletionTrigger::Invoked);
+                self.ask_completion();
             }
         }
-        if self.window.popups.resolve_due.is_some_and(|at| at <= now) {
-            self.window.popups.resolve_due = None;
-            self.ask_resolve();
-        }
         self.release_held_saves(now);
-        self.git_diff_tick(now);
         self.words_tick(now);
-        self.workspace_tick(now);
-        self.grep_tick(now);
-        self.colors_tick(now);
         self.breadcrumbs_tick(now);
     }
 
@@ -887,15 +605,9 @@ impl Editor {
             document,
             anchor,
             markup,
-            diagnostics: false,
             scroll: 0,
         });
         self.window.popups.clamp_hover();
-    }
-
-    fn features(&self, document: DocumentId) -> Option<(&ServerFeatures, PositionEncoding)> {
-        let doc = self.documents.get(&document)?;
-        Some((doc.features.as_ref()?, doc.synced.as_ref()?.encoding))
     }
 
     pub(crate) fn primary_cursor(&self) -> usize {
@@ -906,8 +618,7 @@ impl Editor {
         )
     }
 
-    /// The hover popup at the primary cursor: the diagnostics there at
-    /// once, the server's documentation when it comes.
+    /// The hover popup at the primary cursor with the diagnostics there.
     pub(crate) fn open_hover(&mut self) {
         self.window.popups.close_hover();
         let view = self.window.focused;
@@ -927,303 +638,34 @@ impl Editor {
             if let Some(origin) = item.origin() {
                 pieces.push((format!(" ({origin})"), Role::Dim));
             }
-            if let Some(link) = &item.docs {
-                pieces.push(("\n".to_owned(), Role::Text));
-                pieces.push((link.clone(), Role::Link));
-            }
             markup.push_paragraph(pieces);
         }
-        let diagnostics = !markup.is_empty();
-        let asked = match self.features(document) {
-            Some((features, encoding)) if features.hover => Some(encoding),
-            _ => None,
-        };
-        if let Some(encoding) = asked {
-            self.flush_changes(document);
-            let seq = self.next_popup_seq();
-            let doc = self.focused_document();
-            let text = doc.text().clone();
-            let version = doc.version();
-            self.window.popups.hover_ask = Some(HoverAsk {
-                seq,
-                document,
-                version,
-            });
-            self.requests.push(Request::Hover {
-                document,
-                version,
-                seq,
-                position: sync::position(text.slice(..), pos, encoding),
-                text,
-            });
-        } else if !diagnostics {
-            let message = match self.features(document) {
-                Some(_) => None,
-                None => self.no_server(document),
-            };
-            self.set_message(message.unwrap_or_else(|| "no hover information".to_owned()));
+        if markup.is_empty() {
+            self.set_message("no hover information");
             return;
         }
-        if diagnostics {
-            self.window.popups.hover = Some(HoverPopup {
-                view,
-                document,
-                anchor: pos,
-                markup,
-                diagnostics,
-                scroll: 0,
-            });
-        }
-    }
-
-    /// The answer to `Request::Hover`; dropped unless it is the latest
-    /// one asked and the text is unchanged. True when taken.
-    pub(crate) fn hover_result_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        contents: Option<Doc>,
-    ) -> bool {
-        let Some(ask) = self.window.popups.hover_ask else {
-            return false;
-        };
-        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
-            return false;
-        }
-        self.window.popups.hover_ask = None;
-        let contents = contents.map(|doc| doc.markup(&self.languages));
-        let contents = contents.filter(|markup| !markup.is_empty());
-        match (&mut self.window.popups.hover, contents) {
-            (Some(hover), Some(contents)) => {
-                if hover.diagnostics {
-                    hover.markup.push_rule();
-                }
-                hover.markup.append(contents);
-            }
-            (None, Some(markup)) => {
-                if self.focused_view().document() != document {
-                    return true;
-                }
-                let anchor = self.primary_cursor();
-                self.window.popups.hover = Some(HoverPopup {
-                    view: self.window.focused,
-                    document,
-                    anchor,
-                    markup,
-                    diagnostics: false,
-                    scroll: 0,
-                });
-            }
-            (Some(_), None) => {}
-            (None, None) => self.set_message("no hover information"),
-        }
+        self.window.popups.hover = Some(HoverPopup {
+            view,
+            document,
+            anchor: pos,
+            markup,
+            scroll: 0,
+        });
         self.window.popups.clamp_hover();
-        true
     }
 
-    pub(crate) fn hover_failed_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        failure: ServerFailure,
-    ) -> bool {
-        let Some(ask) = self.window.popups.hover_ask else {
-            return false;
-        };
-        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
-            return false;
-        }
-        self.window.popups.hover_ask = None;
-        self.show_failure(failure);
-        true
-    }
-
-    /// The `completion` command: as `ask_completion`, a failure shown.
-    fn command_completion(&mut self) {
-        self.ask_completion(CompletionTrigger::Invoked);
-        if let Some(asking) = &mut self.window.popups.asking {
-            asking.commanded = true;
-        }
-    }
-
-    pub(crate) fn completion_failed_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        failure: ServerFailure,
-        now: Instant,
-    ) -> bool {
-        let commanded = self
-            .window
-            .popups
-            .asking
-            .as_ref()
-            .is_some_and(|asking| asking.commanded);
-        if !self.completion_result_here(document, seq, false, Vec::new(), now) {
-            return false;
-        }
-        if commanded {
-            self.show_failure(failure);
-        }
-        true
-    }
-
-    /// Asks the focused document's server for completion at the primary
-    /// cursor, or without one opens the menu of words at once; on a path
-    /// lists its directory too, in place of the words. Nothing outside
-    /// insert mode.
-    pub(crate) fn ask_completion(&mut self, trigger: CompletionTrigger) {
+    /// Opens the completion menu at the primary cursor: on a path, its
+    /// directory's entries once listed; else the database's names and the
+    /// words. Nothing outside insert mode.
+    pub(crate) fn ask_completion(&mut self) {
         if self.window.mode != Mode::Insert {
             return;
         }
-        let view = self.window.focused;
-        let document = self.focused_view().document();
-        let token = self.path_token_here();
-        let encoding = match self.features(document) {
-            Some((features, encoding)) if features.completion.is_some() => encoding,
-            _ => {
-                if let Some(token) = &token {
-                    self.list_path(token);
-                } else if trigger != CompletionTrigger::Incomplete {
-                    self.open_word_menu();
-                }
-                return;
-            }
-        };
-        let pos = self.primary_cursor();
-        let text = self.focused_document().text().clone();
-        let incomplete = trigger == CompletionTrigger::Incomplete;
-        let start = match (&self.window.popups.menu, &self.window.popups.asking) {
-            (Some(menu), _) if incomplete => menu.start,
-            (_, Some(asking)) if incomplete => asking.start,
-            _ => token
-                .as_ref()
-                .map_or_else(|| word_start(text.slice(..), pos), |token| token.start),
-        };
-        if !incomplete {
-            self.window.popups.menu = None;
-        }
-        self.flush_changes(document);
-        let seq = self.next_popup_seq();
-        let version = self.focused_document().version();
-        self.window.popups.due = None;
-        self.window.popups.asking = Some(Asking {
-            seq,
-            view,
-            document,
-            start,
-            since: ChangeSet::identity(text.len_chars()),
-            incomplete,
-            path: token.as_ref().map(|token| token.dir.clone()),
-            commanded: false,
-        });
-        self.requests.push(Request::Completion {
-            document,
-            version,
-            seq,
-            position: sync::position(text.slice(..), pos, encoding),
-            text,
-            trigger,
-        });
-        if let Some(token) = &token {
-            self.list_path(token);
-        }
-    }
-
-    /// The answer to `Request::Completion`; dropped unless it is the
-    /// latest asked and the cursor is still in the word. True when taken.
-    pub(crate) fn completion_result_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        incomplete: bool,
-        items: Vec<CompletionItem>,
-        now: Instant,
-    ) -> bool {
-        let Some(asking) = self
-            .window
-            .popups
-            .asking
-            .take_if(|a| a.seq == seq && a.document == document)
-        else {
-            return false;
-        };
-        let old = self.window.popups.menu.as_ref();
-        let kept_words = old
-            .filter(|old| old.view == asking.view && old.document == document)
-            .and_then(|old| {
-                let query = old.words_query.clone()?;
-                Some((query, old.word_items().to_vec()))
-            });
-        let mut menu = if let Some(dir) = asking.path {
-            let pos = self.primary_cursor();
-            let text = self.focused_document().text().slice(..);
-            let hidden = asking.start < pos && text.char(asking.start) == '.';
-            let listed = self.listed_items(&dir, hidden);
-            if items.is_empty() && listed.as_ref().is_none_or(Vec::is_empty) {
-                self.window.popups.drop_menu();
-                return true;
-            }
-            let held = listed.is_some().then_some(hidden);
-            let mut all = listed.unwrap_or_default();
-            all.extend(items);
-            let style = self.menu_style(document);
-            let mut menu = Menu::new(
-                asking.view,
-                document,
-                seq,
-                asking.start,
-                asking.since,
-                all,
-                style,
-            );
-            menu.path = Some(PathMenu { dir, hidden: held });
-            menu
+        if let Some(token) = self.path_token_here() {
+            self.list_path(&token);
         } else {
-            let (database, mut all) = match self.database_items(asking.start) {
-                Some((pick, picked, _)) => (Some(pick), picked),
-                None => (None, Vec::new()),
-            };
-            all.extend(items);
-            let (words_query, words) = self.words_for(asking.start, &all, kept_words);
-            if all.is_empty() && words.is_empty() {
-                self.window.popups.close_completion();
-                return true;
-            }
-            all.extend(words);
-            let style = self.menu_style(document);
-            let mut menu = Menu::new(
-                asking.view,
-                document,
-                seq,
-                asking.start,
-                asking.since,
-                all,
-                style,
-            );
-            menu.words_query = words_query;
-            menu.database = database;
-            menu
-        };
-        menu.incomplete = incomplete;
-        let kept = self
-            .window
-            .popups
-            .menu
-            .as_ref()
-            .filter(|_| asking.incomplete)
-            .map(|old| (old.selected, old.scroll));
-        self.window.popups.menu = Some(menu);
-        self.refilter_menu();
-        if let (Some((selected, scroll)), Some(menu)) = (kept, &mut self.window.popups.menu)
-            && selected < menu.len()
-        {
-            menu.selected = selected;
-            menu.scroll = scroll.min(selected);
+            self.open_word_menu();
         }
-        self.highlight_menu();
-        self.selected_changed(now);
-        true
     }
 
     /// The menu of the database's names and the words at the primary
@@ -1234,7 +676,6 @@ impl Editor {
         let pos = self.primary_cursor();
         let text = self.focused_document().text();
         let start = word_start(text.slice(..), pos);
-        let len = text.len_chars();
         let database = self.database_items(start);
         if !self.words_on() && database.is_none() {
             return;
@@ -1253,17 +694,8 @@ impl Editor {
             }
             return;
         }
-        let seq = self.next_popup_seq();
         self.window.popups.close_completion();
-        let mut menu = Menu::new(
-            self.window.focused,
-            document,
-            seq,
-            start,
-            ChangeSet::identity(len),
-            items,
-            self.menu_style(document),
-        );
+        let mut menu = Menu::new(self.window.focused, document, start, items);
         menu.words_query = words_query;
         menu.database = database;
         self.window.popups.menu = Some(menu);
@@ -1333,29 +765,21 @@ impl Editor {
         }
     }
 
-    /// The menu of a choice tabstop's options at `start`, in their order.
-    pub(crate) fn open_choice_menu(&mut self, start: usize, choices: &[String]) {
-        let items: Vec<CompletionItem> = choices
-            .iter()
-            .map(|choice| CompletionItem {
-                source: Source::Choice,
-                label: choice.clone(),
-                ..CompletionItem::default()
-            })
-            .collect();
-        let seq = self.next_popup_seq();
+    /// Opens the menu of `items` on the word before the primary cursor,
+    /// ranked as typed; nothing outside insert mode.
+    pub fn offer_completions(&mut self, items: Vec<CompletionItem>) {
+        if self.window.mode != Mode::Insert {
+            return;
+        }
+        let pos = self.primary_cursor();
+        let start = word_start(self.focused_document().text().slice(..), pos);
+        self.open_menu_at(start, items);
+    }
+
+    fn open_menu_at(&mut self, start: usize, items: Vec<CompletionItem>) {
         self.window.popups.close_completion();
         let document = self.focused_view().document();
-        let len = self.focused_document().text().len_chars();
-        let menu = Menu::new(
-            self.window.focused,
-            document,
-            seq,
-            start,
-            ChangeSet::identity(len),
-            items,
-            self.menu_style(document),
-        );
+        let menu = Menu::new(self.window.focused, document, start, items);
         self.window.popups.menu = Some(menu);
         self.refilter_menu();
     }
@@ -1434,12 +858,7 @@ impl Editor {
     /// The answer to `Request::ListPathDir`; dropped unless it is the
     /// latest asked and the cursor is still on a path in that directory.
     /// True when taken.
-    pub(crate) fn path_dir_result_here(
-        &mut self,
-        seq: u64,
-        entries: Vec<DirEntry>,
-        now: Instant,
-    ) -> bool {
+    pub(crate) fn path_dir_result_here(&mut self, seq: u64, entries: Vec<DirEntry>) -> bool {
         let Some(ask) = self.window.popups.path_ask.take_if(|ask| ask.seq == seq) else {
             return false;
         };
@@ -1461,7 +880,7 @@ impl Editor {
             entries,
         });
         self.show_path_items();
-        self.selected_changed(now);
+        self.refresh_doc();
         true
     }
 
@@ -1489,17 +908,7 @@ impl Editor {
                 menu.version = u64::MAX;
             }
         } else {
-            let seq = self.next_popup_seq();
-            let len = self.focused_document().text().len_chars();
-            let mut menu = Menu::new(
-                view,
-                document,
-                seq,
-                token.start,
-                ChangeSet::identity(len),
-                paths,
-                self.menu_style(document),
-            );
+            let mut menu = Menu::new(view, document, token.start, paths);
             menu.path = Some(PathMenu {
                 dir: token.dir,
                 hidden: Some(hidden),
@@ -1607,7 +1016,7 @@ impl Editor {
         }
         let text = self.focused_document().text().slice(..);
         let pos = self.primary_cursor();
-        let start = menu.query_start();
+        let start = menu.start;
         let from = start.min(pos);
         let query: String = text.slice(from..pos).chars().collect();
         let word_start = menu.start.min(pos);
@@ -1654,7 +1063,6 @@ impl Editor {
         menu.version = version;
         menu.refilter(query);
         if !menu.is_empty() {
-            self.highlight_menu();
             self.refresh_doc();
         } else if menu.path.is_some() {
             self.window.popups.drop_menu();
@@ -1663,40 +1071,11 @@ impl Editor {
         }
     }
 
-    /// How the document's menu shows its items: by its server's rules
-    /// when the settings color them.
-    fn menu_style(&self, document: DocumentId) -> Style {
-        Style {
-            on: self.window.popups.settings.syntax,
-            rules: self
-                .features(document)
-                .map_or(Rules::Kinds, |(features, _)| {
-                    Rules::for_server(&features.server)
-                }),
-        }
-    }
-
-    /// The menu's shown rows highlighted by its document's grammar.
-    fn highlight_menu(&mut self) {
-        let rows = self.window.popups.menu_rows();
-        let Some(document) = self.window.popups.menu.as_ref().map(|menu| menu.document) else {
-            return;
-        };
-        let grammar = self
-            .documents
-            .get(&document)
-            .and_then(Document::syntax)
-            .map(querion_syntax::Syntax::grammar);
-        if let Some(menu) = &mut self.window.popups.menu {
-            menu.highlight_rows(grammar, rows);
-        }
-    }
-
     fn refresh_doc(&mut self) {
         let languages = &self.languages;
         if let Some(menu) = &mut self.window.popups.menu {
             menu.doc = menu.item(menu.selected).and_then(|item| {
-                if !matches!(item.source, Source::Server | Source::Database) {
+                if item.source != Source::Database {
                     return None;
                 }
                 let mut markup = Markup::default();
@@ -1708,206 +1087,6 @@ impl Editor {
                 }
                 (!markup.is_empty()).then_some(markup)
             });
-        }
-    }
-
-    fn selected_changed(&mut self, now: Instant) {
-        self.refresh_doc();
-        self.window.popups.resolving = None;
-        let Some(menu) = &self.window.popups.menu else {
-            return;
-        };
-        let resolves = self
-            .features(menu.document)
-            .is_some_and(|(features, _)| features.resolve);
-        let undocumented = menu
-            .item(menu.selected)
-            .is_some_and(|item| item.source == Source::Server && item.documentation.is_none());
-        self.window.popups.resolve_due = (resolves && undocumented).then_some(now + RESOLVE_DELAY);
-    }
-
-    fn ask_resolve(&mut self) {
-        let Some(menu) = &self.window.popups.menu else {
-            return;
-        };
-        let Some(&item) = menu.ranked.get(menu.selected) else {
-            return;
-        };
-        let (document, list) = (menu.document, menu.seq);
-        let seq = self.next_popup_seq();
-        self.window.popups.resolving = Some((seq, list, item));
-        self.requests.push(Request::Resolve {
-            document,
-            seq,
-            list,
-            item,
-        });
-    }
-
-    /// The answer to `Request::Resolve`: the item's detail and
-    /// documentation, where given. True when taken.
-    pub(crate) fn resolve_result_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        detail: Option<String>,
-        documentation: Option<Doc>,
-    ) -> bool {
-        let Some((asked, list, index)) = self.window.popups.resolving else {
-            return false;
-        };
-        let Some(menu) = &mut self.window.popups.menu else {
-            return false;
-        };
-        if asked != seq || menu.seq != list || menu.document != document {
-            return false;
-        }
-        self.window.popups.resolving = None;
-        if let Some(item) = menu.items.get_mut(index) {
-            let restyle = detail.is_some() && detail != item.detail;
-            if detail.is_some() {
-                item.detail = detail;
-            }
-            if documentation.is_some() {
-                item.documentation = documentation;
-            }
-            if restyle && let Some(shown) = menu.shown.get_mut(index) {
-                *shown = Shown::new(item, menu.style);
-                menu.measure();
-            }
-        }
-        self.highlight_menu();
-        self.refresh_doc();
-        true
-    }
-
-    /// Asks for signature help at the primary cursor, passing the help
-    /// shown now when `retrigger`.
-    pub(crate) fn ask_signature(&mut self, trigger: SignatureTrigger) {
-        if self.window.mode != Mode::Insert {
-            return;
-        }
-        let view = self.window.focused;
-        let document = self.focused_view().document();
-        let Some((features, encoding)) = self.features(document) else {
-            return;
-        };
-        if features.signature.is_none() {
-            return;
-        }
-        self.flush_changes(document);
-        let pos = self.primary_cursor();
-        let doc = self.focused_document();
-        let (text, version) = (doc.text().clone(), doc.version());
-        let retrigger = self.window.popups.signature.is_some();
-        let seq = self.next_popup_seq();
-        self.window.popups.signature_ask = Some(SignatureAsk {
-            seq,
-            document,
-            version,
-            view,
-            commanded: false,
-        });
-        self.requests.push(Request::SignatureHelp {
-            document,
-            version,
-            seq,
-            position: sync::position(text.slice(..), pos, encoding),
-            text,
-            trigger,
-            retrigger,
-        });
-    }
-
-    /// The answer to `Request::SignatureHelp`; dropped unless it is the
-    /// latest asked and the text is unchanged; `None` closes the box.
-    /// True when taken.
-    pub(crate) fn signature_result_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        help: Option<SignatureHelp>,
-    ) -> bool {
-        let Some(ask) = self.window.popups.signature_ask else {
-            return false;
-        };
-        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
-            return false;
-        }
-        self.window.popups.signature_ask = None;
-        let help = help.filter(|help| !help.signatures.is_empty());
-        let Some(help) = help else {
-            self.window.popups.signature = None;
-            return true;
-        };
-        if self.window.mode != Mode::Insert || self.window.focused != ask.view {
-            return true;
-        }
-        let active = help
-            .active_signature
-            .unwrap_or(0)
-            .min(help.signatures.len() - 1);
-        self.window.popups.signature = Some(SignaturePopup {
-            view: ask.view,
-            document,
-            markup: Markup::default(),
-            help,
-            active,
-        });
-        self.refresh_signature();
-        true
-    }
-
-    /// The `signature_help` command: as `ask_signature`, what keeps it
-    /// from being answered shown.
-    fn command_signature(&mut self) {
-        if self.window.mode != Mode::Insert {
-            return;
-        }
-        if let Err(message) = self.served() {
-            self.set_message(message);
-            return;
-        }
-        self.ask_signature(SignatureTrigger::Invoked);
-        if let Some(ask) = &mut self.window.popups.signature_ask {
-            ask.commanded = true;
-        }
-    }
-
-    pub(crate) fn signature_failed_here(
-        &mut self,
-        document: DocumentId,
-        seq: u64,
-        failure: ServerFailure,
-    ) -> bool {
-        let commanded = self
-            .window
-            .popups
-            .signature_ask
-            .is_some_and(|ask| ask.commanded);
-        if !self.signature_result_here(document, seq, None) {
-            return false;
-        }
-        if commanded {
-            self.show_failure(failure);
-        }
-        true
-    }
-
-    fn refresh_signature(&mut self) {
-        let Some(signature) = &self.window.popups.signature else {
-            return;
-        };
-        let encoding = self
-            .documents
-            .get(&signature.document)
-            .and_then(|doc| doc.synced.as_ref())
-            .map_or(PositionEncoding::Utf16, |synced| synced.encoding);
-        let markup = signature
-            .help
-            .markup(signature.active, encoding, &self.languages);
-        if let Some(signature) = &mut self.window.popups.signature {
-            signature.markup = markup;
         }
     }
 
@@ -1948,8 +1127,7 @@ impl Editor {
                 if let Some(menu) = &mut self.window.popups.menu {
                     menu.step(next, rows);
                 }
-                self.highlight_menu();
-                self.selected_changed(now);
+                self.refresh_doc();
                 return Some(Ok(()));
             }
             if is_key(press, KeyCode::Tab, Modifiers::NONE) {
@@ -1972,37 +1150,11 @@ impl Editor {
                 self.window.popups.close_completion();
             }
         }
-        let back = is_key(press, KeyCode::Tab, Modifiers::SHIFT);
-        if (back || is_key(press, KeyCode::Tab, Modifiers::NONE)) && self.snippets_on() {
-            match self.snippet_step(!back) {
-                Ok(false) => {}
-                stepped => return Some(stepped.map(|_| ())),
-            }
-        }
-        if self.window.popups.signature.is_some() {
-            let next = is_key(press, KeyCode::Char('n'), Modifiers::ALT);
-            if next || is_key(press, KeyCode::Char('p'), Modifiers::ALT) {
-                if let Some(signature) = &mut self.window.popups.signature {
-                    let len = signature.help.signatures.len();
-                    signature.active = if next {
-                        (signature.active + 1) % len
-                    } else {
-                        (signature.active + len - 1) % len
-                    };
-                }
-                self.refresh_signature();
-                return Some(Ok(()));
-            }
-            if is_key(press, KeyCode::Esc, Modifiers::NONE) {
-                self.window.popups.close_signature();
-            }
-        }
         None
     }
 
     /// Inserts the selected item at the primary cursor and at every other
-    /// cursor with the same text before it, with its additional edits, in
-    /// the insert's undo step.
+    /// cursor with the same text before it, in the insert's undo step.
     fn accept_completion(&mut self, now: Instant) -> Result<(), EditorError> {
         let Some(menu) = self.window.popups.menu.take() else {
             return Ok(());
@@ -2011,50 +1163,26 @@ impl Editor {
         let Some(item) = menu.item(menu.selected).cloned() else {
             return Ok(());
         };
-        if item.source == Source::Choice {
-            return self.accept_choice(&item.label, now);
-        }
         let view = self.window.focused;
-        let document = self.focused_view().document();
-        let snippets = item.snippet && self.snippets_on();
         let text = self.focused_document().text().clone();
         let slice = text.slice(..);
         let selection = self.focused_view().selection().clone();
         let primary = cursor::cursor_position(slice, selection.primary());
-        let start = item
-            .edit
-            .as_ref()
-            .map_or(menu.start, |edit| {
-                menu.since.map_pos(edit.start, Assoc::Before)
-            })
-            .min(primary);
-        let (new_text, offset) = if item.snippet && !snippets {
+        let start = menu.start.min(primary);
+        let (new_text, offset) = if item.snippet {
             completion::plain_snippet(item.new_text())
         } else {
             (item.new_text().to_owned(), None)
         };
         let offset = offset.unwrap_or_else(|| new_text.chars().count());
-        let additional = menu.additional(&item);
         let cursors: Vec<usize> = selection
             .iter()
             .map(|&range| cursor::cursor_position(slice, range))
             .collect();
-        let (mut edits, mains) =
-            completion::accept_edits(slice, start, primary, &cursors, &new_text, &additional);
-        let copies = if snippets {
-            self.snippet_copies(document, item.new_text(), &mut edits, &mains)
-        } else {
-            Vec::new()
-        };
-        let landing: Vec<(usize, usize, usize)> = mains
+        let edits = completion::accept_edits(slice, start, primary, &cursors, &new_text);
+        let landing: Vec<(usize, usize, usize)> = edits
             .iter()
-            .enumerate()
-            .filter_map(|(k, &n)| {
-                let offset = copies
-                    .get(k)
-                    .map_or(offset, |(_, snippet)| snippet.final_pos());
-                edits.get(n).map(|edit| (edit.from, edit.to, offset))
-            })
+            .map(|edit| (edit.from, edit.to, offset))
             .collect();
         let changes = ChangeSet::from_edits(text.len_chars(), edits)
             .map_err(querion_core::HistoryError::from)?;
@@ -2067,10 +1195,6 @@ impl Editor {
                 None => Range::point(changes.map_pos(pos, Assoc::After)),
             }
         });
-        let copies: Vec<_> = copies
-            .into_iter()
-            .map(|(from, snippet)| (changes.map_pos(from, Assoc::Before), snippet))
-            .collect();
         let tx = Transaction::new(changes).with_selection(after);
         self.apply(view, &tx, now)?;
         let settled = commands::settle(
@@ -2082,9 +1206,6 @@ impl Editor {
         if let Some(selection) = settled {
             self.set_selection(view, selection)?;
         }
-        if snippets {
-            self.start_snippet(view, document, &copies)?;
-        }
         if path_complete::is_folder(&item)
             && let Some(token) = self.path_token_here()
         {
@@ -2093,44 +1214,18 @@ impl Editor {
         Ok(())
     }
 
-    /// After `text` was typed in insert mode: completion and signature
-    /// help asked for as their triggers say.
+    /// After `text` was typed in insert mode: completion asked for as the
+    /// settings say.
     pub(crate) fn popups_typed(&mut self, text: &str, now: Instant) {
         let document = self.focused_view().document();
-        let features = self.features(document).map(|(features, _)| features);
-        let mut completion = features.and_then(|features| features.completion.clone());
-        let signature = features.and_then(|features| features.signature.clone());
-        let bound = self.bind_console(document);
-        if completion.is_none() && (self.words_on() || bound) {
-            completion = Some(Vec::new());
-        }
         let Some(c) = text.chars().last() else {
             return;
         };
-        let word = class_of(c) == Class::Word;
-        if let Some(triggers) = completion {
+        let bound = self.bind_console(document);
+        if self.words_on() || bound {
+            let word = class_of(c) == Class::Word;
             let settings = self.window.popups.settings;
-            let incomplete = self
-                .window
-                .popups
-                .menu
-                .as_ref()
-                .is_some_and(|menu| menu.incomplete)
-                || self
-                    .window
-                    .popups
-                    .asking
-                    .as_ref()
-                    .is_some_and(|a| a.incomplete);
-            if triggers.iter().any(|t| t == text) {
-                self.ask_completion(CompletionTrigger::Character(text.to_owned()));
-            } else if word && incomplete {
-                self.ask_completion(CompletionTrigger::Incomplete);
-            } else if word
-                && settings.auto
-                && self.window.popups.menu.is_none()
-                && self.window.popups.asking.is_none()
-            {
+            if word && settings.auto && self.window.popups.menu.is_none() {
                 let pos = self.primary_cursor();
                 let start = word_start(self.focused_document().text().slice(..), pos);
                 if pos - start >= settings.trigger_len {
@@ -2149,38 +1244,15 @@ impl Editor {
         {
             self.list_path(&token);
         }
-        if let Some((triggers, retriggers)) = signature {
-            if triggers.iter().any(|t| t == text) {
-                self.ask_signature(SignatureTrigger::Character(text.to_owned()));
-            } else if self.window.popups.signature.is_some() {
-                if retriggers.iter().any(|t| t == text) {
-                    self.ask_signature(SignatureTrigger::Character(text.to_owned()));
-                } else {
-                    self.ask_signature(SignatureTrigger::ContentChange);
-                }
-            }
-        }
     }
 
     /// After an insert-mode command other than typing changed the text,
     /// such as `backspace`.
     pub(crate) fn popups_edited(&mut self) {
-        let incomplete = self
-            .window
-            .popups
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.incomplete);
-        if incomplete {
-            self.ask_completion(CompletionTrigger::Incomplete);
-        }
         if self.window.popups.settings.auto
             && let Some(token) = self.path_token_here()
         {
             self.list_path(&token);
-        }
-        if self.window.popups.signature.is_some() {
-            self.ask_signature(SignatureTrigger::ContentChange);
         }
         self.window.popups.due = None;
     }
@@ -2198,11 +1270,6 @@ impl Editor {
             .hover
             .as_ref()
             .is_some_and(|h| h.document == document)
-            || self
-                .window
-                .popups
-                .hover_ask
-                .is_some_and(|h| h.document == document)
         {
             self.window.popups.close_hover();
         }
@@ -2213,27 +1280,6 @@ impl Editor {
                 self.window.mode == Mode::Insert && edits_within(changes, start, cursor)
             })
         };
-        let asking = self
-            .window
-            .popups
-            .asking
-            .as_ref()
-            .map(|a| (a.view, a.document, a.start));
-        if let Some((v, d, start)) = asking
-            && d == document
-        {
-            if ours(v, d) && keep(start) {
-                if let Some(asking) = &mut self.window.popups.asking {
-                    asking.start = changes.map_pos(asking.start, Assoc::Before);
-                    match asking.since.compose(changes) {
-                        Ok(since) => asking.since = since,
-                        Err(_) => self.window.popups.asking = None,
-                    }
-                }
-            } else {
-                self.window.popups.close_completion();
-            }
-        }
         let menu = self
             .window
             .popups
@@ -2246,20 +1292,10 @@ impl Editor {
             if ours(v, d) && keep(start) {
                 if let Some(menu) = &mut self.window.popups.menu {
                     menu.start = changes.map_pos(menu.start, Assoc::Before);
-                    match menu.since.compose(changes) {
-                        Ok(since) => menu.since = since,
-                        Err(_) => self.window.popups.menu = None,
-                    }
                 }
             } else {
                 self.window.popups.close_completion();
             }
-        }
-        if let Some(signature) = &self.window.popups.signature
-            && signature.document == document
-            && signature.view != view
-        {
-            self.window.popups.close_signature();
         }
     }
 
@@ -2278,17 +1314,7 @@ impl Editor {
         }
         if self.window.mode != Mode::Insert {
             self.window.popups.close_completion();
-            self.window.popups.close_signature();
             return;
-        }
-        if self
-            .window
-            .popups
-            .signature
-            .as_ref()
-            .is_some_and(|s| s.view != self.window.focused)
-        {
-            self.window.popups.close_signature();
         }
         let focused = (self.window.focused, self.focused_view().document());
         let pos = self.primary_cursor();
@@ -2305,10 +1331,6 @@ impl Editor {
                 None => (view, document) == focused && start <= pos && is_word(text, start, pos),
             };
         let popups = &self.window.popups;
-        let asking_ok = popups
-            .asking
-            .as_ref()
-            .is_none_or(|a| fits(a.view, a.document, a.start, a.path.as_ref()));
         let menu_ok = popups
             .menu
             .as_ref()
@@ -2327,7 +1349,7 @@ impl Editor {
         if !listing_ok {
             self.window.popups.listing = None;
         }
-        if !asking_ok || !menu_ok {
+        if !menu_ok {
             self.window.popups.close_menu();
             return;
         }
@@ -2335,10 +1357,10 @@ impl Editor {
     }
 }
 
-/// The texts the server's items insert or show, which no word item
+/// The texts the database's items insert or show, which no word item
 /// repeats.
-fn taken_texts(server: &[CompletionItem]) -> HashSet<&str> {
-    server
+fn taken_texts(taken: &[CompletionItem]) -> HashSet<&str> {
+    taken
         .iter()
         .flat_map(|item| [item.label.as_str(), item.new_text()])
         .collect()
@@ -2352,13 +1374,7 @@ fn hover(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 #[allow(clippy::unnecessary_wraps)]
 fn completion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().command_completion();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn signature_help(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().command_signature();
+    ctx.editor_mut().ask_completion();
     Ok(())
 }
 

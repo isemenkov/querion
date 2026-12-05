@@ -13,7 +13,7 @@ Change
 Roadmap row: [docs/roadmap.md](../../roadmap.md#change-requests).
 Builds on [ui.md](../../architecture/ui.md) (panes, status bar, icons,
 hit testing), [syntax.md](../../architecture/syntax.md#symbols)
-(Tree-sitter symbols), [lsp.md](../../architecture/lsp.md)
+(Tree-sitter symbols), [lsp.md](https://github.com/isemenkov/glyph/blob/master/docs/architecture/lsp.md)
 (`documentSymbol`), [editing-model.md](../../architecture/editing-model.md)
 (views, windows, requests), [config.md](../../architecture/config.md).
 

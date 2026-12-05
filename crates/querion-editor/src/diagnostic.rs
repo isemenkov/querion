@@ -1,14 +1,13 @@
 use querion_core::grapheme::next_grapheme_boundary;
-use querion_core::{Assoc, ChangeSet, Rope, RopeSlice, Selection};
+use querion_core::{Assoc, ChangeSet, Rope, Selection};
 
 use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::jump::jumping;
 use crate::register::CLIPBOARD;
-use crate::request::Request;
 
-pub(crate) const BUILTIN: [Command; 4] = [
+pub(crate) const BUILTIN: [Command; 3] = [
     Command {
         name: "goto_next_diagnostic",
         doc: "Select the next diagnostic, wrapping at the end.",
@@ -19,12 +18,6 @@ pub(crate) const BUILTIN: [Command; 4] = [
         name: "goto_prev_diagnostic",
         doc: "Select the previous diagnostic, wrapping at the start.",
         run: goto_prev_diagnostic,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "open_diagnostic_docs",
-        doc: "Open the documentation link of the diagnostic under the cursor in the browser.",
-        run: open_diagnostic_docs,
         scope: Scope::Text,
     },
     Command {
@@ -56,7 +49,7 @@ impl Severity {
     }
 }
 
-/// A language server's finding over the chars `start..end`, which may be
+/// A finding over the chars `start..end`, which may be
 /// empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -67,10 +60,8 @@ pub struct Diagnostic {
     /// What reported it, such as `rustc`.
     pub source: Option<String>,
     pub code: Option<String>,
-    /// The documentation link the server gave.
-    pub docs: Option<String>,
-    /// Which of the document's language servers gave it, by its place
-    /// in the language's list.
+    /// Which source gave it; each source replaces only its own, such as
+    /// the database console's `DATABASE_DIAGNOSTICS`.
     pub server: usize,
 }
 
@@ -210,62 +201,6 @@ pub(crate) fn under(items: &[Diagnostic], pos: usize) -> Vec<&Diagnostic> {
     covering
 }
 
-/// The link of the most severe diagnostic at `pos` that has one, else
-/// of the first on `pos`'s line that has one; else the message saying
-/// why there is none.
-fn docs_at<'a>(
-    text: RopeSlice<'_>,
-    items: &'a [Diagnostic],
-    pos: usize,
-) -> Result<&'a str, &'static str> {
-    let row = text.char_to_line(pos.min(text.len_chars()));
-    let start = text.line_to_char(row);
-    let end = text.line_to_char((row + 1).min(text.len_lines()));
-    let on_line = |item: &&Diagnostic| {
-        item.start < end.max(start + 1) && item.end.max(item.start + 1) > start
-    };
-    let covering = under(items, pos);
-    let link = covering
-        .iter()
-        .copied()
-        .chain(items.iter().filter(on_line))
-        .find_map(|item| item.docs.as_deref());
-    match link {
-        Some(link) => Ok(link),
-        None if covering.is_empty() && !items.iter().any(|item| on_line(&item)) => {
-            Err("no diagnostic here")
-        }
-        None => Err("this diagnostic has no docs link"),
-    }
-}
-
-fn is_web_link(link: &str) -> bool {
-    let lower = link.to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://")
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn open_diagnostic_docs(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let text = ctx.text().slice(..);
-    let pos = cursor::cursor_position(text, ctx.selection().primary());
-    let found = docs_at(text, ctx.document().diagnostics(), pos).map(str::to_owned);
-    let editor = ctx.editor_mut();
-    let link = match found {
-        Ok(link) => link,
-        Err(message) => {
-            editor.set_message(message);
-            return Ok(());
-        }
-    };
-    if is_web_link(&link) {
-        editor.set_message(format!("opening {link}"));
-        editor.request(Request::OpenUrl { url: link });
-    } else {
-        editor.set_message(format!("not a web link: {link}"));
-    }
-    Ok(())
-}
-
 #[allow(clippy::unnecessary_wraps)]
 fn copy_diagnostic(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let copied = ctx
@@ -297,7 +232,6 @@ mod tests {
             message: "m".to_owned(),
             source: None,
             code: None,
-            docs: None,
             server: 0,
         }
     }
@@ -423,54 +357,5 @@ mod tests {
             ..code
         };
         assert_eq!(empty.copy_text(), "(E1)");
-    }
-
-    #[test]
-    fn only_http_and_https_are_web_links() {
-        assert!(is_web_link("https://x.dev/a"));
-        assert!(is_web_link("HTTP://x"));
-        assert!(!is_web_link("file:///etc/passwd"));
-        assert!(!is_web_link("javascript:alert(1)"));
-        assert!(!is_web_link("httpsx://x"));
-        assert!(!is_web_link(""));
-    }
-
-    fn linked(start: usize, end: usize, severity: Severity, docs: Option<&str>) -> Diagnostic {
-        Diagnostic {
-            severity,
-            docs: docs.map(str::to_owned),
-            ..item(start, end)
-        }
-    }
-
-    #[test]
-    fn docs_come_from_under_the_cursor_then_the_line() {
-        let text = Rope::from("abcdef\nghi\n");
-        let text = text.slice(..);
-        let items = [
-            linked(0, 1, Severity::Error, Some("https://line")),
-            linked(2, 5, Severity::Warning, Some("https://warning")),
-            linked(3, 4, Severity::Error, None),
-            linked(3, 5, Severity::Hint, Some("https://hint")),
-            linked(8, 9, Severity::Error, None),
-        ];
-        assert_eq!(docs_at(text, &items, 3), Ok("https://warning"));
-        assert_eq!(docs_at(text, &items, 5), Ok("https://line"));
-        assert_eq!(docs_at(text, &items, 6), Ok("https://line"));
-        assert_eq!(
-            docs_at(text, &items, 8),
-            Err("this diagnostic has no docs link")
-        );
-        assert_eq!(
-            docs_at(text, &items, 7),
-            Err("this diagnostic has no docs link")
-        );
-        assert_eq!(docs_at(text, &items, 11), Err("no diagnostic here"));
-        assert_eq!(docs_at(text, &[], 0), Err("no diagnostic here"));
-        let spanning = [linked(1, 9, Severity::Info, Some("https://span"))];
-        assert_eq!(docs_at(text, &spanning, 10), Ok("https://span"));
-        let empty = [linked(7, 7, Severity::Info, Some("https://empty"))];
-        assert_eq!(docs_at(text, &empty, 9), Ok("https://empty"));
-        assert_eq!(docs_at(text, &empty, 2), Err("no diagnostic here"));
     }
 }

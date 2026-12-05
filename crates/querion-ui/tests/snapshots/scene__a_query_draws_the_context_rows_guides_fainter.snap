@@ -1,5 +1,6 @@
 ---
 source: crates/querion-ui/tests/scene.rs
+assertion_line: 3020
 expression: case.layer(3)
 ---
 background #1e1f22ff
@@ -25,21 +26,21 @@ layer 0
   shape line 109.50,92.10 109.50,97.00 w1.0 #6f737aff
   shape curve 109.50,97.50 109.50,99.71 111.29,101.50 113.50,101.50 w1.0 #6f737aff
   shape line 114.00,101.50 120.10,101.50 w1.0 #6f737aff
-  text 20..21 at 88.00 31.60 clip 80.00 27.60 523.20 220.80 #bcbec4ff
+  text 24..25 at 88.00 31.60 clip 80.00 27.60 598.80 220.80 #bcbec4ff
     0 "> y"
-  text 21..22 at 611.20 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
-    1 "1/6 · syntax"
-  text 22..25 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
-    0 "▾ md outer                                                               1"
+  text 25..26 at 686.80 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    1 "1/6"
+  text 26..29 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
+    0 "▾ ob outer                                                               2"
       0..12 #9da0a8ff
       75..76 #9da0a8ff
-    1 "  ▾ st Point                                                             2"
+    1 "  ▾ ob Point                                                             3"
       2..14 #9da0a8ff
       75..76 #9da0a8ff
-    2 "      fd y    : f32                                                      4"
+    2 "      nu y    2                                                          5"
       9..10 #548af7ff
-      14..19 #9da0a8ff
+      14..15 #9da0a8ff
       73..74 #9da0a8ff
-  text 25..26 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+  text 29..30 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
     0 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview"
   over 113.20 31.60 2.00 20.00 #5a5d63ff

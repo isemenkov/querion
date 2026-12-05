@@ -4,9 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::document::DocumentId;
-use crate::explorer_git::GitMark;
 use crate::file_icon::FileIcon;
-use crate::git_tree::ChangeGroup;
 use crate::jump::Spot;
 use crate::projects::ProjectAt;
 use crate::rows::Guide;
@@ -29,11 +27,6 @@ pub enum CellStyle {
     Mark,
     /// A directory's name in the explorer.
     Dir,
-    /// A git change letter: added or untracked, changed, deleted or
-    /// conflicted.
-    Added,
-    Changed,
-    Deleted,
     /// A symbol kind's icon, or its tag with icons off, in the syntax
     /// color of the kind's capture; in the status text color when `dim`.
     /// The text is the tag.
@@ -50,25 +43,9 @@ pub enum CellStyle {
     Folded,
     /// Struck through: a deprecated name.
     Struck,
-    /// An explorer entry's git state: its icon, or its letter with icons
-    /// off, in the state's color. The text is the letter.
-    Git(GitMark),
     /// A file or directory's type icon with icons on, in its color; with
     /// icons off the text, `▸` for a directory and nothing for a file.
     File(FileIcon),
-    /// The remote icon before a project on an ssh host with icons on;
-    /// with icons off the text, nothing.
-    Remote,
-    /// A git status group's header name, in the group's color; in the
-    /// status text color when `dim`, as a context row. A row with it is
-    /// drawn as the group's section bar.
-    Group {
-        group: ChangeGroup,
-        dim: bool,
-    },
-    /// A git status group's icon with icons on, in the group's color;
-    /// with icons off the text, nothing.
-    GroupIcon(ChangeGroup),
     /// A tree row's guides, drawn as lines over the text's two spaces
     /// per part; fainter on a `context` row.
     Guides {
@@ -76,15 +53,12 @@ pub enum CellStyle {
     },
 }
 
-/// One cell of a row; the query matches the `matched` cells. `hits` are
-/// char ranges of the text drawn in `picker-match` whatever the query.
-/// A `CellStyle::Guides` cell's `guides` are its parts in order.
+/// One cell of a row; the query matches the `matched` cells. A `CellStyle::Guides` cell's `guides` are its parts in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Box<str>,
     pub style: CellStyle,
     pub matched: bool,
-    pub hits: Box<[Range<usize>]>,
     pub guides: Box<[Guide]>,
 }
 
@@ -95,7 +69,6 @@ impl Cell {
             text: text.into(),
             style,
             matched,
-            hits: Box::default(),
             guides: Box::default(),
         }
     }
@@ -118,15 +91,6 @@ impl Cell {
             Cow::Borrowed(&self.text)
         } else {
             Cow::Owned(self.guides.iter().map(|guide| guide.sketch()).collect())
-        }
-    }
-
-    /// With `hits` drawn in `picker-match`.
-    #[must_use]
-    pub fn with_hits(self, hits: impl Into<Box<[Range<usize>]>>) -> Self {
-        Self {
-            hits: hits.into(),
-            ..self
         }
     }
 
@@ -180,7 +144,7 @@ pub enum Align {
 /// with no gap: their texts are cut and padded as one, so a row's lead
 /// (a tree's guides) can differ in width from row to row. A query word
 /// `%<name>:<text>` matches the cell of the column with that `name`.
-/// An `icon` column holds `CellStyle::File` or `CellStyle::Remote`
+/// An `icon` column holds `CellStyle::File`
 /// cells: one cell wide with icons on, as wide as its texts with icons
 /// off; an inline one is drawn with a space after its icon and counts as
 /// `INLINE_ICON` cells.
@@ -336,7 +300,7 @@ pub enum Target {
     Path(PathBuf),
     Document(DocumentId),
     Command(CommandEntry),
-    /// A jump list entry or a place a language server named.
+    /// A jump list entry or a place in a document.
     Spot(Spot),
     /// The mark `name`.
     Mark {
@@ -345,23 +309,6 @@ pub enum Target {
     },
     /// A recent project's root, to start a Querion in.
     Project(ProjectAt),
-    /// Code action `index` of the list asked for with `seq`; a disabled
-    /// one says why instead.
-    Action {
-        seq: u64,
-        index: usize,
-        disabled: Option<String>,
-    },
-    /// A branch or tag and its commit.
-    Ref {
-        kind: querion_git::RefKind,
-        name: String,
-        target: querion_git::ObjectId,
-    },
-    /// Every ref, for the git log's filter.
-    AllRefs,
-    /// A remote to push to, by name.
-    Remote(String),
     /// A password in the keyring.
     Password(querion_db_protocol::KeyringItem),
     /// A connection of `databases.toml`, by name.
@@ -374,13 +321,6 @@ pub enum Target {
     Container(Box<crate::database::docker::Picked>),
     /// A field of the connection form.
     FormField(crate::database::ConnectionField),
-    /// A row of the git status picker: a file of `group`, or with `dir`
-    /// a folder or, at the root, the group's header; `path` absolute.
-    Change {
-        group: ChangeGroup,
-        path: PathBuf,
-        dir: bool,
-    },
     /// Symbol `symbol` of the open outline, and where its name is.
     Symbol {
         symbol: usize,
@@ -388,18 +328,6 @@ pub enum Target {
     },
     /// A file picker prefix, to type.
     Prefix(super::Prefix),
-    /// A language server's state or message: what its preview shows, and
-    /// copies.
-    ServerMessage {
-        title: String,
-        text: String,
-    },
-    /// A file a commit changed, to open as it was in the commit.
-    CommitFile(Box<crate::git_commit_files::CommitFile>),
-    /// A folder of the files a commit changed, `path` absolute.
-    CommitDir {
-        path: PathBuf,
-    },
 }
 
 /// A command palette row beside its name.
@@ -552,19 +480,6 @@ impl Items {
                 .iter()
                 .zip(&self.chunks)
                 .all(|((a, old), (b, new))| a == b && Arc::ptr_eq(old, new))
-    }
-
-    /// Each item replaced by what `change` makes of it, in the same order
-    /// and chunks.
-    pub(crate) fn map(&self, mut change: impl FnMut(&Item) -> Item) -> Self {
-        Self {
-            chunks: self
-                .chunks
-                .iter()
-                .map(|(start, items)| (*start, items.iter().map(&mut change).collect()))
-                .collect(),
-            len: self.len,
-        }
     }
 
     pub(crate) fn push(&mut self, chunk: Vec<Item>) {

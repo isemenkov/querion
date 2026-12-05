@@ -775,14 +775,9 @@ impl Editor {
     /// `f` of this Querion's project, `None` without one.
     fn with_here<T>(&self, f: impl FnOnce(Option<&Here<'_>>) -> T) -> T {
         let at = self.current_project_at();
-        let home = match &self.remote {
-            Some(remote) => remote.home.as_deref(),
-            None => self.home.as_deref(),
-        };
         let here = Here {
-            authority: at.target.as_deref(),
             root: &at.root,
-            home,
+            home: self.home.as_deref(),
         };
         let project = self.project_name().is_some();
         f(project.then_some(&here))

@@ -203,9 +203,8 @@ binds a connection to projects ([config.md](config.md#databasestoml));
 without the key it is shared by every project, `[]` belongs to none.
 An entry covers the project at or below it, compared by whole path
 components, as written and as canonicalized at load (`Databases::resolve`,
-`querion-config/src/databases/bind.rs`); an `ssh://` entry compares by the
-authority of [177](../plans/glyph/177-recent-remote-projects.md) and
-the path, so a remote Querion's project matches without a connection. A
+`querion-config/src/databases/bind.rs`); an `ssh://` entry is
+refused, as projects are local. A
 directory that is gone matches nothing and stays. The current project
 is `Editor::current_project_at()`; with none (Querion on the home
 directory) only shared connections are the project's.
@@ -291,8 +290,7 @@ field.
   a socket path as PostgreSQL's host or MySQL's `socket`. Other
   parameters are named as not taken. Errors never quote the URL.
 - **`.env`** (`A-v`, `querion-config/src/databases/dotenv.rs`): the
-  project's root `.env`, read on that key alone through the project's
-  backend (so in a remote Querion too), a regular file of at most
+  project's root `.env`, read on that key alone, a regular file of at most
   256 KiB (`crates/querion/src/database/env.rs`). `DATABASE_URL`, else
   Laravel's `DB_URL`, else `DB_CONNECTION` with `DB_HOST`, `DB_PORT`,
   `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; read as
@@ -303,10 +301,8 @@ field.
   host in view. A SQLite file not absolute is taken in the project's
   root, Laravel's `database/database.sqlite` when `DB_DATABASE` is
   empty. A filled server takes the URL's or file's whole place and
-  account, a socket dropping the TLS settings; `ssh` is kept. In a
-  remote Querion `.env` sets `ssh` to the project's target, as its hosts
-  are seen from there.
-- **ssh** row: `tab` completes the host as `ssh_connect` does
+  account, a socket dropping the TLS settings; `ssh` is kept.
+- **ssh** row: `tab` completes the host from the ssh config
   ([remote.md](remote.md#host-completion)); empty is `none, this
   machine`, and `host` then defaults to `127.0.0.1` of the ssh host.
 - **Identity**: the keyring attributes. A password is never moved when
@@ -530,8 +526,6 @@ forward's socket in `Server::tunnel`.
   (the peer's socket, found in `/proc/net/tcp`, open in
   `/proc/self/fd`); the driver connects there with
   `tls_hostname_override` set to `host`. `KILL QUERY` goes the same way.
-- **Remote Querion**: connections run from this machine as in a local
-  Querion; `ssh` is the connection's, not the project's.
 
 ## Docker containers
 
@@ -635,8 +629,8 @@ stderr goes to the log at `debug`.
 `App` routes each request of the editor by name, with no catch-all arm
 (change [235](../plans/glyph/235-database-connect-routed.md)): a
 new `Request` variant without a destination does not compile, so a
-database request cannot fall silently to the language servers as
-`DatabaseConnect` did from change 182 to 196.
+database request cannot fall silently to another handler, as
+`DatabaseConnect` did in Glyph from change 182 to 196.
 
 | What happens | What Querion says |
 |---|---|
@@ -650,12 +644,6 @@ the helper again. Results carry the start's generation; those of a
 replaced helper are dropped. Quitting closes its stdin, waits 500 ms and
 kills the group.
 
-In a remote Querion ([remote.md](remote.md)) `database_open` is refused:
-`sqlite files are not available over ssh`; `database_connect` works,
-as the connections and the helper are this machine's, and
-`database_config` is refused. The form edits this machine's
-`databases.toml`; `A-v` reads the remote project's `.env`.
-
 ## Commands
 
 `crates/querion-editor/src/database.rs`, keys in
@@ -667,8 +655,8 @@ as the connections and the helper are this machine's, and
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
 | `database_bind` | Pick a connection to bind to this project or unbind from it ([above](#the-connection-form)) |
 | `database_add` | The form of a new connection, bound to this project |
-| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none. In a remote Querion it lists the project host's containers |
-| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project, with `ssh` in a remote Querion |
+| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none |
+| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project |
 | `database_edit` | Pick a connection to change in the form |
 | `database_remove` | Pick a connection to remove from this project or from `databases.toml` |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
@@ -695,8 +683,8 @@ connection changed in `databases.toml`; the name is `<name> (docker)`
 for a server in a container, in the connection picker too. A lost session with a transaction open says `<name> was
 lost; its transaction was rolled back`.
 
-Questions of the helper are those of git and ssh
-([git.md](git.md#push-pull-and-fetch)): one at a time, when nothing else
+Questions of the helper are queued with ssh's
+([remote.md](remote.md#askpass)): one at a time, when nothing else
 is open, dropped with their session.
 
 A result is a generated document `result: <name>` shown as a grid
@@ -708,8 +696,7 @@ Leaving the project closes every connection.
 ## Result grid
 
 `crates/querion-editor/src/database_grid.rs` (`Grid`, the commands),
-drawn by `crates/querion-ui/src/grid.rs`. As the hex view and the git
-log, the grid is a read-only text document, not a view of its own:
+drawn by `crates/querion-ui/src/grid.rs`. The grid is a read-only text document, not a view of its own:
 motions, `/` search, the mouse, scrolling, splits and tabs work on its
 text unchanged. The editor keeps a `Grid` per result document
 (`DatabaseState::grids`): the columns, every cell read, each column's
@@ -731,8 +718,7 @@ width and where each row's cells lie.
   `_narrow` change it by 4 cells times the count; the text is laid out
   again and every cursor stays on its cell.
 - **Pages.** `take_requests` asks `More` once a view on the grid has
-  its cursor or its bottom within 200 rows of the end, as the git log
-  does. Going to the last row (`goto_last_line`, `goto_line`) reads on
+  its cursor or its bottom within 200 rows of the end. Going to the last row (`goto_last_line`, `goto_line`) reads on
   to the end, the cursors on the last row following it, until `esc`
   (`stopped reading`), the end or the cap. The status line shows the
   rows read: `1 200+ rows` while there are more, `1 200 rows; more rows
@@ -775,7 +761,7 @@ Change [186](../plans/glyph/186-sql-console.md);
   `database_console` picks a connection and opens its console file,
   `<state dir>/consoles/<name>.sql` ([files.md](files.md#sessions)),
   connected; any document there is that connection's console, bound when
-  first run. In a remote Querion the console is a scratch bound to it.
+  first run.
   `database_attach` binds any document for this run; the binding is not
   kept in the session file.
 - **What runs.** `database_run` runs each selection in order: its text,
@@ -829,11 +815,9 @@ Change [186](../plans/glyph/186-sql-console.md);
 Change [191](../plans/glyph/191-database-export.md).
 `database_export` (`space q e`) writes the rows of the table selected
 in the focused Database panel, else of the focused grid's statement, to
-a file: a picker of the format, then a path prompt (`export to: `,
-`local path: ` in a remote Querion) with `<table or connection>.<ext>`
+a file: a picker of the format, then a path prompt (`export to: `) with `<table or connection>.<ext>`
 typed, the name of the table every column comes from, else of the
-session. A relative path starts at the project root, in a remote Querion
-at home; `~` is read. The path is looked up off the UI thread; an
+session. A relative path starts at the project root; `~` is read. The path is looked up off the UI thread; an
 existing file asks `replace <file>? y/n`.
 
 The statement runs again, whole, in a read-only session of its own
@@ -939,7 +923,7 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
 Change [189](../plans/glyph/189-schema-completion.md). In a console
 or a document bound to a connection the completion menu offers the
 schema's names (`completion::Source::Database`), after a path's entries
-and before a language server's items and words; a word equal to one of
+and before words; a word equal to one of
 its labels is left out. A document bound to nothing is as before.
 
 - **Context** (`querion_sql::context`, pure). The statement under the

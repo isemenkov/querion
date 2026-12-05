@@ -13,8 +13,6 @@ use querion_editor::explorer::sort_entries;
 use querion_editor::path_complete::PATH_ENTRIES;
 use querion_editor::{DirEntry, EntryKind, PickerId, PreviewFile};
 
-use crate::remote::Backend;
-
 /// Entries handed to the editor at once.
 pub(crate) const CHUNK: usize = 512;
 /// Entries a directory's preview shows at most.
@@ -30,10 +28,6 @@ pub(crate) struct ListDir {
     /// Whether git's global excludes file applies; off in tests, which
     /// must not see the host's.
     pub(crate) global: bool,
-    /// Where the directory is, and the project root whose ignore files
-    /// apply to a remote one.
-    pub(crate) backend: Backend,
-    pub(crate) root: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,33 +51,16 @@ impl ListDir {
         Self {
             explorer,
             generation,
-            root: dir.clone(),
             dir,
             hidden,
             global: true,
-            backend: Backend::Local,
-        }
-    }
-
-    /// The same listing in `backend`, ignore files read from `root` down.
-    pub(crate) fn within(self, backend: Backend, root: PathBuf) -> Self {
-        Self {
-            backend,
-            root,
-            ..self
         }
     }
 
     /// Lists the directory and hands every chunk but the last to
     /// `deliver`; the last is returned.
     pub(crate) fn run(&self, mut deliver: impl FnMut(DirListed)) -> DirListed {
-        let mut entries = match entries_in(
-            &self.backend,
-            &self.root,
-            &self.dir,
-            self.hidden,
-            self.global,
-        ) {
+        let mut entries = match entries(&self.dir, self.hidden, self.global) {
             Ok(entries) => entries,
             Err(err) => return self.failed(err.to_string()),
         };
@@ -110,38 +87,6 @@ impl ListDir {
             message,
         }
     }
-}
-
-/// As `entries`, in `backend`; a remote directory's ignore files are
-/// read from `root` down.
-pub(crate) fn entries_in(
-    backend: &Backend,
-    root: &Path,
-    dir: &Path,
-    hidden: bool,
-    global: bool,
-) -> io::Result<Vec<DirEntry>> {
-    let Some(remote) = backend.remote() else {
-        return entries(dir, hidden, global);
-    };
-    let session = remote.client.session()?;
-    let mut entries: Vec<DirEntry> =
-        crate::remote::walk::dir_entries(&session, root, dir, hidden, global)?
-            .into_iter()
-            .map(|listing| DirEntry {
-                kind: if listing.is_dir {
-                    EntryKind::Dir
-                } else if listing.is_file {
-                    EntryKind::File
-                } else {
-                    EntryKind::Other
-                },
-                name: listing.name,
-                link: listing.link,
-            })
-            .collect();
-    sort_entries(&mut entries);
-    Ok(entries)
 }
 
 /// The entries of `dir`, directories first, each group in natural name
@@ -202,29 +147,7 @@ pub(crate) fn entries(dir: &Path, hidden: bool, global: bool) -> io::Result<Vec<
 /// in natural name order, at most `PATH_ENTRIES`. None when the directory
 /// cannot be read: a mistyped path is no error. Names that are not UTF-8
 /// are skipped.
-pub(crate) fn path_entries(backend: &Backend, dir: &Path) -> Vec<DirEntry> {
-    if backend.is_remote() {
-        let Ok(items) = backend.read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut entries: Vec<DirEntry> = items
-            .into_iter()
-            .filter_map(|item| {
-                Some(DirEntry {
-                    name: item.name.into_string().ok()?,
-                    kind: if item.is_dir {
-                        EntryKind::Dir
-                    } else {
-                        EntryKind::File
-                    },
-                    link: None,
-                })
-            })
-            .collect();
-        sort_entries(&mut entries);
-        entries.truncate(PATH_ENTRIES);
-        return entries;
-    }
+pub(crate) fn path_entries(dir: &Path) -> Vec<DirEntry> {
     let Ok(read) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -257,8 +180,8 @@ pub(crate) fn path_entries(backend: &Backend, dir: &Path) -> Vec<DirEntry> {
 
 /// A directory's entries as its preview shows them, one per line,
 /// directories with `/` after the name, at most `PREVIEW_ENTRIES`.
-pub(crate) fn listing(backend: &Backend, root: &Path, dir: &Path, hidden: bool) -> PreviewFile {
-    let entries = match entries_in(backend, root, dir, hidden, true) {
+pub(crate) fn listing(dir: &Path, hidden: bool) -> PreviewFile {
+    let entries = match entries(dir, hidden, true) {
         Ok(entries) => entries,
         Err(err) => {
             return PreviewFile::Message(format!("cannot read the directory: {err}"));
@@ -293,7 +216,6 @@ mod tests {
     use querion_editor::{CompletionSettings, Editor, Invocation, KeyPress, Request};
 
     use super::*;
-    use crate::remote::Backend;
     use crate::test_dir::TestDir;
 
     /// The listing of `dir` an explorer opened on it asks for.
@@ -445,11 +367,7 @@ mod tests {
         let mut answered = 0;
         for request in editor.take_requests() {
             if let Request::ListPathDir { seq, dir } = request {
-                assert!(editor.path_dir_result(
-                    seq,
-                    path_entries(&Backend::Local, &dir),
-                    Instant::now()
-                ));
+                assert!(editor.path_dir_result(seq, path_entries(&dir)));
                 answered += 1;
             }
         }
@@ -533,7 +451,7 @@ mod tests {
     #[test]
     fn path_entries_hold_every_entry_up_to_the_cap() {
         let dir = tree();
-        let names: Vec<String> = path_entries(&Backend::Local, dir.path())
+        let names: Vec<String> = path_entries(dir.path())
             .into_iter()
             .map(|entry| entry.name)
             .collect();
@@ -558,11 +476,8 @@ mod tests {
         for n in 0..PATH_ENTRIES + 3 {
             fs::write(many.path().join(format!("f{n}")), "").unwrap_or_else(|err| panic!("{err}"));
         }
-        assert_eq!(
-            path_entries(&Backend::Local, many.path()).len(),
-            PATH_ENTRIES
-        );
-        assert_eq!(path_entries(&Backend::Local, &many.path().join("gone")), []);
+        assert_eq!(path_entries(many.path()).len(), PATH_ENTRIES);
+        assert_eq!(path_entries(&many.path().join("gone")), []);
     }
 
     #[test]
@@ -570,20 +485,18 @@ mod tests {
         let dir = TestDir::new("list-dir-preview");
         write(dir.path(), "a/x", "");
         write(dir.path(), "b", "");
-        match listing(&Backend::Local, dir.path(), dir.path(), false) {
+        match listing(dir.path(), false) {
             PreviewFile::Listing(text) => assert_eq!(text, "a/\nb\n"),
             other => panic!("{other:?}"),
         }
         assert!(matches!(
-            listing(&Backend::Local, dir.path(), &dir.path().join("gone"), false),
+            listing(&dir.path().join("gone"), false),
             PreviewFile::Message(_)
         ));
         for n in 0..PREVIEW_ENTRIES + 2 {
             write(dir.path(), &format!("many/f{n}"), "");
         }
-        let PreviewFile::Listing(text) =
-            listing(&Backend::Local, dir.path(), &dir.path().join("many"), false)
-        else {
+        let PreviewFile::Listing(text) = listing(&dir.path().join("many"), false) else {
             panic!("no listing");
         };
         assert_eq!(text.lines().count(), PREVIEW_ENTRIES + 1);

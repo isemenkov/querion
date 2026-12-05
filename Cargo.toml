@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -16,9 +16,6 @@ querion-editor = { path = "crates/querion-editor" }
 querion-config = { path = "crates/querion-config" }
 querion-db-protocol = { path = "crates/querion-db-protocol" }
 querion-syntax = { path = "crates/querion-syntax" }
-querion-git = { path = "crates/querion-git" }
-querion-lsp = { path = "crates/querion-lsp" }
-querion-laravel = { path = "crates/querion-laravel" }
 querion-remote = { path = "crates/querion-remote" }
 querion-sql = { path = "crates/querion-sql" }
 querion-render = { path = "crates/querion-render" }
@@ -30,13 +27,8 @@ csv = "1.4.0"
 divan = { version = "0.1.21", default-features = false }
 etagere = "0.3.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-grep-matcher = "0.1.9"
-grep-regex = "0.1.14"
-grep-searcher = "0.1.17"
 globset = { version = "0.4.21", default-features = false }
 ignore = "0.4.34"
-jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-imara-diff = "0.2.0"
 insta = { version = "1.49.0", default-features = false }
 log = { version = "0.4.35", features = ["std"] }
 mysql_async = { version = "0.37.1", default-features = false, features = ["default-rustls-no-provider", "ring", "client_ed25519"] }
@@ -53,7 +45,6 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 rustls-native-certs = "0.8.5"
 secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
 serde = { version = "1.0.229", features = ["derive"] }
-semver = "1.0.28"
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 similar = { version = "3.2.1", default-features = false, features = ["std", "text"] }
 smol = "2.0.2"
@@ -67,21 +58,9 @@ toml = { version = "1.2.1", default-features = false, features = ["parse", "serd
 toml_edit = { version = "0.25.19", default-features = false, features = ["parse", "display"] }
 trash = { version = "5.4.0", default-features = false, features = ["jiff", "freedesktop"] }
 tree-sitter = "0.27.2"
-tree-sitter-css = "0.25.0"
-tree-sitter-go = "0.25.0"
-tree-sitter-html = "0.23.2"
-tree-sitter-javascript = "0.25.0"
 tree-sitter-json = "0.24.8"
-tree-sitter-lua = "0.5.0"
-tree-sitter-md = "0.5.4"
-tree-sitter-php = "0.25.1"
-tree-sitter-python = "0.25.0"
-tree-sitter-rust = "0.24.2"
-tree-sitter-scss = "1.0.0"
 tree-sitter-sequel = "0.3.13"
 tree-sitter-toml-ng = "0.7.0"
-tree-sitter-typescript = "0.23.2"
-tree-sitter-vue-next = "0.1.0"
 unicode-script = "0.5.9"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"

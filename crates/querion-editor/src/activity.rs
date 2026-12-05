@@ -21,71 +21,21 @@ pub const LOADER_SECONDS: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ActivityId(pub u64);
 
-/// One language server, numbered by the binary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ServerId(pub u64);
-
-/// Whose work an activity is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Origin {
-    /// Work Querion does itself.
-    #[default]
-    Querion,
-    /// A request, which the progress of one of `servers` is shown with,
-    /// after `what`.
-    Request {
-        what: String,
-        servers: Vec<ServerId>,
-    },
-    /// Progress a server tells of.
-    Server { id: ServerId, name: String },
-}
-
 /// What the loader shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loader {
     pub label: String,
     /// How long it runs, from `LOADER_SECONDS` on.
     pub seconds: Option<u64>,
-    /// The other activities running for `LOADER_DELAY`; progress shown
-    /// with a request is counted with it.
+    /// The other activities running for `LOADER_DELAY`.
     pub others: usize,
-    /// Whether it tells of a host that does not answer.
-    pub warning: bool,
 }
 
 #[derive(Debug, Clone)]
 struct Running {
     id: ActivityId,
     label: String,
-    origin: Origin,
     started: Instant,
-}
-
-/// What counts as one in the loader: an activity, or a request with the
-/// progress it waits for.
-#[derive(Debug, Clone, Copy)]
-struct Entry<'a> {
-    running: &'a Running,
-    progress: Option<&'a Running>,
-}
-
-impl Entry<'_> {
-    fn label(&self) -> String {
-        match (&self.running.origin, self.progress) {
-            (Origin::Request { what, .. }, Some(progress)) => named(what, &progress.label),
-            (Origin::Server { name, .. }, _) => named(name, &self.running.label),
-            _ => self.running.label.clone(),
-        }
-    }
-}
-
-fn named(name: &str, label: &str) -> String {
-    if label.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name}: {label}")
-    }
 }
 
 /// The loader as last shown.
@@ -93,39 +43,26 @@ fn named(name: &str, label: &str) -> String {
 struct Shown {
     loader: Loader,
     since: Instant,
-    /// Whether an activity is shown, which the loader is held for; a
-    /// question or a silent host goes at once.
-    held: bool,
     /// Since when nothing is there to show.
     over: Option<Instant>,
 }
 
-/// The activities running, what comes before them, and the loader.
+/// The activities running and the loader.
 #[derive(Debug, Clone, Default)]
 pub struct Activities {
     /// The oldest first.
     running: Vec<Running>,
-    question: Option<String>,
-    silent: Option<(String, Instant)>,
-    /// The seconds of `silent` as last brought up to date.
-    silent_for: u64,
     shown: Option<Shown>,
 }
 
 impl Activities {
     pub fn start(&mut self, id: ActivityId, label: String, at: Instant) {
-        self.start_from(id, label, Origin::Querion, at);
-    }
-
-    /// As `start`, the label of a server's progress without its name.
-    pub fn start_from(&mut self, id: ActivityId, label: String, origin: Origin, at: Instant) {
         let place = self.running.partition_point(|other| other.started <= at);
         self.running.insert(
             place,
             Running {
                 id,
                 label,
-                origin,
                 started: at,
             },
         );
@@ -142,24 +79,6 @@ impl Activities {
         self.running.retain(|running| running.id != id);
     }
 
-    /// The question that waits for something else to close; shown first.
-    pub fn set_question(&mut self, question: Option<String>) {
-        self.question = question;
-    }
-
-    /// What says that a host does not answer, and since when; shown
-    /// before every activity.
-    pub fn set_silent(&mut self, silent: Option<(String, Instant)>) {
-        self.silent = silent;
-    }
-
-    /// What says that a host does not answer, and for how many seconds.
-    #[must_use]
-    pub fn silent(&self) -> Option<(&str, u64)> {
-        let (label, _) = self.silent.as_ref()?;
-        Some((label, self.silent_for))
-    }
-
     /// Whether work runs, shown or not.
     #[must_use]
     pub const fn is_running(&self) -> bool {
@@ -171,73 +90,19 @@ impl Activities {
         self.shown.as_ref().map(|shown| &shown.loader)
     }
 
-    /// What runs for `LOADER_DELAY` at `now`: Querion's own work and
-    /// requests, the oldest first, each request with the oldest progress
-    /// of its servers, then the other progress.
-    fn entries(&self, now: Instant) -> Vec<Entry<'_>> {
-        let (progress, own): (Vec<&Running>, Vec<&Running>) = self
+    /// What there is to show at `now`: the oldest activity running for
+    /// `LOADER_DELAY`.
+    fn front(&self, now: Instant) -> Option<Loader> {
+        let mut shown = self
             .running
             .iter()
-            .filter(|running| running.started + LOADER_DELAY <= now)
-            .partition(|running| matches!(running.origin, Origin::Server { .. }));
-        let mut entries: Vec<Entry<'_>> = own
-            .into_iter()
-            .map(|running| {
-                let progress = progress
-                    .iter()
-                    .copied()
-                    .find(|progress| waits_for(&running.origin, &progress.origin));
-                Entry { running, progress }
-            })
-            .collect();
-        let alone: Vec<Entry<'_>> = progress
-            .into_iter()
-            .filter(|progress| {
-                let shown = |entry: &Entry<'_>| {
-                    entry
-                        .progress
-                        .is_some_and(|joined| joined.id == progress.id)
-                };
-                !entries.iter().any(shown)
-            })
-            .map(|running| Entry {
-                running,
-                progress: None,
-            })
-            .collect();
-        entries.extend(alone);
-        entries
-    }
-
-    /// What there is to show at `now`, and whether it is an activity.
-    fn front(&self, now: Instant) -> Option<(Loader, bool)> {
-        let entries = self.entries(now);
-        if let Some(question) = &self.question {
-            let loader = Loader {
-                label: question.clone(),
-                seconds: None,
-                others: entries.len(),
-                warning: false,
-            };
-            return Some((loader, false));
-        }
-        if let Some((label, since)) = &self.silent {
-            let loader = Loader {
-                label: label.clone(),
-                seconds: seconds(*since, now),
-                others: entries.len(),
-                warning: true,
-            };
-            return Some((loader, false));
-        }
-        let first = entries.first()?;
-        let loader = Loader {
-            label: first.label(),
-            seconds: seconds(first.running.started, now),
-            others: entries.len() - 1,
-            warning: false,
-        };
-        Some((loader, true))
+            .filter(|running| running.started + LOADER_DELAY <= now);
+        let first = shown.next()?;
+        Some(Loader {
+            label: first.label.clone(),
+            seconds: seconds(first.started, now),
+            others: shown.count(),
+        })
     }
 
     /// Until when the loader stays after `over`, when nothing is there to
@@ -256,22 +121,18 @@ impl Activities {
 
     /// Brings the loader up to `now`; true when it changed.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let before = (self.loader().cloned(), self.silent_for);
-        self.silent_for = self.silent.as_ref().map_or(0, |&(_, since)| {
-            now.saturating_duration_since(since).as_secs()
-        });
+        let before = self.loader().cloned();
         match self.front(now) {
-            Some((loader, held)) => {
+            Some(loader) => {
                 let since = self.shown.as_ref().map_or(now, |shown| shown.since);
                 self.shown = Some(Shown {
                     loader,
                     since,
-                    held,
                     over: None,
                 });
             }
             None => {
-                if let Some(mut shown) = self.shown.take().filter(|shown| shown.held) {
+                if let Some(mut shown) = self.shown.take() {
                     let over = *shown.over.get_or_insert(now);
                     if now < self.stays(&shown, over) {
                         self.shown = Some(shown);
@@ -279,7 +140,7 @@ impl Activities {
                 }
             }
         }
-        (self.loader(), self.silent_for) != (before.0.as_ref(), before.1)
+        self.loader() != before.as_ref()
     }
 
     /// When `tick` next has something to do, the seconds aside.
@@ -295,14 +156,6 @@ impl Activities {
             .as_ref()
             .and_then(|shown| Some(self.stays(shown, shown.over?)));
         due.chain(gone).min()
-    }
-}
-
-/// Whether a request of `origin` is shown with progress of `progress`.
-fn waits_for(origin: &Origin, progress: &Origin) -> bool {
-    match (origin, progress) {
-        (Origin::Request { servers, .. }, Origin::Server { id, .. }) => servers.contains(id),
-        _ => false,
     }
 }
 
@@ -381,7 +234,6 @@ impl Editor {
     /// Brings the loader and what loads up to `now`; true when what is
     /// drawn changed.
     pub fn tick_activities(&mut self, now: Instant) -> bool {
-        self.activities.question = self.held_ssh_question();
         let mut waits: Vec<Wait> = self.restoring_views().map(Wait::View).collect();
         self.in_every_window(|editor| {
             let Some(id) = editor.overlay_id() else {
@@ -451,13 +303,6 @@ impl Editor {
     #[must_use]
     pub fn waiting_name(&self, view: ViewId) -> Option<String> {
         self.waiting_path(view).map(file_name)
-    }
-
-    /// The ssh question that cannot open before what is open closes.
-    fn held_ssh_question(&self) -> Option<String> {
-        let remote = self.remote.as_ref()?;
-        self.ssh_question_held()
-            .then(|| format!("{} asks a question, close this to answer", remote.host))
     }
 }
 

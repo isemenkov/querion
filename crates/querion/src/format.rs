@@ -13,7 +13,7 @@ use std::time::Duration;
 use querion_core::{ChangeSet, Rope, diff};
 use rustix::process::{Pid, Signal, kill_process_group};
 
-use crate::lsp::Groups;
+use crate::groups::Groups;
 
 /// How long a formatter may take.
 pub(crate) const FORMAT_TIMEOUT: Duration = Duration::from_secs(5);

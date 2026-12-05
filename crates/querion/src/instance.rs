@@ -88,24 +88,12 @@ pub(crate) fn claim(
     files: &[PathBuf],
     token: Option<&str>,
 ) -> Claim {
-    claim_on(runtime, None, root, files, token)
-}
-
-/// As `claim`, for `root` on the host of the `ssh://` authority
-/// `target`: a local Querion of the same path is another project.
-pub(crate) fn claim_on(
-    runtime: Option<&Path>,
-    target: Option<&str>,
-    root: &Path,
-    files: &[PathBuf],
-    token: Option<&str>,
-) -> Claim {
     let Some(runtime) = runtime.filter(|dir| !dir.as_os_str().is_empty()) else {
         warn!("XDG_RUNTIME_DIR is not set, so this Querion does not link windows");
         return Claim::Alone;
     };
     let uid = rustix::process::getuid();
-    match claim_in(runtime, (target, root), files, token, uid) {
+    match claim_in(runtime, root, files, token, uid) {
         Ok(claim) => claim,
         Err(err) => {
             warn!("cannot link windows of {}: {err}", root.display());
@@ -116,13 +104,13 @@ pub(crate) fn claim_on(
 
 fn claim_in(
     runtime: &Path,
-    (target, root): (Option<&str>, &Path),
+    root: &Path,
     files: &[PathBuf],
     token: Option<&str>,
     uid: Uid,
 ) -> io::Result<Claim> {
     let dir = crate::askpass::socket_dir(Some(runtime.as_os_str()), uid)?;
-    let key = session::key_in(target, root);
+    let key = session::key(root);
     let _lock = lock(&dir.join(format!("{key}.lock")))?;
     let path = dir.join(format!("{key}.sock"));
     match UnixStream::connect(&path) {

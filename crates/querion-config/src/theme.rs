@@ -219,7 +219,6 @@ mod tests {
                 ui.info,
                 ui.hint,
                 ui.picker_background,
-                ui.picker_group,
                 ui.picker_match,
                 ui.tree_guide,
                 ui.gutter_background,
@@ -233,33 +232,9 @@ mod tests {
                 ui.markup_heading,
                 ui.markup_code,
                 ui.markup_link,
-                ui.signature_active,
                 ui.explorer_dir,
                 ui.explorer_error,
                 ui.panel_background,
-                ui.git_lane_1,
-                ui.git_lane_2,
-                ui.git_lane_3,
-                ui.git_lane_4,
-                ui.git_lane_5,
-                ui.git_lane_6,
-                ui.git_lane_7,
-                ui.git_lane_8,
-                ui.git_head,
-                ui.git_branch,
-                ui.git_remote,
-                ui.git_tag,
-                ui.diff_added,
-                ui.diff_changed,
-                ui.diff_deleted,
-                ui.diff_added_background,
-                ui.diff_added_word,
-                ui.diff_deleted_background,
-                ui.diff_deleted_word,
-                ui.conflict,
-                ui.conflict_ours_background,
-                ui.conflict_theirs_background,
-                ui.conflict_base_background,
                 ui.code_block_1,
                 ui.code_block_2,
                 ui.code_block_3,
@@ -269,7 +244,6 @@ mod tests {
                 ui.jump_label_background,
                 ui.jump_label_preview,
                 ui.jump_target,
-                ui.snippet_tabstop,
                 ui.inlay_foreground,
                 ui.inlay_background,
                 ui.file_icon,
@@ -341,7 +315,7 @@ mod tests {
         assert_eq!(
             parse("[ui]\ncaret = \"#123456\"\n").map(|_| ()),
             Err(format!(
-                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-group`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`"
+                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`, `panel-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`"
             ))
         );
         assert_eq!(

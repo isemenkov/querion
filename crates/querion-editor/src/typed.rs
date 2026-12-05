@@ -49,7 +49,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 33] = [
+const TYPED: [TypedCommand; 28] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -83,7 +83,7 @@ const TYPED: [TypedCommand; 33] = [
     TypedCommand {
         name: "format",
         aliases: &["fmt"],
-        doc: "Format the document with its language's formatter or its language server.",
+        doc: "Format the document with its language's formatter.",
         args: ArgKind::None,
         bang: false,
         delimited: false,
@@ -221,26 +221,6 @@ const TYPED: [TypedCommand; 33] = [
         run: replace,
     },
     TypedCommand {
-        name: "lsp-restart",
-        aliases: &[],
-        doc: "Start the file's language server again, also after it stopped crashing.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: lsp_restart,
-    },
-    TypedCommand {
-        name: "lsp-messages",
-        aliases: &[],
-        doc: "List the language servers, their states and their messages.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: lsp_messages,
-    },
-    TypedCommand {
         name: "config-reload",
         aliases: &[],
         doc: "Read config.toml, its theme, keymap.toml, languages.toml and databases.toml again and apply what changed.",
@@ -301,16 +281,6 @@ const TYPED: [TypedCommand; 33] = [
         run: copy_location,
     },
     TypedCommand {
-        name: "grep",
-        aliases: &[],
-        doc: "Search the text of the files under the project root, the argument typed.",
-        args: ArgKind::Optional("text"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: grep,
-    },
-    TypedCommand {
         name: "picker-resume",
         aliases: &[],
         doc: "Open the last closed picker again with its query, selection and marks.",
@@ -359,26 +329,6 @@ const TYPED: [TypedCommand; 33] = [
         delimited: false,
         completes: None,
         run: explorer_new,
-    },
-    TypedCommand {
-        name: "git-add",
-        aliases: &[],
-        doc: "Stage the changed files a glob matches from the repository root: * within a directory, ** across.",
-        args: ArgKind::Required("glob"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: crate::git_status::git_add,
-    },
-    TypedCommand {
-        name: "git-unstage",
-        aliases: &[],
-        doc: "Unstage the staged files a glob matches from the repository root: * within a directory, ** across.",
-        args: ArgKind::Required("glob"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: crate::git_status::git_unstage,
     },
 ];
 
@@ -454,13 +404,6 @@ pub(crate) fn check(command: &TypedCommand, line: Line<'_>) -> Result<(), Editor
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn grep(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    let text = line.argument.unwrap_or_default();
-    ctx.editor_mut().grep_picker(text, text.chars().count());
-    Ok(())
-}
-
 fn open(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     match line.argument {
         Some(path) => ctx
@@ -508,7 +451,7 @@ fn write_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 
 #[allow(clippy::unnecessary_wraps)]
 fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().format_focused(false);
+    ctx.editor_mut().format_focused();
     Ok(())
 }
 
@@ -596,21 +539,6 @@ fn buffer_previous(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError
 
 fn buffer_close(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().close_buffer(line.bang)
-}
-
-fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    let document = ctx.view().document();
-    if !ctx.document().has_language_server() {
-        return Err(EditorError::NoLanguageServer);
-    }
-    ctx.request(Request::RestartLanguageServer { document });
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn lsp_messages(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().open_server_messages();
-    Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]

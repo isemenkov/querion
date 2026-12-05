@@ -1,5 +1,6 @@
 ---
 source: crates/querion-ui/tests/scene.rs
+assertion_line: 3008
 expression: case.layer(3)
 ---
 background #1e1f22ff
@@ -31,29 +32,27 @@ layer 0
   shape line 92.50,132.10 92.50,137.00 w1.0 #6f737aff
   shape curve 92.50,137.50 92.50,139.71 94.29,141.50 96.50,141.50 w1.0 #6f737aff
   shape line 97.00,141.50 103.30,141.50 w1.0 #6f737aff
-  text 20..21 at 88.00 31.60 clip 80.00 27.60 523.20 220.80 #bcbec4ff
+  text 24..25 at 88.00 31.60 clip 80.00 27.60 598.80 220.80 #bcbec4ff
     0 "> "
-  text 21..22 at 611.20 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
-    1 "6/6 · syntax"
-  text 22..28 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
-    0 "▾ md outer                                                               1"
+  text 25..26 at 686.80 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    1 "6/6"
+  text 26..32 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
+    0 "▾ ob outer                                                               2"
       0..4 #9da0a8ff
       75..76 #9da0a8ff
-    1 "  ▾ st Point                                                             2"
+    1 "  ▾ ob Point                                                             3"
       2..6 #9da0a8ff
       75..76 #9da0a8ff
-    2 "      fd x     : f32                                                     3"
-      15..20 #9da0a8ff
+    2 "      nu x     1                                                         4"
+      15..16 #9da0a8ff
       73..74 #9da0a8ff
-    3 "      fd y     : f32                                                     4"
-      15..20 #9da0a8ff
+    3 "      nu y     2                                                         5"
+      15..16 #9da0a8ff
       73..74 #9da0a8ff
-    4 "    fn length  ()                                                        6"
-      15..17 #9da0a8ff
+    4 "    ar length                                                            7"
       73..74 #9da0a8ff
-    5 "  fn main      ()                                                        8"
-      15..17 #9da0a8ff
+    5 "  ob main                                                                9"
       73..74 #9da0a8ff
-  text 28..29 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+  text 32..33 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
     0 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview"
   over 104.80 31.60 2.00 20.00 #5a5d63ff

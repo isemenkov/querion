@@ -1,7 +1,6 @@
 use querion_config::{Key, KeyCode, Modifiers};
 
-use super::{ConnectionPick, PickerKind, RefsMode};
-use crate::git_tree::ChangeGroup;
+use super::{ConnectionPick, PickerKind};
 use crate::layout::Axis;
 
 /// What an action does; what that means depends on the kind.
@@ -43,10 +42,6 @@ pub enum ActionId {
     FillFromUrl,
     /// Fill the form from the project's `.env`.
     FillFromEnv,
-    /// Stage the rows' files.
-    Stage,
-    /// Unstage the rows' files.
-    Unstage,
 }
 
 /// The rows an action applies to.
@@ -158,41 +153,15 @@ const PROJECTS: [Action; 3] = [
     staying(A_D, "forget", ActionId::ForgetProject, Marks::One),
 ];
 
-const LOCATIONS: [Action; 4] = [
-    action(RET, "go to", ActionId::Accept, Marks::One),
-    SPLITS_MANY[0],
-    SPLITS_MANY[1],
-    SEND,
-];
-
-const CODE_ACTIONS: [Action; 1] = [action(RET, "apply", ActionId::Accept, Marks::One)];
-
-const REFS: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
-
-const SWITCH: [Action; 1] = [action(RET, "switch", ActionId::Accept, Marks::One)];
-
-const REMOTES: [Action; 1] = [action(RET, "push", ActionId::Accept, Marks::One)];
-
-const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
-
 const SYMBOLS: [Action; 3] = [
     action(RET, "go to", ActionId::Accept, Marks::One),
     SPLITS_ONE[0],
     SPLITS_ONE[1],
 ];
 
-const GREP: [Action; 4] = [
-    action(RET, "go to", ActionId::Accept, Marks::Many),
-    SPLITS_MANY[0],
-    SPLITS_MANY[1],
-    SEND,
-];
-
 const LINE: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
 const PREFIXES: [Action; 1] = [action(RET, "type", ActionId::Accept, Marks::One)];
-
-const SERVER_MESSAGES: [Action; 1] = [action(RET, "copy", ActionId::Accept, Marks::One)];
 
 const PASSWORDS: [Action; 1] = [action(RET, "forget", ActionId::Accept, Marks::One)];
 const CONTAINERS: [Action; 1] = [action(RET, "connect", ActionId::Accept, Marks::One)];
@@ -232,16 +201,6 @@ const CONNECTION_FORM: [Action; 6] = [
 
 const BIND: [Action; 1] = [staying(RET, "bind/unbind", ActionId::Bind, Marks::One)];
 
-const COMMIT_FILES: [Action; 1] = [action(RET, "open", ActionId::Accept, Marks::One)];
-
-const GIT_STATUS: [Action; 5] = [
-    action(RET, "open", ActionId::Accept, Marks::Many),
-    SPLITS_MANY[0],
-    SPLITS_MANY[1],
-    staying(A_S, "stage", ActionId::Stage, Marks::Many),
-    staying(A_U, "unstage", ActionId::Unstage, Marks::Many),
-];
-
 impl PickerKind {
     /// The kind's actions, `ret` first.
     #[must_use]
@@ -253,24 +212,9 @@ impl PickerKind {
             Self::Jumps => &JUMPS,
             Self::Marks => &MARKS,
             Self::Projects => &PROJECTS,
-            Self::Locations { .. } => &LOCATIONS,
-            Self::CodeActions => &CODE_ACTIONS,
-            Self::Refs {
-                mode: RefsMode::Jump,
-            } => &REFS,
-            Self::Refs {
-                mode: RefsMode::Filter,
-            } => &FILTER,
-            Self::Refs {
-                mode: RefsMode::Switch { .. },
-            } => &SWITCH,
-            Self::GitStatus { .. } => &GIT_STATUS,
-            Self::Remotes { .. } => &REMOTES,
-            Self::Symbols { .. } | Self::WorkspaceSymbols { .. } => &SYMBOLS,
-            Self::Grep { .. } => &GREP,
+            Self::Symbols { .. } => &SYMBOLS,
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
-            Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
             Self::ExportFormat => &EXPORT_FORMATS,
@@ -284,7 +228,6 @@ impl PickerKind {
             },
             Self::Bind => &BIND,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
-            Self::CommitFiles { .. } => &COMMIT_FILES,
         }
     }
 
@@ -302,28 +245,12 @@ impl PickerKind {
             .any(|action| action.marks == Marks::Many)
     }
 
-    /// Whether `A-J` / `A-K` move to the next / previous file: rows of
-    /// one file sit together and several rows share a file or are none.
-    #[must_use]
-    pub const fn files_step(&self) -> bool {
-        matches!(
-            self,
-            Self::GitStatus { .. }
-                | Self::CommitFiles { .. }
-                | Self::Grep { .. }
-                | Self::Locations { .. }
-        )
-    }
-
     /// Whether the selected row has a preview.
     #[must_use]
     pub const fn previews(&self) -> bool {
         !matches!(
             self,
             Self::Projects
-                | Self::CodeActions
-                | Self::Refs { .. }
-                | Self::Remotes { .. }
                 | Self::Prefixes
                 | Self::Passwords
                 | Self::Containers { .. }
@@ -335,9 +262,8 @@ impl PickerKind {
 
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
-    /// marked, the fold keys of the outline and the git status and commit
-    /// files trees, grep's option and freeze keys, the file keys,
-    /// `A-p preview` last when rows have previews.
+    /// marked, the fold keys of the outline, `A-p preview` last when rows
+    /// have previews.
     #[must_use]
     pub fn hints(&self) -> String {
         let mut parts: Vec<(String, &str)> = Vec::new();
@@ -359,25 +285,9 @@ impl PickerKind {
         if !marked {
             parts.push(("tab".to_owned(), "mark"));
         }
-        if let Self::Symbols { .. } | Self::GitStatus { .. } | Self::CommitFiles { .. } = self {
+        if let Self::Symbols { .. } = self {
             parts.push(("A-h/A-l".to_owned(), "fold"));
             parts.push(("A-H/A-L".to_owned(), "all"));
-        }
-        if let Self::GitStatus { .. } = self {
-            parts.push((GROUP_KEYS.to_owned(), "group"));
-        }
-        if let Self::Grep { frozen, .. } = self {
-            if frozen.is_some() {
-                parts.push(("A-f".to_owned(), "search"));
-            } else {
-                parts.push(("A-r".to_owned(), "regex"));
-                parts.push(("A-c".to_owned(), "case"));
-                parts.push(("A-w".to_owned(), "word"));
-                parts.push(("A-f".to_owned(), "freeze"));
-            }
-        }
-        if self.files_step() {
-            parts.push((FILE_KEYS.to_owned(), "file"));
         }
         if self.previews() {
             parts.push(("A-p".to_owned(), "preview"));
@@ -390,29 +300,6 @@ impl PickerKind {
     }
 }
 
-/// The keys that move between git status groups.
-const GROUP_KEYS: &str = "A-j/A-k";
-
-/// The keys that move to the next and previous file.
-const FILE_KEYS: &str = "A-J/A-K";
-
-/// The hint row on a git status group's header with no row marked: `ret`
-/// folds it, then the one staging key that applies to the whole group,
-/// unstaging `Staged` and staging the others (a conflict staged is marked
-/// resolved), then the group and file keys and the preview.
-pub(crate) fn group_hints(group: ChangeGroup) -> String {
-    let (id, label) = match group {
-        ChangeGroup::Staged => (ActionId::Unstage, "unstage all"),
-        ChangeGroup::Conflicts => (ActionId::Stage, "mark all resolved"),
-        ChangeGroup::Changes | ChangeGroup::Untracked => (ActionId::Stage, "stage all"),
-    };
-    let key = GIT_STATUS
-        .iter()
-        .find(|action| action.id == id)
-        .map_or_else(String::new, |action| action.key.to_string());
-    format!("{RET} fold  {key} {label}  {GROUP_KEYS} group  {FILE_KEYS} file  A-p preview")
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -420,9 +307,8 @@ mod tests {
 
     use super::*;
     use crate::document::DocumentId;
-    use crate::picker::GrepOptions;
 
-    fn kinds() -> [PickerKind; 27] {
+    fn kinds() -> [PickerKind; 16] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -435,46 +321,13 @@ mod tests {
             PickerKind::Jumps,
             PickerKind::Marks,
             PickerKind::Projects,
-            PickerKind::Locations {
-                title: "references",
-            },
-            PickerKind::CodeActions,
-            PickerKind::Refs {
-                mode: RefsMode::Jump,
-            },
-            PickerKind::Refs {
-                mode: RefsMode::Filter,
-            },
-            PickerKind::Refs {
-                mode: RefsMode::Switch {
-                    root: PathBuf::from("/r"),
-                    commit: None,
-                },
-            },
-            PickerKind::GitStatus {
-                root: PathBuf::from("/r"),
-            },
             PickerKind::Symbols {
                 document: DocumentId(1),
-            },
-            PickerKind::WorkspaceSymbols {
-                document: DocumentId(1),
-            },
-            PickerKind::Grep {
-                root: PathBuf::from("/r"),
-                options: GrepOptions::default(),
-                frozen: None,
-            },
-            PickerKind::Grep {
-                root: PathBuf::from("/r"),
-                options: GrepOptions::default(),
-                frozen: Some("x".to_owned()),
             },
             PickerKind::Line {
                 document: DocumentId(1),
             },
             PickerKind::Prefixes,
-            PickerKind::ServerMessages,
             PickerKind::Passwords,
             PickerKind::Connections {
                 all: false,
@@ -495,11 +348,6 @@ mod tests {
             PickerKind::Bind,
             PickerKind::ConnectionForm {
                 title: "New connection".to_owned(),
-            },
-            PickerKind::CommitFiles {
-                root: PathBuf::from("/r"),
-                id: querion_git::ObjectId::parse(&"a".repeat(40)).unwrap_or_else(|| panic!()),
-                title: "aaaaaaa subject".to_owned(),
             },
         ]
     }
@@ -552,20 +400,13 @@ mod tests {
                 assert!(!reserved.contains(key), "{kind:?}: {key}");
             }
         }
-        for fold in [
-            "A-h", "A-l", "A-H", "A-L", "A-j", "A-k", "A-r", "A-c", "A-w", "A-f",
-        ] {
+        for fold in ["A-h", "A-l", "A-H", "A-L"] {
             let fold = Key::parse(fold).unwrap_or_else(|err| panic!("{fold}: {err}"));
             assert!(!reserved.contains(&fold), "{fold}");
             let symbols = PickerKind::Symbols {
                 document: DocumentId(1),
             };
             assert!(symbols.action(fold).is_none(), "{fold}");
-            for kind in kinds() {
-                if let PickerKind::Grep { .. } | PickerKind::GitStatus { .. } = kind {
-                    assert!(kind.action(fold).is_none(), "{fold}");
-                }
-            }
         }
     }
 
@@ -578,9 +419,8 @@ mod tests {
         assert_eq!(
             sending,
             [
-                false, false, false, true, true, false, true, false, false, false, false, false,
-                false, false, true, true, false, false, false, false, false, false, false, false,
-                false, false, false
+                false, false, false, true, true, false, false, false, false, false, false, false,
+                false, false, false, false
             ]
         );
     }
@@ -591,32 +431,16 @@ mod tests {
         assert_eq!(
             marking,
             [
-                true, true, false, true, true, false, true, false, false, false, false, true,
-                false, false, true, true, false, false, false, false, false, false, false, false,
-                false, false, false
+                true, true, false, true, true, false, false, false, false, false, false, false,
+                false, false, false, false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, false, false, false, false, true, true,
-                true, true, true, true, false, true, false, false, false, false, false, false,
-                false, true
-            ]
-        );
-    }
-
-    #[test]
-    fn a_group_header_hints_the_staging_key_of_its_group() {
-        let hints = ChangeGroup::ALL.map(group_hints);
-        assert_eq!(
-            hints,
-            [
-                "ret fold  A-s mark all resolved  A-j/A-k group  A-J/A-K file  A-p preview",
-                "ret fold  A-u unstage all  A-j/A-k group  A-J/A-K file  A-p preview",
-                "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
-                "ret fold  A-s stage all  A-j/A-k group  A-J/A-K file  A-p preview",
+                true, true, true, true, true, false, true, true, false, false, false, false, false,
+                false, false, false
             ]
         );
     }
@@ -633,19 +457,9 @@ mod tests {
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
                 "ret open  C-o new window  A-d forget",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-J/A-K file  A-p preview",
-                "ret apply",
-                "ret go to",
-                "ret show",
-                "ret switch",
-                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-J/A-K file  A-p preview",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
-                "ret go to  C-v/C-s split  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-J/A-K file  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-J/A-K file  A-p preview",
                 "ret go to  A-p preview",
                 "ret type",
-                "ret copy  A-p preview",
                 "ret forget",
                 "ret connect  A-o all  A-b bind  A-n add  A-e edit  A-d remove",
                 "ret connect  A-o project  A-b bind  A-n add  A-e edit  A-d remove",
@@ -653,7 +467,6 @@ mod tests {
                 "ret remove  A-o project  A-b bind  A-n add  A-e edit  A-d remove",
                 "ret bind/unbind",
                 "ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env",
-                "ret open  A-h/A-l fold  A-H/A-L all  A-J/A-K file  A-p preview",
             ]
         );
     }

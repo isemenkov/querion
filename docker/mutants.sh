@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # ci/mutants-due.sh reads the pure crates from this line.
-crates=(querion-core querion-editor querion-config querion-db-protocol querion-lsp querion-remote querion-sql querion-syntax)
+crates=(querion-core querion-editor querion-config querion-db-protocol querion-remote querion-sql querion-syntax)
 mib=1048576
 # One worker over querion-editor (2026-11-04): memory.peak and its /tmp
 # copy with target dir, each plus 25 %.
