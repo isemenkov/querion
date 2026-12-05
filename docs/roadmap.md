@@ -23,6 +23,7 @@ Each phase becomes one or more change requests with a plan.
 | [001](plans/changes/001-import-from-glyph.md) | Querion from Glyph: Glyph's history without its non-database plans and research, crates and names renamed, own config dirs, keyring service, CI and docs | implemented, first CI run pending | 0.1.0 (untagged) |
 | [002](plans/changes/002-database-client-trim.md) | Trim to a database client: git, language servers, Laravel, global search, hex view, markdown preview and remote projects leave; the editor core, SQL console and database features stay | implemented, CI pending | 0.2.0 (untagged) |
 | [003](plans/changes/003-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (Glyph's change 190, carried over in progress) | planned | next patch (untagged) |
+| [004](plans/changes/004-remote-servers.md) | Databases on an ssh host: Unix sockets through the tunnel, and the connection form finds the servers on its ssh host (`A-f`) | planned | next patch (untagged) |
 
 ## From Glyph
 
