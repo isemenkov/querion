@@ -938,7 +938,7 @@ impl Editor {
         }
     }
 
-    /// Every completion read is gone, with the helper or the project.
+    /// Every completion read is gone, with the helper.
     pub(crate) fn completion_reset(&mut self) {
         self.database.complete.reads.clear();
     }

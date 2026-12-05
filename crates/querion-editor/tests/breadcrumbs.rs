@@ -22,7 +22,7 @@ fn at(needle: &str) -> usize {
 /// tree parsed, the cursor at `cursor`; the requests asked so far taken.
 fn editor(cursor: usize) -> (Editor, DocumentId) {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from(ROOT), PathBuf::from(ROOT));
+    editor.set_working_dir(PathBuf::from(ROOT));
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor.set_picker_room(10, None);
     editor.set_breadcrumbs(true);

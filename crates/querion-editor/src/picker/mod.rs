@@ -63,8 +63,6 @@ pub enum PickerKind {
     Jumps,
     /// The set marks.
     Marks,
-    /// The recent projects, newest first.
-    Projects,
     /// The outline of `document`, its symbols as a tree.
     Symbols { document: DocumentId },
     /// A line of `document` to go to, typed as `<line>` or
@@ -76,12 +74,8 @@ pub enum PickerKind {
     Passwords,
     /// The formats `database_export` writes.
     ExportFormat,
-    /// The connections of `databases.toml`, for `pick`: those of the
-    /// project and the shared ones, or `all`.
-    Connections { all: bool, pick: ConnectionPick },
-    /// Every connection of `databases.toml`, to bind to the project or
-    /// unbind.
-    Bind,
+    /// The connections of `databases.toml`, for `pick`.
+    Connections { pick: ConnectionPick },
     /// The running containers that hold a database; `context` names
     /// docker's context when its daemon is not on this machine.
     Containers { context: Option<String> },
@@ -108,7 +102,6 @@ pub enum ConnectionPick {
 }
 
 const FILES: [Column; 2] = [Column::icon(), Column::fill(Cut::Left).named("path")];
-const PROJECTS: [Column; 2] = [Column::inline_icon(), Column::fill(Cut::Left).named("path")];
 const BUFFERS: [Column; 5] = [
     Column::icon(),
     Column::path().named("path"),
@@ -154,13 +147,6 @@ const CONNECTIONS: [Column; 4] = [
     Column::fill(Cut::Left).named("server"),
     Column::up_to(12).named("state"),
 ];
-const ALL_CONNECTIONS: [Column; 5] = [
-    Column::up_to(32).named("name"),
-    Column::up_to(12).named("engine"),
-    Column::fill(Cut::Left).named("server"),
-    Column::up_to(12).named("state"),
-    Column::up_to(40).named("projects"),
-];
 const CONNECTION_FORM: [Column; 3] = [
     Column::up_to(12).named("field"),
     Column::path().named("value"),
@@ -188,7 +174,6 @@ impl PickerKind {
     pub const fn columns(&self) -> &'static [Column] {
         match self {
             Self::Files { .. } => &FILES,
-            Self::Projects => &PROJECTS,
             Self::Buffers => &BUFFERS,
             Self::Commands { .. } => &COMMANDS,
             Self::Jumps => &SPOTS,
@@ -199,8 +184,7 @@ impl PickerKind {
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
             Self::ExportFormat => &EXPORT_FORMATS,
-            Self::Connections { all: false, .. } => &CONNECTIONS,
-            Self::Connections { all: true, .. } | Self::Bind => &ALL_CONNECTIONS,
+            Self::Connections { .. } => &CONNECTIONS,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
         }
     }
@@ -214,14 +198,12 @@ impl PickerKind {
             | Self::Commands { .. }
             | Self::Jumps
             | Self::Marks
-            | Self::Projects
             | Self::Line { .. }
             | Self::Prefixes
             | Self::Passwords
             | Self::Containers { .. }
             | Self::ExportFormat
             | Self::Connections { .. }
-            | Self::Bind
             | Self::ConnectionForm { .. } => Source::Static,
         }
     }
@@ -235,7 +217,6 @@ impl PickerKind {
             Self::Commands { .. } => "commands",
             Self::Jumps => "jumps",
             Self::Marks => "marks",
-            Self::Projects => "projects",
             Self::Symbols { .. } => "symbols",
             Self::Line { .. } => "line",
             Self::Prefixes => "prefixes",
@@ -243,7 +224,6 @@ impl PickerKind {
             Self::Containers { .. } => "containers",
             Self::ExportFormat => "export-formats",
             Self::Connections { .. } => "connections",
-            Self::Bind => "bind",
             Self::ConnectionForm { .. } => "connection-form",
         }
     }
@@ -575,14 +555,6 @@ impl Picker {
         &self.kind
     }
 
-    /// A kind of the same columns in place of the old: the connections
-    /// of the project or all of them.
-    pub(crate) fn set_kind(&mut self, kind: PickerKind) {
-        self.kind = kind;
-        self.ranked = None;
-        self.generation += 1;
-    }
-
     /// The file picker prefix that opened it.
     #[must_use]
     pub const fn prefix(&self) -> Option<Prefix> {
@@ -610,13 +582,11 @@ impl Picker {
     pub fn title(&self) -> Option<Vec<TitlePart>> {
         let part = |text: String, on| TitlePart { text, on };
         let title = match &self.kind {
-            PickerKind::Connections { all, pick } => match (pick, all) {
-                (ConnectionPick::Open, false) => None,
-                (ConnectionPick::Open, true) => Some("All connections"),
-                (ConnectionPick::Edit, _) => Some("Edit a connection"),
-                (ConnectionPick::Remove, _) => Some("Remove a connection"),
+            PickerKind::Connections { pick } => match pick {
+                ConnectionPick::Open => None,
+                ConnectionPick::Edit => Some("Edit a connection"),
+                ConnectionPick::Remove => Some("Remove a connection"),
             },
-            PickerKind::Bind => Some("Bind to this project"),
             PickerKind::ConnectionForm { title } => {
                 return Some(vec![part(title.clone(), None)]);
             }

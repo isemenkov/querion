@@ -20,10 +20,7 @@ no path means the home. `user@` and `:port` become `-l` and `-p`
 connection.
 
 A connection's `ssh` key (`querion_config::ssh_target`) takes `host`,
-`user@host` or `ssh://[user@]host[:port]`, without a path. A
-connection's `projects` entry is a local directory; an `ssh://` entry
-is refused with `is an ssh:// target; only local directories can be
-bound`.
+`user@host` or `ssh://[user@]host[:port]`, without a path.
 
 ## Askpass
 

@@ -36,7 +36,7 @@ fn editor() -> (Editor, DocumentId) {
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_keymap(keymap);
-    editor.set_directories(PathBuf::from("/t"), PathBuf::from("/t"));
+    editor.set_working_dir(PathBuf::from("/t"));
     let doc = open(&mut editor, "/t/a.txt", TEXT);
     let view = editor.focused();
     editor

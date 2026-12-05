@@ -27,7 +27,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = TestDir::new("database");
         let mut editor = Editor::with_builtin_commands();
-        editor.set_directories(dir.path().to_path_buf(), dir.path().to_path_buf());
+        editor.set_working_dir(dir.path().to_path_buf());
         editor.take_requests();
         let mut database = Database::new(Groups::default());
         database.program = Some(dir.path().join(PROGRAM));

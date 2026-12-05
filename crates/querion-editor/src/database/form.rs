@@ -39,7 +39,6 @@ pub enum ConnectionField {
     Password,
     ReadOnly,
     Commit,
-    Projects,
 }
 
 impl ConnectionField {
@@ -67,7 +66,6 @@ impl ConnectionField {
             Self::Password => "password",
             Self::ReadOnly => "read-only",
             Self::Commit => "commit",
-            Self::Projects => "projects",
         }
     }
 
@@ -81,7 +79,7 @@ impl ConnectionField {
     }
 }
 
-const ALL: [ConnectionField; 21] = [
+const ALL: [ConnectionField; 20] = [
     ConnectionField::Name,
     ConnectionField::Engine,
     ConnectionField::Path,
@@ -102,7 +100,6 @@ const ALL: [ConnectionField; 21] = [
     ConnectionField::Password,
     ConnectionField::ReadOnly,
     ConnectionField::Commit,
-    ConnectionField::Projects,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,8 +166,6 @@ struct Values {
     client_key: String,
     read_only: bool,
     commit: CommitMode,
-    /// `None` for every project.
-    projects: Option<Vec<String>>,
     keyring: bool,
     /// Given in the form, by typing, a URL, `.env` or a test; sent to
     /// the keyring on save and nowhere else.
@@ -199,10 +194,6 @@ impl Values {
             client_key: String::new(),
             read_only: connection.read_only,
             commit: connection.commit,
-            projects: connection
-                .projects
-                .as_ref()
-                .map(|entries| entries.iter().map(|entry| entry.written.clone()).collect()),
             keyring: false,
             password: None,
         };
@@ -267,8 +258,7 @@ impl Values {
             | ConnectionField::Password
             | ConnectionField::DockerPassword
             | ConnectionField::ReadOnly
-            | ConnectionField::Commit
-            | ConnectionField::Projects => return None,
+            | ConnectionField::Commit => return None,
         })
     }
 
@@ -298,8 +288,7 @@ impl Values {
             | ConnectionField::Password
             | ConnectionField::DockerPassword
             | ConnectionField::ReadOnly
-            | ConnectionField::Commit
-            | ConnectionField::Projects => return None,
+            | ConnectionField::Commit => return None,
         })
     }
 }
@@ -324,8 +313,8 @@ pub(crate) struct Form {
 }
 
 impl Form {
-    /// A new PostgreSQL connection named `name`, of `projects`.
-    pub(crate) fn new(name: String, projects: Option<Vec<String>>) -> Self {
+    /// A new PostgreSQL connection named `name`.
+    pub(crate) fn new(name: String) -> Self {
         let values = Values {
             name,
             engine: FormEngine::Postgres,
@@ -346,7 +335,6 @@ impl Form {
             client_key: String::new(),
             read_only: false,
             commit: CommitMode::Manual,
-            projects,
             keyring: false,
             password: None,
         };
@@ -365,14 +353,9 @@ impl Form {
     pub(crate) fn adding(connection: &Connection) -> Self {
         let mut form = Self::of(connection);
         form.original = None;
-        form.initial = Self::new(String::new(), None).values;
+        form.initial = Self::new(String::new()).values;
         form.field = ConnectionField::Name;
         form
-    }
-
-    /// The projects it belongs to, `None` for every one.
-    pub(crate) fn set_projects(&mut self, projects: Option<Vec<String>>) {
-        self.values.projects = projects;
     }
 
     /// The container `compose` names in place of the host.
@@ -519,7 +502,7 @@ impl Form {
                 F::Password,
             ]);
         }
-        fields.extend([F::ReadOnly, F::Commit, F::Projects]);
+        fields.extend([F::ReadOnly, F::Commit]);
         fields
     }
 
@@ -554,42 +537,18 @@ impl Form {
 
     /// The prompt's label for typing the value of `field`.
     pub(crate) fn label(field: ConnectionField) -> String {
-        match field {
-            ConnectionField::Projects => {
-                "projects (comma-separated, none for no project, empty for every one): ".to_owned()
-            }
-            _ => format!("{}: ", field.key()),
-        }
+        format!("{}: ", field.key())
     }
 
     /// The text the prompt for `field` starts with.
     pub(crate) fn input(&self, field: ConnectionField) -> String {
-        if field == ConnectionField::Projects {
-            return match &self.values.projects {
-                None => String::new(),
-                Some(entries) if entries.is_empty() => "none".to_owned(),
-                Some(entries) => entries.join(", "),
-            };
-        }
         self.values.text(field).cloned().unwrap_or_default()
     }
 
     /// Takes `text` typed for `field`, trimmed.
     pub(crate) fn set(&mut self, field: ConnectionField, text: &str) {
         let text = text.trim();
-        if field == ConnectionField::Projects {
-            self.values.projects = match text {
-                "" => None,
-                "none" => Some(Vec::new()),
-                _ => Some(
-                    text.split(',')
-                        .map(str::trim)
-                        .filter(|entry| !entry.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                ),
-            };
-        } else if let Some(value) = self.values.text_mut(field) {
+        if let Some(value) = self.values.text_mut(field) {
             text.clone_into(value);
         }
         self.field = field;
@@ -642,9 +601,6 @@ impl Form {
         }
         if values.commit == CommitMode::Auto {
             keys.push(("commit", KeyValue::Text("auto".to_owned())));
-        }
-        if let Some(projects) = &values.projects {
-            keys.push(("projects", KeyValue::List(projects.clone())));
         }
         Ok(keys)
     }
@@ -750,11 +706,6 @@ impl Form {
             ConnectionField::Commit => match values.commit {
                 CommitMode::Manual => ("manual".to_owned(), CellStyle::Normal),
                 CommitMode::Auto => ("auto".to_owned(), CellStyle::Normal),
-            },
-            ConnectionField::Projects => match &values.projects {
-                None => dim("every project"),
-                Some(entries) if entries.is_empty() => ("none".to_owned(), CellStyle::Normal),
-                Some(entries) => (entries.join(", "), CellStyle::Normal),
             },
             _ => {
                 let text = values.text(field).map_or("", String::as_str);

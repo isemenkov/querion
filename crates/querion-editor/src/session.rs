@@ -1,7 +1,6 @@
-//! What Querion keeps across runs: the workspace of a project (layout,
-//! views, jump lists, marks) and the history shared by all projects
-//! (prompt lines, registers, palette commands, picker queries, file
-//! visits). Plain types the binary
+//! What Querion keeps across runs: the workspace (layout, views, jump
+//! lists, marks) and the history (prompt lines, registers, palette
+//! commands, picker queries, file visits). Plain types the binary
 //! writes as JSON; the editor builds them and takes them back.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -73,14 +72,11 @@ impl Versioned {
     }
 }
 
-/// One project's windows as they were left, and its marks.
+/// The windows as they were left, and the marks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Workspace {
     pub version: u32,
-    /// The project root the workspace belongs to.
-    #[serde(with = "path_text::serde")]
-    pub root: PathBuf,
     /// In the order they were opened; at least one.
     pub windows: Vec<SavedWindow>,
     /// The index of the window commands acted in.
@@ -227,7 +223,7 @@ impl SavedSelection {
 }
 
 /// Typed lines, registers, palette commands, picker queries and file
-/// visits, for every project.
+/// visits.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct History {
@@ -530,7 +526,6 @@ impl Editor {
             .collect();
         Some(Workspace {
             version: SESSION_VERSION,
-            root: self.project_root.clone(),
             windows,
             active,
             marks,
@@ -973,7 +968,6 @@ mod tests {
         };
         Workspace {
             version: SESSION_VERSION,
-            root: PathBuf::from("/p"),
             windows: vec![
                 window,
                 SavedWindow {

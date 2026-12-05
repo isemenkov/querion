@@ -6,7 +6,6 @@ use std::sync::Arc;
 use crate::document::DocumentId;
 use crate::file_icon::FileIcon;
 use crate::jump::Spot;
-use crate::projects::ProjectAt;
 use crate::rows::Guide;
 
 /// The gap drawn between two shown columns, and between the matched
@@ -223,14 +222,6 @@ impl Column {
         }
     }
 
-    /// A file type icon drawn inline before the next column's cell.
-    pub(crate) const fn inline_icon() -> Self {
-        Self {
-            icon: true,
-            ..Self::inline()
-        }
-    }
-
     /// Its cells right aligned.
     pub(crate) const fn right(self) -> Self {
         Self {
@@ -307,8 +298,6 @@ pub enum Target {
         name: char,
         spot: Spot,
     },
-    /// A recent project's root, to start a Querion in.
-    Project(ProjectAt),
     /// A password in the keyring.
     Password(querion_db_protocol::KeyringItem),
     /// A connection of `databases.toml`, by name.

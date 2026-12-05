@@ -62,7 +62,7 @@ fn editor_at(text: &str, path: &str, cursor: usize) -> (Editor, DocumentId) {
     let keys = Keymap::resolve(&keymap::defaults(), &user, editor.registry())
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     editor.set_keymap(keys);
-    editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+    editor.set_working_dir(PathBuf::from("/w"));
     let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from(path)));
     editor
         .show_document(doc)

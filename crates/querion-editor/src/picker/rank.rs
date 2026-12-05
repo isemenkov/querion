@@ -102,8 +102,8 @@ type Scored = (Reverse<u32>, usize, usize);
 /// separately, `'` exact, `^` prefix, `$` suffix, `!` negation; smart
 /// case and smart normalization. A word `%<column>:<text>` matches
 /// `<text>` against that named column's cell alone, `!%…` negated; one
-/// naming no column matches nothing. Files, projects and changed files
-/// score with path bonuses; a file query's `\` before a prefix char is
+/// naming no column matches nothing. Files and changed files score with
+/// path bonuses; a file query's `\` before a prefix char is
 /// dropped.
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
@@ -142,7 +142,7 @@ fn ranked_on(
     threads: usize,
 ) -> Ranked {
     let config = match kind {
-        PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
+        PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps
@@ -154,7 +154,6 @@ fn ranked_on(
         | PickerKind::Containers { .. }
         | PickerKind::ExportFormat
         | PickerKind::Connections { .. }
-        | PickerKind::Bind
         | PickerKind::ConnectionForm { .. } => Config::DEFAULT,
     };
     let Some(patterns) = Patterns::of(query, kind) else {
@@ -671,7 +670,7 @@ mod tests {
     /// The ranking before narrowing and threads, kept as the oracle.
     fn oracle(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> (Vec<Row>, usize) {
         let config = match kind {
-            PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
+            PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
             _ => Config::DEFAULT,
         };
         let mut matcher = Matcher::new(config);

@@ -23,7 +23,6 @@ mod jumps;
 mod keymap;
 mod keys;
 mod labels;
-mod leave_project;
 mod motions;
 mod mouse;
 mod move_text;

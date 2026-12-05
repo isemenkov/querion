@@ -254,10 +254,10 @@ fn turned_off_no_directory_is_listed() {
 }
 
 #[test]
-fn a_scratch_lists_from_the_project_root() {
+fn a_scratch_lists_from_the_working_directory() {
     let now = Instant::now();
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p/root"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor.set_completion_settings(settings(true, true));
     let doc = editor.open_document(querion_core::Rope::new(), None);
     editor
@@ -270,5 +270,5 @@ fn a_scratch_lists_from_the_project_root() {
     editor
         .insert_text("../", now)
         .unwrap_or_else(|err| panic!("{err}"));
-    asked_dir(&mut editor, "/p/root/..");
+    asked_dir(&mut editor, "/p/..");
 }

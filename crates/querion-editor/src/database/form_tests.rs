@@ -10,7 +10,6 @@ const FILE: &str = "[connections.shop]\n\
      user = \"shop\"\n\
      keyring = true\n\
      commit = \"auto\"\n\
-     projects = [\"~/shop\"]\n\
      [connections.file]\n\
      engine = \"sqlite\"\n\
      path = \"/f.db\"\n\
@@ -23,8 +22,7 @@ const FILE: &str = "[connections.shop]\n\
      ca = \"/ca.pem\"\n\
      client-cert = \"/me.pem\"\n\
      client-key = \"/me.key\"\n\
-     read-only = true\n\
-     projects = []\n";
+     read-only = true\n";
 
 fn databases() -> Databases {
     Databases::parse(FILE, Path::new("/c")).unwrap_or_else(|err| panic!("{err:?}"))
@@ -90,7 +88,6 @@ fn each_engine_has_its_fields() {
             "password|ask",
             "read-only|yes",
             "commit|manual",
-            "projects|none",
         ]
     );
     assert_eq!(
@@ -113,7 +110,6 @@ fn each_engine_has_its_fields() {
             "password|keep in the keyring",
             "read-only|no",
             "commit|auto",
-            "projects|~/shop",
         ]
     );
     assert_eq!(
@@ -124,7 +120,6 @@ fn each_engine_has_its_fields() {
             "path|/f.db",
             "read-only|no",
             "commit|manual",
-            "projects|every project",
         ]
     );
 }
@@ -234,24 +229,6 @@ fn choices_step_round() {
 }
 
 #[test]
-fn projects_are_typed_comma_separated() {
-    let mut form = form("file");
-    assert_eq!(form.input(ConnectionField::Projects), "");
-    form.set(ConnectionField::Projects, " ~/a ,, /b ");
-    assert_eq!(form.input(ConnectionField::Projects), "~/a, /b");
-    form.set(ConnectionField::Projects, "none");
-    assert_eq!(form.values.projects, Some(Vec::new()));
-    assert_eq!(form.input(ConnectionField::Projects), "none");
-    form.set(ConnectionField::Projects, "shop");
-    assert_eq!(
-        form.check(&databases())
-            .err()
-            .map(|problems| problems[0].field),
-        Some(ConnectionField::Projects)
-    );
-}
-
-#[test]
 fn a_name_taken_by_another_connection_is_a_problem() {
     let databases = databases();
     let mut form = form("file");
@@ -265,7 +242,7 @@ fn a_name_taken_by_another_connection_is_a_problem() {
     );
     form.set(ConnectionField::Name, "file");
     assert!(form.check(&databases).is_ok());
-    let fresh = Form::new("api".to_owned(), None);
+    let fresh = Form::new("api".to_owned());
     assert!(
         fresh
             .check(&databases)
@@ -276,7 +253,7 @@ fn a_name_taken_by_another_connection_is_a_problem() {
 
 #[test]
 fn a_new_connection_asks_for_host_and_user() {
-    let form = Form::new("shop".to_owned(), Some(vec!["~/shop".to_owned()]));
+    let form = Form::new("shop".to_owned());
     assert_eq!(form.field, ConnectionField::Host);
     let problems = form.check(&Databases::default()).err().unwrap_or_default();
     let fields: Vec<ConnectionField> = problems.iter().map(|problem| problem.field).collect();
@@ -351,7 +328,7 @@ fn a_url_fills_the_place_and_the_password() {
 }
 
 #[test]
-fn a_sqlite_file_not_absolute_is_in_the_project() {
+fn a_sqlite_file_not_absolute_is_in_the_env_file_directory() {
     let mut form = form("api");
     form.fill(&fill("sqlite:./db/app.sqlite"), Some("/home/u/shop/"));
     assert_eq!(form.values.path, "/home/u/shop/db/app.sqlite");
@@ -427,7 +404,7 @@ fn a_container_connection_reads_back_with_its_docker_fields() {
 #[test]
 fn compose_takes_the_place_of_the_host() {
     let databases = Databases::default();
-    let mut form = Form::new("app".to_owned(), None);
+    let mut form = Form::new("app".to_owned());
     form.set(ConnectionField::Host, "db");
     form.set(ConnectionField::User, "me");
     form.set(ConnectionField::Compose, "shop/db");

@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -457,14 +456,13 @@ pub(crate) fn load_databases(
 ) -> Databases {
     let path = dir.join(DATABASES_FILE);
     let parsed = match read(&path) {
-        Ok(None) => Ok(Databases::default()),
-        Ok(Some(source)) => Databases::parse(&source, &path).map_err(lines),
+        Ok(None) => Ok((Databases::default(), Vec::new())),
+        Ok(Some(source)) => Databases::parse_with_warnings(&source, &path).map_err(lines),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
-        Ok(mut databases) => {
-            let home = env::var_os("HOME").map(PathBuf::from);
-            databases.resolve(home.as_deref(), &|dir| fs::canonicalize(dir).ok());
+        Ok((databases, warnings)) => {
+            problems.extend(lines(warnings));
             databases
         }
         Err(errors) => {
@@ -492,7 +490,6 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # read-only = true              # read-write when left out
 # commit = "manual"              # or "auto": each statement commits
 # keyring = false
-# projects = ["~/code/shop"]     # every project when left out, none with []
 #
 # [connections.orders]
 # engine = "mysql"               # MySQL or MariaDB

@@ -15,7 +15,7 @@ use querion_editor::{
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 199] = [
+const NAMES: [&str; 196] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -45,7 +45,6 @@ const NAMES: [&str; 199] = [
     "insert_register",
     "database_open",
     "database_connect",
-    "database_bind",
     "database_docker",
     "database_docker_save",
     "database_add",
@@ -61,7 +60,6 @@ const NAMES: [&str; 199] = [
     "database_tree_ddl",
     "database_tree_refresh",
     "database_tree_system",
-    "database_tree_all",
     "database_more",
     "database_cancel",
     "database_disconnect",
@@ -163,7 +161,6 @@ const NAMES: [&str; 199] = [
     "picker_resume",
     "file_explorer_in_current_buffer_directory",
     "file_explorer",
-    "project_picker",
     "dashboard",
     "buffer_next",
     "buffer_previous",
@@ -219,10 +216,9 @@ const NAMES: [&str; 199] = [
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 83] = [
+const GLOBAL: [&str; 80] = [
     "database_open",
     "database_connect",
-    "database_bind",
     "database_docker",
     "database_docker_save",
     "database_add",
@@ -238,7 +234,6 @@ const GLOBAL: [&str; 83] = [
     "database_tree_ddl",
     "database_tree_refresh",
     "database_tree_system",
-    "database_tree_all",
     "database_more",
     "database_cancel",
     "database_disconnect",
@@ -256,7 +251,6 @@ const GLOBAL: [&str; 83] = [
     "command_mode",
     "file_picker",
     "buffer_picker",
-    "project_picker",
     "picker_resume",
     "file_explorer_in_current_buffer_directory",
     "file_explorer",
@@ -305,7 +299,7 @@ const GLOBAL: [&str; 83] = [
     "panel_leave",
 ];
 
-const PICKERS: [&str; 13] = [
+const PICKERS: [&str; 12] = [
     "database_connect",
     "database_console",
     "database_attach",
@@ -314,7 +308,6 @@ const PICKERS: [&str; 13] = [
     "database_remove",
     "file_picker",
     "buffer_picker",
-    "project_picker",
     "command_palette",
     "jump_picker",
     "marks_picker",

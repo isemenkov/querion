@@ -14,8 +14,6 @@ pub enum Icon {
     ReadOnly,
     /// Before a password or passphrase prompt.
     Secret,
-    /// Before each recent project on the dashboard.
-    Project,
     /// An LSP `CompletionItemKind`.
     Kind(u32),
     /// An LSP `SymbolKind`.
@@ -63,8 +61,8 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project, a window number or a
-    /// schema tree row, `▸` for a directory, nothing for a file and `›`
+    /// two-letter tag, nothing before a window number or a schema tree
+    /// row, `▸` for a directory, nothing for a file and `›`
     /// between breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
@@ -73,7 +71,7 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project | Self::Windows | Self::Tree(_) => "",
+            Self::Windows | Self::Tree(_) => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
@@ -99,7 +97,7 @@ impl Icon {
             Self::Hint => "\u{ea61}",
             Self::Modified => "\u{ea71}",
             Self::ReadOnly | Self::Secret => "\u{ea75}",
-            Self::Project | Self::Kind(19) => "\u{ea83}",
+            Self::Kind(19) => "\u{ea83}",
             Self::Symbol(kind) => symbol_glyph(kind),
             Self::Fold { open: true } => "\u{eab4}",
             Self::Fold { open: false } | Self::Crumb => "\u{eab6}",
@@ -238,7 +236,6 @@ mod tests {
             Icon::Modified,
             Icon::ReadOnly,
             Icon::Secret,
-            Icon::Project,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
         icons.extend((1..=26).map(Icon::Symbol));
@@ -326,7 +323,6 @@ mod tests {
         }
         assert_eq!(Icon::Modified.show(false), "[+]");
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
-        assert_eq!(Icon::Project.show(false), "");
         assert_eq!(Icon::Windows.show(false), "");
         assert_eq!(Icon::Windows.querion(), '\u{eb23}');
         for kind in 0..=26 {

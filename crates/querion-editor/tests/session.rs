@@ -36,7 +36,7 @@ fn editor() -> Editor {
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_keymap(keymap);
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor
 }
 
@@ -124,7 +124,6 @@ fn view(path: &str, selection: &Selection) -> SavedView {
 fn workspace(layout: SavedLayout, focused: usize) -> Workspace {
     Workspace {
         version: SESSION_VERSION,
-        root: PathBuf::from("/p"),
         windows: vec![SavedWindow {
             layout,
             focused,

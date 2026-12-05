@@ -1,11 +1,10 @@
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use toml_edit::{Array, Decor, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, TableLike, Value};
 
 use super::{
-    CommitMode, Connection, Databases, Engine, MYSQL_PORT, POSTGRES_PORT, PROJECTS_MAX, Place,
-    TLS_MODES,
+    CommitMode, Connection, Databases, Engine, MYSQL_PORT, POSTGRES_PORT, Place, TLS_MODES,
 };
 use crate::docker::Container;
 use crate::error::ConfigError;
@@ -24,18 +23,6 @@ pub enum DatabaseEdit {
     Remove {
         name: String,
     },
-    /// `entry` appended to the `projects` of `name`; a connection without
-    /// `projects` gets `[entry]`, so it is no longer shared.
-    Bind {
-        name: String,
-        entry: String,
-    },
-    /// `entries` taken from the `projects` of `name`; an emptied list
-    /// stays as `[]`.
-    Unbind {
-        name: String,
-        entries: Vec<String>,
-    },
 }
 
 impl DatabaseEdit {
@@ -44,10 +31,7 @@ impl DatabaseEdit {
     pub fn name(&self) -> &str {
         match self {
             Self::Add(connection) => &connection.name,
-            Self::Change { name, .. }
-            | Self::Remove { name }
-            | Self::Bind { name, .. }
-            | Self::Unbind { name, .. } => name,
+            Self::Change { name, .. } | Self::Remove { name } => name,
         }
     }
 }
@@ -59,7 +43,6 @@ pub enum EditError {
     Errors(Vec<ConfigError>),
     Missing(String),
     Taken(String),
-    TooManyProjects(String),
     /// The text written did not read back as wanted.
     NotKept(String),
 }
@@ -76,9 +59,6 @@ impl fmt::Display for EditError {
             }
             Self::Missing(name) => write!(f, "databases.toml has no connection {name}"),
             Self::Taken(name) => write!(f, "databases.toml has a connection {name} already"),
-            Self::TooManyProjects(name) => {
-                write!(f, "{name} is in {PROJECTS_MAX} projects already")
-            }
             Self::NotKept(name) => write!(
                 f,
                 "cannot change {name} in databases.toml as it is written; the file is unchanged"
@@ -93,7 +73,6 @@ enum Written {
     Text(String),
     Number(u16),
     Flag(bool),
-    List(Vec<String>),
 }
 
 impl Written {
@@ -102,7 +81,6 @@ impl Written {
             Self::Text(text) => Value::from(text.as_str()),
             Self::Number(number) => Value::from(i64::from(*number)),
             Self::Flag(flag) => Value::from(*flag),
-            Self::List(list) => Value::Array(list.iter().map(String::as_str).collect()),
         }
     }
 }
@@ -172,10 +150,6 @@ fn keys(connection: &Connection) -> Keys {
     if connection.commit == CommitMode::Auto {
         keys.push(("commit", text("auto")));
     }
-    if let Some(projects) = &connection.projects {
-        let written = projects.iter().map(|entry| entry.written.clone()).collect();
-        keys.push(("projects", Written::List(written)));
-    }
     keys
 }
 
@@ -201,8 +175,8 @@ impl Databases {
     ///
     /// # Errors
     ///
-    /// A file with errors, a connection missing or already there, too
-    /// many projects, or a result that does not read back as wanted.
+    /// A file with errors, a connection missing or already there, or a
+    /// result that does not read back as wanted.
     pub fn edit(
         source: Option<&str>,
         file: &Path,
@@ -242,30 +216,6 @@ impl Databases {
                 }
                 wanted.retain(|(listed, _)| listed != name);
             }
-            DatabaseEdit::Bind { entry, .. } => {
-                let Some(found) = found else {
-                    return Err(EditError::Missing(name.to_owned()));
-                };
-                let mut projects = written_projects(found);
-                if !projects.contains(entry) {
-                    if projects.len() >= PROJECTS_MAX {
-                        return Err(EditError::TooManyProjects(name.to_owned()));
-                    }
-                    projects.push(entry.clone());
-                }
-                set_projects(&mut wanted, name, projects);
-            }
-            DatabaseEdit::Unbind { entries, .. } => {
-                let Some(found) = found else {
-                    return Err(EditError::Missing(name.to_owned()));
-                };
-                let Some(mut projects) = found.projects.as_ref().map(|_| written_projects(found))
-                else {
-                    return Ok(source.unwrap_or_default().to_owned());
-                };
-                projects.retain(|entry| !entries.contains(entry));
-                set_projects(&mut wanted, name, projects);
-            }
         }
         let text = match source {
             None => match edit {
@@ -282,26 +232,6 @@ impl Databases {
         } else {
             Err(EditError::NotKept(name.to_owned()))
         }
-    }
-}
-
-fn written_projects(connection: &Connection) -> Vec<String> {
-    connection
-        .projects
-        .iter()
-        .flatten()
-        .map(|entry| entry.written.clone())
-        .collect()
-}
-
-fn set_projects(wanted: &mut [(String, Keys)], name: &str, projects: Vec<String>) {
-    let Some((_, keys_of)) = wanted.iter_mut().find(|(listed, _)| listed == name) else {
-        return;
-    };
-    let list = Written::List(projects);
-    match keys_of.iter_mut().find(|(key, _)| *key == "projects") {
-        Some((_, value)) => *value = list,
-        None => keys_of.push(("projects", list)),
     }
 }
 
@@ -340,38 +270,18 @@ fn edited_lf(source: &str, found: Option<&Connection>, edit: &DatabaseEdit) -> O
     let old = keys(found);
     let new = match edit {
         DatabaseEdit::Change { connection, .. } => keys(connection),
-        DatabaseEdit::Bind { entry, .. } => {
-            let mut projects = written_projects(found);
-            if !projects.contains(entry) {
-                projects.push(entry.clone());
-            }
-            with_projects(&old, projects)
-        }
-        DatabaseEdit::Unbind { entries, .. } => {
-            let mut projects = written_projects(found);
-            projects.retain(|entry| !entries.contains(entry));
-            with_projects(&old, projects)
-        }
         DatabaseEdit::Add(_) | DatabaseEdit::Remove { .. } => return None,
     };
     let connections = document.get_mut("connections")?.as_table_like_mut()?;
     let table = connections.get_mut(name)?.as_table_like_mut()?;
     write_keys(table, &old, &new);
+    table.remove("projects");
     if let DatabaseEdit::Change { connection, .. } = edit
         && connection.name != name
     {
         rename(document.get_mut("connections")?, name, &connection.name)?;
     }
     Some(document.to_string())
-}
-
-fn with_projects(old: &Keys, projects: Vec<String>) -> Keys {
-    let mut new = old.clone();
-    match new.iter_mut().find(|(key, _)| *key == "projects") {
-        Some((_, value)) => *value = Written::List(projects),
-        None => new.push(("projects", Written::List(projects))),
-    }
-    new
 }
 
 /// `source` with the table of `connection` appended after a blank line.
@@ -420,7 +330,6 @@ fn write_keys(table: &mut dyn TableLike, old: &Keys, new: &Keys) {
         };
         let existing = table.get_mut(key).and_then(Item::as_value_mut);
         match (existing, after) {
-            (Some(Value::Array(array)), Written::List(list)) => set_list(array, list),
             (Some(value), after) => {
                 let decor = value.decor().clone();
                 *value = after.value();
@@ -429,59 +338,6 @@ fn write_keys(table: &mut dyn TableLike, old: &Keys, new: &Keys) {
             (None, after) => {
                 table.insert(key, Item::Value(after.value()));
             }
-        }
-    }
-}
-
-/// `array` holding `wanted`: entries gone are taken out and new ones
-/// appended in the style of the last; rewritten when the order differs.
-fn set_list(array: &mut Array, wanted: &[String]) {
-    let wanted_has = |value: &Value| {
-        value
-            .as_str()
-            .is_some_and(|text| wanted.iter().any(|w| w == text))
-    };
-    let first = array
-        .get(0)
-        .filter(|value| !wanted_has(value))
-        .and_then(|value| value.decor().prefix().cloned());
-    array.retain(|value| wanted_has(value));
-    if let (Some(prefix), Some(value)) = (first, array.get_mut(0)) {
-        value.decor_mut().set_prefix(prefix);
-    }
-    let kept: Vec<String> = array
-        .iter()
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect();
-    let added: Vec<&String> = wanted
-        .iter()
-        .filter(|entry| !kept.contains(entry))
-        .collect();
-    if kept.iter().chain(added.iter().copied()).ne(wanted.iter()) {
-        let decor = array.decor().clone();
-        *array = wanted.iter().map(String::as_str).collect();
-        *array.decor_mut() = decor;
-        return;
-    }
-    let style = array.iter().last().map(|value| {
-        let prefix = value
-            .decor()
-            .prefix()
-            .and_then(|prefix| prefix.as_str())
-            .unwrap_or_default();
-        match prefix.rfind('\n') {
-            Some(at) => format!("\n{}", &prefix[at + 1..]),
-            None => " ".to_owned(),
-        }
-    });
-    for entry in added {
-        match &style {
-            Some(prefix) => {
-                let mut value = Value::from(entry.as_str());
-                *value.decor_mut() = Decor::new(prefix.as_str(), "");
-                array.push_formatted(value);
-            }
-            None => array.push(entry.as_str()),
         }
     }
 }
@@ -622,7 +478,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::databases::{ClientCertificate, ProjectEntry, Server, TlsMode};
+    use crate::databases::{ClientCertificate, Server, TlsMode};
 
     const FILE: &str = "/c/databases.toml";
 
@@ -653,7 +509,6 @@ mod tests {
             },
             read_only: false,
             commit: CommitMode::Manual,
-            projects: None,
         }
     }
 
@@ -678,7 +533,6 @@ mod tests {
             }),
             read_only: false,
             commit: CommitMode::Manual,
-            projects: None,
         }
     }
 
@@ -699,20 +553,6 @@ mod tests {
     fn remove(name: &str) -> DatabaseEdit {
         DatabaseEdit::Remove {
             name: name.to_owned(),
-        }
-    }
-
-    fn bind(name: &str, entry: &str) -> DatabaseEdit {
-        DatabaseEdit::Bind {
-            name: name.to_owned(),
-            entry: entry.to_owned(),
-        }
-    }
-
-    fn unbind(name: &str, entries: &[&str]) -> DatabaseEdit {
-        DatabaseEdit::Unbind {
-            name: name.to_owned(),
-            entries: entries.iter().map(|entry| (*entry).to_owned()).collect(),
         }
     }
 
@@ -759,9 +599,6 @@ mod tests {
         let full = Connection {
             read_only: true,
             commit: CommitMode::Auto,
-            projects: Some(vec![
-                ProjectEntry::parse("~/code/shop").unwrap_or_else(|err| panic!("{err}")),
-            ]),
             ..full
         };
         let text = edit(Some(THREE), &DatabaseEdit::Add(full.clone()));
@@ -780,8 +617,7 @@ mod tests {
                  client-key = \"/me.key\"\n\
                  keyring = true\n\
                  read-only = true\n\
-                 commit = \"auto\"\n\
-                 projects = [\"~/code/shop\"]\n"
+                 commit = \"auto\"\n"
             )
         );
         assert_eq!(parsed(&text, "shop"), full);
@@ -862,6 +698,24 @@ mod tests {
         assert_eq!(parsed(&text, "b"), b);
         let same = edit(Some(THREE), &change("b", parsed(THREE, "b")));
         assert_eq!(same, THREE);
+    }
+
+    #[test]
+    fn a_rewritten_connection_loses_projects_and_keeps_comments() {
+        let source = "# mine\n[connections.a]\nengine = \"sqlite\" # file\npath = \"/a\"\nprojects = [\"~/w\"]\n\n[connections.b]\nengine = \"sqlite\"\npath = \"/b\"\nprojects = []\n";
+        assert_eq!(
+            edit(Some(source), &change("a", sqlite("a", "/a2"))),
+            "# mine\n[connections.a]\nengine = \"sqlite\" # file\npath = \"/a2\"\n\n[connections.b]\nengine = \"sqlite\"\npath = \"/b\"\nprojects = []\n"
+        );
+        assert_eq!(
+            edit(Some(source), &remove("a")),
+            "\n[connections.b]\nengine = \"sqlite\"\npath = \"/b\"\nprojects = []\n"
+        );
+        let added = edit(Some(source), &DatabaseEdit::Add(sqlite("c", "/c")));
+        assert!(
+            added.ends_with("[connections.c]\nengine = \"sqlite\"\npath = \"/c\"\n"),
+            "{added}"
+        );
     }
 
     #[test]
@@ -966,52 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn binding_appends_to_projects_in_their_style() {
-        let shared = "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\n";
-        assert_eq!(
-            edit(Some(shared), &bind("a", "~/w")),
-            format!("{shared}projects = [\"~/w\"]\n")
-        );
-        let one = format!("{shared}projects = [\"/x\"]\n");
-        assert_eq!(
-            edit(Some(&one), &bind("a", "/y")),
-            format!("{shared}projects = [\"/x\", \"/y\"]\n")
-        );
-        let none = format!("{shared}projects = []\n");
-        assert_eq!(
-            edit(Some(&none), &bind("a", "/y")),
-            format!("{shared}projects = [\"/y\"]\n")
-        );
-        let lines = format!("{shared}projects = [\n  \"/x\", # mine\n  \"/z\",\n]\n");
-        assert_eq!(
-            edit(Some(&lines), &bind("a", "/y")),
-            format!("{shared}projects = [\n  \"/x\", # mine\n  \"/z\",\n  \"/y\",\n]\n")
-        );
-        assert_eq!(edit(Some(&one), &bind("a", "/x")), one);
-        let full: Vec<String> = (0..PROJECTS_MAX).map(|n| format!("\"/p{n}\"")).collect();
-        let full = format!("{shared}projects = [{}]\n", full.join(", "));
-        assert_eq!(
-            refused(Some(&full), &bind("a", "/y")),
-            "a is in 64 projects already"
-        );
-    }
-
-    #[test]
-    fn unbinding_leaves_an_empty_list() {
-        let shared = "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\n";
-        let two = format!("{shared}projects = [\"/x\", \"/y\"]\n");
-        assert_eq!(
-            edit(Some(&two), &unbind("a", &["/x"])),
-            format!("{shared}projects = [\"/y\"]\n")
-        );
-        assert_eq!(
-            edit(Some(&two), &unbind("a", &["/x", "/y"])),
-            format!("{shared}projects = []\n")
-        );
-        assert_eq!(edit(Some(shared), &unbind("a", &["/x"])), shared);
-    }
-
-    #[test]
     fn crlf_files_keep_their_line_breaks() {
         let source = THREE.replace('\n', "\r\n");
         let removed = edit(Some(&source), &remove("b"));
@@ -1066,19 +874,9 @@ mod tests {
             proptest::option::of("[a-z_]{1,8}"),
             tls,
             any::<(bool, bool, bool)>(),
-            proptest::option::of(proptest::collection::vec(arb_text(), 0..4)),
         )
             .prop_map(
-                move |(
-                    engine,
-                    path,
-                    host,
-                    port,
-                    database,
-                    tls,
-                    (keyring, read_only, auto),
-                    projects,
-                )| {
+                move |(engine, path, host, port, database, tls, (keyring, read_only, auto))| {
                     let place = match engine {
                         0 => Place::Sqlite { path },
                         _ => Place::Server(Server {
@@ -1099,14 +897,6 @@ mod tests {
                             docker: None,
                         }),
                     };
-                    let projects = projects.map(|entries| {
-                        let mut entries: Vec<String> = entries;
-                        entries.dedup();
-                        entries
-                            .iter()
-                            .filter_map(|entry| ProjectEntry::parse(entry).ok())
-                            .collect()
-                    });
                     Connection {
                         name: name.clone(),
                         place,
@@ -1116,7 +906,6 @@ mod tests {
                         } else {
                             CommitMode::Manual
                         },
-                        projects,
                     }
                 },
             )

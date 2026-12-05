@@ -94,7 +94,7 @@ impl Live {
     fn new(config: &str) -> Self {
         let dir = TestDir::new("docker-live");
         let mut editor = Editor::with_builtin_commands();
-        editor.set_directories(dir.path().to_path_buf(), dir.path().to_path_buf());
+        editor.set_working_dir(dir.path().to_path_buf());
         let databases = querion_config::Databases::parse(config, std::path::Path::new("/c"))
             .unwrap_or_else(|err| panic!("{err:?}"));
         editor.set_databases(databases);

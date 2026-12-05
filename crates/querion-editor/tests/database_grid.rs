@@ -242,7 +242,7 @@ fn editor() -> Editor {
     let keymap = Keymap::resolve(&keymap::defaults(), &user, editor.registry())
         .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_keymap(keymap);
-    editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+    editor.set_working_dir(PathBuf::from("/w"));
     editor.take_requests();
     editor
 }

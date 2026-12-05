@@ -1,6 +1,5 @@
 ---
 source: crates/querion-ui/tests/scene.rs
-assertion_line: 1451
 expression: versionless(&mut case)
 ---
 view top 0
@@ -23,36 +22,24 @@ layer 1
     1 "1:1  UTF-8  LF"
 layer 2
   under 0.00 0.00 800.00 616.00 #1e1f22ff
-  under 277.60 320.00 243.60 20.00 #214283ff
-  image 304.00 60.00 192.00 200.00 48x50
-  text 4..5 at <x> 280.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
+  under 277.60 380.00 243.60 20.00 #214283ff
+  image 304.00 120.00 192.00 200.00 48x50
+  text 4..5 at <x> 340.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
     0 "Querion <version>"
-  text 5..16 at 286.00 320.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
+  text 5..10 at 286.00 380.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
     1 "f  Find file        space f"
       0..1 #548af7ff
       20..27 #9da0a8ff
     2 "e  File explorer    space e"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    3 "o  Recent projects  space o"
+    3 "p  Command palette  space ?"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    4 "p  Command palette  space ?"
+    4 "n  New file"
       0..1 #548af7ff
-      20..27 #9da0a8ff
-    5 "n  New file"
-      0..1 #548af7ff
-    6 "q  Quit             :qa"
+    5 "q  Quit             :qa"
       0..1 #548af7ff
       20..23 #9da0a8ff
-    7 ""
-    8 "Recent projects"
-      0..15 #9da0a8ff
-    9 "1  ~/code/querion"
-      0..1 #548af7ff
-    10 "2  /srv/www"
-      0..1 #548af7ff
-    11 "3  ~"
-      0..1 #548af7ff
 layer 3
 layer 4

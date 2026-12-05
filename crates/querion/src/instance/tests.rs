@@ -5,16 +5,12 @@ use std::sync::{Arc, Barrier};
 use super::*;
 use crate::test_dir::TestDir;
 
-const ROOT: &str = "/p";
-
 fn socket(dir: &TestDir) -> PathBuf {
-    dir.path()
-        .join("querion")
-        .join(format!("{}.sock", session::key(Path::new(ROOT))))
+    dir.path().join("querion").join("querion.sock")
 }
 
 fn own(dir: &TestDir) -> Listening {
-    match claim(Some(dir.path()), Path::new(ROOT), &[], None) {
+    match claim(Some(dir.path()), &[], None) {
         Claim::Own(listening) => listening,
         other => panic!("{other:?}"),
     }
@@ -68,7 +64,7 @@ fn a_second_start_hands_its_files_and_token_to_the_owner() {
     let listening = own(&dir);
     let got = joins(&listening);
     let files = [PathBuf::from("/p/a.rs")];
-    let joined = claim(Some(dir.path()), Path::new(ROOT), &files, Some("token-1"));
+    let joined = claim(Some(dir.path()), &files, Some("token-1"));
     assert!(matches!(joined, Claim::Joined), "{joined:?}");
     assert_eq!(
         got.recv_timeout(Duration::from_secs(5)),
@@ -83,7 +79,7 @@ fn a_second_start_hands_its_files_and_token_to_the_owner() {
 fn starts_answered_before_the_editor_runs_are_kept_for_it() {
     let dir = TestDir::new("instance-held");
     let listening = own(&dir);
-    let joined = claim(Some(dir.path()), Path::new(ROOT), &[], None);
+    let joined = claim(Some(dir.path()), &[], None);
     assert!(matches!(joined, Claim::Joined), "{joined:?}");
     let got = joins(&listening);
     assert_eq!(
@@ -105,7 +101,7 @@ fn a_stale_socket_file_is_replaced() {
     assert!(path.exists());
     let listening = own(&dir);
     let got = joins(&listening);
-    let joined = claim(Some(dir.path()), Path::new(ROOT), &[], None);
+    let joined = claim(Some(dir.path()), &[], None);
     assert!(matches!(joined, Claim::Joined), "{joined:?}");
     assert!(got.recv_timeout(Duration::from_secs(5)).is_ok());
 }
@@ -121,7 +117,7 @@ fn two_starts_at_once_make_one_owner() {
             let barrier = Arc::clone(&barrier);
             thread::spawn(move || {
                 barrier.wait();
-                claim(Some(&runtime), Path::new(ROOT), &[], None)
+                claim(Some(&runtime), &[], None)
             })
         })
         .collect();
@@ -142,12 +138,9 @@ fn two_starts_at_once_make_one_owner() {
 
 #[test]
 fn without_a_runtime_dir_a_start_runs_alone() {
+    assert!(matches!(claim(None, &[], None), Claim::Alone));
     assert!(matches!(
-        claim(None, Path::new(ROOT), &[], None),
-        Claim::Alone
-    ));
-    assert!(matches!(
-        claim(Some(Path::new("")), Path::new(ROOT), &[], None),
+        claim(Some(Path::new("")), &[], None),
         Claim::Alone
     ));
 }
@@ -191,29 +184,6 @@ fn the_owner_s_exit_removes_its_socket() {
     assert!(path.exists());
     drop(listening);
     assert!(!path.exists());
-    let owner = claim(Some(dir.path()), Path::new(ROOT), &[], None);
-    assert!(matches!(owner, Claim::Own(_)), "{owner:?}");
-}
-
-#[test]
-fn a_switched_querion_answers_for_the_new_root_only() {
-    let dir = TestDir::new("instance-switch");
-    let old = own(&dir);
-    let new = match claim(Some(dir.path()), Path::new("/q"), &[], None) {
-        Claim::Own(listening) => listening,
-        other => panic!("{other:?}"),
-    };
-    drop(old);
-    let got = joins(&new);
-    let joined = claim(Some(dir.path()), Path::new("/q"), &[], Some("token-2"));
-    assert!(matches!(joined, Claim::Joined), "{joined:?}");
-    assert_eq!(
-        got.recv_timeout(Duration::from_secs(5)),
-        Ok(Joined {
-            files: Vec::new(),
-            token: Some("token-2".to_owned()),
-        })
-    );
-    let owner = claim(Some(dir.path()), Path::new(ROOT), &[], None);
+    let owner = claim(Some(dir.path()), &[], None);
     assert!(matches!(owner, Claim::Own(_)), "{owner:?}");
 }

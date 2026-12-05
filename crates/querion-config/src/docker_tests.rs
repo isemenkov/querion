@@ -388,12 +388,12 @@ fn secret_files_are_absolute_short_and_lose_one_line_break() {
 fn the_picker_finds_databases_by_image_or_port() {
     let list = parse_list(
         "{\"Id\":\"a\",\"Names\":\"shop-db-1\",\"Image\":\"postgres:17-alpine\",\"Ports\":\"5432/tcp\",\
-         \"Status\":\"Up 3 minutes (healthy)\",\"Project\":\"shop\",\"Service\":\"db\",\"WorkingDir\":\"/c/shop\"}\n\
+         \"Status\":\"Up 3 minutes (healthy)\",\"Project\":\"shop\",\"Service\":\"db\"}\n\
          {\"Id\":\"b\",\"Names\":\"custom,alias\",\"Image\":\"registry.local/team/db:1\",\
          \"Ports\":\"0.0.0.0:3307->3306/tcp\",\"Status\":\"Up 1 second (health: starting)\",\
-         \"Project\":\"\",\"Service\":\"\",\"WorkingDir\":\"\"}\n\
+         \"Project\":\"\",\"Service\":\"\"}\n\
          {\"Id\":\"c\",\"Names\":\"web\",\"Image\":\"nginx\",\"Ports\":\"80/tcp\",\"Status\":\"Up\",\
-         \"Project\":\"\",\"Service\":\"\",\"WorkingDir\":\"\"}\n\
+         \"Project\":\"\",\"Service\":\"\"}\n\
          garbage\n",
     );
     assert_eq!(list.len(), 3);

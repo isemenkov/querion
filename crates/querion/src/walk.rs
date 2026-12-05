@@ -1,4 +1,4 @@
-//! The file picker's jobs: the files under the project root, listed on a
+//! The file picker's jobs: the files under the working directory, listed on a
 //! worker in batches, and rankings of a picker's items.
 
 use std::fs;
@@ -14,15 +14,6 @@ use querion_editor::{Items, Narrow, PickerId, PickerKind, RANK_CAP, Ranked, pick
 pub(crate) const FILE_CAP: usize = 200_000;
 pub(crate) const BATCH: usize = 4096;
 pub(crate) const BATCH_TIME: Duration = Duration::from_millis(50);
-
-/// The nearest ancestor of `dir`, itself included, holding `.git`; else
-/// `dir`.
-pub(crate) fn project_root(dir: &Path) -> PathBuf {
-    dir.ancestors()
-        .find(|ancestor| ancestor.join(".git").exists())
-        .unwrap_or(dir)
-        .to_path_buf()
-}
 
 /// One listing the editor asked for.
 #[derive(Debug, Clone)]
@@ -205,7 +196,7 @@ mod tests {
 
     /// An editor's file picker on `root` and its walk.
     fn walk_of(editor: &mut Editor, root: &Path) -> Walk {
-        editor.set_directories(root.to_path_buf(), root.to_path_buf());
+        editor.set_working_dir(root.to_path_buf());
         editor
             .run(
                 "file_picker",
@@ -380,19 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn the_root_is_the_nearest_git_ancestor() {
-        let dir = TestDir::new("root");
-        let repo = dir.path().join("repo");
-        fs::create_dir_all(repo.join(".git")).unwrap_or_else(|err| panic!("{err}"));
-        fs::create_dir_all(repo.join("a/b")).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(project_root(&repo.join("a/b")), repo);
-        assert_eq!(project_root(&repo), repo);
-        let loose = dir.path().join("loose");
-        fs::create_dir_all(&loose).unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(project_root(&loose), loose);
-    }
-
-    #[test]
     fn a_rank_job_answers_for_its_generation() {
         let items: Items = ["a.rs", "b.rs"]
             .into_iter()
@@ -404,7 +382,7 @@ mod tests {
             })
             .collect();
         let mut editor = Editor::with_builtin_commands();
-        editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+        editor.set_working_dir(PathBuf::from("/w"));
         editor
             .run(
                 "file_picker",

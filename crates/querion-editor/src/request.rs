@@ -12,20 +12,10 @@ use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::layout::Axis;
 use crate::picker::{Items, Narrow, PickerId, PickerKind};
-use crate::projects::ProjectAt;
 use crate::question::Answer;
 use crate::register::{ClipText, SelectionTarget};
 use crate::view::ViewId;
 use crate::window::WindowId;
-
-/// How a picked project opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProjectOpen {
-    /// This Querion changes to the project in its window.
-    Switch,
-    /// The project opens in a window of its own; this Querion stays.
-    NewWindow,
-}
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,11 +61,6 @@ pub enum Request {
     /// to `Editor::set_ssh_hosts` with `seq`.
     SshHosts {
         seq: u64,
-    },
-    /// Go to the recent project `project`, `how` it was picked.
-    OpenProject {
-        project: ProjectAt,
-        how: ProjectOpen,
     },
     /// Offer `text` to other apps as `target`.
     SetSelection {
@@ -270,8 +255,8 @@ pub enum Request {
         engine: querion_config::Engine,
         ssh: Option<String>,
     },
-    /// Read the project's `.env` at `path`, through the project's
-    /// backend; the text goes to `Editor::database_env_read` with `id`.
+    /// Read the `.env` file at `path`; the text goes to
+    /// `Editor::database_env_read` with `id`.
     DatabaseEnv {
         id: u64,
         path: PathBuf,

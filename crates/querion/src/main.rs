@@ -23,11 +23,9 @@ mod parse;
 mod paths;
 mod preview;
 mod profile;
-mod project;
 mod recovery;
 mod session;
 mod ssh;
-mod switch;
 #[cfg(test)]
 mod test_dir;
 mod trash;
@@ -36,7 +34,6 @@ mod watch;
 mod words;
 mod workers;
 
-use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::path::{self, Path, PathBuf};
@@ -46,7 +43,7 @@ use std::time::Instant;
 
 use log::{LevelFilter, Log, debug, error, info, warn};
 use querion_config::EXPERIMENTS;
-use querion_editor::{Editor, ProjectAt, RecentProjects};
+use querion_editor::Editor;
 
 use crate::log_file::{FileLogger, PanicLog, StderrLogger};
 use crate::paths::{Paths, PathsError};
@@ -60,7 +57,7 @@ fn main() {
         process::exit(askpass::helper(&socket, env::args_os().skip(1)));
     }
     let started = Instant::now();
-    let activation = project::take_activation_token();
+    let activation = instance::take_activation_token();
     let file = match parse_args(env::args_os().skip(1)) {
         Ok(file) => file,
         Err(message) => {
@@ -77,11 +74,7 @@ fn main() {
     };
     let paths = Paths::resolve(|name| env::var_os(name));
     let (env_level, log_path, panic_log) = init_logging(&paths);
-    let dir = env::current_dir();
-    let instance = dir
-        .as_ref()
-        .ok()
-        .and_then(|dir| join_or_own(dir, file.as_deref(), activation.as_ref()));
+    let instance = join_or_own(file.as_deref(), activation.as_ref());
     let shared = paths
         .as_ref()
         .ok()
@@ -104,12 +97,12 @@ fn main() {
     if let Ok(paths) = &paths {
         editor.set_consoles_dir(paths.consoles_dir());
     }
-    let root = set_directories(&mut editor, dir);
+    set_working_dir(&mut editor);
     let restore = loaded.settings.config.restore_session;
     let session_files = paths
         .as_ref()
         .ok()
-        .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
+        .map(|paths| session::Files::new(paths, restore, file.is_some()));
     let workspace = load_session(session_files.as_ref(), &mut editor);
     let config = app::ConfigFiles {
         dir: paths.as_ref().ok().map(|paths| paths.config.clone()),
@@ -190,18 +183,16 @@ fn forced_present_mode() -> Option<wgpu::PresentMode> {
     )
 }
 
-/// Hands the start to the Querion that owns the project and exits, or
-/// owns the project when none does.
+/// Hands the start to the running Querion and exits, or becomes the one
+/// later starts join when none runs.
 fn join_or_own(
-    dir: &Path,
     file: Option<&Path>,
     activation: Option<&ActivationToken>,
 ) -> Option<instance::Listening> {
     let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let files: Vec<PathBuf> = file.map(Path::to_path_buf).into_iter().collect();
     let token = activation.cloned().map(ActivationToken::into_raw);
-    let root = walk::project_root(dir);
-    match instance::claim(runtime.as_deref(), &root, &files, token.as_deref()) {
+    match instance::claim(runtime.as_deref(), &files, token.as_deref()) {
         instance::Claim::Joined => {
             log::logger().flush();
             process::exit(0);
@@ -211,26 +202,19 @@ fn join_or_own(
     }
 }
 
-/// The working directory and its project root given to the editor; the
-/// root, unless the working directory cannot be read.
-fn set_directories(editor: &mut Editor, dir: std::io::Result<PathBuf>) -> Option<PathBuf> {
-    match dir {
+/// The working directory given to the editor, unless it cannot be read.
+fn set_working_dir(editor: &mut Editor) {
+    match env::current_dir() {
         Ok(dir) => {
-            let root = walk::project_root(&dir);
-            debug!("project root {}", root.display());
-            editor.set_directories(dir, root.clone());
-            Some(root)
+            debug!("working directory {}", dir.display());
+            editor.set_working_dir(dir);
         }
-        Err(err) => {
-            warn!("cannot read the working directory: {err}");
-            None
-        }
+        Err(err) => warn!("cannot read the working directory: {err}"),
     }
 }
 
-/// Seeds the editor with the saved history and recent projects, local
-/// ones whose directory is gone hidden, and returns the workspace to restore;
-/// what could not be read joins the start-up message.
+/// Seeds the editor with the saved history and returns the workspace to
+/// restore; what could not be read joins the start-up message.
 fn load_session(
     files: Option<&session::Files>,
     editor: &mut Editor,
@@ -238,10 +222,6 @@ fn load_session(
     let loaded = session::load(files?);
     if let Some(history) = loaded.history {
         editor.seed_history(history);
-    }
-    if let Some(projects) = loaded.projects {
-        let hidden = gone_projects(&projects);
-        editor.seed_projects(&projects, hidden);
     }
     if !loaded.problems.is_empty() {
         let problems = loaded.problems.join("; ");
@@ -252,16 +232,6 @@ fn load_session(
         editor.set_message(message);
     }
     loaded.workspace
-}
-
-/// The projects whose root is no directory.
-fn gone_projects(projects: &RecentProjects) -> BTreeSet<ProjectAt> {
-    projects
-        .projects
-        .iter()
-        .filter(|project| !project.at.root.is_dir())
-        .map(|project| project.at.clone())
-        .collect()
 }
 
 /// After a fatal error: writes what the snapshot has not written yet and
@@ -391,17 +361,5 @@ mod tests {
             parse(&["--", "a", "b"]),
             Err("only one file can be opened".to_owned())
         );
-    }
-
-    #[test]
-    fn projects_whose_root_is_gone_are_hidden() {
-        let dir = crate::test_dir::TestDir::new("gone-projects");
-        let mut projects = RecentProjects::default();
-        let here = ProjectAt::local(dir.path().to_path_buf());
-        let gone = ProjectAt::local(dir.path().join("gone"));
-        for (n, at) in [&here, &gone].into_iter().enumerate() {
-            projects.touch(at.clone(), n as u64);
-        }
-        assert_eq!(gone_projects(&projects), BTreeSet::from([gone]));
     }
 }

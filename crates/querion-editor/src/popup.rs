@@ -793,7 +793,7 @@ impl Editor {
         let base = doc
             .path()
             .and_then(Path::parent)
-            .unwrap_or_else(|| self.project_root());
+            .unwrap_or_else(|| self.working_dir());
         path_complete::token(
             doc.text().slice(..),
             self.primary_cursor(),

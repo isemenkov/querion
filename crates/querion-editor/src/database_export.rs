@@ -220,8 +220,7 @@ impl Editor {
         state.next_check += 1;
         let id = state.next_check;
         state.checks.insert(id, asked);
-        let base =
-            Some(self.project_root().to_path_buf()).filter(|root| !root.as_os_str().is_empty());
+        let base = Some(self.working_dir.clone()).filter(|dir| !dir.as_os_str().is_empty());
         self.requests.push(Request::DatabaseExportPath {
             id,
             path: PathBuf::from(typed),

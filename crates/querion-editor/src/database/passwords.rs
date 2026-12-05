@@ -1,6 +1,8 @@
 //! The connection form's password and what fills it: a test of its
 //! values, the keyring asked whether it has one and given one on save,
-//! a URL and the project's `.env`.
+//! a URL and a `.env` file.
+
+use std::path::{Path, PathBuf};
 
 use querion_config::{Fill, KeyCode, Modifiers, Place, parse_env, parse_url};
 use querion_db_protocol::{FromHelper, KeyringItem, Of, SessionId};
@@ -171,31 +173,54 @@ impl Editor {
             }
             FormSecret::Url if answer.as_str().trim().is_empty() => None,
             FormSecret::Url => Some(match parse_url(answer.as_str()) {
-                Ok(fill) => self.fill_form(&fill, "URL"),
+                Ok(fill) => {
+                    let dir = self.working_dir.clone();
+                    self.fill_form(&fill, "URL", &dir)
+                }
                 Err(why) => format!("URL not taken: {why}"),
             }),
         }
     }
 
-    /// `A-v`: the project's `.env` read to fill the form.
-    pub(crate) fn fill_form_from_env(&mut self) {
+    /// `A-v`: asks for the `.env` file to fill the form from, the
+    /// working directory's offered.
+    pub(crate) fn ask_env_file(&mut self) {
         if self.form_busy() {
             return;
         }
-        if self.project_name().is_none() {
-            self.set_message("no project here");
+        self.open_prompt(Prompt::with_input(
+            PromptKind::EnvFile,
+            ".env file: ",
+            ".env".to_owned(),
+        ));
+    }
+
+    /// The `.env` file typed, relative to the working directory or from
+    /// `~/`: read to fill the form, which comes back.
+    pub(crate) fn accept_env_file(&mut self, line: &str) {
+        let typed = line.trim();
+        let path = match typed.strip_prefix("~/") {
+            _ if typed.is_empty() => None,
+            Some(rest) => self.home.as_deref().map(|home| home.join(rest)),
+            None => Some(self.working_dir.join(typed)),
+        };
+        self.show_form();
+        let Some(path) = path else {
+            if !typed.is_empty() {
+                self.set_message("no home directory to read ~/ from");
+            }
             return;
-        }
-        let path = self.current_project_at().root.join(".env");
+        };
         self.database.next_env += 1;
         let id = self.database.next_env;
-        self.database.env_reads.insert(id, self.window.id);
+        let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+        self.database.env_reads.insert(id, (self.window.id, dir));
         self.requests.push(Request::DatabaseEnv { id, path });
     }
 
-    /// The project's `.env` read for `A-v` `id`, or why not.
+    /// The `.env` read for `A-v` `id`, or why not.
     pub fn database_env_read(&mut self, id: u64, read: Result<Answer, String>) {
-        let Some(window) = self.database.env_reads.remove(&id) else {
+        let Some((window, dir)) = self.database.env_reads.remove(&id) else {
             return;
         };
         self.in_window(window, |editor| {
@@ -205,7 +230,7 @@ impl Editor {
             let fill = read.and_then(|text| parse_env(text.as_str()));
             let message = match fill {
                 Ok(fill) => {
-                    let message = editor.fill_form(&fill, ".env");
+                    let message = editor.fill_form(&fill, ".env", &dir);
                     if let Some(form) = editor.window.form.as_ref().filter(|form| form.is_server())
                     {
                         let host = form.host().to_owned();
@@ -220,13 +245,12 @@ impl Editor {
         });
     }
 
-    /// The form takes `fill`, read from `from`; the message says what
-    /// was not taken.
-    fn fill_form(&mut self, fill: &Fill, from: &str) -> String {
-        let root = self.current_project_at().root;
-        let root = root.to_str().filter(|_| self.project_name().is_some());
+    /// The form takes `fill`, read from `from`, a relative SQLite file
+    /// in `dir`; the message says what was not taken.
+    fn fill_form(&mut self, fill: &Fill, from: &str, dir: &Path) -> String {
+        let dir = dir.to_str().filter(|dir| dir.starts_with('/'));
         if let Some(form) = &mut self.window.form {
-            form.fill(fill, root);
+            form.fill(fill, dir);
         }
         let mut message = format!("filled from {from}");
         if fill.password.is_some() {

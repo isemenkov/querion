@@ -190,11 +190,11 @@ shifts with `left`, as the text does, and unfocused panes draw it too.
 
 `StatusBar` (since change 015; one per view since change 039,
 `StatusBar::new(view)`, `texts(editor, view, icons)`): left the mode (`NOR` / `SEL` /
-`INS`, `SEL` since change 027), then two spaces and the project's
-name (change [218](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/218-project-name-in-status-bar.md),
-`Editor::project_name`: the last component of the project root, none
-for no root, `/` or the home directory), the
-file name (`[scratch]` without a path), the modified mark when the
+`INS`, `SEL` since change 027), then two spaces and the
+file name (`[scratch]` without a path; Glyph's project name stood
+before it, change
+[218](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/218-project-name-in-status-bar.md),
+until change [005](../plans/changes/005-no-projects.md)), the modified mark when the
 document is modified and the read-only mark when it is read-only
 (change 021), each after a space: with `icons` (change
 [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md)) `cod-circle_filled`
@@ -629,7 +629,7 @@ of `Panes`, on `background`, 8 px padding at the left, as barbecue.nvim,
 VS Code and Zed. `Editor::breadcrumbs(view)` gives what it shows
 (`Breadcrumbs { dirs, file, icon, modified, read_only, symbols }`,
 [editing-model.md](editing-model.md#breadcrumbs)): the directories down
-to the file (from the project root, else `~`, else `/`), each a part in
+to the file (from the working directory, else `~`, else `/`), each a part in
 `status-inactive-foreground`; the file's type icon in its
 `file-icon-*` color (none with `icons = false` or without a path) and
 its name in `foreground` with ` ` and the modified and read-only marks
@@ -868,21 +868,14 @@ minibuffer below stay), and centres in it, top to bottom:
   on a worker (newest size wins, one job at a time, the last copy drawn
   scaled until the new one lands) so it is drawn 1:1;
 - `Querion <version>` (`CARGO_PKG_VERSION`), centred on its own;
-- with a project open (`Editor::current_project()`, change
-  [176](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/176-dashboard-current-project.md)), the
-  project line, centred on its own: `cod-folder` and a space with
-  icons on, the root as the project rows show it in the text color.
-  It is not a row: no key, selection or pointer hit. Too wide, the
-  root is cut from the left after a `…`;
-- a blank line, then the menu rows, then, with projects, a blank line,
-  `Recent projects` in the status text color and the project rows,
-  each label after `cod-folder` and a space with icons on (change
-  075; dropped when the window leaves the label two cells or less).
+- a blank line, then the menu rows. The project line and the recent
+  projects under the menu left in change
+  [005](../plans/changes/005-no-projects.md).
 
 A row is its key in `picker-match`, two spaces, its label padded to
 the longest label, two spaces and its keys in the status text color.
 The rows' column is centred as a block; a label wider than the window
-allows is cut from the left after a `…` (paths keep their end). The
+allows is cut from the left after a `…`. The
 selected row lies on the selection color, one cell past the column on
 each side. Lines that do not fit are cut from the bottom; the content
 starts at the top of the area then. The logo's colours are fixed: the
@@ -903,7 +896,6 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Gutter: error, warning, info, hint | `cod-error` U+EA87, `cod-warning` U+EA6C, `cod-info` U+EA74, `cod-lightbulb` U+EA61, in the severity color | `●` |
 | Tab bar, status bar: modified | `cod-circle_filled` U+EA71 | `[+]` |
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
-| Dashboard, before each recent project and the open project | `cod-folder` U+EA83 | nothing |
 | Database panel (change 187): connection, schema, folder, table, view, routine, column, index, key, trigger | `cod-database` U+EACE, `cod-symbol_namespace` U+EA8B, `cod-folder` U+EA83, `cod-table` U+EBB7, `cod-eye` U+EA70, `cod-symbol_method` U+EA8C, `cod-symbol_field` U+EB5F, `cod-list_ordered` U+EB05, `cod-key` U+EB11, `cod-symbol_event` U+EA86 | nothing |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
@@ -1000,8 +992,7 @@ it costs no shaping and lands on the pixels shown.
   panes' area is `Hit::Dashboard { row }`, `row` the index into
   `Dashboard::rows` of the row box under the point (the selection's
   box), `None` between rows; the panes under it get nothing. A click
-  on a project row switches to it, a `ctrl`+click opens it in a new
-  window (change 157).
+  runs the row.
 - `Minibuffer`: `Hit::Minibuffer` over its row.
 - `Panes`: `render` keeps each pane's rects, view, document, version
   and top line, its rows among the frame's shaped lines and its thumb.
@@ -1062,12 +1053,12 @@ over a 4K frame of two panes costs about 6 µs (`querion-bench`
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046); drawn by `Panes` |
 | Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049); horizontal bar for long lines (change 124) |
-| `StatusBar` | One view's status line: mode, project name (change 218), file, search hit count, position, language, encoding; file and position when unfocused. The window title is `<project> — Querion`, `Querion` for no project; every OS window is retitled when the project changes (change 218). A database result shows its session on the right (change 182, [database.md](database.md#commands)): `<name> RO`, `connecting to <name>…`, or `<name> disconnected` in `diagnostic-error` |
+| `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused. The window title is `Querion` (change [005](../plans/changes/005-no-projects.md)). A database result shows its session on the right (change 182, [database.md](database.md#commands)): `<name> RO`, `connecting to <name>…`, or `<name> disconnected` in `diagnostic-error` |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
-| `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (changes 053, 054) |
+| `DashboardBox` | The start dashboard over the panes: logo, version, menu; hover selects, click runs (changes 053, 054) |
 | `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, a tree row's icon dimmed (with `icons`, change [187](../plans/glyph/187-schema-tree.md)), the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`. Framed (change [159](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/159-panel-frame.md)) by a 1 px `border` line on all four sides, the corners towards the panes rounded by 8 px (left dock: right corners; right dock: left corners; bottom dock: top corners), the window-edge ones square; the inner fill's corners are 7 px, and header, active tab, focus bar and selected row are pushed through the inner `RoundedBox` (`rounded.rs`), so none squares off past an arc |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).

@@ -24,7 +24,7 @@ use crate::picker::{
     Target, clamp_scroll, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
-use crate::request::{Place, ProjectOpen, Request};
+use crate::request::{Place, Request};
 use crate::session::RECENT_COMMANDS;
 use crate::typed::{self, ArgKind};
 
@@ -82,19 +82,6 @@ impl Default for PickerState {
             clock: system_now,
             symbols: crate::symbols::SymbolState::default(),
         }
-    }
-}
-
-impl PickerState {
-    /// Emptied for another project; the preview toggle, the queries, the
-    /// file visits and the generation stay.
-    pub(crate) fn leave(&mut self) {
-        self.cache = Cache::default();
-        self.asked = None;
-        self.coloring = None;
-        self.last = None;
-        self.visited = None;
-        self.symbols = crate::symbols::SymbolState::default();
     }
 }
 
@@ -218,10 +205,10 @@ impl Editor {
         self.open_offer();
     }
 
-    /// A picker of the files under the project root, listed by the
+    /// A picker of the files under the working directory, listed by the
     /// binary.
     pub(crate) fn file_picker(&mut self) {
-        let root = self.project_root.clone();
+        let root = self.working_dir.clone();
         let kind = PickerKind::Files { root: root.clone() };
         if let Some(picker) = self.open_picker(kind, Items::default(), true) {
             self.requests.push(Request::ListFiles { picker, root });
@@ -443,28 +430,6 @@ impl Editor {
             .collect()
     }
 
-    /// A picker of the recent projects, newest first, without the
-    /// current one and those gone when the list was read.
-    pub(crate) fn project_picker(&mut self) {
-        let items = self.project_items();
-        self.open_picker(PickerKind::Projects, items, false);
-    }
-
-    fn project_items(&self) -> Items {
-        self.shown_projects()
-            .into_iter()
-            .map(|at| {
-                Item::new(
-                    [
-                        Cell::styled("", CellStyle::Normal),
-                        Cell::matched(self.project_label(&at)),
-                    ],
-                    Target::Project(at),
-                )
-            })
-            .collect()
-    }
-
     /// The kind's items built again, with the rows to show first; `None`
     /// for kinds whose items come from elsewhere.
     fn rebuilt(&self, kind: &PickerKind) -> Option<(Items, Vec<usize>)> {
@@ -473,7 +438,6 @@ impl Editor {
             PickerKind::Commands { .. } => Some(self.command_items()),
             PickerKind::Jumps => Some((self.jump_items(), Vec::new())),
             PickerKind::Marks => Some((self.mark_items(), Vec::new())),
-            PickerKind::Projects => Some((self.project_items(), Vec::new())),
             PickerKind::Files { .. }
             | PickerKind::Symbols { .. }
             | PickerKind::Line { .. }
@@ -481,8 +445,7 @@ impl Editor {
             | PickerKind::Passwords
             | PickerKind::Containers { .. }
             | PickerKind::ExportFormat => None,
-            PickerKind::Connections { all, .. } => Some((self.connection_rows(*all), Vec::new())),
-            PickerKind::Bind => Some((self.connection_items(true), Vec::new())),
+            PickerKind::Connections { .. } => Some((self.connection_rows(), Vec::new())),
             PickerKind::ConnectionForm { .. } => Some((self.form_items(), Vec::new())),
         }
     }
@@ -501,7 +464,6 @@ impl Editor {
             | PickerKind::Containers { .. }
             | PickerKind::ExportFormat
             | PickerKind::Connections { .. }
-            | PickerKind::Bind
             | PickerKind::ConnectionForm { .. } => {
                 self.set_message("nothing to resume");
                 return;
@@ -519,7 +481,7 @@ impl Editor {
                 self.command_palette(*count, *register);
                 self.window.picker.as_ref().map(Picker::id)
             }
-            PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
+            PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks => {
                 let items = self
                     .rebuilt(&resume.kind)
                     .map_or_default(|(items, _)| items);
@@ -785,15 +747,6 @@ impl Editor {
                 .or_default();
             prompt::remember(history, &query);
         }
-        if let (ActionId::NewWindow, [Target::Project(project)]) = (id, targets.as_slice()) {
-            let project = project.clone();
-            self.close_picker();
-            self.requests.push(Request::OpenProject {
-                project,
-                how: ProjectOpen::NewWindow,
-            });
-            return Ok(());
-        }
         let place = match id {
             ActionId::Split(axis) => Place::Split {
                 from: self.window.focused,
@@ -910,7 +863,6 @@ impl Editor {
                 self.open_spot(spot, place)
             }
             Target::Command(_)
-            | Target::Project(_)
             | Target::Prefix(_)
             | Target::Password(_)
             | Target::Connection(_)
@@ -962,14 +914,6 @@ impl Editor {
     ) -> Result<(), EditorError> {
         match target {
             Target::Command(entry) => return self.accept_command(kind, entry.run, now),
-            Target::Project(project) => {
-                self.close_picker();
-                self.requests.push(Request::OpenProject {
-                    project,
-                    how: ProjectOpen::Switch,
-                });
-                return Ok(());
-            }
             Target::Password(item) => {
                 self.close_picker();
                 self.ask_to_forget(item);
@@ -1096,18 +1040,6 @@ impl Editor {
                     }
                 }
             }
-            ActionId::ForgetProject => {
-                for target in targets {
-                    if let Target::Project(project) = target {
-                        self.projects.forget(project);
-                    }
-                }
-            }
-            ActionId::Bind => {
-                if let [Target::Connection(name)] = targets {
-                    self.toggle_binding(name);
-                }
-            }
             ActionId::EditConnection => {
                 if let [Target::Connection(name)] = targets {
                     self.edit_connection(name);
@@ -1126,8 +1058,6 @@ impl Editor {
             ActionId::Accept
             | ActionId::Split(_)
             | ActionId::SendToList
-            | ActionId::NewWindow
-            | ActionId::AllConnections
             | ActionId::AddConnection
             | ActionId::SaveConnection
             | ActionId::GivePassword
@@ -1276,8 +1206,7 @@ impl Editor {
                 }
                 Some(Preview::Text { title, text })
             }
-            Target::Project(_)
-            | Target::Prefix(_)
+            Target::Prefix(_)
             | Target::Password(_)
             | Target::Connection(_)
             | Target::NewConnection

@@ -1,4 +1,4 @@
-//! The Database panel: the connections of the project as a tree of
+//! The Database panel: the connections of `databases.toml` as a tree of
 //! schemas, tables, views, routines and their parts, each level read
 //! when its node is first expanded, in a read-only session of the
 //! tree's own per connection.
@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use querion_config::{Belongs, Connection};
+use querion_config::Connection;
 use querion_core::Rope;
 use querion_db_protocol::{
     Access, ColumnInfo, Definable, EntryKind, FromHelper, KeyKind, Objects, Of, Part, Reference,
@@ -31,7 +31,7 @@ const LOADING: &str = "loading…";
 const SEPARATOR: char = '\u{1f}';
 const NO_TREE: &str = "the Database panel is not focused";
 
-pub(crate) const BUILTIN: [Command; 8] = [
+pub(crate) const BUILTIN: [Command; 7] = [
     command(
         "database_tree",
         "Show the Database panel: the connections' schemas as a tree.",
@@ -66,11 +66,6 @@ pub(crate) const BUILTIN: [Command; 8] = [
         "database_tree_system",
         "Show or hide the system schemas and tables.",
         database_tree_system,
-    ),
-    command(
-        "database_tree_all",
-        "Show every connection, or only this project's.",
-        database_tree_all,
     ),
 ];
 
@@ -236,7 +231,6 @@ pub(crate) struct TreeState {
     /// The tree's own session per connection, and its last read.
     sessions: BTreeMap<String, (SessionId, Instant)>,
     system: bool,
-    all: bool,
     /// What each node of the last build stands for, by key.
     whats: BTreeMap<String, What>,
     /// Raised by each change the nodes show.
@@ -677,18 +671,9 @@ impl Builder<'_> {
 }
 
 impl Editor {
-    /// The connections the tree shows: this project's, or all.
+    /// The connections the tree shows, in file order.
     fn tree_roots(&self) -> Vec<Connection> {
-        let all = self.database.tree.all;
-        let mut listed: Vec<(Belongs, &Connection)> = self
-            .database
-            .connections
-            .iter()
-            .map(|connection| (self.belongs(connection), connection))
-            .filter(|(belongs, _)| all || *belongs != Belongs::Other)
-            .collect();
-        listed.sort_by_key(|(belongs, _)| *belongs);
-        listed.into_iter().map(|(_, c)| c.clone()).collect()
+        self.database.connections.iter().cloned().collect()
     }
 
     fn tree_dialect(&self, connection: &str) -> Dialect {
@@ -978,8 +963,7 @@ impl Editor {
         self.completion_session_ended(session);
     }
 
-    /// Every tree read and session is gone, with the helper or the
-    /// project.
+    /// Every tree read and session is gone, with the helper.
     pub(crate) fn tree_reset(&mut self) {
         let tree = &mut self.database.tree;
         tree.reads.clear();
@@ -1142,17 +1126,6 @@ impl Editor {
             "system schemas shown"
         } else {
             "system schemas hidden"
-        });
-    }
-
-    fn toggle_tree_all(&mut self) {
-        self.database.tree.all = !self.database.tree.all;
-        self.tree_changed();
-        self.settle_tree();
-        self.set_message(if self.database.tree.all {
-            "every connection shown"
-        } else {
-            "this project's connections shown"
         });
     }
 
@@ -1416,12 +1389,6 @@ fn database_tree_refresh(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn database_tree_system(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().toggle_tree_system();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_all(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().toggle_tree_all();
     Ok(())
 }
 

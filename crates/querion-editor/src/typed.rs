@@ -113,7 +113,7 @@ const TYPED: [TypedCommand; 28] = [
     TypedCommand {
         name: "new-window",
         aliases: &[],
-        doc: "Open another window on this project, showing the same documents.",
+        doc: "Open another window showing the same documents.",
         args: ArgKind::None,
         bang: false,
         delimited: false,

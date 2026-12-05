@@ -134,7 +134,6 @@ mod tests {
             },
             read_only: false,
             commit: CommitMode::Manual,
-            projects: None,
         }
     }
 
@@ -267,14 +266,14 @@ mod tests {
     fn nothing_is_written_when_nothing_changes() {
         let dir = TestDir::new("db-edit");
         let path = dir.path().join("databases.toml");
-        let text = "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\nprojects = [\"/w\"]\n";
+        let text = "[connections.a]\nengine = \"sqlite\"\npath = \"/a.db\"\n";
         fs::write(&path, text).unwrap_or_default();
         let before = fs::metadata(&path).map(|meta| Stamp::of(&meta)).ok();
-        let bind = DatabaseEdit::Bind {
+        let same = DatabaseEdit::Change {
             name: "a".to_owned(),
-            entry: "/w".to_owned(),
+            connection: sqlite("a"),
         };
-        assert_eq!(write(&path, &bind), Ok(()));
+        assert_eq!(write(&path, &same), Ok(()));
         assert_eq!(
             fs::metadata(&path).map(|meta| Stamp::of(&meta)).ok(),
             before

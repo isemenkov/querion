@@ -1,10 +1,9 @@
-mod bind;
 mod dotenv;
 mod edit;
 mod url;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -15,7 +14,6 @@ use crate::config::parse_toml;
 use crate::docker::{self, Container, Docker};
 use crate::error::{ConfigError, Location, line_of};
 
-pub use bind::{Belongs, Here, PROJECTS_MAX, ProjectEntry};
 pub use dotenv::parse_env;
 pub use edit::{DatabaseEdit, EditError};
 pub use url::{Fill, FillEngine, parse_url};
@@ -36,16 +34,6 @@ pub struct Connection {
     pub read_only: bool,
     /// How the transactions of its sessions end at first.
     pub commit: CommitMode,
-    /// The projects it belongs to; `None` for every project.
-    pub projects: Option<Vec<ProjectEntry>>,
-}
-
-impl Connection {
-    /// How it stands to the project `here`, `None` without a project.
-    #[must_use]
-    pub fn belongs(&self, here: Option<&Here<'_>>) -> Belongs {
-        bind::belongs(self.projects.as_deref(), here)
-    }
 }
 
 /// When a connection's transactions are committed.
@@ -231,7 +219,9 @@ struct Entry {
     #[serde(default)]
     read_only: bool,
     commit: Option<Spanned<String>>,
-    projects: Option<Spanned<Vec<Spanned<String>>>>,
+    /// Read so that files from before connections were shown everywhere
+    /// still load; its value is not used.
+    projects: Option<Spanned<serde::de::IgnoredAny>>,
 }
 
 /// The entry of one connection being checked.
@@ -277,7 +267,6 @@ pub enum KeyValue {
     Text(String),
     Number(i64),
     Flag(bool),
-    List(Vec<String>),
 }
 
 impl Check {
@@ -295,7 +284,6 @@ impl Check {
         };
         let read_only = entry.read_only;
         let commit = check.commit(entry.commit.take());
-        let projects = check.projects(entry.projects.take());
         let place = check.place(entry);
         match place {
             Some(place) if check.problems.is_empty() => Ok(Connection {
@@ -303,7 +291,6 @@ impl Check {
                 place,
                 read_only,
                 commit,
-                projects,
             }),
             _ => Err((name, check.problems)),
         }
@@ -378,29 +365,6 @@ impl Check {
                 CommitMode::default()
             }
         }
-    }
-
-    fn projects(
-        &mut self,
-        value: Option<Spanned<Vec<Spanned<String>>>>,
-    ) -> Option<Vec<ProjectEntry>> {
-        let value = value?;
-        let at = value.span().start;
-        let written = value.into_inner();
-        if written.len() > PROJECTS_MAX {
-            let message = format!("more than {PROJECTS_MAX} projects");
-            self.key_error("projects", at, &message);
-            return Some(Vec::new());
-        }
-        let mut entries = Vec::with_capacity(written.len());
-        for one in written {
-            let at = one.span().start;
-            match ProjectEntry::parse(one.get_ref()) {
-                Ok(entry) => entries.push(entry),
-                Err(why) => self.key_error("projects", at, &format!("{:?} {why}", one.get_ref())),
-            }
-        }
-        Some(entries)
     }
 
     fn place(&mut self, entry: Entry) -> Option<Place> {
@@ -706,14 +670,27 @@ fn passwords(source: &str) -> Vec<(String, usize)> {
 }
 
 impl Databases {
-    /// `file` only labels the errors.
+    /// `parse_with_warnings` without the warnings.
+    ///
+    /// # Errors
+    ///
+    /// As `parse_with_warnings`.
+    pub fn parse(source: &str, file: &Path) -> Result<Self, Vec<ConfigError>> {
+        Self::parse_with_warnings(source, file).map(|(databases, _)| databases)
+    }
+
+    /// The connections with the file's warnings: one for the first
+    /// `projects` key, which is read and ignored. `file` only labels them.
     ///
     /// # Errors
     ///
     /// A syntax error, unknown key or value of a wrong type alone, or
     /// every `password` key, otherwise every bad name and value. The file
     /// is rejected whole.
-    pub fn parse(source: &str, file: &Path) -> Result<Self, Vec<ConfigError>> {
+    pub fn parse_with_warnings(
+        source: &str,
+        file: &Path,
+    ) -> Result<(Self, Vec<ConfigError>), Vec<ConfigError>> {
         let labelled: Arc<Path> = Arc::from(file);
         let locate = |offset: usize| Location {
             file: Arc::clone(&labelled),
@@ -738,8 +715,12 @@ impl Databases {
         entries.sort_by_key(|(name, _)| name.span().start);
         let mut errors = Vec::new();
         let mut connections = Vec::new();
+        let mut projects_at = None;
         for (name, entry) in entries {
             let at = name.span().start;
+            if let Some(projects) = &entry.projects {
+                projects_at = projects_at.or(Some(projects.span().start));
+            }
             let name = name.into_inner();
             if !is_name(&name) {
                 errors.push(ConfigError::at(
@@ -758,7 +739,16 @@ impl Databases {
             }
         }
         if errors.is_empty() {
-            Ok(Self { connections })
+            let warnings = projects_at
+                .map(|at| {
+                    ConfigError::at(
+                        &locate(at),
+                        "\"projects\" is no longer used, every connection is shown".to_owned(),
+                    )
+                })
+                .into_iter()
+                .collect();
+            Ok((Self { connections }, warnings))
         } else {
             Err(errors)
         }
@@ -786,9 +776,6 @@ impl Databases {
                 KeyValue::Text(text) => toml_edit::Value::from(text.as_str()),
                 KeyValue::Number(number) => toml_edit::Value::from(*number),
                 KeyValue::Flag(flag) => toml_edit::Value::from(*flag),
-                KeyValue::List(list) => {
-                    toml_edit::Value::Array(list.iter().map(String::as_str).collect())
-                }
             };
             table.insert(key, toml_edit::Item::Value(value));
         }
@@ -825,19 +812,6 @@ impl Databases {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.connections.is_empty()
-    }
-
-    /// Expands `~` in the local `projects` with `home` and takes the real
-    /// path of each directory from `canonical`, `None` when it is gone.
-    pub fn resolve(&mut self, home: Option<&Path>, canonical: &dyn Fn(&Path) -> Option<PathBuf>) {
-        let entries = self
-            .connections
-            .iter_mut()
-            .filter_map(|connection| connection.projects.as_mut())
-            .flatten();
-        for entry in entries {
-            entry.resolve(home, canonical);
-        }
     }
 }
 
@@ -912,7 +886,6 @@ mod tests {
                     }),
                     read_only: true,
                     commit: CommitMode::Auto,
-                    projects: None,
                 },
                 &Connection {
                     name: "file".to_owned(),
@@ -921,7 +894,6 @@ mod tests {
                     },
                     read_only: false,
                     commit: CommitMode::Manual,
-                    projects: None,
                 },
             ]
         );
@@ -1253,72 +1225,6 @@ mod tests {
     }
 
     #[test]
-    fn projects_bind_a_connection() {
-        let databases = parse(&postgres(
-            "projects = [\"~/code/shop\", \"/srv/a\"]\n\
-             [connections.none]\nengine = \"sqlite\"\npath = \"/a\"\nprojects = []",
-        ));
-        let written = |name: &str| {
-            databases
-                .get(name)
-                .and_then(|c| c.projects.as_ref())
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .map(|entry| entry.written.as_str())
-                        .collect::<Vec<_>>()
-                })
-        };
-        assert_eq!(written("a"), Some(vec!["~/code/shop", "/srv/a"]));
-        assert_eq!(written("none"), Some(Vec::new()));
-        assert_eq!(
-            parse(&postgres("")).get("a").map(|c| c.projects.is_none()),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn projects_are_resolved_against_the_home() {
-        let mut databases = parse(&postgres("projects = [\"~/shop\", \"/gone\"]"));
-        databases.resolve(Some(Path::new("/home/me")), &|path| {
-            (path == Path::new("/home/me/shop")).then(|| PathBuf::from("/data/shop"))
-        });
-        let here = |root| Here {
-            root: Path::new(root),
-            home: None,
-        };
-        let belongs = |root| databases.get("a").map(|c| c.belongs(Some(&here(root))));
-        assert_eq!(belongs("/home/me/shop"), Some(Belongs::Project));
-        assert_eq!(belongs("/data/shop/x"), Some(Belongs::Project));
-        assert_eq!(belongs("/gone"), Some(Belongs::Project));
-        assert_eq!(belongs("/elsewhere"), Some(Belongs::Other));
-    }
-
-    #[test]
-    fn bad_projects_name_line_and_key() {
-        assert_eq!(
-            errors(&postgres(
-                "projects = [\n  \"/a\",\n  \"shop\",\n  \"ssh://h\",\n]"
-            )),
-            [
-                ":7: connections.a.projects: \"shop\" is not a directory from / or ~/",
-                ":8: connections.a.projects: \"ssh://h\" is an ssh:// target; only local directories can be bound",
-            ]
-        );
-        let many: Vec<String> = (0..=PROJECTS_MAX).map(|n| format!("\"/p{n}\"")).collect();
-        assert_eq!(
-            errors(&postgres(&format!("projects = [{}]", many.join(", ")))),
-            [":5: connections.a.projects: more than 64 projects"]
-        );
-        let got = errors(&postgres("projects = \"/a\""));
-        assert!(
-            got[0].starts_with(":5: connections.a.projects: invalid type"),
-            "{}",
-            got[0]
-        );
-    }
-
-    #[test]
     fn a_container_takes_the_place_of_the_host() {
         let databases = parse(
             "[connections.a]\nengine = \"postgres\"\ndocker = \"shop-db-1\"\nuser = \"shop\"\n\
@@ -1445,13 +1351,39 @@ mod tests {
     }
 
     #[test]
+    fn projects_are_read_and_ignored_with_one_warning() {
+        let source = postgres(
+            "projects = [\"~/code/shop\"]\n\
+             [connections.b]\nengine = \"sqlite\"\npath = \"/b\"\nprojects = []\n\
+             [connections.c]\nengine = \"sqlite\"\npath = \"/c\"\nprojects = \"any\"",
+        );
+        let (databases, warnings) = Databases::parse_with_warnings(&source, Path::new(FILE))
+            .unwrap_or_else(|errors| panic!("{errors:?}"));
+        assert_eq!(
+            databases
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [format!(
+                "{FILE}:5: \"projects\" is no longer used, every connection is shown"
+            )]
+        );
+        let (_, none) = Databases::parse_with_warnings(&postgres(""), Path::new(FILE))
+            .unwrap_or_else(|errors| panic!("{errors:?}"));
+        assert_eq!(none, []);
+    }
+
+    #[test]
     fn a_connection_checked_alone_is_read_as_the_file_would_be() {
         let keys = [
             ("engine", text("mysql")),
             ("socket", text("/run/mysqld.sock")),
             ("user", text("me")),
             ("read-only", KeyValue::Flag(true)),
-            ("projects", KeyValue::List(vec!["~/shop".to_owned()])),
         ];
         let connection = checked("shop", &keys).unwrap_or_else(|err| panic!("{err:?}"));
         assert_eq!(connection.name, "shop");
@@ -1460,7 +1392,6 @@ mod tests {
             &connection.place,
             Place::Server(Server { engine: Engine::Mysql, host, port: 3306, .. }) if host == "/run/mysqld.sock"
         ));
-        assert_eq!(connection.projects.map(|entries| entries.len()), Some(1));
     }
 
     #[test]

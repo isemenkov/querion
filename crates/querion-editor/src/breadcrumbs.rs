@@ -132,7 +132,7 @@ pub const NOT_A_SYMBOL: u32 = 0;
 /// holding the view's primary cursor, outermost first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Breadcrumbs {
-    /// From the project root, else `~`, else `/`; each with the
+    /// From the working directory, else `~`, else `/`; each with the
     /// directory a click opens.
     pub dirs: Vec<(String, PathBuf)>,
     /// The file name, `[scratch]` without a path, `commit` for the
@@ -224,7 +224,7 @@ impl Editor {
         let path = doc.path().filter(|_| !doc.is_generated());
         let file = doc.name();
         let dirs =
-            path.map_or_default(|path| dirs_of(path, &self.project_root, self.home.as_deref()));
+            path.map_or_default(|path| dirs_of(path, &self.working_dir, self.home.as_deref()));
         let pos = cursor_position(doc.rope.slice(..), shown.selection.primary());
         let symbols = if self.breadcrumbs {
             let cache = &doc.symbols;

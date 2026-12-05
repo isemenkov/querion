@@ -331,44 +331,16 @@ fn status_bar_texts() {
 }
 
 #[test]
-fn status_bar_names_the_project_after_the_mode() {
+fn status_bar_names_the_file_after_the_mode_from_any_directory() {
     let mut case = Case::new(CODE, Some("main.rs"));
-    case.editor
-        .set_directories("/p/querion".into(), "/p/querion".into());
-    assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused(), false).0,
-        "NOR  querion  main.rs"
-    );
-}
-
-#[test]
-fn status_bar_names_no_project_for_no_root_or_the_home_directory() {
-    let mut case = Case::new(CODE, Some("main.rs"));
-    let left = |case: &Case| StatusBar::texts(&case.editor, case.editor.focused(), false).0;
-    assert_eq!(left(&case), "NOR  main.rs");
-    case.editor.set_home(Some("/home/u".into()));
-    case.editor
-        .set_directories("/home/u".into(), "/home/u".into());
-    assert_eq!(left(&case), "NOR  main.rs");
-}
-
-#[test]
-fn status_bar_of_an_unfocused_view_names_no_project() {
-    let mut case = split(Case::new(CODE, Some("main.rs")), "C-w v");
-    case.editor
-        .set_directories("/p/querion".into(), "/p/querion".into());
-    let focused = case.editor.focused();
-    let other = case
-        .editor
-        .views()
-        .map(|(id, _)| id)
-        .find(|&id| id != focused)
-        .unwrap_or_else(|| panic!("no second view"));
-    assert_eq!(
-        StatusBar::texts(&case.editor, focused, false).0,
-        "NOR  querion  main.rs"
-    );
-    assert_eq!(StatusBar::texts(&case.editor, other, false).0, "main.rs");
+    for dir in ["/p/querion", "/home/u", "/"] {
+        case.editor.set_working_dir(dir.into());
+        assert_eq!(
+            StatusBar::texts(&case.editor, case.editor.focused(), false).0,
+            "NOR  main.rs",
+            "{dir}"
+        );
+    }
 }
 
 #[test]
@@ -1344,7 +1316,7 @@ fn picker_rows_step_by_the_line_height_at_both_ends() {
 
 #[test]
 fn dashboard_fits_a_short_window_at_line_height_two() {
-    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS).line_height(28.0);
+    let mut case = Case::dashboard((400.0, 200.0)).line_height(28.0);
     assert_snapshot!(versionless(&mut case));
 }
 
@@ -1403,8 +1375,6 @@ fn overflowing_tabs_keep_the_current_one_in_view() {
     assert_snapshot!(case.snapshot(true));
 }
 
-const PROJECTS: [&str; 3] = ["/home/u/code/querion", "/srv/www", "/home/u"];
-
 /// The frame's dump with the version written `<version>` and the x of its
 /// centred run written `<x>`, so a bump, even one that changes the
 /// version's length, leaves the snapshots alone.
@@ -1442,18 +1412,18 @@ fn logo() -> Option<querion_render::ImageId> {
 }
 
 #[test]
-fn dashboard_with_logo_menu_and_projects() {
+fn dashboard_with_logo_and_menu() {
     let Some(logo) = logo() else {
         println!("skipped: no GPU adapter");
         return;
     };
-    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS).logo(Some(logo));
+    let mut case = Case::dashboard((800.0, 640.0)).logo(Some(logo));
     assert_snapshot!(versionless(&mut case));
 }
 
 #[test]
 fn dashboard_keeps_the_logo_space_until_the_image_is_there() {
-    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS);
+    let mut case = Case::dashboard((800.0, 640.0));
     let scene = case.scene(true);
     assert_eq!(scene.layers[2].images, []);
     let version = scene.layers[2].text[0].origin.1;
@@ -1462,35 +1432,31 @@ fn dashboard_keeps_the_logo_space_until_the_image_is_there() {
 
 #[test]
 fn dashboard_asks_for_the_logo_in_its_physical_pixels() {
-    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS).logo_source((1228, 1281));
+    let mut case = Case::dashboard((800.0, 640.0)).logo_source((1228, 1281));
     assert_eq!(case.logo_size(), Some((192, 200)));
-    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS)
+    let mut case = Case::dashboard((800.0, 640.0))
         .scaled(1.5)
         .logo_source((1228, 1281));
     assert_eq!(case.logo_size(), Some((288, 300)));
-    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS).logo_source((1228, 1281));
+    let mut case = Case::dashboard((400.0, 200.0)).logo_source((1228, 1281));
     assert_eq!(case.logo_size(), None);
 }
 
 #[test]
-fn dashboard_in_a_short_window_drops_the_logo_and_cuts_projects() {
-    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS);
+fn dashboard_in_a_short_window_drops_the_logo() {
+    let mut case = Case::dashboard((400.0, 200.0));
     assert_snapshot!(versionless(&mut case));
 }
 
 #[test]
-fn dashboard_without_projects_has_no_heading() {
-    let mut case = Case::dashboard((400.0, 300.0), &[]);
+fn dashboard_is_the_version_and_the_menu() {
+    let mut case = Case::dashboard((400.0, 300.0));
     assert_snapshot!(versionless(&mut case));
 }
 
 #[test]
-fn dashboard_in_a_narrow_window_cuts_long_paths() {
-    let mut case = Case::dashboard(
-        (200.0, 300.0),
-        &["/srv/projects/a/very/long/path/to/a/project", "/tmp"],
-    )
-    .keys("j j j j j j");
+fn dashboard_in_a_narrow_window_cuts_the_labels() {
+    let mut case = Case::dashboard((150.0, 300.0)).keys("j j");
     assert_snapshot!(versionless(&mut case));
 }
 
@@ -1551,62 +1517,12 @@ fn a_cut_tab_label_keeps_its_icon() {
     assert_eq!(modified.chars().count(), LABEL_CELLS + 2);
 }
 
-#[test]
-fn dashboard_projects_after_the_folder_icon() {
-    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).icons();
-    assert_snapshot!(versionless(&mut case));
-}
-
-/// The text of the dashboard's project line, the one after the version.
-fn project_line(case: &mut Case) -> String {
-    let dump = versionless(case);
-    let mut lines = dump
-        .lines()
-        .skip_while(|line| !line.contains("\"Querion <version>\""));
-    lines.next();
-    lines.nth(1).unwrap_or_default().trim().to_owned()
-}
-
-#[test]
-fn dashboard_names_the_project() {
-    let mut case = Case::dashboard((400.0, 340.0), &PROJECTS).project("/w/querion");
-    assert_snapshot!(versionless(&mut case));
-}
-
-#[test]
-fn dashboard_project_after_the_folder_icon() {
-    let mut case = Case::dashboard((400.0, 340.0), &PROJECTS)
-        .icons()
-        .project("/home/u/code/x");
-    assert_snapshot!(versionless(&mut case));
-}
-
-#[test]
-fn dashboard_project_line_sits_under_the_version() {
-    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/querion");
-    let scene = case.scene(true);
-    let text = &scene.layers[2].text;
-    let version = text[0].origin.1;
-    assert_eq!(text[1].origin.1, version + 20.0);
-    assert_eq!(text[2].origin.1, version + 60.0);
-    assert_eq!(text[1].lines.len(), 1);
-}
-
-#[test]
-fn dashboard_in_a_narrow_window_cuts_the_project_path() {
-    let mut fits = Case::dashboard((200.0, 300.0), &PROJECTS).project("/srv/projects/a");
-    assert_eq!(project_line(&mut fits), "1 \"/srv/projects/a\"");
-    let mut cut =
-        Case::dashboard((200.0, 300.0), &PROJECTS).project("/srv/projects/a/very/long/path");
-    assert_eq!(project_line(&mut cut), "1 \"…cts/a/very/long/path\"");
-}
-
-/// The explorer opened on `dir` as the project root, its listing
+/// The explorer opened on `dir` as the working directory, its listing
 /// answered with `names` (a `/` after a directory's).
 fn explorer(case: Case, dir: &str, names: &[&str]) -> Case {
     let mut case = case.with_picker();
     case.editor.set_home(Some("/home/u".into()));
-    case.editor.set_directories(dir.into(), dir.into());
+    case.editor.set_working_dir(dir.into());
     case.editor
         .run(
             "file_explorer",
@@ -2312,7 +2228,7 @@ fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
     assert!(!tinted(&mut off));
     let mut on = Case::new(NESTED, Some("main.rs")).code_blocks().parsed();
     assert!(tinted(&mut on));
-    let mut dashboard = Case::dashboard(common::SIZE, &["/w/a"]).code_blocks();
+    let mut dashboard = Case::dashboard(common::SIZE).code_blocks();
     assert!(!tinted(&mut dashboard));
 }
 
@@ -2587,12 +2503,11 @@ mod breadcrumbs {
         "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1\n    },\n    \"length\": []\n  }\n}\n";
     const PATH: &str = "/w/src/ui/shapes.json";
 
-    /// `CODE` at `PATH` under the project root `/w`, the cursor on `x`,
+    /// `CODE` at `PATH` in the working directory `/w`, the cursor on `x`,
     /// drawn with breadcrumbs in `mode`.
     fn case(mode: BreadcrumbsMode, size: (f32, f32)) -> Case {
         let mut case = Case::sized(CODE, Some(PATH), size);
-        case.editor
-            .set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+        case.editor.set_working_dir(PathBuf::from("/w"));
         let x = CODE.find("\"x\"").unwrap_or_else(|| panic!("no x"));
         let view = case.editor.focused();
         case.editor
@@ -2905,7 +2820,7 @@ fn a_picker_and_an_explorer_without_rows_say_they_load() {
     let start = Instant::now();
     for command in ["file_picker", "file_explorer"] {
         let mut case = Case::new(CODE, None).with_picker();
-        case.editor.set_directories("/w".into(), "/w".into());
+        case.editor.set_working_dir("/w".into());
         assert!(
             case.editor
                 .run(command, querion_editor::Invocation::new(start))
@@ -2957,7 +2872,6 @@ fn a_restored_view_names_the_file_it_waits_for() {
     };
     case.editor.restore_session(Workspace {
         version: querion_editor::SESSION_VERSION,
-        root: "/w".into(),
         windows: vec![SavedWindow {
             layout: SavedLayout::View(view),
             focused: 0,

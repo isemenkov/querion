@@ -169,7 +169,7 @@ fn without_the_preview_nothing_is_read() {
 }
 
 #[test]
-fn the_palette_previews_the_doc_and_projects_none() {
+fn the_palette_previews_the_doc_and_connections_none() {
     let mut editor = roomy();
     keys(&mut editor, "space ?");
     crate::picker::type_text(&mut editor, "command_palette");
@@ -181,7 +181,7 @@ fn the_palette_previews_the_doc_and_projects_none() {
             "Open the command palette.\n\nkeys: space ?".to_owned()
         ))
     );
-    keys(&mut editor, "esc space o");
+    keys(&mut editor, "esc space q c");
     assert!(editor.picker_preview().is_none());
     assert!(!editor.picker_shows_preview());
 }

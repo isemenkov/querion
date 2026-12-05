@@ -1,4 +1,4 @@
-//! A project's `.env`, read for the connection form: a regular file of
+//! A `.env` file, read for the connection form: a regular file of
 //! at most 256 KiB.
 
 use std::fs::File;
@@ -15,7 +15,7 @@ const TOO_LARGE: &str = ".env is over 256 KiB";
 /// The text of the `.env` at `path`, or why it is not read.
 pub(crate) fn read(path: &Path) -> Result<Answer, String> {
     read_file(path).map_err(|err| match err.kind() {
-        io::ErrorKind::NotFound => "the project has no .env".to_owned(),
+        io::ErrorKind::NotFound => "no such file".to_owned(),
         io::ErrorKind::FileTooLarge => TOO_LARGE.to_owned(),
         io::ErrorKind::InvalidInput => ".env is not a file".to_owned(),
         io::ErrorKind::InvalidData => ".env is not UTF-8".to_owned(),
@@ -85,10 +85,7 @@ mod tests {
     fn what_is_not_read_says_why() {
         let dir = dir();
         let path = dir.path().join(".env");
-        assert_eq!(
-            read(&path).err().as_deref(),
-            Some("the project has no .env")
-        );
+        assert_eq!(read(&path).err().as_deref(), Some("no such file"));
         std::fs::create_dir(&path).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(read(&path).err().as_deref(), Some(".env is not a file"));
         let large = dir.path().join("large.env");

@@ -334,11 +334,11 @@ fn listing_keeps_the_databases_and_names_a_context_elsewhere() {
     fake.answer(
         "ps",
         concat!(
-            r#"{"Id":"a","Names":"shop-db-1","Image":"postgres:16","Ports":"5432/tcp","Status":"Up 2 minutes (healthy)","Project":"shop","Service":"db","WorkingDir":"/srv/shop"}"#,
+            r#"{"Id":"a","Names":"shop-db-1","Image":"postgres:16","Ports":"5432/tcp","Status":"Up 2 minutes (healthy)","Project":"shop","Service":"db"}"#,
             "\n",
-            r#"{"Id":"b","Names":"web","Image":"nginx","Ports":"80/tcp","Status":"Up","Project":"","Service":"","WorkingDir":""}"#,
+            r#"{"Id":"b","Names":"web","Image":"nginx","Ports":"80/tcp","Status":"Up","Project":"","Service":""}"#,
             "\n",
-            r#"{"Id":"c","Names":"custom","Image":"me/thing","Ports":"3306/tcp","Status":"Up","Project":"","Service":"","WorkingDir":""}"#,
+            r#"{"Id":"c","Names":"custom","Image":"me/thing","Ports":"3306/tcp","Status":"Up","Project":"","Service":""}"#,
             "\n"
         ),
     );
@@ -567,7 +567,6 @@ fn connection() -> Connection {
         }),
         read_only: false,
         commit: CommitMode::Manual,
-        projects: None,
     }
 }
 

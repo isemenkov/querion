@@ -18,8 +18,8 @@ use querion_core::{ChangeSet, Rope};
 use querion_editor::{
     CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
     FormatSource, InlineDiagnostics, Keymap, Measure, Mode, PanelSettings, PasteError, PickerId,
-    Place, PreviewFile, ProjectAt, ProjectOpen, PromptKind, Request, SelectionTarget, Severity,
-    Unit, Workspace, grapheme_column,
+    Place, PreviewFile, PromptKind, Request, SelectionTarget, Severity, Unit, Workspace,
+    grapheme_column,
 };
 use querion_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -61,12 +61,11 @@ use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::ssh::config as ssh_config;
-use crate::switch::{Claimed, Next, Switch};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::watch::{self, Changed, Watcher};
 use crate::words::{Indexes, WordsDone, WordsJob};
 use crate::workers::{self, WakeFn, Workers};
-use crate::{instance, keys, log_file, paths, project, walk};
+use crate::{keys, log_file, paths};
 
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
@@ -175,8 +174,6 @@ pub(crate) fn run(
         activation,
         instance,
         joined_tokens: BTreeMap::new(),
-        launch: None,
-        switch: Switch::default(),
         logo: Logo::default(),
         config: config_state,
         restoring: loader.group(activity::restored),
@@ -255,7 +252,7 @@ pub(crate) struct StateFiles {
     pub(crate) session: Option<session::Files>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) activation: Option<ActivationToken>,
-    /// The socket other starts in the project hand their files to.
+    /// The socket later starts hand their files to.
     pub(crate) instance: Option<crate::instance::Listening>,
 }
 
@@ -576,6 +573,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::Answer
         | PromptKind::ContainerUser
         | PromptKind::ExportPath
+        | PromptKind::EnvFile
         | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -585,19 +583,20 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::KeepPassword
         | PromptKind::KeepFormPassword
         | PromptKind::ForgetPassword(_)
-        | PromptKind::BindOnly(_)
         | PromptKind::DiscardForm
-        | PromptKind::RemoveConnection { .. }
+        | PromptKind::RemoveConnection(_)
         | PromptKind::DatabaseQuestion
         | PromptKind::DatabaseRollback(_)
         | PromptKind::ExportReplace => false,
     }
 }
 
-/// `<name> — Querion`, the name left out without one.
-fn title(name: Option<&str>) -> String {
-    name.map_or_else(|| "Querion".to_owned(), |name| format!("{name} — Querion"))
-}
+/// Every OS window's title.
+const TITLE: &str = "Querion";
+
+/// How long a new window waits for the compositor's activation token
+/// before it opens without one.
+const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// Wakes the event loop to take worker results.
 #[derive(Debug, Clone, Copy)]
@@ -607,17 +606,12 @@ struct Wake;
 #[derive(Debug)]
 enum Outcome {
     Fonts(Result<Box<TextSystem>, String>),
-    /// `project` is the root the document records once it opens.
     Opened {
         /// The window the open was asked in.
         window: querion_editor::WindowId,
-        /// The switch count when it was asked; an open asked in a project
-        /// left since is dropped.
-        epoch: u64,
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
-        project: Option<PathBuf>,
     },
     Saved(SaveDone),
     Checked(Vec<Checked>),
@@ -663,7 +657,7 @@ enum Outcome {
         id: u64,
         checked: Result<(PathBuf, bool), String>,
     },
-    /// A project's `.env` read for the connection form `id`, or why not.
+    /// A `.env` file read for the connection form `id`, or why not.
     EnvRead {
         id: u64,
         read: Result<querion_editor::Answer, String>,
@@ -672,14 +666,8 @@ enum Outcome {
     Logo(querion_editor::WindowId, Result<Image, String>),
     /// The logo resized to a width and height in physical pixels.
     LogoResized(querion_editor::WindowId, (u32, u32), Result<Image, String>),
-    /// Another start in the project handed over its files.
+    /// A later start handed over its files.
     Joined(crate::instance::Joined),
-    /// The socket of the project at `root` claimed for a switch; `None`
-    /// when the claim failed.
-    Claimed {
-        root: PathBuf,
-        claim: Option<instance::Claim>,
-    },
     /// A batch's operations with directory targets resolved.
     FileOpsResolved {
         op: u64,
@@ -770,8 +758,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
         | Outcome::Activity(_)
-        | Outcome::SshHosts { .. }
-        | Outcome::Claimed { .. } => {
+        | Outcome::SshHosts { .. } => {
             return None;
         }
     })
@@ -850,11 +837,6 @@ struct App {
     instance: Option<crate::instance::Listening>,
     /// The token of each window a joining start asked for.
     joined_tokens: BTreeMap<querion_editor::WindowId, String>,
-    /// A Querion to start, or a switch to claim, once the compositor's
-    /// token arrives.
-    launch: Option<Launch>,
-    /// A switch to another project waiting to happen.
-    switch: Switch,
     logo: Logo,
     config: ConfigState,
     loader: Loader,
@@ -890,7 +872,6 @@ enum SaveWait {
     #[default]
     Nothing,
     Quit,
-    Switch,
 }
 
 impl SaveWait {
@@ -898,7 +879,6 @@ impl SaveWait {
         match self {
             Self::Nothing => format!("saving {name}"),
             Self::Quit => format!("quitting once {name} is saved"),
-            Self::Switch => format!("switching once {name} is saved"),
         }
     }
 }
@@ -946,17 +926,6 @@ struct Listings {
     walk: BTreeMap<PickerId, Arc<AtomicBool>>,
 }
 
-/// A project waiting for the activation token asked for it, until
-/// `deadline`, to open `how` it was picked.
-#[derive(Debug)]
-struct Launch {
-    root: PathBuf,
-    how: ProjectOpen,
-    serial: AsyncRequestSerial,
-    deadline: Instant,
-    shown: Guard,
-}
-
 /// What the window was last told about the input method.
 #[derive(Debug, Default)]
 struct ImeState {
@@ -997,7 +966,7 @@ impl App {
         token: Option<ActivationToken>,
     ) -> Result<Running, String> {
         let mut attributes = Window::default_attributes()
-            .with_title(self.title())
+            .with_title(TITLE)
             .with_name("querion", "querion");
         if let Some(token) = token {
             attributes = attributes.with_activation_token(token);
@@ -1119,7 +1088,7 @@ impl App {
         });
         match asked {
             Some(Ok(serial)) => {
-                let deadline = Instant::now() + project::TOKEN_WAIT;
+                let deadline = Instant::now() + TOKEN_WAIT;
                 self.window_tokens.push((serial, window, deadline));
             }
             Some(Err(_)) | None => self.unopened.push((window, None)),
@@ -1221,18 +1190,10 @@ impl App {
             }
             Outcome::Opened {
                 window,
-                epoch,
                 path,
                 place,
                 result,
-                project,
-            } => {
-                if epoch == self.switch.epoch() {
-                    self.opened(window, path, place, result, project);
-                } else {
-                    debug!("dropped {}, opened for a project left", path.display());
-                }
-            }
+            } => self.opened(window, path, place, result),
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -1312,7 +1273,6 @@ impl App {
             Outcome::Located { path, lines } => self.located(path, &lines),
             Outcome::LinkOpened(result) => self.link_opened(result),
             Outcome::Joined(joined) => self.joined(joined),
-            Outcome::Claimed { root, claim } => self.claimed(&root, claim),
             Outcome::Activity(event) => event.apply(&mut self.editor),
             Outcome::SshHosts { seq, hosts } => self.editor.set_ssh_hosts(seq, hosts),
             Outcome::Formatted {
@@ -1337,18 +1297,12 @@ impl App {
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
-        project: Option<PathBuf>,
     ) {
         let window = Some(window)
             .filter(|&id| self.editor.window_number(id).is_some())
             .unwrap_or(self.focused);
         self.in_window(window, false, |app| {
-            if app.disk.opened(&mut app.editor, path, place, result)
-                && let Some(root) = project
-            {
-                app.editor
-                    .touch_project(ProjectAt::local(root), project::now());
-            }
+            app.disk.opened(&mut app.editor, path, place, result);
             app.requests();
         });
         self.opening = false;
@@ -1509,8 +1463,8 @@ impl App {
         }
     }
 
-    /// Reads the project's `.env` at `path` on a worker for the
-    /// connection form.
+    /// Reads the `.env` file at `path` on a worker for the connection
+    /// form.
     fn read_env(&mut self, id: u64, path: PathBuf) {
         let started = self.workers.blocking(
             move || Outcome::EnvRead {
@@ -1876,7 +1830,7 @@ impl App {
         let failed = lines.clone();
         let started = self.workers.blocking(
             move || Outcome::Located {
-                path: Ok(project::location_path(&path, &working)),
+                path: Ok(paths::location_path(&path, &working)),
                 lines,
             },
             move |message| Outcome::Located {
@@ -2681,20 +2635,6 @@ impl App {
         self.redraw_soon();
     }
 
-    /// `<name> — Querion`, or `Querion` without a project.
-    fn title(&self) -> String {
-        title(self.editor.project_name().as_deref())
-    }
-
-    /// Titles every OS window after the project, which they share.
-    fn retitle(&self) {
-        let title = self.title();
-        let parked = self.parked.values().map(|parts| &parts.running);
-        for running in std::iter::once(&self.running).chain(parked).flatten() {
-            running.window.set_title(&title);
-        }
-    }
-
     /// Asks every window for a frame: they show the same documents.
     fn redraw_soon(&self) {
         let parked = self.parked.values().map(|parts| &parts.running);
@@ -2721,7 +2661,6 @@ impl App {
                 }
                 Request::NewWindow { window } => self.ask_window_token(window),
                 Request::CloseWindow { window } => self.close_window(window),
-                Request::OpenProject { project, how } => self.open_project(project, how),
                 Request::SshHosts { seq } => self.read_ssh_hosts(seq),
                 Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
@@ -2946,10 +2885,7 @@ impl App {
         }
         let failed = path.clone();
         let restored = path.clone();
-        let session_root = self.editor.project_root().to_path_buf();
-        let home = env::var_os("HOME").map(PathBuf::from);
         let window = self.editor.active_window();
-        let epoch = self.switch.epoch();
         let label = activity::opening(&path);
         let shown = if place == Place::Restored {
             (None, Some(self.restoring.part(label)))
@@ -2960,23 +2896,18 @@ impl App {
             shown,
             move || {
                 let result = file_io::read(&path);
-                let project = project::recorded_root(&path, &session_root, home.as_deref());
                 Outcome::Opened {
                     window,
-                    epoch,
                     path,
                     place,
                     result,
-                    project,
                 }
             },
             move |message| Outcome::Opened {
                 window,
-                epoch,
                 path: failed,
                 place,
                 result: Err(io::Error::other(message)),
-                project: None,
             },
         );
         if let Err(message) = started {
@@ -2990,87 +2921,6 @@ impl App {
         }
     }
 
-    /// Goes to the project `at`: this Querion switches to it, or it opens
-    /// in a new window. Its own project only closes the dashboard on a
-    /// switch, and opens a linked window otherwise.
-    fn open_project(&mut self, at: ProjectAt, how: ProjectOpen) {
-        let root = at.root;
-        if !root.is_dir() {
-            info!("{} no longer exists", root.display());
-            self.editor.project_gone(&ProjectAt::local(root));
-            return;
-        }
-        let own = project::is_own(&root, self.editor.project_root());
-        match how {
-            _ if own => self.stay_in_own_project(how),
-            ProjectOpen::Switch => {
-                info!("switching to {} once saves are done", root.display());
-                self.switch.pick(root);
-            }
-            ProjectOpen::NewWindow => {
-                if self.launch.is_none() {
-                    let label = self.editor.root_label(&root);
-                    let shown = self.loader.start(format!("starting Querion in {label}"));
-                    self.ask_launch_token(root, how, shown);
-                }
-            }
-        }
-    }
-
-    /// This Querion's own project picked: a switch only closes the
-    /// dashboard, a new window is a linked one.
-    fn stay_in_own_project(&mut self, how: ProjectOpen) {
-        match how {
-            ProjectOpen::Switch => {
-                self.switch.stay();
-                self.launch
-                    .take_if(|launch| launch.how == ProjectOpen::Switch);
-                self.editor.close_dashboard();
-            }
-            ProjectOpen::NewWindow => {
-                self.editor.new_window();
-                self.requests();
-            }
-        }
-        self.redraw_soon();
-    }
-
-    /// Asks the shown window for a token the project's window takes the
-    /// focus with, or goes on at once without a window or token support.
-    fn ask_launch_token(&mut self, root: PathBuf, how: ProjectOpen, shown: Guard) {
-        let asked = self.running.as_ref().map(|running| {
-            running
-                .window
-                .request_activation_token()
-                .inspect_err(|err| debug!("no activation token: {err}"))
-        });
-        match asked {
-            Some(Ok(serial)) => {
-                self.launch = Some(Launch {
-                    root,
-                    how,
-                    serial,
-                    deadline: Instant::now() + project::TOKEN_WAIT,
-                    shown,
-                });
-            }
-            Some(Err(_)) | None => self.launched(&root, how, None, shown),
-        }
-    }
-
-    fn launched(
-        &mut self,
-        root: &std::path::Path,
-        how: ProjectOpen,
-        token: Option<String>,
-        shown: Guard,
-    ) {
-        match how {
-            ProjectOpen::NewWindow => self.launch(root, token.as_deref()),
-            ProjectOpen::Switch => self.claim(root.to_path_buf(), token, shown),
-        }
-    }
-
     fn token_done(&mut self, serial: AsyncRequestSerial, token: ActivationToken) {
         if let Some(at) = self
             .window_tokens
@@ -3079,11 +2929,6 @@ impl App {
         {
             let (_, window, _) = self.window_tokens.remove(at);
             self.unopened.push((window, Some(token)));
-            return;
-        }
-        if let Some(launch) = self.launch.take_if(|launch| launch.serial == serial) {
-            let token = Some(token.into_raw());
-            self.launched(&launch.root, launch.how, token, launch.shown);
         }
     }
 
@@ -3096,185 +2941,10 @@ impl App {
             debug!("no activation token in time for window {window}");
             self.unopened.push((window, None));
         }
-        if let Some(launch) = self.launch.take_if(|launch| launch.deadline <= now) {
-            debug!("no activation token in time");
-            self.launched(&launch.root, launch.how, None, launch.shown);
-        }
     }
 
-    /// Starts a Querion in `root`, or hands a window to the one running
-    /// there; this one stays.
-    fn launch(&mut self, root: &std::path::Path, token: Option<&str>) {
-        let started =
-            env::current_exe().and_then(|exe| project::start(project::command(&exe, root, token)));
-        let label = self.editor.root_label(root);
-        match started {
-            Ok(()) => {
-                info!("started Querion in {}", root.display());
-                self.editor
-                    .set_message(format!("started Querion in {label}"));
-            }
-            Err(err) => {
-                warn!("cannot start Querion in {}: {err}", root.display());
-                self.editor
-                    .set_message(format!("cannot start Querion in {label}: {err}"));
-            }
-        }
-        self.redraw_soon();
-    }
-
-    /// Goes on with a waiting switch once no save or other start runs:
-    /// modified documents cancel it, else the token is asked for.
-    /// A quit asked meanwhile drops it.
-    fn settle_switch(&mut self) {
-        if self.quitting.is_some() {
-            self.switch.stay();
-            return;
-        }
-        let busy = self.launch.is_some();
-        match self
-            .switch
-            .settle(self.disk.quit_step(&self.editor, false), busy)
-        {
-            Next::Wait => {}
-            Next::Claim(root) => {
-                let label = self.editor.root_label(&root);
-                let shown = self.loader.start(format!("switching to {label}"));
-                self.ask_launch_token(root, ProjectOpen::Switch, shown);
-            }
-            Next::Cancel(message) => {
-                info!("{message}");
-                self.editor.set_message(message);
-                self.redraw_soon();
-            }
-        }
-    }
-
-    /// Asks the socket of `root`'s project on a worker whether a Querion
-    /// runs there, handing it `token` if so.
-    fn claim(&mut self, root: PathBuf, token: Option<String>, shown: Guard) {
-        let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        let project = walk::project_root(&root);
-        let wanted = root.clone();
-        let failed = root.clone();
-        self.switch.claiming(root.clone());
-        let started = self.workers.blocking_held(
-            shown,
-            move || {
-                let claim = instance::claim(runtime.as_deref(), &project, &[], token.as_deref());
-                Outcome::Claimed {
-                    root,
-                    claim: Some(claim),
-                }
-            },
-            move |message| {
-                warn!("cannot claim {}: {message}", failed.display());
-                Outcome::Claimed {
-                    root: failed,
-                    claim: None,
-                }
-            },
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.switch.failed(&wanted);
-            self.editor.set_message(message);
-            self.redraw_soon();
-        }
-    }
-
-    /// The claim for a switch answered: a Querion running there took the
-    /// window, so this one quits; else this one switches, unless another
-    /// project was picked meanwhile or documents were modified.
-    fn claimed(&mut self, root: &std::path::Path, claim: Option<instance::Claim>) {
-        let (joined, listening) = match claim {
-            None => {
-                if self.switch.failed(root) {
-                    let label = self.editor.root_label(root);
-                    self.editor.set_message(format!("cannot switch to {label}"));
-                    self.redraw_soon();
-                }
-                return;
-            }
-            Some(instance::Claim::Joined) => (true, None),
-            Some(instance::Claim::Own(listening)) => (false, Some(listening)),
-            Some(instance::Claim::Alone) => (false, None),
-        };
-        let step = self.disk.quit_step(&self.editor, false);
-        let busy = self.quitting.is_some();
-        match self.switch.claimed(root, joined, step, busy) {
-            Claimed::Drop => {}
-            Claimed::Quit => {
-                info!("{} runs in another Querion, quitting", root.display());
-                self.quitting = Some(false);
-            }
-            Claimed::Switch => self.switch_to(root, listening),
-            Claimed::Cancel(message) => {
-                info!("{message}");
-                self.editor.set_message(message);
-                self.redraw_soon();
-            }
-        }
-    }
-
-    /// Makes this Querion the one of `root`, in the focused window: the
-    /// session left is written, everything of it closes, and the new project's session is restored, or the
-    /// dashboard shown.
-    fn switch_to(&mut self, root: &std::path::Path, listening: Option<instance::Listening>) {
-        info!("switching to {}", root.display());
-        self.editor.show_window(self.focused).ok();
-        self.sync_window();
-        let project = walk::project_root(root);
-        let restore = self.config.settings.config.restore_session;
-        let files = self.saver.files_for(&project, restore);
-        if let Some(job) = self.saver.switch(&self.editor, files.clone())
-            && let Err(err) = job.run()
-        {
-            warn!("cannot save the session: {err}");
-        }
-        self.editor.leave_project();
-        self.switch.switched();
-        self.opening = false;
-        self.requests();
-        if let Some(listening) = &listening {
-            let spawner = self.workers.spawner();
-            listening.deliver(move |joined| spawner.deliver(Outcome::Joined(joined)));
-        }
-        self.instance = listening;
-        if let Err(err) = env::set_current_dir(root) {
-            warn!("cannot change to {}: {err}", root.display());
-        }
-        self.editor.set_directories(root.to_path_buf(), project);
-        self.retitle();
-        self.editor
-            .touch_project(ProjectAt::local(root.to_path_buf()), project::now());
-        let (workspace, problem) = match files.as_ref().map(session::load_workspace) {
-            Some(Ok(workspace)) => (workspace, None),
-            Some(Err(problem)) => (None, Some(problem)),
-            None => (None, None),
-        };
-        let restoring = workspace.is_some_and(|workspace| {
-            self.editor.restore_session(workspace.active_first());
-            self.editor.is_restoring()
-        });
-        if !restoring {
-            self.editor.show_dashboard();
-        }
-        let label = self.editor.root_label(root);
-        let message = match problem {
-            Some(problem) => format!("switched to {label}; {problem}"),
-            None => format!("switched to {label}"),
-        };
-        self.editor.set_message(message);
-        self.requests();
-        self.check_walk();
-        self.recovery.sync(&self.editor, Instant::now(), false);
-        self.redraw_soon();
-    }
-
-    /// Goes on with a waiting switch, then a waiting quit.
+    /// Goes on with a waiting quit.
     fn settle(&mut self, event_loop: &ActiveEventLoop) {
-        self.settle_switch();
         self.settle_quit(event_loop);
         self.say_saves();
     }
@@ -3283,8 +2953,6 @@ impl App {
     fn say_saves(&mut self) {
         let wait = if self.quitting.is_some() {
             SaveWait::Quit
-        } else if self.switch.waits() {
-            SaveWait::Switch
         } else {
             SaveWait::Nothing
         };
@@ -3821,14 +3489,7 @@ impl App {
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
-            Hit::Dashboard { row: Some(row) } => {
-                let how = if self.modifiers.control_key() {
-                    ProjectOpen::NewWindow
-                } else {
-                    ProjectOpen::Switch
-                };
-                (self.editor.click_dashboard(row, how, now), None)
-            }
+            Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
             Hit::Panel { side, row } => (self.editor.click_panel(side, row, count), None),
             Hit::PanelTab { panel, .. } => (Ok(self.editor.click_panel_tab(panel)), None),
             Hit::DockEdge { side } => (Ok(false), Some(Held::Edge { side })),
@@ -4280,7 +3941,6 @@ impl ApplicationHandler<Wake> for App {
             self.spin,
             self.editor.activity_deadline(now),
             self.pointer.autoscroll,
-            self.launch.as_ref().map(|launch| launch.deadline),
             self.window_tokens
                 .iter()
                 .map(|(.., deadline)| *deadline)
@@ -4785,7 +4445,7 @@ mod tests {
 
     fn saved_workspace(path: &str) -> Workspace {
         let mut saved = Editor::with_builtin_commands();
-        saved.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+        saved.set_working_dir(PathBuf::from("/p"));
         saved.open_file(
             PathBuf::from(path),
             querion_editor::FileText::new(Rope::from_str("a\n")),

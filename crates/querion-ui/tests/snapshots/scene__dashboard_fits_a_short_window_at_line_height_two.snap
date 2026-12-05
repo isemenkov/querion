@@ -1,6 +1,5 @@
 ---
 source: crates/querion-ui/tests/scene.rs
-assertion_line: 1348
 expression: versionless(&mut case)
 ---
 view top 0
@@ -33,11 +32,10 @@ layer 2
     2 "e  File explorer    space e"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    3 "o  Recent projects  space o"
+    3 "p  Command palette  space ?"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    4 "p  Command palette  space ?"
+    4 "n  New file"
       0..1 #548af7ff
-      20..27 #9da0a8ff
 layer 3
 layer 4

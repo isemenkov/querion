@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -7,9 +6,8 @@ use querion_config::keymap::{self, KeymapFile};
 use querion_config::{KeySequence, Languages};
 use querion_core::Rope;
 use querion_editor::{
-    Axis, CurrentProject, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode,
-    Place, ProjectAt, ProjectOpen, PromptKind, RecentProjects, Request, Run, SESSION_VERSION,
-    SavedLayout, SavedSelection, SavedView, Workspace,
+    Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
+    PromptKind, Request, Run, SESSION_VERSION, SavedLayout, SavedSelection, SavedView, Workspace,
 };
 
 const ROOT: &str = "/w";
@@ -21,19 +19,8 @@ fn editor_with(user: &str) -> Editor {
     let keymap = Keymap::resolve(&keymap::defaults(), &user, editor.registry())
         .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_keymap(keymap);
-    editor.set_directories(PathBuf::from(ROOT), PathBuf::from(ROOT));
+    editor.set_working_dir(PathBuf::from(ROOT));
     editor.set_languages(Languages::default());
-    let mut projects = RecentProjects::default();
-    for (n, root) in ["/old", "/home/u/code/x", "/w", "/gone"]
-        .into_iter()
-        .enumerate()
-    {
-        projects.touch(ProjectAt::local(PathBuf::from(root)), n as u64);
-    }
-    editor.seed_projects(
-        &projects,
-        BTreeSet::from([ProjectAt::local(PathBuf::from("/gone"))]),
-    );
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor
 }
@@ -75,33 +62,25 @@ fn selected(editor: &Editor) -> Option<usize> {
 }
 
 #[test]
-fn rows_are_the_menu_with_its_keys_then_the_projects() {
+fn rows_are_the_menu_with_its_keys() {
     let editor = shown();
     assert_eq!(
         labels(&editor),
         [
             row('f', "Find file", "space f"),
             row('e', "File explorer", "space e"),
-            row('o', "Recent projects", "space o"),
             row('p', "Command palette", "space ?"),
             row('n', "New file", ""),
             row('q', "Quit", ":qa"),
-            row('1', "~/code/x", ""),
-            row('2', "/old", ""),
         ]
     );
     let dashboard = editor.dashboard().unwrap_or_else(|| panic!("not shown"));
-    assert_eq!(dashboard.menu().len(), 6);
     assert_eq!(
-        dashboard.projects()[0].action,
-        DashboardAction::Project(ProjectAt::local(PathBuf::from("/home/u/code/x")))
-    );
-    assert_eq!(
-        dashboard.menu()[0].action,
+        dashboard.rows()[0].action,
         DashboardAction::Run(Run::Registered("file_picker"))
     );
     assert_eq!(
-        dashboard.menu()[1].action,
+        dashboard.rows()[1].action,
         DashboardAction::Run(Run::Registered("file_explorer"))
     );
 }
@@ -109,11 +88,11 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
 #[test]
 fn an_unbound_command_shows_no_keys_and_a_rebound_one_its_new_keys() {
     let mut editor =
-        editor_with("[normal]\n\"space o\" = \"\"\n\"space ?\" = \"\"\nF = \"command_palette\"\n");
+        editor_with("[normal]\n\"space f\" = \"\"\n\"space ?\" = \"\"\nF = \"command_palette\"\n");
     editor.show_dashboard();
     let rows = labels(&editor);
-    assert_eq!(rows[2], row('o', "Recent projects", ""));
-    assert_eq!(rows[3], row('p', "Command palette", "F"));
+    assert_eq!(rows[0], row('f', "Find file", ""));
+    assert_eq!(rows[2], row('p', "Command palette", "F"));
 }
 
 #[test]
@@ -124,7 +103,7 @@ fn the_explorer_row_shows_its_binding() {
 }
 
 #[test]
-fn e_opens_the_explorer_on_the_root_over_the_dashboard() {
+fn e_opens_the_explorer_on_the_working_directory_over_the_dashboard() {
     let mut editor = shown();
     keys(&mut editor, "e");
     assert!(editor.explorer().is_some());
@@ -140,33 +119,10 @@ fn e_opens_the_explorer_on_the_root_over_the_dashboard() {
 }
 
 #[test]
-fn projects_stop_at_nine() {
-    let mut editor = editor();
-    let mut projects = RecentProjects::default();
-    for n in 0..12u64 {
-        projects.touch(ProjectAt::local(PathBuf::from(format!("/p{n}"))), n);
-    }
-    editor.seed_projects(&projects, BTreeSet::new());
-    editor.show_dashboard();
-    let dashboard = editor.dashboard().unwrap_or_else(|| panic!("not shown"));
-    let keys: String = dashboard.projects().iter().map(|row| row.key).collect();
-    assert_eq!(keys, "123456789");
-    assert_eq!(dashboard.projects()[0].label, "/p11");
-}
-
-#[test]
-fn no_projects_leave_only_the_menu() {
-    let mut editor = editor();
-    editor.seed_projects(&RecentProjects::default(), BTreeSet::new());
-    editor.show_dashboard();
-    assert!(editor.dashboard().is_some_and(|d| d.projects().is_empty()));
-}
-
-#[test]
 fn moves_wrap_and_leave_the_text_alone() {
     let mut editor = shown();
     keys(&mut editor, "k");
-    assert_eq!(selected(&editor), Some(7));
+    assert_eq!(selected(&editor), Some(4));
     keys(&mut editor, "j j tab");
     assert_eq!(selected(&editor), Some(2));
     keys(&mut editor, "S-tab up");
@@ -366,45 +322,7 @@ fn n_over_a_file_shows_a_new_scratch() {
 }
 
 #[test]
-fn a_project_row_opens_the_project() {
-    let mut editor = shown();
-    keys(&mut editor, "2");
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/old")),
-            how: ProjectOpen::Switch,
-        }]
-    );
-    let mut editor = shown();
-    keys(&mut editor, "j j j j j j ret");
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/home/u/code/x")),
-            how: ProjectOpen::Switch,
-        }]
-    );
-}
-
-#[test]
-fn c_o_opens_the_selected_project_in_a_new_window() {
-    let mut editor = shown();
-    keys(&mut editor, "C-o");
-    assert_eq!(taken(&mut editor), []);
-    assert!(editor.dashboard().is_some());
-    keys(&mut editor, "j j j j j j C-o");
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/home/u/code/x")),
-            how: ProjectOpen::NewWindow,
-        }]
-    );
-}
-
-#[test]
-fn a_digit_without_a_project_is_a_count() {
+fn a_digit_is_a_count() {
     let mut editor = shown();
     open(&mut editor, "/w/a.rs", "one two three four\n");
     editor.show_dashboard();
@@ -437,41 +355,16 @@ fn q_quits_over_splits() {
 #[test]
 fn hover_selects_and_a_click_runs() {
     let mut editor = shown();
-    assert!(editor.hover_dashboard(4));
-    assert!(!editor.hover_dashboard(4));
+    assert!(editor.hover_dashboard(3));
+    assert!(!editor.hover_dashboard(3));
     assert!(!editor.hover_dashboard(40));
-    assert_eq!(selected(&editor), Some(4));
-    let switch = ProjectOpen::Switch;
-    assert_eq!(
-        editor.click_dashboard(40, switch, Instant::now()),
-        Ok(false)
-    );
-    assert_eq!(editor.click_dashboard(7, switch, Instant::now()), Ok(true));
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/old")),
-            how: ProjectOpen::Switch,
-        }]
-    );
-    let new_window = ProjectOpen::NewWindow;
-    assert_eq!(
-        editor.click_dashboard(7, new_window, Instant::now()),
-        Ok(true)
-    );
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/old")),
-            how: ProjectOpen::NewWindow,
-        }]
-    );
-    assert_eq!(
-        editor.click_dashboard(4, new_window, Instant::now()),
-        Ok(true)
-    );
+    assert_eq!(selected(&editor), Some(3));
+    assert_eq!(editor.click_dashboard(40, Instant::now()), Ok(false));
+    assert_eq!(editor.click_dashboard(4, Instant::now()), Ok(true));
+    assert_eq!(taken(&mut editor), [Request::Quit { force: false }]);
+    assert_eq!(editor.click_dashboard(3, Instant::now()), Ok(true));
     assert!(editor.dashboard().is_none());
-    assert_eq!(editor.click_dashboard(0, switch, Instant::now()), Ok(false));
+    assert_eq!(editor.click_dashboard(0, Instant::now()), Ok(false));
 }
 
 #[test]
@@ -498,7 +391,6 @@ fn workspace(paths: &[&str]) -> Workspace {
     };
     Workspace {
         version: SESSION_VERSION,
-        root: PathBuf::from(ROOT),
         windows: vec![querion_editor::SavedWindow {
             layout: if paths.len() == 1 {
                 view(paths[0])
@@ -671,26 +563,4 @@ fn closing_the_last_buffer_in_the_picker_closes_it_for_the_dashboard() {
     assert!(editor.picker().is_none());
     assert!(editor.dashboard().is_some());
     assert_eq!(editor.documents().count(), 1);
-}
-
-#[test]
-fn no_project_for_an_empty_root_slash_or_home() {
-    for root in ["", "/", "/home/u"] {
-        let mut editor = editor();
-        editor.set_directories(PathBuf::from(ROOT), PathBuf::from(root));
-        editor.show_dashboard();
-        assert_eq!(editor.current_project(), None, "{root:?}");
-    }
-}
-
-#[test]
-fn the_project_is_labelled_as_the_project_rows() {
-    let mut editor = editor();
-    editor.set_directories(PathBuf::from(ROOT), PathBuf::from("/home/u/code/x"));
-    assert_eq!(
-        editor.current_project(),
-        Some(CurrentProject {
-            label: "~/code/x".to_owned(),
-        })
-    );
 }

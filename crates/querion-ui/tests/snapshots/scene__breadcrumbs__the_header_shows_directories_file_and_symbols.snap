@@ -1,6 +1,5 @@
 ---
 source: crates/querion-ui/tests/scene.rs
-assertion_line: 2637
 expression: case.snapshot(true)
 ---
 view top 1
@@ -57,7 +56,7 @@ layer 1
     4 "    },"
     5 "    \"length\": []"
   text 10..11 at 8.00 114.00 clip 0.00 112.00 480.00 24.00 #9da0a8ff
-    0 "NOR  w  shapes.json"
+    0 "NOR  shapes.json"
   text 11..12 at 304.00 114.00 clip 0.00 112.00 480.00 24.00 #9da0a8ff
     1 "4:7  json  UTF-8  LF"
   over 472.00 33.60 6.00 40.00 #ffffff4d

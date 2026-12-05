@@ -93,9 +93,6 @@ pub enum PromptKind {
     /// Whether to delete a password from the keyring: `y` deletes, any
     /// other key keeps it.
     ForgetPassword(KeyringItem),
-    /// Whether to bind the shared connection named to this project alone:
-    /// `y` binds it, any other key keeps it shared.
-    BindOnly(String),
     /// The value of a field of the connection form; the form comes back
     /// when it closes.
     FormField(crate::database::ConnectionField),
@@ -111,10 +108,12 @@ pub enum PromptKind {
     /// Whether to drop the changes of the connection form: `y` drops
     /// them, any other key goes back to the form.
     DiscardForm,
-    /// Whether to remove connection `name`: with `here`, `p` takes it
-    /// from this project and `e` removes it everywhere; else `y` removes
-    /// it. Any other key keeps it.
-    RemoveConnection { name: String, here: bool },
+    /// The `.env` file the connection form is filled from; the form
+    /// comes back when it closes.
+    EnvFile,
+    /// Whether to remove the connection named: `y` removes it, any other
+    /// key keeps it.
+    RemoveConnection(String),
     /// Whether to run a statement a danger was found in: `y` asks the
     /// next question or runs, any other key runs nothing.
     DatabaseQuestion,
@@ -143,16 +142,16 @@ impl PromptKind {
             | Self::FormField(_)
             | Self::ContainerUser
             | Self::FormSecret(_)
+            | Self::EnvFile
             | Self::ExportPath => true,
             Self::Quit { .. }
             | Self::Recover
             | Self::FileQuestion
             | Self::KeepPassword
             | Self::ForgetPassword(_)
-            | Self::BindOnly(_)
             | Self::KeepFormPassword
             | Self::DiscardForm
-            | Self::RemoveConnection { .. }
+            | Self::RemoveConnection(_)
             | Self::DatabaseQuestion
             | Self::DatabaseRollback(_)
             | Self::ExportReplace => false,

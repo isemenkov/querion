@@ -12,7 +12,7 @@ by spaces are pressed one after another (`space q r`).
 ## Design rules
 
 1. **One job per prefix.** `space` opens pickers and runs
-   project-wide actions, `space q` is databases
+   actions on every file, `space q` is databases
    (query), `space t` toggles what views show, `g` goes to, `]` / `[`
    go to the next / previous thing, `m` selects by structure, `C-w`
    works on views and docks.
@@ -182,16 +182,15 @@ Not in `keymap.toml`; no binding may start with them.
 
 | Keys | Command | What it does |
 |---|---|---|
-| `space f` | `file_picker` | Pick a file under the project root to open |
+| `space f` | `file_picker` | Pick a file under the working directory to open |
 | `space b` | `buffer_picker` | Pick an open document to show |
-| `space o` | `project_picker` | Open a recent project in a new Querion |
 | `space ?` | `command_palette` | Open the command palette |
 | `space j` | `jump_picker` | Pick a place from the jump list |
 | `space J` | `save_selection` | Add the selection to the jump list |
 | `space '` | `marks_picker` | Pick a mark |
 | `space .` | `picker_resume` | Open the last closed picker again with its query, selection and marks |
 | `space s` | `symbol_picker` | Pick from the focused file's symbols, shown as its outline |
-| `space e` | `file_explorer` | Browse the project in the file explorer, where it was left last |
+| `space e` | `file_explorer` | Browse the working directory in the file explorer, where it was left last |
 | `space E` | `file_explorer_in_current_buffer_directory` | Browse the focused document's directory in the file explorer |
 | `space d` | `problems_panel` | Show the problems of the open files |
 | `space D` | `copy_diagnostic` | Copy the diagnostic under the cursor |
@@ -228,12 +227,11 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q f` | `database_open` | Open a SQLite file |
 | `space q c` | `database_connect` | Pick a connection of `databases.toml` to open |
 | `space q ,` | `database_config` | Open `databases.toml`, made with a commented example when missing |
-| `space q b` | `database_bind` | Pick a connection to bind to this project, or unbind from it |
-| `space q N` | `database_add` | Add a connection to `databases.toml`, bound to this project, in a form |
+| `space q N` | `database_add` | Add a connection to `databases.toml` in a form |
 | `space q o` | `database_docker` | Pick a running container that holds a database and connect to it |
-| `space q O` | `database_docker_save` | Open the connection made by `database_docker` in the form, bound to this project |
+| `space q O` | `database_docker_save` | Open the connection made by `database_docker` in the form, to save it |
 | `space q C` | `database_edit` | Pick a connection to change in a form |
-| `space q D` | `database_remove` | Pick a connection to remove from `databases.toml` or from this project |
+| `space q D` | `database_remove` | Pick a connection to remove from `databases.toml` |
 | `space q q` | `database_console` | Pick a connection and open its console, connected |
 | `space q a` | `database_attach` | Pick a connection for the focused document's statements to run in |
 | `space q r` | `database_run` | Run the selected statements, else the statement under the cursor |
@@ -261,7 +259,7 @@ Each `C-w` letter also works with the second key held with `C-`.
 | `C-w s`, `C-w C-s` | `hsplit` | Split the view, the new one below |
 | `C-w q`, `C-w C-q` | `wclose` | Close the view; the last one stays |
 | `C-w o`, `C-w C-o` | `wonly` | Close every other view |
-| `C-w n`, `C-w C-n` | `new_window` | Open another window on this project, showing the same documents |
+| `C-w n`, `C-w C-n` | `new_window` | Open another window showing the same documents |
 | `C-w w`, `C-w C-w` | `rotate_view` | Focus the next view |
 | `C-w h`, `C-w C-h`, `C-w left` | `jump_view_left` | Focus the view, or the dock, to the left |
 | `C-w j`, `C-w C-j`, `C-w down` | `jump_view_down` | Focus the view, or the dock, below |
@@ -342,11 +340,9 @@ on the selected row's connection.
 | `d` | `database_tree_ddl` | Show the statement that makes the selected object |
 | `r` | `database_tree_refresh` | Read the selected node's part of the schema again |
 | `s` | `database_tree_system` | Show or hide the system schemas and tables |
-| `A` | `database_tree_all` | Show every connection, or only this project's |
 | `a` | `database_add` | Add a connection |
 | `e` | `database_edit` | Edit the selected row's connection |
 | `D` | `database_remove` | Remove the selected row's connection |
-| `B` | `database_bind` | Bind the selected row's connection to this project, or unbind it |
 
 ## Result grid (`[database-grid]`)
 
@@ -469,7 +465,7 @@ switches the picker; `backspace` at its start goes back to files, and
 | First character | Picker |
 |---|---|
 | `>` | Commands |
-| `/` | Search the text of the project's files |
+| `/` | Search the text of the files under the working directory |
 | `:` | Go to a line of the focused file |
 | `@` | Symbols of the focused file (outline) |
 | `#` | Symbols of the workspace |
@@ -484,13 +480,11 @@ marked *many* applies to all of them):
 | Tabs (`space b`) | `ret` show, `C-v` / `C-s` split, `A-d` close, `A-w` save (many) |
 | Commands (`space ?`) | `ret` run |
 | Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
-| Projects (`space o`) | `ret` switch this Querion to it, `C-o` open in a new window, `A-d` forget |
 | Outline (`space s`) | `ret` go to, `C-v` / `C-s` split; `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
-| Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-o` every connection or the project's again, `A-b` bind / unbind, `A-n` add, `A-e` edit, `A-d` remove |
-| Bind (`space q b`) | `ret` bind to this project or unbind |
+| Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-n` add, `A-e` edit, `A-d` remove |
 | Export formats (`space q e`) | `ret` export in that format |
 | Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
-| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from the project's `.env`; `esc` asks before dropping changes |
+| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in; `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
 
 ### Explorer
@@ -508,7 +502,7 @@ marked *many* applies to all of them):
 | `v`, `A-p` | Preview on / off |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
 | `.` | Hidden and ignored entries on / off |
-| `~` / `-` / `_` | Home / the focused document's directory / the project root |
+| `~` / `-` / `_` | Home / the focused document's directory / the working directory |
 | `?` | List these keys in the rows until the next key |
 | `a` | New entry; a name ending in `/` makes a directory |
 | `r` / `R` | Rename, the caret before the extension / at the end |
@@ -524,8 +518,7 @@ marked *many* applies to all of them):
 |---|---|
 | `j` `down` `tab` `C-n`, `k` `up` `S-tab` `C-p` | Next / previous row, wrapping |
 | `ret` | Run the selected row |
-| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project (switching this Querion to it) |
-| `C-o` | Open the selected recent project in a new window |
+| `f` `e` `p` `n` `q` | Run that row: find file, explorer, palette, new file, quit |
 | `esc` | Close |
 
 ### Popups
@@ -575,7 +568,7 @@ marked *many* applies to all of them):
 | Status line | Click: focus the view |
 | Dock | Click a tab: show that panel; click a row: select it, again: open it; drag the edge: resize |
 | Pickers, explorer | Click: select the row; double click: as `ret` |
-| Dashboard | Click: run the row; `C-` click a project: open it in a new window |
+| Dashboard | Click: run the row |
 
 ## Typed commands (`:`)
 
@@ -596,7 +589,7 @@ argument.
 | `buffer-close` | `bc` | Close the document; `!` closes it unsaved |
 | `vsplit` [*file*] | `vs` | Split the view, the new one to the right |
 | `hsplit` [*file*] | `hs` | Split the view, the new one below |
-| `new-window` | | Open another window on this project |
+| `new-window` | | Open another window showing the same documents |
 | `goto` *number* | `g` | Go to that line; past the end, the last line |
 | `replace` `/pattern/replacement/` | `s` | Replace each regex match inside each selection; any delimiter, `$1` and `${name}` for groups |
 | `format` | `fmt` | Format the document with its language's formatter |

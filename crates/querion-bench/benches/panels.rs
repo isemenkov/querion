@@ -30,7 +30,7 @@ fn text() -> String {
 /// `files` open documents with `per_file` diagnostics each.
 fn editor(files: usize, per_file: usize) -> (Editor, Vec<DocumentId>) {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     let text = text();
     let mut documents = Vec::new();
     for n in 0..files {

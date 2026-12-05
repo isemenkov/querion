@@ -717,7 +717,6 @@ mod tests {
         let mut editor = Editor::with_builtin_commands();
         editor.restore_session(Workspace {
             version: SESSION_VERSION,
-            root: dir.path().to_path_buf(),
             windows: vec![querion_editor::SavedWindow {
                 layout: SavedLayout::Split {
                     axis: SavedAxis::Vertical,

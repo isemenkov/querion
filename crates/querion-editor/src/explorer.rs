@@ -56,7 +56,7 @@ pub const EXPLORER_KEYS: &[(&str, &str)] = &[
     (".", "hidden and ignored entries"),
     (
         "~  -  _",
-        "home, the document's directory, the project root",
+        "home, the document's directory, the working directory",
     ),
     (
         "q  esc  C-c",
@@ -1182,8 +1182,9 @@ pub(crate) struct Taken {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ExplorerState {
     hidden: bool,
-    /// Per project root, the directory left last and the row selected.
-    last: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
+    /// The directory under the working directory left last and the row
+    /// selected.
+    last: Option<(PathBuf, Option<PathBuf>)>,
 }
 
 impl Editor {
@@ -1278,17 +1279,15 @@ impl Editor {
         }
     }
 
-    /// `file_explorer`: where it was left last under the project
-    /// root, else the root.
+    /// `file_explorer`: where it was left last under the working
+    /// directory, else the working directory.
     pub(crate) fn explorer_root(&mut self) {
-        let root = self.project_root.clone();
         let (dir, keep) = self
             .window
             .explorer_state
             .last
-            .get(&root)
-            .cloned()
-            .unwrap_or((root, None));
+            .clone()
+            .unwrap_or_else(|| (self.working_dir.clone(), None));
         self.open_explorer(dir, keep);
     }
 
@@ -1300,7 +1299,7 @@ impl Editor {
         }
     }
 
-    /// Closes the explorer, remembering where it was for the project.
+    /// Closes the explorer, remembering where it was.
     pub fn close_explorer(&mut self) {
         self.take_explorer();
         self.open_offer();
@@ -1317,11 +1316,8 @@ impl Editor {
         } else {
             explorer.selected_path().map(|(path, _)| path.to_path_buf())
         };
-        if explorer.dir.starts_with(&self.project_root) {
-            self.window
-                .explorer_state
-                .last
-                .insert(self.project_root.clone(), (explorer.dir, selected));
+        if explorer.dir.starts_with(&self.working_dir) {
+            self.window.explorer_state.last = Some((explorer.dir, selected));
         }
     }
 
@@ -1640,7 +1636,7 @@ impl Editor {
                 self.explorer_enter(dir, keep);
             }
             Step::Root => {
-                let root = self.project_root.clone();
+                let root = self.working_dir.clone();
                 self.explorer_enter(root, None);
             }
             Step::ToggleDeep => self.toggle_deep(),

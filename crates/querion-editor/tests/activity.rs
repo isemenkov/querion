@@ -190,26 +190,11 @@ fn progress_changes_the_label_and_unknown_ids_are_ignored() {
 }
 
 #[test]
-fn a_project_switch_keeps_what_runs() {
-    let start = Instant::now();
-    let mut editor = Editor::with_builtin_commands();
-    editor
-        .activities_mut()
-        .start(A, "saving a".to_owned(), start);
-    editor.leave_project();
-    editor.tick_activities(start + LOADER_DELAY);
-    assert_eq!(
-        editor.loader().map(|loader| loader.label.as_str()),
-        Some("saving a")
-    );
-}
-
-#[test]
 fn a_list_says_it_loads_after_the_delay_from_the_first_look() {
     let start = Instant::now();
     let mut editor = Editor::with_builtin_commands();
     editor.set_picker_preview(false);
-    editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+    editor.set_working_dir(PathBuf::from("/w"));
     run(&mut editor, "file_picker");
     let Some(Request::ListFiles { picker, .. }) = editor.take_requests().pop() else {
         panic!("no listing");

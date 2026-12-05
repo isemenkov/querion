@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::ops;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,6 @@ use crate::mode::Mode;
 use crate::pairs;
 use crate::panels::PanelSettings;
 use crate::pickers::PickerState;
-use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{CLIPBOARD, ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
@@ -207,15 +206,12 @@ pub struct Editor {
     pub(crate) next_picker: u64,
     pub(crate) pickers: PickerState,
     pub(crate) file_ops: crate::file_ops::FileOps,
-    /// The working directory buffer labels are relative to.
+    /// The directory Querion started in: buffer labels are relative to
+    /// it and the file picker, the explorer and path completion start
+    /// from it.
     pub(crate) working_dir: PathBuf,
-    /// The directory the file picker lists.
-    pub(crate) project_root: PathBuf,
-    /// Shown as `~` in project labels.
+    /// Shown as `~` in paths.
     pub(crate) home: Option<PathBuf>,
-    pub(crate) projects: RunProjects,
-    /// Local projects whose directory was gone when the list was read.
-    pub(crate) hidden_projects: BTreeSet<crate::projects::ProjectAt>,
     /// Given to the document shown next, so the buffer picker lists the
     /// most recently shown first.
     next_shown: u64,
@@ -332,10 +328,7 @@ impl Editor {
             pickers: PickerState::default(),
             file_ops: crate::file_ops::FileOps::default(),
             working_dir: PathBuf::new(),
-            project_root: PathBuf::new(),
             home: None,
-            projects: RunProjects::default(),
-            hidden_projects: BTreeSet::new(),
             next_shown: 1,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
@@ -680,14 +673,6 @@ impl Editor {
         };
         doc.set_grammar(grammar);
         doc.language = name;
-    }
-
-    /// Drops what was drawn or offered for views and documents.
-    pub(crate) fn forget_view_caches(&mut self) {
-        self.highlighted.get_mut().clear();
-        self.inlaid.get_mut().clear();
-        self.blocked.get_mut().clear();
-        self.offered = None;
     }
 
     /// Removes the document. Spots on it keep its path, or go with a
@@ -1830,42 +1815,20 @@ impl Editor {
         }
     }
 
-    /// The directories pickers work from: buffer labels are relative to
-    /// `working`, the file picker lists `root`. Both empty until set.
-    pub fn set_directories(&mut self, working: PathBuf, root: PathBuf) {
+    /// The directory Querion started in; empty until set.
+    pub fn set_working_dir(&mut self, working: PathBuf) {
         self.working_dir = working;
-        self.project_root = root;
     }
 
-    /// The working directory buffer labels are relative to; empty until
-    /// set.
+    /// The directory Querion started in; empty until set.
     #[must_use]
     pub fn working_dir(&self) -> &Path {
         &self.working_dir
     }
 
-    /// The directory the file picker lists; empty until set.
-    #[must_use]
-    pub fn project_root(&self) -> &Path {
-        &self.project_root
-    }
-
-    /// The home directory project labels show as `~`.
+    /// The home directory paths show as `~`.
     pub fn set_home(&mut self, home: Option<PathBuf>) {
         self.home = home.filter(|home| home.is_absolute());
-    }
-
-    /// The project's name: the last component of its root, lossy as
-    /// UTF-8; `None` without a root, for `/` and for the home directory
-    /// which are no project.
-    #[must_use]
-    pub fn project_name(&self) -> Option<String> {
-        if self.home.as_deref() == Some(self.project_root.as_path()) {
-            return None;
-        }
-        self.project_root
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
     }
 
     /// The root as shown: under the home directory with `~` for it.
@@ -2462,6 +2425,7 @@ impl Editor {
             | PromptKind::Statement(_)
             | PromptKind::ContainerUser
             | PromptKind::ExportPath
+            | PromptKind::EnvFile
             | PromptKind::FormField(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
@@ -2482,9 +2446,8 @@ impl Editor {
             }
             PromptKind::FormSecret(_)
             | PromptKind::KeepFormPassword
-            | PromptKind::BindOnly(_)
             | PromptKind::DiscardForm
-            | PromptKind::RemoveConnection { .. }
+            | PromptKind::RemoveConnection(_)
             | PromptKind::ForgetPassword(_) => {
                 self.connection_prompt_key(kind, press);
                 Ok(())
@@ -3013,7 +2976,7 @@ impl Editor {
         let kind = prompt.kind().clone();
         let search = matches!(kind, PromptKind::Search(_));
         let ssh = kind == PromptKind::FormField(crate::database::ConnectionField::Ssh);
-        let database_file = kind == PromptKind::DatabaseFile;
+        let database_file = matches!(kind, PromptKind::DatabaseFile | PromptKind::EnvFile);
         let statement = matches!(kind, PromptKind::Statement(_));
         let history: &VecDeque<String> = match &own_history {
             Some(own) => own,
@@ -3049,6 +3012,7 @@ impl Editor {
                 self.complete_ssh_host(!plain);
             }
             KeyCode::Up | KeyCode::Down | KeyCode::Tab if unlisted => {}
+            KeyCode::Up | KeyCode::Down if kind == PromptKind::EnvFile => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if database_file && (plain || key.mods == Modifiers::SHIFT) => {
@@ -3062,7 +3026,7 @@ impl Editor {
         }
         if self.window.prompt.is_none() {
             self.end_preview();
-            if let PromptKind::FormField(_) = kind {
+            if let PromptKind::FormField(_) | PromptKind::EnvFile = kind {
                 self.show_form();
             }
         }
@@ -3082,6 +3046,7 @@ impl Editor {
             PromptKind::FormField(field) => self.accept_field(*field, line),
             PromptKind::ContainerUser => self.accept_container_user(line),
             PromptKind::ExportPath => self.accept_export_path(line),
+            PromptKind::EnvFile => self.accept_env_file(line),
             PromptKind::FormSecret(_) => {}
             PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
             PromptKind::Search(kind) => {
@@ -3096,10 +3061,9 @@ impl Editor {
             | PromptKind::Secret
             | PromptKind::KeepPassword
             | PromptKind::ForgetPassword(_)
-            | PromptKind::BindOnly(_)
             | PromptKind::KeepFormPassword
             | PromptKind::DiscardForm
-            | PromptKind::RemoveConnection { .. }
+            | PromptKind::RemoveConnection(_)
             | PromptKind::DatabaseQuestion
             | PromptKind::DatabaseRollback(_)
             | PromptKind::ExportReplace => {
@@ -3299,6 +3263,7 @@ impl Editor {
                     | PromptKind::Search(_)
                     | PromptKind::SurroundTag(_)
                     | PromptKind::DatabaseFile
+                    | PromptKind::EnvFile
                     | PromptKind::Statement(_)
                     | PromptKind::Answer
                     | PromptKind::Secret
@@ -5443,46 +5408,5 @@ mod tests {
             ]
         );
         assert_eq!(editor.highlights(ViewId(99), 0..3).len(), 0);
-    }
-
-    fn named(root: &str, home: Option<&str>) -> Option<String> {
-        let mut editor = Editor::new();
-        editor.set_home(home.map(PathBuf::from));
-        editor.set_directories(PathBuf::from(root), PathBuf::from(root));
-        editor.project_name()
-    }
-
-    #[test]
-    fn project_name_is_the_last_component_of_the_root() {
-        assert_eq!(
-            named("/p/querion", Some("/home/u")),
-            Some("querion".to_owned())
-        );
-        assert_eq!(
-            named("/home/u/code/querion/", Some("/home/u")),
-            Some("querion".to_owned())
-        );
-        assert_eq!(named("/p/querion", None), Some("querion".to_owned()));
-    }
-
-    #[test]
-    fn project_name_is_none_for_no_project() {
-        assert_eq!(named("", Some("/home/u")), None);
-        assert_eq!(named("/", Some("/home/u")), None);
-        assert_eq!(named("/home/u", Some("/home/u")), None);
-        assert_eq!(named("/home/u/", Some("/home/u")), None);
-        assert_eq!(named("/", None), None);
-        assert_eq!(named("/home/u", None), Some("u".to_owned()));
-    }
-
-    #[test]
-    fn project_name_is_lossy_utf8() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-
-        let mut editor = Editor::new();
-        let root = Path::new("/p").join(OsStr::from_bytes(b"gl\xffph"));
-        editor.set_directories(root.clone(), root);
-        assert_eq!(editor.project_name(), Some("gl\u{fffd}ph".to_owned()));
     }
 }

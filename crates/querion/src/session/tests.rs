@@ -18,14 +18,14 @@ fn paths(dir: &TestDir) -> Paths {
 }
 
 fn files(dir: &TestDir) -> Files {
-    Files::new(&paths(dir), Some(Path::new("/p")), true, false)
+    Files::new(&paths(dir), true, false)
 }
 
 fn workspace_file(files: &Files) -> PathBuf {
     files
         .workspace
-        .as_ref()
-        .map_or_else(|| panic!("no workspace file"), |(file, _)| file.clone())
+        .clone()
+        .unwrap_or_else(|| panic!("no workspace file"))
 }
 
 fn mode(path: &Path) -> u32 {
@@ -58,7 +58,7 @@ fn write(path: &Path, text: &str) {
 
 fn editor_on(path: &str) -> Editor {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor.open_file(
         PathBuf::from(path),
         FileText::new(Rope::from_str("text\n")),
@@ -95,53 +95,32 @@ fn job(dir: &TestDir, seq: u64, commands: &[&str], workspace: Plan) -> SessionWr
         seq,
         history_file: files.history.clone(),
         history: run_history(commands),
-        projects_file: files.projects.clone(),
-        projects: RunProjects::default(),
         workspace: Some((workspace_file(&files), workspace)),
     }
-}
-
-#[test]
-fn the_key_is_fnv_1a_64() {
-    assert_eq!(key(Path::new("")), "cbf29ce484222325");
-    assert_eq!(key(Path::new("a")), "af63dc4c8601ec8c");
-    assert_eq!(key(Path::new("foobar")), "85944171f73967e8");
 }
 
 #[test]
 fn the_workspace_is_kept_only_when_restoring_without_a_file() {
     let dir = TestDir::new("session");
     let paths = paths(&dir);
-    let root = Path::new("/p");
-    let kept = Files::new(&paths, Some(root), true, false);
+    let kept = Files::new(&paths, true, false);
     assert_eq!(kept.history, paths.state.join("history.json"));
-    assert_eq!(
-        kept.workspace,
-        Some((
-            paths
-                .state
-                .join("sessions")
-                .join(format!("{}.json", key(root))),
-            root.to_path_buf()
-        ))
-    );
-    assert_eq!(Files::new(&paths, Some(root), false, false).workspace, None);
-    assert_eq!(Files::new(&paths, Some(root), true, true).workspace, None);
-    assert_eq!(Files::new(&paths, None, true, false).workspace, None);
+    assert_eq!(kept.workspace, Some(paths.state.join("workspace.json")));
+    assert_eq!(Files::new(&paths, false, false).workspace, None);
+    assert_eq!(Files::new(&paths, true, true).workspace, None);
 }
 
 #[test]
 fn restore_session_set_later_decides_whether_the_workspace_is_kept() {
     let dir = TestDir::new("session");
     let paths = paths(&dir);
-    let root = Path::new("/p");
-    let kept = Files::new(&paths, Some(root), true, false).workspace;
-    let mut files = Files::new(&paths, Some(root), false, false);
+    let kept = Files::new(&paths, true, false).workspace;
+    let mut files = Files::new(&paths, false, false);
     files.set_restore(true);
     assert_eq!(files.workspace, kept);
     files.set_restore(false);
     assert_eq!(files.workspace, None);
-    let mut given = Files::new(&paths, Some(root), true, true);
+    let mut given = Files::new(&paths, true, true);
     given.set_restore(true);
     assert_eq!(given.workspace, None);
 }
@@ -174,14 +153,32 @@ fn load_reads_what_a_quit_wrote() {
 }
 
 #[test]
-fn a_workspace_of_another_root_is_none() {
+fn the_workspace_comes_back_in_another_working_directory() {
     let dir = TestDir::new("session");
     let files = files(&dir);
-    let mut editor = editor_on("/q/a.txt");
-    editor.set_directories(PathBuf::from("/q"), PathBuf::from("/q"));
+    let editor = editor_on("/p/a.txt");
+    Saver::new(Some(files))
+        .quit(&editor)
+        .unwrap_or_else(|| panic!("no job"))
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let loaded = load(&Files::new(&paths(&dir), true, false));
+    assert_eq!(loaded.workspace, editor.session());
+    assert_ne!(loaded.workspace, None);
+}
+
+#[test]
+fn the_old_per_project_files_are_not_read() {
+    let dir = TestDir::new("session");
+    let files = files(&dir);
+    let editor = editor_on("/p/a.txt");
     let bytes = serde_json::to_vec(&editor.session()).unwrap_or_else(|err| panic!("{err}"));
-    let file = workspace_file(&files);
-    write(&file, &String::from_utf8_lossy(&bytes));
+    let state = paths(&dir).state;
+    write(
+        &state.join("sessions/0123456789abcdef.json"),
+        &String::from_utf8_lossy(&bytes),
+    );
+    write(&state.join("projects.json"), "{not json");
     let loaded = load(&files);
     assert_eq!(loaded.workspace, None);
     assert_eq!(loaded.problems, Vec::<String>::new());
@@ -208,7 +205,7 @@ fn bad_files_are_told_and_left() {
         "cannot read the saved session: version 2 is not 1"
     );
     assert!(files.history.exists() && file.exists());
-    write(&file, r#"{"version":1,"root":"/p"}"#);
+    write(&file, r#"{"version":1}"#);
     let loaded = load(&files);
     assert!(loaded.problems[1].starts_with("cannot read the saved session: missing field"));
 }
@@ -223,19 +220,14 @@ fn a_write_makes_private_dirs_and_files_and_leaves_no_temp() {
         .unwrap_or_else(|err| panic!("{err}"));
     let state = paths(&dir).state;
     assert_eq!(mode(&state), 0o700);
-    assert_eq!(mode(&state.join("sessions")), 0o700);
     assert_eq!(mode(&files.history), 0o600);
     assert_eq!(mode(&file), 0o600);
-    assert_eq!(names(&state), ["history.json", "sessions"]);
-    assert_eq!(
-        names(&state.join("sessions")),
-        [format!("{}.json", key(Path::new("/p")))]
-    );
+    assert_eq!(names(&state), ["history.json", "workspace.json"]);
     job(&dir, 1, &["q"], Plan::Write(b"{\"x\":1}".to_vec()))
         .run()
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("{\"x\":1}"));
-    assert_eq!(names(&state), ["history.json", "sessions"]);
+    assert_eq!(names(&state), ["history.json", "workspace.json"]);
     let merged: History = written(&files.history);
     assert_eq!(merged.commands, ["w", "q"]);
 }
@@ -248,10 +240,7 @@ fn a_failed_write_leaves_no_temp() {
     fs::create_dir_all(file.join("in-the-way")).unwrap_or_else(|err| panic!("{err}"));
     let result = job(&dir, 1, &["w"], Plan::Write(b"{}".to_vec())).run();
     assert!(result.is_err());
-    assert_eq!(
-        names(&paths(&dir).state.join("sessions")),
-        [format!("{}.json", key(Path::new("/p")))]
-    );
+    assert_eq!(names(&paths(&dir).state), ["workspace.json"]);
     assert!(!files.history.exists());
 }
 
@@ -273,7 +262,7 @@ fn no_workspace_removes_the_file_and_leave_keeps_it() {
         .run()
         .unwrap_or_else(|err| panic!("{err}"));
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     write(&file, "{}");
     let mut saver = Saver::new(Some(files));
     saver
@@ -461,7 +450,7 @@ fn without_files_nothing_is_written() {
 fn a_file_argument_writes_the_history_only() {
     let dir = TestDir::new("session");
     let paths = paths(&dir);
-    let files = Files::new(&paths, Some(Path::new("/p")), true, true);
+    let files = Files::new(&paths, true, true);
     let editor = editor_on("/p/a.txt");
     Saver::new(Some(files))
         .quit(&editor)
@@ -469,104 +458,7 @@ fn a_file_argument_writes_the_history_only() {
         .run()
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(paths.history_file().exists());
-    assert!(!paths.sessions_dir().exists());
-}
-
-fn recent(entries: &[(&str, u64)]) -> RecentProjects {
-    let mut projects = RecentProjects::default();
-    for &(root, time) in entries.iter().rev() {
-        projects.touch(querion_editor::ProjectAt::local(PathBuf::from(root)), time);
-    }
-    projects
-}
-
-fn projects_job(dir: &TestDir, run: &RunProjects) -> SessionWrite {
-    SessionWrite {
-        projects: run.clone(),
-        ..job(dir, 1, &[], Plan::Leave)
-    }
-}
-
-#[test]
-fn the_projects_are_written_private_even_with_a_file_argument() {
-    let dir = TestDir::new("session");
-    let paths = paths(&dir);
-    let files = Files::new(&paths, Some(Path::new("/p")), true, true);
-    assert_eq!(files.projects, paths.state.join("projects.json"));
-    let mut editor = editor_on("/p/a.txt");
-    editor.touch_project(querion_editor::ProjectAt::local(PathBuf::from("/p")), 7);
-    Saver::new(Some(files.clone()))
-        .quit(&editor)
-        .unwrap_or_else(|| panic!("no job"))
-        .run()
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(mode(&paths.state), 0o700);
-    assert_eq!(mode(&files.projects), 0o600);
-    assert_eq!(names(&paths.state), ["history.json", "projects.json"]);
-    let loaded = load(&files);
-    assert_eq!(loaded.projects, Some(recent(&[("/p", 7)])));
-}
-
-#[test]
-fn no_projects_write_no_file() {
-    let dir = TestDir::new("session");
-    projects_job(&dir, &RunProjects::default())
-        .run()
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert!(!files(&dir).projects.exists());
-}
-
-#[test]
-fn the_projects_merge_with_what_another_querion_wrote() {
-    let dir = TestDir::new("session");
-    let files = files(&dir);
-    let theirs = recent(&[("/b", 30), ("/a", 5)]);
-    let bytes = serde_json::to_vec(&theirs).unwrap_or_else(|err| panic!("{err}"));
-    write(&files.projects, &String::from_utf8_lossy(&bytes));
-    let ours = RunProjects {
-        projects: recent(&[("/a", 20), ("/c", 10)]),
-        ..RunProjects::default()
-    };
-    projects_job(&dir, &ours)
-        .run()
-        .unwrap_or_else(|err| panic!("{err}"));
-    let merged: RecentProjects = written(&files.projects);
-    assert_eq!(merged, recent(&[("/b", 30), ("/a", 20), ("/c", 10)]));
-    projects_job(&dir, &ours)
-        .run()
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(written::<RecentProjects>(&files.projects), merged);
-}
-
-#[test]
-fn a_bad_projects_file_is_told_left_and_replaced() {
-    let dir = TestDir::new("session");
-    let files = files(&dir);
-    write(&files.projects, r#"{"version":2,"projects":[]}"#);
-    let loaded = load(&files);
-    assert_eq!(loaded.projects, None);
-    assert_eq!(
-        loaded.problems,
-        ["cannot read the recent projects: version 2 is not 1"]
-    );
-    write(
-        &files.projects,
-        r#"{"version":1,"projects":[{"root":"/a"}]}"#,
-    );
-    let loaded = load(&files);
-    assert!(
-        loaded.problems[0].starts_with("cannot read the recent projects: missing field"),
-        "{:?}",
-        loaded.problems
-    );
-    assert!(files.projects.exists());
-    projects_job(&dir, &RunProjects::default())
-        .run()
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(
-        written::<RecentProjects>(&files.projects),
-        RecentProjects::default()
-    );
+    assert!(!paths.workspace_file().exists());
 }
 
 #[test]
@@ -592,72 +484,4 @@ fn an_old_shape_workspace_is_told_left_and_replaced_by_the_next_write() {
     let loaded = load(&files);
     assert_eq!(loaded.problems, Vec::<String>::new());
     assert_eq!(loaded.workspace, editor.session());
-}
-
-#[test]
-fn a_switch_writes_the_left_workspace_and_then_the_new_one() {
-    let dir = TestDir::new("session");
-    let left = files(&dir);
-    let mut editor = editor_on("/p/a.txt");
-    let mut saver = Saver::new(Some(left.clone()));
-    let new = saver
-        .files_for(Path::new("/q"), true)
-        .unwrap_or_else(|| panic!("no files"));
-    assert_eq!(new.history, left.history);
-    assert_eq!(new.projects, left.projects);
-    assert_ne!(workspace_file(&new), workspace_file(&left));
-    let job = saver
-        .switch(&editor, Some(new.clone()))
-        .unwrap_or_else(|| panic!("no job"));
-    job.run().unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(load_workspace(&left), Ok(editor.session()));
-    assert_eq!(load_workspace(&new), Ok(None));
-    editor.leave_project();
-    editor.set_directories(PathBuf::from("/q"), PathBuf::from("/q"));
-    editor.open_file(
-        PathBuf::from("/q/b.txt"),
-        FileText::new(Rope::from_str("b\n")),
-        Place::Focused,
-    );
-    let job = saver.quit(&editor).unwrap_or_else(|| panic!("no job"));
-    job.run().unwrap_or_else(|err| panic!("{err}"));
-    let back = load_workspace(&new)
-        .unwrap_or_else(|err| panic!("{err}"))
-        .unwrap_or_else(|| panic!("no workspace"));
-    assert_eq!(back.root, PathBuf::from("/q"));
-    assert!(
-        load_workspace(&left).is_ok_and(|kept| kept.is_some_and(|ws| ws.root == Path::new("/p")))
-    );
-}
-
-#[test]
-fn a_switch_without_restore_keeps_no_workspace() {
-    let dir = TestDir::new("session");
-    let saver = Saver::new(Some(files(&dir)));
-    let new = saver
-        .files_for(Path::new("/q"), false)
-        .unwrap_or_else(|| panic!("no files"));
-    assert_eq!(new.workspace, None);
-    assert_eq!(Saver::new(None).files_for(Path::new("/q"), true), None);
-}
-
-#[test]
-fn a_switch_job_outranks_a_running_idle_one() {
-    let dir = TestDir::new("session");
-    let left = files(&dir);
-    let editor = editor_on("/p/a.txt");
-    let mut saver = Saver::new(Some(left.clone()));
-    let start = Instant::now();
-    saver.input(start);
-    let idle = saver
-        .start(&editor, start + Duration::from_secs(60))
-        .unwrap_or_else(|| panic!("no idle job"));
-    let new = saver.files_for(Path::new("/q"), true);
-    let switch = saver
-        .switch(&editor, new)
-        .unwrap_or_else(|| panic!("no job"));
-    switch.run().unwrap_or_else(|err| panic!("{err}"));
-    fs::remove_file(workspace_file(&left)).unwrap_or_else(|err| panic!("{err}"));
-    idle.run().unwrap_or_else(|err| panic!("{err}"));
-    assert!(!workspace_file(&left).exists());
 }

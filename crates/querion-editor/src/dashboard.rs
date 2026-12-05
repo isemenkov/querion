@@ -1,7 +1,6 @@
-//! The start dashboard: a menu of commands and the recent projects,
-//! drawn over the panes without being a document.
+//! The start dashboard: a menu of commands, drawn over the panes without
+//! being a document.
 
-use std::path::Path;
 use std::time::Instant;
 
 use querion_config::{Key, KeyCode, Modifiers};
@@ -14,27 +13,13 @@ use crate::error::EditorError;
 use crate::layout::Layout;
 use crate::mode::Mode;
 use crate::picker::Run;
-use crate::projects::ProjectAt;
-use crate::request::{ProjectOpen, Request};
 use crate::typed;
 use crate::view::ViewId;
-
-/// Recent projects the dashboard lists at most, keyed `1` to `9`.
-pub const DASHBOARD_PROJECTS: usize = 9;
-
-/// The project Querion has open, as the dashboard names it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentProject {
-    /// The root as the project rows show it.
-    pub label: String,
-}
 
 /// What choosing a dashboard row does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardAction {
     Run(Run),
-    /// Goes to the project, as the project picker does.
-    Project(ProjectAt),
     /// Closes the dashboard on an empty scratch document.
     NewFile,
 }
@@ -49,11 +34,10 @@ pub struct DashboardRow {
     pub action: DashboardAction,
 }
 
-/// The menu rows, then the project rows, one of them selected.
+/// The menu rows, one of them selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dashboard {
     rows: Vec<DashboardRow>,
-    menu: usize,
     selected: usize,
 }
 
@@ -62,8 +46,6 @@ pub struct Dashboard {
 pub(crate) enum Step {
     Moved,
     Run(usize),
-    /// Opens the project of row `n` in a new window.
-    NewWindow(usize),
     Close,
     /// Not a dashboard key: the keymap gets it.
     Pass,
@@ -71,30 +53,13 @@ pub(crate) enum Step {
 
 impl Dashboard {
     #[must_use]
-    pub fn new(menu: Vec<DashboardRow>, projects: Vec<DashboardRow>) -> Self {
-        let count = menu.len();
-        let mut rows = menu;
-        rows.extend(projects);
-        Self {
-            rows,
-            menu: count,
-            selected: 0,
-        }
+    pub const fn new(rows: Vec<DashboardRow>) -> Self {
+        Self { rows, selected: 0 }
     }
 
     #[must_use]
     pub fn rows(&self) -> &[DashboardRow] {
         &self.rows
-    }
-
-    #[must_use]
-    pub fn menu(&self) -> &[DashboardRow] {
-        &self.rows[..self.menu]
-    }
-
-    #[must_use]
-    pub fn projects(&self) -> &[DashboardRow] {
-        &self.rows[self.menu..]
     }
 
     /// The selected row's index in `rows`.
@@ -127,8 +92,7 @@ impl Dashboard {
 
     /// `j` / `down` / `tab` / `C-n` and `k` / `up` / `S-tab` / `C-p` move
     /// the selection, wrapping; `ret` runs it; a row's own key runs that
-    /// row; `C-o` opens the selected project in a new window and does
-    /// nothing on a menu row; `esc` closes. Any other key passes.
+    /// row; `esc` closes. Any other key passes.
     pub(crate) fn key(&mut self, key: Key) -> Step {
         let plain = key.mods == Modifiers::NONE;
         let shift = key.mods == Modifiers::SHIFT;
@@ -136,14 +100,6 @@ impl Dashboard {
         match key.code {
             KeyCode::Char('n') if ctrl => self.step(true),
             KeyCode::Char('p') if ctrl => self.step(false),
-            KeyCode::Char('o') if ctrl => {
-                let project = (self.menu..self.rows.len()).contains(&self.selected);
-                return if project {
-                    Step::NewWindow(self.selected)
-                } else {
-                    Step::Moved
-                };
-            }
             KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') if plain => self.step(true),
             KeyCode::Up | KeyCode::Char('k') if plain => self.step(false),
             KeyCode::Tab if shift => self.step(false),
@@ -187,10 +143,9 @@ pub(crate) struct Shown {
 }
 
 /// The menu: its key, label and command.
-const MENU: [(char, &str, Menu); 6] = [
+const MENU: [(char, &str, Menu); 5] = [
     ('f', "Find file", Menu::Registered("file_picker")),
     ('e', "File explorer", Menu::Registered("file_explorer")),
-    ('o', "Recent projects", Menu::Registered("project_picker")),
     ('p', "Command palette", Menu::Registered("command_palette")),
     ('n', "New file", Menu::NewFile),
     ('q', "Quit", Menu::Typed("quit-all")),
@@ -212,12 +167,9 @@ impl Editor {
 
     /// Shows the dashboard over the panes in normal mode: the menu with
     /// the normal-mode keys of each command (a `:` command's shortest
-    /// name), then up to
-    /// `DASHBOARD_PROJECTS` recent projects as the project picker lists
-    /// them. It stays until `esc`, or until a key or a landed request
+    /// name). It stays until `esc`, or until a key or a landed request
     /// changes the focused view, its document or that document's
-    /// version, the layout or the mode. With a project open it asks for
-    /// the project's `HEAD`.
+    /// version, the layout or the mode.
     pub fn show_dashboard(&mut self) {
         if self.window.mode != Mode::Normal {
             self.set_mode(Mode::Normal);
@@ -248,38 +200,10 @@ impl Editor {
                 }
             })
             .collect();
-        let projects = self
-            .shown_projects()
-            .into_iter()
-            .take(DASHBOARD_PROJECTS)
-            .zip('1'..='9')
-            .map(|(at, key)| DashboardRow {
-                key,
-                label: self.project_label(&at),
-                keys: String::new(),
-                action: DashboardAction::Project(at),
-            })
-            .collect();
         self.window.dashboard = Some(Shown {
-            dashboard: Dashboard::new(menu, projects),
+            dashboard: Dashboard::new(menu),
             under: self.under(),
         });
-    }
-
-    /// The open project: `None` when the root is empty, `/` or the home
-    /// directory, as for recording a project.
-    #[must_use]
-    pub fn current_project(&self) -> Option<CurrentProject> {
-        let root = &self.project_root;
-        let open = !root.as_os_str().is_empty()
-            && root != Path::new("/")
-            && self.home.as_ref().is_none_or(|home| root != home);
-        if !open {
-            return None;
-        }
-        Some(CurrentProject {
-            label: self.root_label(root),
-        })
     }
 
     pub fn close_dashboard(&mut self) {
@@ -309,18 +233,12 @@ impl Editor {
             .is_some_and(|shown| shown.dashboard.select(n))
     }
 
-    /// A click on dashboard row `n` selects and runs it; a project row
-    /// opens `how` asked.
+    /// A click on dashboard row `n` selects and runs it.
     ///
     /// # Errors
     ///
     /// As the row's command.
-    pub fn click_dashboard(
-        &mut self,
-        n: usize,
-        how: ProjectOpen,
-        now: Instant,
-    ) -> Result<bool, EditorError> {
+    pub fn click_dashboard(&mut self, n: usize, now: Instant) -> Result<bool, EditorError> {
         if self
             .dashboard()
             .is_none_or(|dashboard| n >= dashboard.rows().len())
@@ -328,7 +246,7 @@ impl Editor {
             return Ok(false);
         }
         self.hover_dashboard(n);
-        self.run_dashboard_row(n, how, now)?;
+        self.run_dashboard_row(n, now)?;
         self.settle_dashboard();
         Ok(true)
     }
@@ -350,27 +268,17 @@ impl Editor {
                 self.window.dashboard = None;
                 Some(Ok(()))
             }
-            Step::Run(n) => Some(self.run_dashboard_row(n, ProjectOpen::Switch, now)),
-            Step::NewWindow(n) => Some(self.run_dashboard_row(n, ProjectOpen::NewWindow, now)),
+            Step::Run(n) => Some(self.run_dashboard_row(n, now)),
             Step::Pass => None,
         }
     }
 
-    fn run_dashboard_row(
-        &mut self,
-        n: usize,
-        how: ProjectOpen,
-        now: Instant,
-    ) -> Result<(), EditorError> {
+    fn run_dashboard_row(&mut self, n: usize, now: Instant) -> Result<(), EditorError> {
         let Some(row) = self.dashboard().and_then(|d| d.rows().get(n)).cloned() else {
             return Ok(());
         };
         match row.action {
             DashboardAction::Run(run) => self.run_entry(run, Invocation::new(now)),
-            DashboardAction::Project(project) => {
-                self.requests.push(Request::OpenProject { project, how });
-                Ok(())
-            }
             DashboardAction::NewFile => {
                 self.window.dashboard = None;
                 let doc = self.focused_document();
@@ -418,8 +326,6 @@ fn typed_keys(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     fn key(text: &str) -> Key {
@@ -438,40 +344,18 @@ mod tests {
     }
 
     fn dashboard() -> Dashboard {
-        Dashboard::new(
-            vec![
-                row('f', DashboardAction::Run(Run::Registered("file_picker"))),
-                row('n', DashboardAction::NewFile),
-            ],
-            ['1', '2', '3']
-                .into_iter()
-                .map(|n| {
-                    row(
-                        n,
-                        DashboardAction::Project(ProjectAt::local(PathBuf::from(format!("/p{n}")))),
-                    )
-                })
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn rows_are_the_menu_then_the_projects() {
-        let dashboard = dashboard();
-        assert_eq!(dashboard.rows().len(), 5);
-        assert_eq!(dashboard.menu().len(), 2);
-        assert_eq!(
-            dashboard.projects()[2].action,
-            DashboardAction::Project(ProjectAt::local(PathBuf::from("/p3")))
-        );
-        assert_eq!(dashboard.selected(), 0);
+        Dashboard::new(vec![
+            row('f', DashboardAction::Run(Run::Registered("file_picker"))),
+            row('e', DashboardAction::Run(Run::Registered("file_explorer"))),
+            row('n', DashboardAction::NewFile),
+        ])
     }
 
     #[test]
     fn moves_wrap_both_ways() {
         let mut dashboard = dashboard();
         assert_eq!(dashboard.key(key("k")), Step::Moved);
-        assert_eq!(dashboard.selected(), 4);
+        assert_eq!(dashboard.selected(), 2);
         assert_eq!(dashboard.key(key("j")), Step::Moved);
         assert_eq!(dashboard.selected(), 0);
         dashboard.key(key("tab"));
@@ -481,36 +365,25 @@ mod tests {
         assert_eq!(dashboard.selected(), 1);
         dashboard.key(key("up"));
         dashboard.key(key("up"));
-        assert_eq!(dashboard.selected(), 4);
+        assert_eq!(dashboard.selected(), 2);
     }
 
     #[test]
     fn row_keys_and_enter_run_and_esc_closes() {
         let mut dashboard = dashboard();
-        assert_eq!(dashboard.key(key("n")), Step::Run(1));
-        assert_eq!(dashboard.key(key("2")), Step::Run(3));
+        assert_eq!(dashboard.key(key("n")), Step::Run(2));
+        assert_eq!(dashboard.key(key("e")), Step::Run(1));
         dashboard.key(key("j"));
         assert_eq!(dashboard.key(key("ret")), Step::Run(1));
         assert_eq!(dashboard.key(key("esc")), Step::Close);
     }
 
     #[test]
-    fn c_o_opens_a_selected_project_in_a_new_window() {
-        let mut dashboard = dashboard();
-        assert_eq!(dashboard.key(key("C-o")), Step::Moved);
-        dashboard.key(key("k"));
-        assert_eq!(dashboard.key(key("C-o")), Step::NewWindow(4));
-        dashboard.key(key("j"));
-        dashboard.key(key("j"));
-        assert_eq!(dashboard.key(key("C-o")), Step::Moved);
-        assert_eq!(dashboard.selected(), 1);
-    }
-
-    #[test]
     fn other_keys_pass() {
         let mut dashboard = dashboard();
         for other in [
-            "x", ":", "4", "space", "C-j", "C-k", "C-up", "A-f", "J", "C-ret", "C-esc", "S-esc",
+            "x", ":", "1", "4", "9", "space", "C-j", "C-k", "C-o", "C-up", "A-f", "J", "C-ret",
+            "C-esc", "S-esc",
         ] {
             assert_eq!(dashboard.key(key(other)), Step::Pass, "{other}");
         }
@@ -520,11 +393,11 @@ mod tests {
     #[test]
     fn selecting_a_row() {
         let mut dashboard = dashboard();
-        assert!(dashboard.select(3));
+        assert!(dashboard.select(2));
+        assert!(!dashboard.select(2));
         assert!(!dashboard.select(3));
-        assert!(!dashboard.select(5));
-        assert_eq!(dashboard.selected(), 3);
-        let mut empty = Dashboard::new(Vec::new(), Vec::new());
+        assert_eq!(dashboard.selected(), 2);
+        let mut empty = Dashboard::new(Vec::new());
         assert_eq!(empty.key(key("j")), Step::Moved);
         assert_eq!(empty.key(key("ret")), Step::Moved);
         assert_eq!(empty.selected(), 0);

@@ -67,8 +67,7 @@ on start, after logging is up, and on each
   worker, with `create_new` and mode 600 and a commented example
   (`make_databases`, change
   [182](../plans/glyph/182-database-postgres.md)); an existing file is
-  opened as it is. The connection form, `database_bind` and
-  `database_remove` write it on a worker as a document is saved, with
+  opened as it is. The connection form and `database_remove` write it on a worker as a document is saved, with
   the stamp it was read with, and read it again once when it changed in
   between; a new one is made `0600`; one with errors or unsaved changes
   here is left alone (change
@@ -85,7 +84,7 @@ canonicalized, so the status bar shows the name typed and a symlink
 stays a symlink). `--` ends options so a file may start with `-`; any
 other `-…` argument or a second path prints the error and
 the usage line to stderr and exits with code 2. Without a
-path the project's saved workspace is restored ([sessions](#sessions)),
+path the saved workspace is restored ([sessions](#sessions)),
 or, without one, the scratch stays empty and the
 [dashboard](editing-model.md#dashboard) shows over it (changes
 [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md),
@@ -97,12 +96,13 @@ for it.
 
 **Joining a running Querion** (change
 [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md), `crates/querion/src/instance.rs`).
-Right after logging starts and before the config or the window, Querion
-finds the project root (`walk::project_root` of the working dir) and
-claims it in `$XDG_RUNTIME_DIR/querion/` (dir `0700`, the askpass
-sockets' dir): holding `<key>.lock` (`flock`, waited for at most 1 s,
-so two starts at once end as one owner and one window) it connects to
-`<key>.sock`, `<key>` the [session](#sessions) key of the root. A live
+One Querion runs per user since change
+[005](../plans/changes/005-no-projects.md). Right after logging starts
+and before the config or the window, Querion claims
+`$XDG_RUNTIME_DIR/querion/` (dir `0700`, the askpass sockets' dir):
+holding `querion.lock` (`flock`, waited for at most 1 s, so two starts
+at once end as one owner and one window) it connects to
+`querion.sock`, whatever directory it started in. A live
 owner gets one JSON line `{"version": 1, "files": [<absolute paths>],
 "token": <activation token or null>}` and answers `{"ok": true}` (or
 `{"ok": false, "error": …}`); this start then exits 0 and the owner
@@ -458,19 +458,16 @@ with nothing but its lock.
 
 Change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md), `crates/querion/src/session.rs`
 (files, writes) and `querion_editor::session` (the saved types, snapshot,
-restore and history merge, pure); the recent projects since change
-[052](../plans/glyph/052-recent-projects.md) (`querion_editor::projects`,
-`crates/querion/src/project.rs`).
+restore and history merge, pure).
 
 **Files.** All JSON (`serde_json`, pretty), mode `0600` in dirs
 `0700`, starting with `"version": 1`:
 
-- **Workspace**, one per project: `<state dir>/sessions/<key>.json`,
-  `<key>` the FNV-1a 64-bit hash (basis `0xcbf29ce484222325`, prime
-  `0x100000001b3`; `std`'s `DefaultHasher` is not stable across
-  releases) of the project root's bytes, the root `walk::project_root`
-  gives the file picker, in 16 hex digits. The file names the root
-  again; another root reads as no workspace. Since change
+- **Workspace**, one for every run: `<state dir>/workspace.json`
+  (change [005](../plans/changes/005-no-projects.md); before it, one
+  file per project root under `sessions/`, which is left on disk and
+  never read, as is `projects.json`). Since change
+  [115]Since change
   [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) it holds `windows`, a
   list in opening order of `{"layout", "focused", "docks",
   "focus-panel"}`, `active` (the index of the window commands acted
@@ -482,7 +479,7 @@ restore and history merge, pure); the recent projects since change
   `[anchor, head]` char offsets and the primary's index), top line and
   jump list (entries and position), and the marks; every spot as path,
   selection, line and grapheme column.
-- **History**, one for every project: `<state dir>/history.json`. The
+- **History**, one for every run: `<state dir>/history.json`. The
   `:` and search histories (100 lines each), the registers `a`–`z`
   and `"` (one string per range; none over 64 KiB in all; `_`, `+`,
   `*` and `/` never), and up to 50 palette labels of commands run from
@@ -500,32 +497,13 @@ restore and history merge, pure); the recent projects since change
   missing (change [186](../plans/glyph/186-sql-console.md),
   [database.md](database.md#consoles)). An ordinary document otherwise:
   saved, restored with the session and recovered as any.
-- **Recent projects**, one for every project: `<state dir>/projects.json`,
-  `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
-  first, each project once, at most 50, `last-used` in Unix seconds.
-  An entry is keyed by `ProjectAt { root }`. Glyph's projects on ssh
-  hosts (change [177](../plans/glyph/177-recent-remote-projects.md),
-  an entry with `"target": "ssh://…"`) are left out when the file is
-  read and gone after its next write (change
-  [002](../plans/changes/002-database-client-trim.md)). A
-  project is recorded when a document with a path opens (start-up
-  file, `:open`, pickers, restored session; not a document that was
-  already open, not recovery): the binary finds, on the read worker,
-  the file's nearest ancestor holding `.git` (a dir or a worktree's
-  file), else takes the session's project root when the file lies
-  under it and the root is neither `/` nor `$HOME`
-  (`project::recorded_root`); a file outside both records nothing.
-  `Editor::touch_project(at, now)` puts the project first; when another
-  one's time is not older than `now`, one second past that, so the order
-  survives a merge however the clock moved.
 - Paths are stored exactly as recovery headers write them (bytes
   outside printable ASCII and `%` as `%XX`, `querion_editor::path_text`,
   shared with recovery), so non-UTF-8 paths survive and the JSON stays
   ASCII.
 - A file of another version, invalid JSON or a wrong shape is not
   used: logged at `warn`, shown once at start as `cannot read the saved
-  session: <error>` (or `… history …`, `cannot read the recent
-  projects: <error>`), left on disk, replaced by the next write.
+  session: <error>` (or `… history …`), left on disk, replaced by the next write.
 
 **What is kept.** Views on documents without a path (scratches) are
 left out as if closed (`Layout::remove`, so their splits
@@ -546,21 +524,11 @@ event loop is gone, ordered after any idle job by a shared sequence
 number ([concurrency.md](concurrency.md)). A fatal error or a crash
 leaves the last idle write. A failure is logged at `warn` and shown
 once per run as `cannot save the session: <error>`; the next try waits
-for input. The projects file is written also when Querion started with a
-file, and only when the merge changes what is on disk (no file is made
-for an empty list).
+for input.
 
-**Switching project** (change
-[157](../plans/glyph/157-switch-project-in-place.md)). A switch
-writes the left project's session at once on the main thread
-(`Saver::switch`: a job of the next sequence number, so an idle job of
-the left project still running writes nothing after it), then the
-`Saver` holds the new root's files (`Files::with_root`, the same
-history and projects files). The new root's workspace is read alone
-(`session::load_workspace`), only with `restore-session` on; the
-history and projects already in memory are merged at the next write.
-
-**Two Querions.** The workspace is last writer wins. The history file is
+**Two Querions.** Only one runs per user ([above](#command-line)); one
+alone (no runtime dir, a socket error) shares the files with the
+other. The workspace is last writer wins. The history file is
 read again at every write and merged: per list the file's lines not in
 this run's, then this run's, one of each line (the newest), the oldest
 cut past the cap; registers this run set take its value (or go when
@@ -572,23 +540,16 @@ newer `last` kept, then aged as the editor does (past a sum of 10 000
 each count times 0.9, those under 1 dropped) and cut to the 2 000 best
 scored at the newest time. So a count is added once, the writes share
 with the sequence number the visits already written, and each write
-adds only the counts since (`frecency::unwritten`). The projects file is merged too: union by target and root, the newer
-`last-used` kept, newest first (ties by target, then root), cut to 50;
-the same whichever side is which. A project this run dropped (chosen
-and found gone, or forgotten with `A-d`) stays off unless the file's
-entry for it is newer than the time it had when dropped
-(`RunProjects::forget`).
+adds only the counts since (`frecency::unwritten`).
 
 **Restoring.** `main` reads the files after the config, before the
 window. The history always seeds the editor (`seed_history`), so `up`
-in a prompt and `"ap` work from the first key. The recent projects
-seed it too (`seed_projects`), each root checked with `is_dir`
-then (`gone_projects`); the gone ones stay in
-the list and the file but out of the picker until a document of theirs
-opens again. The workspace is read
+in a prompt and `"ap` work from the first key. The workspace is read
 only when Querion starts without a file and `restore-session` is on
 ([config.md](config.md)); with a file it is neither restored nor
-written, so `querion notes.txt` never replaces the project's layout.
+written, so `querion notes.txt` never replaces the saved layout. The
+workspace comes back whatever the working directory; its paths are
+absolute.
 `Editor::restore_session` opens every saved window and rebuilds each layout with every view on one
 empty scratch, the saved view focused, jump entries and marks as
 closed spots, then queues one `Request::Open { place: Place::Restored }`

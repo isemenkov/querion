@@ -1,10 +1,9 @@
-//! The session files in the state dir: one workspace per project under
-//! `sessions/`, one `history.json` and one `projects.json` for every
-//! run. Read once at start, written when idle after input and at quit.
+//! The session files in the state dir: one `workspace.json` and one
+//! `history.json`. Read once at start, written when idle after input and
+//! at quit.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -13,65 +12,30 @@ use std::time::Instant;
 
 use log::{debug, warn};
 use querion_editor::frecency::unwritten;
-use querion_editor::{
-    Editor, History, RecentProjects, RunHistory, RunProjects, Versioned, Visit, Workspace,
-};
+use querion_editor::{Editor, History, RunHistory, Versioned, Visit, Workspace};
 use serde::de::DeserializeOwned;
 
 use crate::paths::{Paths, create_private_dir};
 use crate::recovery;
 
-/// The FNV-1a 64-bit hash of the root's bytes in 16 hex digits.
-pub(crate) fn key(root: &Path) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in root.as_os_str().as_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}")
-}
-
-/// The files this run reads and writes: always the history and the
-/// recent projects; the workspace of `root` too when it is restored and
-/// kept.
+/// The files this run reads and writes: always the history; the
+/// workspace too when it is restored and kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Files {
     pub(crate) history: PathBuf,
-    pub(crate) projects: PathBuf,
-    /// The workspace file and the project root it must name.
-    pub(crate) workspace: Option<(PathBuf, PathBuf)>,
+    pub(crate) workspace: Option<PathBuf>,
     /// The workspace file this run would keep with `restore-session` on.
-    keepable: Option<(PathBuf, PathBuf)>,
-    /// Where the workspaces are.
-    sessions: PathBuf,
+    keepable: Option<PathBuf>,
 }
 
 impl Files {
-    /// The workspace is kept with `restore` on, no file given and a known
-    /// project root.
-    pub(crate) fn new(paths: &Paths, root: Option<&Path>, restore: bool, file_given: bool) -> Self {
-        let sessions = paths.sessions_dir();
-        let keepable = root
-            .filter(|_| !file_given)
-            .map(|root| workspace_of(&sessions, root));
+    /// The workspace is kept with `restore` on and no file given.
+    pub(crate) fn new(paths: &Paths, restore: bool, file_given: bool) -> Self {
+        let keepable = (!file_given).then(|| paths.workspace_file());
         Self {
             history: paths.history_file(),
-            projects: paths.projects_file(),
             workspace: keepable.clone().filter(|_| restore),
             keepable,
-            sessions,
-        }
-    }
-
-    /// The same files for a run in `root` started without a file.
-    pub(crate) fn with_root(&self, root: &Path, restore: bool) -> Self {
-        let keepable = Some(workspace_of(&self.sessions, root));
-        Self {
-            history: self.history.clone(),
-            projects: self.projects.clone(),
-            workspace: keepable.clone().filter(|_| restore),
-            keepable,
-            sessions: self.sessions.clone(),
         }
     }
 
@@ -81,23 +45,15 @@ impl Files {
     }
 }
 
-/// The workspace file of `root` in `sessions`, and the root it names.
-fn workspace_of(sessions: &Path, root: &Path) -> (PathBuf, PathBuf) {
-    let file = sessions.join(format!("{}.json", key(root)));
-    (file, root.to_path_buf())
-}
-
 /// What the files held, and what could not be read, as messages.
 #[derive(Debug, Default)]
 pub(crate) struct Loaded {
     pub(crate) history: Option<History>,
-    pub(crate) projects: Option<RecentProjects>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) problems: Vec<String>,
 }
 
-/// Reads the files; a missing one is no problem, a workspace of another
-/// root is none.
+/// Reads the files; a missing one is no problem.
 pub(crate) fn load(files: &Files) -> Loaded {
     let mut loaded = Loaded::default();
     match read::<History>(&files.history) {
@@ -109,15 +65,6 @@ pub(crate) fn load(files: &Files) -> Loaded {
                 .push(format!("cannot read the saved history: {err}"));
         }
     }
-    match read::<RecentProjects>(&files.projects) {
-        Ok(projects) => loaded.projects = projects,
-        Err(err) => {
-            warn!("cannot read {}: {err}", files.projects.display());
-            loaded
-                .problems
-                .push(format!("cannot read the recent projects: {err}"));
-        }
-    }
     match load_workspace(files) {
         Ok(workspace) => loaded.workspace = workspace,
         Err(problem) => loaded.problems.push(problem),
@@ -125,29 +72,19 @@ pub(crate) fn load(files: &Files) -> Loaded {
     loaded
 }
 
-/// Reads the workspace file alone; none without one, or when it names
-/// another root.
+/// Reads the workspace file alone; none without one.
 ///
 /// # Errors
 ///
 /// What could not be read, as a message.
 pub(crate) fn load_workspace(files: &Files) -> Result<Option<Workspace>, String> {
-    let Some((file, root)) = &files.workspace else {
+    let Some(file) = &files.workspace else {
         return Ok(None);
     };
     match read::<Workspace>(file) {
-        Ok(Some(workspace)) if workspace.root == *root => {
+        Ok(Some(workspace)) => {
             debug!("restoring the session in {}", file.display());
             Ok(Some(workspace))
-        }
-        Ok(Some(workspace)) => {
-            debug!(
-                "{} is the session of {}, not {}",
-                file.display(),
-                workspace.root.display(),
-                root.display()
-            );
-            Ok(None)
         }
         Ok(None) => Ok(None),
         Err(err) => {
@@ -217,7 +154,6 @@ enum Plan {
 struct Snapshot {
     workspace: Plan,
     history: RunHistory,
-    projects: RunProjects,
 }
 
 /// What this run's writes have put on disk so far.
@@ -238,14 +174,11 @@ pub(crate) struct SessionWrite {
     seq: u64,
     history_file: PathBuf,
     history: RunHistory,
-    projects_file: PathBuf,
-    projects: RunProjects,
     workspace: Option<(PathBuf, Plan)>,
 }
 
 impl SessionWrite {
-    /// The history and the projects are merged with the files' as they
-    /// are now; the projects file is written only when that changes it.
+    /// The history is merged with the file's as it is now.
     pub(crate) fn run(&self) -> io::Result<()> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if written.seq >= self.seq {
@@ -263,19 +196,6 @@ impl SessionWrite {
         let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
         write_atomic(&self.history_file, &bytes)?;
         written.visits.clone_from(&self.history.history.frecency);
-        let on_disk = read::<RecentProjects>(&self.projects_file);
-        let merged = self
-            .projects
-            .merge(on_disk.as_ref().ok().and_then(Option::as_ref));
-        let unchanged = match &on_disk {
-            Ok(Some(file)) => *file == merged,
-            Ok(None) => merged.projects.is_empty(),
-            Err(_) => false,
-        };
-        if !unchanged {
-            let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
-            write_atomic(&self.projects_file, &bytes)?;
-        }
         written.seq = self.seq;
         Ok(())
     }
@@ -350,28 +270,6 @@ impl Saver {
         self.job(snapshot)
     }
 
-    /// The files of the project being switched to, or none without files.
-    pub(crate) fn files_for(&self, root: &Path, restore: bool) -> Option<Files> {
-        self.files
-            .as_ref()
-            .map(|files| files.with_root(root, restore))
-    }
-
-    /// The write of the project left, to run before any other, and
-    /// `files` from then on. A job of the left project still running
-    /// when it is done writes nothing.
-    pub(crate) fn switch(&mut self, editor: &Editor, files: Option<Files>) -> Option<SessionWrite> {
-        let left = self.snapshot(editor).and_then(|snapshot| {
-            let running = self.running.take();
-            let job = self.job(snapshot);
-            self.running = running;
-            job
-        });
-        self.files = files;
-        self.done = None;
-        left
-    }
-
     fn snapshot(&self, editor: &Editor) -> Option<Snapshot> {
         let files = self.files.as_ref()?;
         let workspace = match files.workspace.as_ref().map(|_| editor.session()) {
@@ -388,7 +286,6 @@ impl Saver {
         Some(Snapshot {
             workspace,
             history: editor.history_state(),
-            projects: editor.projects_state(),
         })
     }
 
@@ -398,14 +295,12 @@ impl Saver {
         let workspace = files
             .workspace
             .as_ref()
-            .map(|(file, _)| (file.clone(), snapshot.workspace.clone()));
+            .map(|file| (file.clone(), snapshot.workspace.clone()));
         let job = SessionWrite {
             written: Arc::clone(&self.written),
             seq: self.seq,
             history_file: files.history.clone(),
             history: snapshot.history.clone(),
-            projects_file: files.projects.clone(),
-            projects: snapshot.projects.clone(),
             workspace,
         };
         self.running = Some(snapshot);

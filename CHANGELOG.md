@@ -4,6 +4,37 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-05 (untagged)
+
+### Removed
+
+- **Breaking:** Projects. Recent projects (`project_picker`, `space o`,
+  the dashboard's `o` row and its `1`–`9` project rows, `C-o`),
+  switching a Querion to another project, the project line on the
+  dashboard and the project name in the status bar and window title.
+- **Breaking:** Binding connections to projects: `database_bind`
+  (`space q b`, `B` in the Database panel), `database_tree_all` (`A`),
+  `A-o` and `A-b` in the connections pickers, the form's `projects`
+  row and the remove question `from this project or everywhere? p/e`.
+
+### Changed
+
+- **Breaking:** Every connection of `databases.toml` is listed
+  everywhere, in file order. A `projects` key is read and ignored with
+  one start-up warning, and dropped from a connection Querion rewrites.
+- **Breaking:** One Querion runs per user: a start from any directory
+  opens a linked window in the running one. The saved layout is one
+  `workspace.json` in the state dir, restored wherever Querion starts;
+  the old per-project sessions and `projects.json` are no longer read.
+- **Breaking:** The file picker, explorer, breadcrumbs and relative
+  paths start at the working directory, not its git root.
+- **Breaking:** `A-v` in the connection form asks for the `.env` file,
+  with the working directory's `.env` filled in; a relative SQLite path
+  in it is taken in that file's directory.
+- New connections are named `db`. A `.env` host becomes `compose` only
+  when exactly one running compose container has that service. The
+  Docker picker lists containers in Docker's order.
+
 ## [0.2.0] - 2026-12-05 (untagged)
 
 ### Removed

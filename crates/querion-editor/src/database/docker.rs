@@ -3,7 +3,6 @@
 //! `database_docker_save`: such a connection, into the form to keep.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use querion_config::docker::{Container, Docker, Running};
 use querion_config::{CommitMode, Connection, Engine, Place, Server};
@@ -32,8 +31,8 @@ enum Job {
     List {
         window: WindowId,
     },
-    /// Whether `host`, of the form's `.env` import, is a service of the
-    /// project's compose containers.
+    /// Whether `host`, of the form's `.env` import, is a compose
+    /// service.
     Env {
         window: WindowId,
         host: String,
@@ -120,7 +119,7 @@ impl Editor {
     }
 
     /// After a `.env` import of `host` into the form: asks docker whether
-    /// it is a service of the project's compose containers.
+    /// it is a compose service.
     pub(crate) fn check_env_host(&mut self, host: &str) {
         if host.is_empty() || host.starts_with('/') || host.parse::<std::net::IpAddr>().is_ok() {
             return;
@@ -133,16 +132,13 @@ impl Editor {
             .push(Request::DatabaseDockerList { job, ssh: None });
     }
 
-    /// Takes `compose` in place of the form's host when `host` is a
-    /// service of the project's compose containers.
+    /// Takes `compose` in place of the form's host when `host` is the
+    /// service of exactly one running compose container.
     fn offer_compose(&mut self, host: &str, running: &[Running]) {
-        let root = self.current_project_at().root;
-        let service = running.iter().find(|running| {
-            running.service == host
-                && !running.working_dir.is_empty()
-                && Path::new(&running.working_dir).starts_with(&root)
-        });
-        let Some(service) = service else {
+        let mut services = running
+            .iter()
+            .filter(|running| running.service == host && !running.project.is_empty());
+        let (Some(service), None) = (services.next(), services.next()) else {
             return;
         };
         let Some(form) = &mut self.window.form else {
@@ -155,18 +151,11 @@ impl Editor {
         form.set_compose(&compose);
         self.refresh_form();
         self.set_message(format!(
-            "{host} is a service of the project's containers: compose = {compose}; empty it to keep the host"
+            "{host} is a compose service: compose = {compose}; empty it to keep the host"
         ));
     }
 
-    fn open_containers(&mut self, mut running: Vec<Running>, context: Option<String>) {
-        let root = self.current_project_at().root;
-        let ours = |running: &Running| {
-            self.project_name().is_some()
-                && !running.working_dir.is_empty()
-                && Path::new(&running.working_dir).starts_with(&root)
-        };
-        running.sort_by_key(|running| !ours(running));
+    fn open_containers(&mut self, running: Vec<Running>, context: Option<String>) {
         let rows: picker::Items = running
             .into_iter()
             .filter_map(|running| {
@@ -294,7 +283,6 @@ impl Editor {
             }),
             read_only: false,
             commit: CommitMode::Manual,
-            projects: None,
         };
         let session = self.database.add_session(NewSession {
             name: connection.name.clone(),
@@ -319,8 +307,8 @@ impl Editor {
     }
 
     /// `database_docker_save`: the connection of the focused console's
-    /// session, else the newest made from the picker, in the form, bound
-    /// to this project, to save.
+    /// session, else the newest made from the picker, in the form, to
+    /// save.
     pub(crate) fn save_docker(&mut self) {
         let document = self.focused_view().document;
         let focused = self
@@ -345,11 +333,7 @@ impl Editor {
         };
         let mut connection = connection;
         connection.name = form::free_name(&connection.name, &self.database.connections);
-        let at = self.current_project_at();
-        let project = self.project_name().map(|_| self.project_label(&at));
-        let mut form = form::Form::adding(&connection);
-        form.set_projects(project.map(|project| vec![project]));
-        self.window.form = Some(form);
+        self.window.form = Some(form::Form::adding(&connection));
         self.show_form();
     }
 }

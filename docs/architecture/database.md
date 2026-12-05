@@ -196,29 +196,22 @@ keeps the connections in use. Sessions open keep the connection they
 were opened with. Querion turns a connection into the helper's `Target`
 (`crates/querion/src/database.rs`), `~/` paths under `$HOME`.
 
-### Projects
+### Every connection everywhere
 
-Change [196](../plans/glyph/196-project-connections.md). `projects`
-binds a connection to projects ([config.md](config.md#databasestoml));
-without the key it is shared by every project, `[]` belongs to none.
-An entry covers the project at or below it, compared by whole path
-components, as written and as canonicalized at load (`Databases::resolve`,
-`querion-config/src/databases/bind.rs`); an `ssh://` entry is
-refused, as projects are local. A
-directory that is gone matches nothing and stays. The current project
-is `Editor::current_project_at()`; with none (Querion on the home
-directory) only shared connections are the project's.
-
-Binding orders and filters, it permits nothing: the connections pickers
-(`database_connect`, `database_console`, `database_attach`,
-`database_edit`, `database_remove`) list the project's connections,
-then the shared ones, each in file order; `A-o` shows all, every row
-with its projects. Nothing connects when a project opens.
+Change [005](../plans/changes/005-no-projects.md) supersedes the
+project binding of Glyph's change
+[196](../plans/glyph/196-project-connections.md). Every connection of
+`databases.toml` is listed everywhere, in file order: the connections
+pickers (`database_connect`, `database_console`, `database_attach`,
+`database_edit`, `database_remove`) and the schema tree. A `projects`
+key left in the file is read and ignored, with one start-up warning
+naming its first line; a connection Querion rewrites loses it. Nothing
+connects at start.
 
 ### Changing `databases.toml`
 
 `Databases::edit` (`querion-config/src/databases/edit.rs`, pure) adds,
-changes, renames, removes, binds and unbinds over the file's text with
+changes, renames and removes over the file's text with
 `toml_edit`: comments, order and formatting of the rest stay, keys at
 their default are not written, a new connection is a table at the end,
 a removed one takes the comment lines right above it along, a rename
@@ -251,14 +244,12 @@ field.
   the port; with one of them `host` shows `the container`, the port
   `5432 in the container`, and `docker-context` (`docker's own`) and
   `docker-password` (`read from the container's variables` / `not
-  read`) follow. A `.env` import whose host is a service of the
-  project's compose containers (label
-  `com.docker.compose.project.working_dir` inside the project root)
-  takes `compose` in its place, said in the message; emptying it keeps
-  the host. Switching the engine keeps the
+  read`) follow. A `.env` import whose host is the compose service
+  of exactly one running container takes `compose` in its place
+  (`<host> is a compose service: compose = <project>/<service>; empty
+  it to keep the host`); two or more such containers leave the host. Switching the engine keeps the
   values the new one has.
-- A new connection is bound to the project (shared without one) and
-  named after its directory, `<directory>-2`, … when taken.
+- A new connection is named `db`, `db-2`, … when taken.
 - `A-s` saves (refused while a value is bad); `esc` on a changed form
   asks `discard changes? y/n`.
 - **Password row**: `ask` or `keep in the keyring` (`keyring`), with
@@ -289,8 +280,11 @@ field.
   libpq's `host`, `port`, `user`, `password` and `dbname` parameters,
   a socket path as PostgreSQL's host or MySQL's `socket`. Other
   parameters are named as not taken. Errors never quote the URL.
-- **`.env`** (`A-v`, `querion-config/src/databases/dotenv.rs`): the
-  project's root `.env`, read on that key alone, a regular file of at most
+- **`.env`** (`A-v`, `querion-config/src/databases/dotenv.rs`): a
+  prompt `.env file: ` with `.env` typed; `ret` reads it from the
+  working directory, a relative path from there, `~/` from home, with
+  `tab` completing as `database_open` does; `esc` goes back to the
+  form. A regular file of at most
   256 KiB (`crates/querion/src/database/env.rs`). `DATABASE_URL`, else
   Laravel's `DB_URL`, else `DB_CONNECTION` with `DB_HOST`, `DB_PORT`,
   `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`; read as
@@ -298,8 +292,8 @@ field.
   `${NAME}` of names before it in the same file); the process
   environment and commands never are, `$(…)` stays text. It only fills
   the form: nothing connects until `A-t` or a later connect, with the
-  host in view. A SQLite file not absolute is taken in the project's
-  root, Laravel's `database/database.sqlite` when `DB_DATABASE` is
+  host in view. A SQLite file not absolute is taken in the `.env`
+  file's directory, Laravel's `database/database.sqlite` when `DB_DATABASE` is
   empty. A filled server takes the URL's or file's whole place and
   account, a socket dropping the TLS settings; `ssh` is kept.
 - **ssh** row: `tab` completes the host from the ssh config
@@ -312,15 +306,10 @@ field.
   sessions keep their server until closed; the status line marks them
   `<name> (changed)`.
 
-`database_remove` asks `remove <name> from this project or everywhere?
-p/e` when other projects have the connection too, else `remove <name>?
-y/n`. Everywhere closes its sessions and, for a connection with
+`database_remove` asks `remove <name>? y/n`. Removing closes its
+sessions and, for a connection with
 `keyring = true`, deletes its item unless another connection has the
-same identity. Its console file is kept. `database_bind` lists every
-connection: `ret` binds the project, or takes out every entry that
-covers it (a parent directory's too, named in the message); a shared
-connection asks `<name> is in every project; only in this one? y/n`;
-without a project, `no project here`.
+same identity. Its console file is kept.
 
 ## PostgreSQL
 
@@ -653,12 +642,11 @@ kills the group.
 |---|---|
 | `database_open` | Prompt for a file, opened read-write in manual mode; `tab` / `S-tab` complete it a directory at a time, listed off the UI thread; `up` / `down` go through the files opened before |
 | `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
-| `database_bind` | Pick a connection to bind to this project or unbind from it ([above](#the-connection-form)) |
-| `database_add` | The form of a new connection, bound to this project |
-| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; the project's compose containers first. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none |
-| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels, bound to this project |
+| `database_add` | The form of a new connection |
+| `database_docker` | Pick a running container that holds a database (by image, else by a container port 5432 or 3306): engine, project and service, image, health, the context when the daemon is not here; in docker's order. `ret` connects through a connection of `databases.toml` on the container, else with the user and database of the image's variables, asking for the user when there is none |
+| `database_docker_save` | The connection made by `database_docker` (the focused console's, else the newest) in the form, `compose` when the container has the labels |
 | `database_edit` | Pick a connection to change in the form |
-| `database_remove` | Pick a connection to remove from this project or from `databases.toml` |
+| `database_remove` | Pick a connection to remove from `databases.toml` |
 | `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
 | `database_statement` | Prompt for a statement in the focused console's session, else the database opened last, after the [questions](#consoles); its history is in memory only, as statements may hold values |
 | `database_more` | The focused result's next page, with a count that many, else the newest result's |
@@ -669,9 +657,9 @@ kills the group.
 | `database_tree` | Show the Database panel ([below](#schema-tree)) |
 | `database_export` | Write the focused grid's statement, or the table selected in the Database panel, to a file ([below](#export)) |
 
-With the Database panel focused, `database_add`, `database_edit`,
-`database_remove` and `database_bind` act on the selected row's
-connection without a picker.
+With the Database panel focused, `database_add`, `database_edit` and
+`database_remove` act on the selected row's connection without a
+picker.
 
 A session is connecting, open or disconnected; a closed one is gone.
 The status line of a result or a bound document shows its session:
@@ -691,7 +679,6 @@ A result is a generated document `result: <name>` shown as a grid
 (change [184](../plans/glyph/184-result-grid.md), below). It is shown
 where it was asked for, unless another document is shown there since or
 text is being typed: then it is a tab. Closing it closes its run.
-Leaving the project closes every connection.
 
 ## Result grid
 
@@ -817,7 +804,7 @@ Change [191](../plans/glyph/191-database-export.md).
 in the focused Database panel, else of the focused grid's statement, to
 a file: a picker of the format, then a path prompt (`export to: `) with `<table or connection>.<ext>`
 typed, the name of the table every column comes from, else of the
-session. A relative path starts at the project root; `~` is read. The path is looked up off the UI thread; an
+session. A relative path starts at the working directory; `~` is read. The path is looked up off the UI thread; an
 existing file asks `replace <file>? y/n`.
 
 The statement runs again, whole, in a read-only session of its own
@@ -869,8 +856,7 @@ file, left out on MySQL, whose dump goes into the database chosen.
 
 Change [187](../plans/glyph/187-schema-tree.md). The Database panel
 (`PanelKind::Database`, `[panels] database`, left by default) shows
-this project's connections, every one after `database_tree_all`, as a
-tree: connection (its engine dimmed, `RO` when read-only) → schema
+every connection, in file order, as a tree: connection (its engine dimmed, `RO` when read-only) → schema
 (none on SQLite) → `tables`, `views`, `routines` (none on SQLite) →
 table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
 `columns` alone). A folder shows its count once read.
@@ -916,7 +902,6 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
 | `database_tree_ddl` | `d` | The statement that makes the selected table, view, routine, index or trigger, in a read-only SQL document `definition: <connection>: <name>` |
 | `database_tree_refresh` | `r` | Read the selected node's part again |
 | `database_tree_system` | `s` | Show or hide the system schemas and tables |
-| `database_tree_all` | `A` | Every connection, or this project's |
 
 ## Schema completion
 

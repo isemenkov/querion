@@ -223,30 +223,12 @@ helper's process.
   one shared `Mutex` with the newest written sequence number: the quit
   write waits for a running idle job, and an idle job that runs after
   it writes nothing.
-- **Switching project** (change
-  [157](../plans/glyph/157-switch-project-in-place.md),
-  [editing-model.md](editing-model.md#switching-project)): the new
-  root's socket is claimed on a blocking job (the lock waits up to 1 s,
-  a hand-off 500 ms each way); its answer comes back as an outcome
-  carrying the root, and one for a root no longer wanted is dropped,
-  its listener with it. The switch itself runs on the UI thread: the
-  left session written with the next sequence number under the shared
-  `Mutex` (so a running idle job of the left root writes nothing after
-  it), `leave_project`, the old listener
-  dropped only after the new one is bound, then
-  `env::set_current_dir`, process-wide but only touched on this
-  thread. A file read asked before a switch carries the switch count
-  (`epoch`) and is dropped when it lands after one; every other result
-  is keyed by ids the switch never reuses.
-- **Started Querions** (change
-  [052](../plans/glyph/052-recent-projects.md)): opening a recent
-  project spawns a Querion on the UI thread and hands the `Child` to a
-  detached `querion-child` thread that only `wait()`s, so the child never
-  stays a zombie (no `SIGCHLD` handling exists). If this Querion quits
-  first the thread dies with it and init reaps the child. The
+- **Started Querions**: none since change
+  [005](../plans/changes/005-no-projects.md), which removed opening a
+  recent project in a new Querion and switching in place. The
   activation token is taken out of the environment at the top of
-  `main`, before any thread starts, since changing the environment
-  races `getenv` in other threads.
+  `main` (`instance::take_activation_token`), before any thread starts,
+  since changing the environment races `getenv` in other threads.
 - **Linked windows** (change
   [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md),
   [files.md](files.md#command-line)): the owner's socket is answered

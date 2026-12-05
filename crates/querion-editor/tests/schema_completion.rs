@@ -26,7 +26,7 @@ fn key(editor: &mut Editor, text: &str) {
 
 fn editor() -> Editor {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+    editor.set_working_dir(PathBuf::from("/w"));
     let databases = querion_config::Databases::parse(CONNECTIONS, std::path::Path::new("/c"))
         .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_databases(databases);

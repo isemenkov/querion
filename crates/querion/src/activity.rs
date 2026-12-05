@@ -252,8 +252,6 @@ pub(crate) enum Shown {
     Label(String),
     /// In the loader, `formatting` the document.
     Formatting(DocumentId),
-    /// In the loader, by the project it is for.
-    Project,
     /// In the loader while the editor waits for it, over several jobs.
     Followed,
     /// Where its rows or its text will be.
@@ -302,7 +300,6 @@ pub(crate) fn shown(request: &Request) -> Shown {
         Request::DatabaseDockerAccount { .. } => label("reading the container"),
         Request::DatabaseEnv { .. } => label("reading .env"),
         Request::DatabaseExportPath { .. } => label("checking the export path"),
-        Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
         Request::Paste { .. } | Request::ResolveFileOps { .. } | Request::FileOp { .. } => {
             Shown::Followed
@@ -350,7 +347,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use querion_editor::{FileOp, PickerId, Place, ProjectAt, ProjectOpen};
+    use querion_editor::{FileOp, PickerId, Place};
 
     use super::*;
     use crate::workers::{Spawner, Workers};
@@ -592,12 +589,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn projects_listings_and_followed_work_show_elsewhere() {
-        let project = Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/w")),
-            how: ProjectOpen::Switch,
-        };
-        assert_eq!(shown(&project), Shown::Project);
+    fn listings_and_followed_work_show_elsewhere() {
         for request in [
             Request::ResolveFileOps {
                 op: 1,

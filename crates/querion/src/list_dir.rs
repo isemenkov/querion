@@ -221,7 +221,7 @@ mod tests {
     /// The listing of `dir` an explorer opened on it asks for.
     fn job(dir: &Path, generation: u64) -> ListDir {
         let mut editor = Editor::with_builtin_commands();
-        editor.set_directories(dir.to_path_buf(), dir.to_path_buf());
+        editor.set_working_dir(dir.to_path_buf());
         editor
             .run("file_explorer", Invocation::new(Instant::now()))
             .unwrap_or_else(|err| panic!("{err}"));

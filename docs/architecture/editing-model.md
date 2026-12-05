@@ -417,10 +417,6 @@ commands. It builds on `querion-core` for text and transactions,
   since change 022; `SetSelection { target, text }` and `Paste {
   target, seq }` since change 023 ([registers](#registers)); the
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
-  `OpenProject { root }` since change
-  [052](../plans/glyph/052-recent-projects.md) ([pickers](#pickers)),
-  with `how` (`ProjectOpen::Switch` / `NewWindow`) since change
-  [157](../plans/glyph/157-switch-project-in-place.md);
   `NewWindow { window }` and `CloseWindow { window }` since change 115
   ([windows](#windows)).
 
@@ -515,17 +511,17 @@ together.
 ## Windows
 
 Change [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md), module
-`querion_editor::window`. One Querion owns every OS window open on its
-project; all of them share one `Editor`. What is about the project and
-its files is shared: documents (text, undo, saved state), the
+`querion_editor::window`. One Querion per user owns every OS window
+(change [005](../plans/changes/005-no-projects.md)); all of them share
+one `Editor`. What is about the files is shared: documents (text, undo, saved state), the
 registry, keymap, registers, the `:`, search and command histories,
-marks, languages, recent projects, working dir and root, file
+marks, languages, the working directory, file
 operations, diagnostics and problems, locations, the last
 search pattern, settings, and the explorer's cut or copied entries.
 What is about what the user looks at or types is per window
 (`WindowState`): layout and its views, focus, mode, pending keys,
 message, prompt, picker, explorer (with its hidden-files toggle and
-last directory per root), docks, panels and panel focus, popups,
+last directory), docks, panels and panel focus, popups,
 preview state, pending jump, drag, dashboard, search hits, a paste
 waiting and the recovery offer.
 
@@ -774,46 +770,16 @@ of keeping and restoring them.
   `RunHistory::merge(file)` is the merge of [files.md](files.md#sessions).
   `seed_history(history)` takes a saved history as this run's start.
 
-### Switching project
+### Working directory
 
-Change [157](../plans/glyph/157-switch-project-in-place.md). A
-process has one project root (picker, database bindings, session
-key, instance socket), so a switch changes the whole Querion, in the
-focused window.
-
-- **Waiting** (`switch::Switch` in the binary). The pick waits as a
-  quit does: for running saves; any modified document
-  cancels it with `not switched: <name> not saved` (`… and N more`),
-  the names from `Disk::quit_step`. A later pick replaces a waiting
-  one; picking this project or a quit drops it.
-- **Claim.** With the activation token asked as for a new window,
-  `instance::claim` runs for the new root on a worker, with no files.
-  When another Querion owns it (`Claim::Joined`), that one opens a
-  linked window with the token and this one quits as `:quit-all` with
-  nothing unsaved. An answer for a root no longer wanted is dropped;
-  one arriving after a save started claims again later, one
-  after a document was modified cancels.
-- **Leaving.** `Editor::leave_project` closes every document (through
-  `remove_document`, so the database consoles hear of it), every
-  window but the active one (`Request::CloseWindow`) and, in that
-  one, its views, popups, picker, panels and explorer; marks, jump
-  lists, locations, a pending restore, the asks waiting for answers,
-  the file operation state (its `leave()` keeping its
-  sequence) go too. The window keeps its id with a fresh
-  `WindowState` holding one view on a new empty scratch. History,
-  registers, settings, the theme, the recent projects, the explorer's
-  place per root and every id counter stay, so a late answer for what
-  was closed matches nothing.
-- **Entering.** The binary writes the left session first, then
-  `set_current_dir(root)`, `set_directories(root, project_root)`, the
-  root first in the recent projects, the new root's workspace read
-  alone (`session::load_workspace`; history and projects are in
-  memory). With one and `restore-session` on,
-  `restore_session(workspace.active_first())`: `Workspace::active_first`
-  rotates the windows so the saved active one fills the kept window
-  and the others open as at start. Otherwise, or when nothing is left
-  to restore, the dashboard shows. The status bar says `switched to
-  <root>`.
+`Editor::set_working_dir` takes the directory Querion started in; the
+file picker, the explorer, breadcrumbs, path completion in a scratch,
+popup paths, export paths and the `.env` prompt start there. Glyph's
+project root (the nearest `.git` ancestor), recent projects and
+switching in place (changes
+[052](../plans/glyph/052-recent-projects.md),
+[157](../plans/glyph/157-switch-project-in-place.md)) left in change
+[005](../plans/changes/005-no-projects.md).
 
 ## Diagnostics
 
@@ -935,8 +901,8 @@ paths, the database's names and words.
   starts with `/`, `./`, `../` or `~/` and holds no `//`, and a lone
   `/` is none until a char follows it (`a / b`, `x /= y`). Its part up
   to the last `/` names a directory: `~` is the home directory, a
-  relative path is taken from the document's directory (the project
-  root for a scratch). The rest is the query, from which the menu
+  relative path is taken from the document's directory (the working
+  directory for a scratch). The rest is the query, from which the menu
   filters, so `.`, `-` and other file-name chars filter as typed.
   Typing `/` on a path, with `auto-completion` any char typed or
   deleted on one (at once, no delay or length), and `completion`
@@ -1061,7 +1027,7 @@ Change [140](../plans/glyph/140-breadcrumbs.md), module
 `breadcrumbs`. `Editor::breadcrumbs(view) -> Breadcrumbs` is what the
 row over each pane shows ([ui.md](ui.md#breadcrumbs)): `dirs`, the
 directories of the document's path, each with the directory it is,
-from the project root (none for a file in it), else from `~` under the
+from the working directory (none for a file in it), else from `~` under the
 home directory, else from `/`; `file`, the name (`[scratch]` without a
 path, a generated document's name);
 `icon`, `FileIcon::for_name` of the path; `modified`, `read_only`; and
@@ -1242,7 +1208,6 @@ key bindings are in the [keymap](#keymap) section.
 | `save_selection` | Push the present selection on the jump list; no default key | |
 | `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
 | `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
-| `project_picker` | Pick a recent project to open in a new Querion ([pickers](#pickers), change [052](../plans/glyph/052-recent-projects.md)) | |
 | `picker_resume` | Open the last closed picker again with its query, selection and marks; also `:picker-resume` ([pickers](#pickers), change [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) | |
 | `buffer_next`, `buffer_previous` | Show the next / previous [tab](#tabs)'s document in the focused view, wrapping; nothing with one tab (change 046) | tabs |
 | `buffer_close` | Close the focused view's document; no default key ([tabs](#tabs)) | |
@@ -1716,10 +1681,11 @@ dashboard plugins fake one as a read-only buffer and spend most of
 their code hiding it; this avoids that.
 
 - `Editor::dashboard()` is `Option<&Dashboard>`: `rows()` (the menu
-  rows, then the project rows; `menu()`, `projects()`) and
-  `selected()`. A `DashboardRow` is its key on the dashboard, its
-  label, the keys that run it elsewhere and a `DashboardAction`: a
-  palette `Run`, a project root or `NewFile`.
+  rows) and `selected()`. A `DashboardRow` is its key on the
+  dashboard, its label, the keys that run it elsewhere and a
+  `DashboardAction`: a palette `Run` or `NewFile`. The recent projects
+  under the menu left in change
+  [005](../plans/changes/005-no-projects.md).
 - `show_dashboard` (the binary at start, the `dashboard` command, bound
   by no default key, a restore whose every file failed, and a close of
   the last open document, change
@@ -1727,30 +1693,23 @@ their code hiding it; this avoids that.
   insert mode for normal, closes the popups and builds the rows:
   `f` Find file (`file_picker`), `e` File explorer
   (`file_explorer`, change
-  [090](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/090-dashboard-explorer-row.md)), `o` Recent projects
-  (`project_picker`), `p` Command palette (`command_palette`), `n` New
+  [090](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/090-dashboard-explorer-row.md)), `p` Command palette (`command_palette`), `n` New
   file, `q` Quit (`:quit-all`, so it quits over splits too and asks
   first when documents are unsaved). Each command's keys are its
   normal-mode binding in the live keymap with the fewest keys (empty
   when unbound, so a rebinding shows), a `:` command's its shortest
-  name (`:qa`). Up
-  to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
-  as the project picker lists them (newest first, the current project
-  and roots gone at start left out, `~` for `$HOME`).
+  name (`:qa`).
 - Keys: `dispatch_key` asks the dashboard after an open picker, prompt
   and popup, before the keymap, and only with no keys pending (so `f`
   after `space` is still `space f`). `j` / `down` / `tab` / `C-n` and
   `k` / `up` / `S-tab` / `C-p` move the selection, wrapping (`C-n` /
   `C-p` since change 114); `ret` runs the selected
-  row; a row's key runs it; `C-o` opens the selected project row in a
-  new window and does nothing on a menu row (change 157); `esc` closes. Any other key goes to the
+  row; a row's key runs it; `esc` closes. Any other key goes to the
   keymap as if the dashboard were not there: `:` and `space f` work,
-  a digit with no project row is a count.
+  a digit is a count.
 - Running a row: a command runs as from the palette (`run_entry`), so
-  a picker, the palette or the `:` line opens over the dashboard; a
-  project row queues `Request::OpenProject` with `ProjectOpen::Switch`
-  (`ret`, its digit, a click) or `NewWindow` (`C-o`, a `ctrl`+click,
-  `click_dashboard` taking the `how`); New file closes the
+  a picker, the palette or the `:` line opens over the dashboard; New
+  file closes the
   dashboard, showing a new empty scratch unless the focused document
   already is one.
 - Closing: the dashboard remembers the panes under it (focused view,
@@ -1762,19 +1721,6 @@ their code hiding it; this avoids that.
   the hidden cursor without closing it.
 - Mouse: `hover_dashboard(row)` selects the row under the pointer,
   `click_dashboard(row, now)` selects and runs it.
-- Open project (change
-  [176](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/176-dashboard-current-project.md)):
-  `current_project()` is `Some(CurrentProject { label, head })` unless
-  the project root is empty, `/` or `$HOME` (the rule for recording a
-  project); `label` as the project rows show it, `head` the last
-  `HEAD` read for this root. `show_dashboard`, a new root under a shown
-  dashboard (`set_directories`) and `refresh_project_head` while any
-  window shows one queue `Request::ProjectHead { seq, root }`, one at a
-  time (a queued one is replaced). `set_project_head(seq, root, read)`
-  takes only the newest `seq` for the current root; `project_repo()`
-  is its repository while a window shows the dashboard, for the
-  binary's watcher. The state is shared by linked windows, as the
-  root is.
 
 ## Registers
 
@@ -1884,7 +1830,7 @@ not used; the keys are fixed:
 **Paste** (change [179](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/179-prompt-paste.md)). Every
 prompt that takes text (`PromptKind::takes_text`: all but `Quit`,
 `Recover`, `FileQuestion`, the database's questions:
-`KeepPassword`, `ForgetPassword`, `BindOnly`, `KeepFormPassword`,
+`KeepPassword`, `ForgetPassword`, `KeepFormPassword`,
 `DiscardForm`, `RemoveConnection`, `DatabaseQuestion`,
 `DatabaseRollback`, `ExportReplace`) takes `C-v` / `C-V` and `C-r`,
 `Answer` and `Secret` too. `Prompt::insert_pasted` makes the text one
@@ -1996,8 +1942,7 @@ do nothing.
   never reused, so answers for a closed picker are dropped. `kind` is
   `Files { root }`, `Buffers`, `Commands { count, register }`
   (change [038](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/038-command-palette.md)), `Jumps`,
-  `Marks` (change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md)) or
-  `Projects` (change [052](../plans/glyph/052-recent-projects.md)),
+  `Marks` (change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md)),
   `Symbols { document }` (change
   [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), below, with
   `Target::Symbol { symbol, spot }`), `Line { document }` and
@@ -2010,8 +1955,7 @@ do nothing.
   `Item { cells, target, bonus }` (change
   [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
-  keys, doc })`, `Target::Spot(Spot)`, `Target::Mark { name, spot }` or
-  `Target::Project(root)`. `Items` keeps append-only chunks
+  keys, doc })`, `Target::Spot(Spot)` or `Target::Mark { name, spot }`. `Items` keeps append-only chunks
   (`Arc<[Item]>`), so a copy for a worker is a few `Arc`s and indices
   stay valid while files stream in.
 - **Cells** (change 081, `picker/item.rs`). A row is `cells: Box<[Cell
@@ -2038,7 +1982,7 @@ do nothing.
   shrinks when they do not fit, the `fill` column takes the rest and
   is not shown without room. Since change 160 the rows naming a file
   start with an icon column (not matched): files, buffers and jumps
-  first, marks after the letter. Rows per kind: files and projects one
+  first, marks after the letter. Rows per kind: files one
   path (cut left); buffers the name (cut left), `[+]` when modified,
   `E<n>` and `W<n>` counts of its error and warning diagnostics (at
   opening, empty when none); commands name (at most 32), keys (`Dim`, at
@@ -2047,7 +1991,7 @@ do nothing.
   not matched) before them; go to line one cell; prefixes the char (`Mark`), the
   picker's name (at most 20) and what it opens (`Dim`).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
-  worker): `nucleo_matcher` with path bonuses for files and projects,
+  worker): `nucleo_matcher` with path bonuses for files,
   the default
   config for the other kinds; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
@@ -2086,10 +2030,10 @@ do nothing.
   list does not blank while typing. The selection stays on its item
   across a new ranking or item list when the item is still a row,
   else goes to the first row.
-- **Files** (`file_picker`, `space f`). Lists the project root given by
-  `Editor::set_directories(working, root)` (the binary passes the
-  working directory and the nearest ancestor of it holding `.git`);
-  queues `Request::ListFiles { picker, root }`. Answers:
+- **Files** (`file_picker`, `space f`). Lists the working directory
+  given by `Editor::set_working_dir` (the directory Querion started in,
+  not its git root, since change
+  [005](../plans/changes/005-no-projects.md)); queues `Request::ListFiles { picker, root }`. Answers:
   `Editor::picker_items(picker, labels, done)` appends a chunk (labels
   are paths relative to the root, targets `root.join(label)`);
   `Editor::picker_error(picker, message)` stops the listing with the
@@ -2120,42 +2064,13 @@ do nothing.
   as the buffer label without ` [+]`, the line's first 120 chars
   trimmed), `<path>:<line>:<column>` for a closed one, one-based, of
   the primary cursor.
-- **Projects** (`project_picker`, `space o`, change
-  [052](../plans/glyph/052-recent-projects.md)). The recent projects
-  ([files.md](files.md#sessions)) newest first, without the current
-  project (`Editor::current_project_at`) and without those whose
-  directory was gone when the list was read; label the root, `~` for
-  `$HOME` given by `Editor::set_home`.
-  `ret` closes the picker and queues
-  `Request::OpenProject { project, how: ProjectOpen::Switch }`, `C-o`
-  (hint `new window`, `ActionId::NewWindow`) the same with
-  `ProjectOpen::NewWindow` (change
-  [157](../plans/glyph/157-switch-project-in-place.md)); `C-v` /
-  `C-s` do nothing. For a local project the
-  binary checks the root is still a directory, else
-  `Editor::project_gone` says `<root> no longer exists` and drops it
-  from the list. A root whose project root is this Querion's own (change
-  [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md)) starts nothing: a
-  switch closes the dashboard, a new window opens a linked
-  [window](#windows), since a Querion started there would only join this
-  one. Otherwise:
-  - **Switch** (change 157, [below](#switching-project)): this Querion
-    becomes the one of `root` in the window it was picked from.
-  - **New window**: the binary asks the compositor for an activation
-  token (`xdg_activation_v1`, winit's `request_activation_token`) and,
-  on `WindowEvent::ActivationTokenDone` or without one after 500 ms,
-  starts `std::env::current_exe()` with no arguments, working dir
-  `root`, stdin, stdout and stderr null, in a process group of its own,
-  `XDG_ACTIVATION_TOKEN` set when a token came; one start at a time. A
-  thread of its own waits for the child, so it never stays a zombie.
-  This Querion stays (until change 157 it quit when only the scratch was
-  open) and says `started Querion in <root>`. A failed start
-  says `cannot start Querion in <root>: <error>`. At start Querion takes
-  `XDG_ACTIVATION_TOKEN` out of its environment before any thread
-  starts (`project::take_activation_token`, winit's
+- At start Querion takes `XDG_ACTIVATION_TOKEN` out of its environment
+  before any thread starts (`instance::take_activation_token`, winit's
   `reset_activation_token_env`) and opens its window with it
-  (`with_activation_token`), so a launcher's or a parent Querion's token
-  focuses the window and is not handed to later children.
+  (`with_activation_token`), so a launcher's token focuses the window
+  and is not handed to later children. Opening a recent project in a
+  new Querion (`project_picker`) left in change
+  [005](../plans/changes/005-no-projects.md).
 - **Symbols** (`symbol_picker`, `space s`, change
   [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), module
   `querion_editor::symbols`). The outline of the focused document as a
@@ -2256,13 +2171,13 @@ do nothing.
   a query word `%<column>:<text>` matches `<text>` (fzf atoms: `'`,
   `^`, `$`) against that column's cell alone, matched cell or not, its
   chars marked; `!%<column>:<text>` drops the rows it matches; `\%`
-  keeps a plain word. Columns: files, projects and buffers `path`;
+  keeps a plain word. Columns: files and buffers `path`;
   commands `name`, `keys`, `doc`; jumps `path`, `text`; marks
   `letter`, `path`, `text`; symbols `name`; prefixes `name`, `doc`;
   passwords `name`, `engine`, `server`; containers `container`,
   `engine`, `image`, `health`, `context`; export formats `format`,
-  `written as`; connections and bind `name`, `engine`, `server`,
-  `state` (`projects` too when all are listed); the connection form
+  `written as`; connections `name`, `engine`, `server`,
+  `state`; the connection form
   `field`, `value`, `problem`; go to line none. A word naming no column of the kind matches
   nothing, and the count starts `unknown column %<name>, columns:
   <names> · `. A word without its `:` yet does not narrow the next
@@ -2309,15 +2224,13 @@ do nothing.
 | Commands | run | — | — |
 | Jumps | go to | go to in a split | `C-q` to Locations (many), `A-d` remove (many) |
 | Marks | go to | go to in a split | `C-q` to Locations (many), `A-d` delete (many) |
-| Projects | switch to it | — | `C-o` new window, `A-d` forget |
 | Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Go to line | go to | — | — |
 | Prefixes | switch to the prefix's picker | — | — |
 | Passwords | forget | — | — |
 | Containers | connect | — | — |
 | Export formats | export | — | — |
-| Connections | connect, open the console, attach, edit or remove, as picked | — | `A-o` all / the project's, `A-b` bind, `A-n` add, `A-e` edit, `A-d` remove (change [196](../plans/glyph/196-project-connections.md)) |
-| Bind | bind / unbind | — | — |
+| Connections | connect, open the console, attach, edit or remove, as picked | — | `A-n` add, `A-e` edit, `A-d` remove (change [196](../plans/glyph/196-project-connections.md); `A-o` and `A-b` left in change [005](../plans/changes/005-no-projects.md)) |
 | Connection form | change the field | — | `A-s` save, `A-t` test, `A-k` password, `A-u` URL, `A-v` `.env` ([database.md](database.md#the-connection-form)) |
 
   With several rows `ret` opens the selected one when marked (else the
@@ -2332,8 +2245,7 @@ do nothing.
   `<n> buffers have unsaved changes` for the others; `A-w` saves them
   through `save_document` (format on save included, the usual
   errors). `A-d` on jumps drops the entries from the focused view's
-  list, on marks deletes them, on projects forgets the root as a gone
-  one is forgotten.
+  list, on marks deletes them.
 - **Marks** (change 081). In a kind with a `Marks::Many` action `tab`
   marks the selected row and moves down, `S-tab` marks and moves up;
   marking a marked row unmarks it; `A-a` marks every row shown, or
@@ -2343,8 +2255,8 @@ do nothing.
 - **Preview** (change 081, `picker/preview.rs`). `Editor::
   picker_preview()` is the selected row's `PreviewPane { title, body }`
   while the preview is on (`picker-preview`, toggled by `A-p` for the
-  run) and the kind has previews (all but projects, prefixes and the
-  database pickers: passwords, containers, connections, bind and the
+  run) and the kind has previews (all but prefixes and the
+  database pickers: passwords, containers, connections and the
   connection form). An open document (buffers, and paths
   and spots whose document is open) is read from its rope with its
   syntax, so unsaved text shows, at the spot's line with its primary
@@ -2374,7 +2286,7 @@ do nothing.
   caret, selected and marked targets, scroll, preview scroll and items.
   `picker_resume` (`space .`, `:picker-resume`) opens it again: files
   are listed again with the kept list shown until the first chunk
-  replaces it; buffers, jumps, marks, projects and commands are built
+  replaces it; buffers, jumps, marks and commands are built
   again; the outline asks for its symbols again (above).
   Go to line and the prefix list are built again,
   and a picker a prefix opened keeps its prefix (change 082).
@@ -2409,7 +2321,7 @@ do nothing.
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
 | `ret`, `C-v` / `C-s`, `A-d`, `A-w` | The kind's actions (above) |
 | `ret` on one row | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)), a project as under Projects; nothing without a row |
-| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command or project row or without a row (change [039](../plans/glyph/039-splits.md)) |
+| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command row or without a row (change [039](../plans/glyph/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
@@ -2432,7 +2344,7 @@ being a picker kind.
 - `file_explorer_in_current_buffer_directory` opens the focused document's directory with its row
   on the document (the working directory for a document without a
   path); `file_explorer` opens where the explorer was left last
-  under the project root, else the root. Normal and select mode; in
+  under the working directory, else the working directory. Normal and select mode; in
   insert mode nothing. No default key; `:file_explorer_in_current_buffer_directory` and the palette
   run them.
 - Rows: `Request::ListDir` answers with `DirEntry`s (name, kind, a
@@ -2462,8 +2374,8 @@ being a picker kind.
   directory as `Preview::Dir`, listed by `Request::PreviewDir` into the
   same cache as `PreviewFile::Listing` (names, `/` after a directory's,
   at most 1000).
-- Per run (`ExplorerState`): hidden entries on or off, per project
-  root the directory left last and its row, and the entries taken for
+- Per run (`ExplorerState`): hidden entries on or off, the directory
+  left last under the working directory and its row, and the entries taken for
   a paste.
 - File operations (change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md),
   [files.md](files.md#file-operations)): `a` adds an empty row under
@@ -2519,7 +2431,7 @@ being a picker kind.
 | `v` `A-p` | Preview on / off |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
 | `.` | Hidden and ignored entries on / off |
-| `~` / `-` / `_` | Home / the focused document's directory / the project root |
+| `~` / `-` / `_` | Home / the focused document's directory / the working directory |
 | `?` | The key list in the rows until the next key |
 | `a` | New entry under the selection; a name ending in `/` makes a directory |
 | `r` / `R` | Rename, the caret before the extension / at the end |

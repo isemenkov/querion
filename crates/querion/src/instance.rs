@@ -1,12 +1,13 @@
-//! One Querion per project: the first start in a project root listens on
-//! a socket in the runtime dir, and a later start there hands its files
-//! and activation token to it and exits, so the running Querion opens a
-//! linked window instead.
+//! One Querion per user: the first start listens on a socket in the
+//! runtime dir, and every later start, from any directory, hands its
+//! files (absolute) and activation token to it and exits, so the running
+//! Querion opens a linked window instead.
 //!
 //! The joining start writes one JSON line, `{"version": 1, "files":
 //! [...], "token": ...}`, and reads one back, `{"ok": true}` or `{"ok":
 //! false, "error": ...}`.
 
+use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -21,18 +22,32 @@ use log::{debug, info, warn};
 use querion_editor::path_text;
 use rustix::process::Uid;
 use serde::{Deserialize, Serialize};
-
-use crate::session;
+use winit::platform::startup_notify;
+use winit::window::ActivationToken;
 
 /// The hand-off's `version`; incompatible changes keep it until 1.0.
 pub(crate) const VERSION: u32 = 1;
 /// How long a hand-off may take each way before this start runs alone.
 const TIMEOUT: Duration = Duration::from_millis(500);
-/// How long a start waits for another one checking the same project.
+/// How long a start waits for another one checking the socket.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 const LOCK_POLL: Duration = Duration::from_millis(10);
 /// The longest hand-off line read.
 const MAX_LINE: u64 = 1 << 20;
+/// The socket's and its lock's name in the runtime dir, without the
+/// extension.
+const NAME: &str = "querion";
+const TOKEN_VAR: &str = "XDG_ACTIVATION_TOKEN";
+
+/// The token a launcher left for this start's window, taken out of the
+/// environment so no child inherits it.
+///
+/// Changes the environment: call it before any other thread starts.
+pub(crate) fn take_activation_token() -> Option<ActivationToken> {
+    let token = env::var(TOKEN_VAR).ok().filter(|token| !token.is_empty());
+    startup_notify::reset_activation_token_env();
+    token.map(ActivationToken::from_raw)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -67,56 +82,44 @@ pub(crate) struct Joined {
 pub(crate) enum Claim {
     /// A running Querion took the files; this start exits.
     Joined,
-    /// This start owns the project and answers other starts.
+    /// This start owns the socket and answers later starts.
     Own(Listening),
     /// No socket can be used; this start runs alone, as before.
     Alone,
 }
 
-/// The bound socket of the project this start owns.
+/// The bound socket this start owns.
 struct Owner {
     path: PathBuf,
     listener: UnixListener,
     uid: Uid,
 }
 
-/// Hands `files` and `token` to the Querion owning `root`, or else binds
-/// its socket; with no `runtime` dir or any socket error, runs alone.
-pub(crate) fn claim(
-    runtime: Option<&Path>,
-    root: &Path,
-    files: &[PathBuf],
-    token: Option<&str>,
-) -> Claim {
+/// Hands `files` and `token` to the running Querion, or else binds the
+/// socket; with no `runtime` dir or any socket error, runs alone.
+pub(crate) fn claim(runtime: Option<&Path>, files: &[PathBuf], token: Option<&str>) -> Claim {
     let Some(runtime) = runtime.filter(|dir| !dir.as_os_str().is_empty()) else {
         warn!("XDG_RUNTIME_DIR is not set, so this Querion does not link windows");
         return Claim::Alone;
     };
     let uid = rustix::process::getuid();
-    match claim_in(runtime, root, files, token, uid) {
+    match claim_in(runtime, files, token, uid) {
         Ok(claim) => claim,
         Err(err) => {
-            warn!("cannot link windows of {}: {err}", root.display());
+            warn!("cannot link windows: {err}");
             Claim::Alone
         }
     }
 }
 
-fn claim_in(
-    runtime: &Path,
-    root: &Path,
-    files: &[PathBuf],
-    token: Option<&str>,
-    uid: Uid,
-) -> io::Result<Claim> {
+fn claim_in(runtime: &Path, files: &[PathBuf], token: Option<&str>, uid: Uid) -> io::Result<Claim> {
     let dir = crate::askpass::socket_dir(Some(runtime.as_os_str()), uid)?;
-    let key = session::key(root);
-    let _lock = lock(&dir.join(format!("{key}.lock")))?;
-    let path = dir.join(format!("{key}.sock"));
+    let _lock = lock(&dir.join(format!("{NAME}.lock")))?;
+    let path = dir.join(format!("{NAME}.sock"));
     match UnixStream::connect(&path) {
         Ok(stream) => {
             hand_off(stream, files, token)?;
-            info!("handed over to the Querion running in {}", root.display());
+            info!("handed over to the running Querion");
             Ok(Claim::Joined)
         }
         Err(err)

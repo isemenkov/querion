@@ -60,7 +60,7 @@ error.
 | `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
 | `word-completion` | `true`, `false`; `true` makes the completion menu also offer words from the open documents, after the schema's names in a bound document, by the same triggers ([editing-model.md](editing-model.md#popups), change [133](../plans/glyph/133-buffer-words.md)); `false` indexes nothing | `true` |
 | `path-completion` | `true`, `false`; `true` makes the completion menu offer a directory's entries after a path starting with `/`, `./`, `../` or `~/`, relative paths taken from the document's directory, first and in place of words ([editing-model.md](editing-model.md#popups), change [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md)); `false` reads no directory | `true` |
-| `restore-session` | `true`, `false`; `true` makes a start without a file bring back the project's last layout, views, jump lists and marks, and keeps them at quit ([files.md](files.md#sessions), change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
+| `restore-session` | `true`, `false`; `true` makes a start without a file bring back the last layout, views, jump lists and marks, from any directory, and keeps them at quit ([files.md](files.md#sessions), change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md), one workspace since change [005](../plans/changes/005-no-projects.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
 | `dashboard-on-last-close` | `true`, `false`; `true` makes closing the last open document (`:bc`, a tab's middle click, the buffer picker) show the [dashboard](editing-model.md#dashboard) over the new scratch in that window (change [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); `false` leaves the bare scratch | `true` |
 | `auto-format` | `true`, `false`; `true` makes saving format the document first, with its language's `formatter` ([editing-model.md](editing-model.md#formatting), change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)); a language's own `auto-format` in `languages.toml` wins | `false` |
 | `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
@@ -68,7 +68,7 @@ error.
 | `breadcrumbs` | `full`, `file`, `symbols`, `off`; what the [breadcrumbs](ui.md#breadcrumbs) row over each pane shows: the directories, the file and the symbols around the cursor; the file and the symbols; the symbols alone; no row, the text taking it back and no symbols asked for (change [140](../plans/glyph/140-breadcrumbs.md)) | `full` |
 | `picker-preview` | `true`, `false`; whether pickers show the selected row's [preview](editing-model.md#pickers) beside the list when the box has 80 cells for it; `A-p` toggles it for the run (change [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) | `true` |
 | `picker-hints` | `true`, `false`; whether pickers list their keys in a row at the bottom of the box ([ui.md](ui.md#picker)) (change 081) | `true` |
-| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md)), file type icons in the explorer and the file pickers (change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
+| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds ([ui.md](ui.md#icons), change [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md)), file type icons in the explorer and the file pickers (change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/glyph/032-tree-sitter-highlighting.md)) | `dark` (change [148](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/148-dark-theme.md)) |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/glyph/080-panels.md)) | as listed there |
@@ -506,7 +506,6 @@ client-key = "~/certs/me.key"
 read-only = true
 commit = "manual"         # or "auto"
 keyring = false
-projects = ["~/code/shop", "/srv/shop"]
 
 [connections.orders]
 engine = "mysql"          # MySQL or MariaDB
@@ -576,16 +575,14 @@ path = "~/data/local.db"
   or `database_rollback`; `auto` commits each statement by itself.
   `database_commit_mode` switches a session; another value is the error
   `"x" is not a mode, use manual or auto`.
-- `projects` (change
-  [196](../plans/glyph/196-project-connections.md)): the projects the
-  connection belongs to, each an absolute or `~/` directory, covering
-  the projects at or below it; an `ssh://` entry is refused, as
-  projects are local.
-  Without the key a connection is every project's; `[]` is none's.
-  Anything else, or more than 64 entries, is an error naming line and
-  key. What binding does is in [database.md](database.md#projects).
-- Querion writes the file itself from the connection form, `database_bind`
-  and `database_remove`, keeping comments and the rest of the file as
+- `projects`: Glyph's project binding, gone since change
+  [005](../plans/changes/005-no-projects.md). The key is still read,
+  ignored, with one start-up warning naming its first line
+  (`databases.toml:<line>: "projects" is no longer used, every
+  connection is shown`); Querion
+  drops it from a connection it rewrites.
+- Querion writes the file itself from the connection form and
+  `database_remove`, keeping comments and the rest of the file as
   they are ([database.md](database.md#changing-databasestoml)).
 - Unknown keys are errors; the file is rejected whole on any error.
 

@@ -1,15 +1,13 @@
 use querion_core::RopeSlice;
 use querion_core::grapheme::snap_to_grapheme_next;
-use querion_editor::{CurrentProject, Dashboard, DashboardRow, Editor};
+use querion_editor::{Dashboard, DashboardRow, Editor};
 use querion_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
-use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const VERSION: &str = concat!("Querion ", env!("CARGO_PKG_VERSION"));
-const HEADING: &str = "Recent projects";
 const GAP: &str = "  ";
 const LOGO_LINES: usize = 16;
 const LOGO_SHARE: f32 = 0.35;
@@ -21,12 +19,11 @@ const MARGIN: usize = 1;
 /// The dashboard over the panes, centred in their area on the window's
 /// background: the logo when the area has `LOGO_MIN_LINES` lines (at
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
-/// image is not there yet), the version, the open project when there is
-/// one, the menu, then the recent projects under a heading, each after
-/// the folder icon with icons on. A row is its key in `picker-match`, its
-/// label and its keys in the status text color; the selected row lies on
-/// the selection color. Lines that do not fit are cut from the bottom, a
-/// label too long for the window from the left after a `…`.
+/// image is not there yet), the version, then the menu. A row is its key
+/// in `picker-match`, its label and its keys in the status text color;
+/// the selected row lies on the selection color. Lines that do not fit
+/// are cut from the bottom, a label too long for the window from the left
+/// after a `…`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DashboardBox;
 
@@ -36,20 +33,15 @@ struct Plan {
     /// The logo's box, centred in a whole number of lines.
     logo: Option<LogoRect>,
     version_y: f32,
-    /// The project line's y, when there is a project.
-    project_y: Option<f32>,
     /// The rows' text column and the y of the first row line.
     x: f32,
     rows_y: f32,
-    /// Row lines that fit: the menu rows, then a blank line, the heading
-    /// and the project rows when there are projects.
+    /// Rows that fit.
     lines: usize,
     /// The cells a label is drawn in and those of the keys column.
     label_cells: usize,
     keys_cells: usize,
     width: f32,
-    /// The cells a line has, the selection's margins left out.
-    room: usize,
 }
 
 /// The lines the logo takes in an area `fit` lines high; 0 leaves it out.
@@ -103,25 +95,6 @@ fn logo_rect(area: Rect, top: f32, lines: usize, frame: &Frame<'_>) -> LogoRect 
     }
 }
 
-/// A line of the rows' block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Line {
-    Row(usize),
-    Blank,
-    Heading,
-}
-
-fn block(dashboard: &Dashboard) -> Vec<Line> {
-    let menu = dashboard.menu().len();
-    let mut lines: Vec<Line> = (0..menu).map(Line::Row).collect();
-    if !dashboard.projects().is_empty() {
-        lines.push(Line::Blank);
-        lines.push(Line::Heading);
-        lines.extend((menu..dashboard.rows().len()).map(Line::Row));
-    }
-    lines
-}
-
 impl DashboardBox {
     #[must_use]
     pub const fn new() -> Self {
@@ -133,41 +106,32 @@ impl DashboardBox {
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
-    fn plan(dashboard: &Dashboard, project: bool, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
+    fn plan(dashboard: &Dashboard, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
         let line_height = frame.line_height;
         if is_empty(area) || line_height <= 0.0 {
             return None;
         }
         let fit = (area.height / line_height).floor() as usize;
         let logo_lines = logo_lines(fit);
-        let block = block(dashboard);
+        let rows = dashboard.rows().len();
         let head = if logo_lines > 0 { logo_lines + 1 } else { 0 };
-        let above = head + 2 + usize::from(project);
-        let total = above + block.len();
+        let above = head + 2;
+        let total = above + rows;
         let top = area.y + (fit.saturating_sub(total) / 2) as f32 * line_height;
         let logo = (logo_lines > 0).then(|| logo_rect(area, top, logo_lines, frame));
         let version_y = top + head as f32 * line_height;
-        let project_y = project.then_some(version_y + line_height);
         let rows_y = top + above as f32 * line_height;
-        let lines = block.len().min(fit.saturating_sub(above));
+        let lines = rows.min(fit.saturating_sub(above));
         let keys_cells = dashboard
             .rows()
             .iter()
             .map(|row| row.keys.chars().count())
             .max()
             .unwrap_or(0);
-        let prefix = prefix_cells(frame);
         let longest = dashboard
-            .menu()
+            .rows()
             .iter()
             .map(|row| row.label.chars().count())
-            .chain(
-                dashboard
-                    .projects()
-                    .iter()
-                    .map(|row| prefix + row.label.chars().count()),
-            )
-            .chain([HEADING.chars().count()])
             .max()
             .unwrap_or(0);
         let fixed = 1 + 2 * GAP.len() + keys_cells;
@@ -183,14 +147,12 @@ impl DashboardBox {
         Some(Plan {
             logo,
             version_y,
-            project_y,
             x,
             rows_y,
             lines,
             label_cells,
             keys_cells,
             width,
-            room,
         })
     }
 
@@ -206,12 +168,7 @@ impl DashboardBox {
         )
     }
 
-    fn row_text(
-        row: &DashboardRow,
-        project: bool,
-        plan: &Plan,
-        frame: &Frame<'_>,
-    ) -> (String, Vec<ColorSpan>) {
+    fn row_text(row: &DashboardRow, plan: &Plan, frame: &Frame<'_>) -> (String, Vec<ColorSpan>) {
         let mut text = String::new();
         text.push(row.key);
         let mut spans = vec![ColorSpan {
@@ -220,17 +177,8 @@ impl DashboardBox {
             face: Face::Regular,
         }];
         text.push_str(GAP);
-        let prefix_cells = if project && plan.label_cells > prefix_cells(frame) {
-            prefix_cells(frame)
-        } else {
-            0
-        };
-        if prefix_cells > 0 {
-            text.push_str(Icon::Project.show(true));
-            text.push(' ');
-        }
-        let label = cut_left(&row.label, plan.label_cells - prefix_cells);
-        let len = prefix_cells + label.chars().count();
+        let label = cut_left(&row.label, plan.label_cells);
+        let len = label.chars().count();
         text.push_str(&label);
         if !row.keys.is_empty() {
             text.extend(std::iter::repeat_n(
@@ -259,32 +207,13 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let Some(plan) = Self::plan(dashboard, has_project(editor), area, frame) else {
+        let Some(plan) = Self::plan(dashboard, area, frame) else {
             return;
         };
         lines.push(0, VERSION);
-        if let Some(project) = &editor.current_project() {
-            lines.push(1, &project_text(project, plan.room, frame));
-        }
-        let skip = first_row(&plan);
-        for (n, line) in block(dashboard).into_iter().take(plan.lines).enumerate() {
-            match line {
-                Line::Row(row) => {
-                    let project = row >= dashboard.menu().len();
-                    let (text, spans) =
-                        Self::row_text(&dashboard.rows()[row], project, &plan, frame);
-                    lines.push_colored(n + skip, RopeSlice::from(text.as_str()), spans);
-                }
-                Line::Blank => lines.push(n + skip, ""),
-                Line::Heading => {
-                    let spans = [ColorSpan {
-                        bytes: 0..HEADING.len(),
-                        color: frame.theme.status_foreground,
-                        face: Face::Regular,
-                    }];
-                    lines.push_colored(n + skip, RopeSlice::from(HEADING), spans);
-                }
-            }
+        for (n, row) in dashboard.rows().iter().take(plan.lines).enumerate() {
+            let (text, spans) = Self::row_text(row, &plan, frame);
+            lines.push_colored(n + 1, RopeSlice::from(text.as_str()), spans);
         }
     }
 
@@ -299,8 +228,7 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let project = has_project(editor);
-        let Some(plan) = Self::plan(dashboard, project, area, frame) else {
+        let Some(plan) = Self::plan(dashboard, area, frame) else {
             return;
         };
         push_clipped(&mut layer.under, area, frame.theme.background, area);
@@ -321,31 +249,17 @@ impl Component for DashboardBox {
             clip: area,
             color: frame.theme.foreground,
         });
-        if let (Some(y), Some(line)) = (plan.project_y, shaped.get(1)) {
-            let x = area.x + ((area.width - line.width()) / 2.0).max(0.0).floor();
-            layer.text.push(TextRun {
-                lines: first + 1..first + 2,
-                origin: (x, y),
-                clip: area,
-                color: frame.theme.foreground,
-            });
-        }
-        if let Some(line) = block(dashboard)
-            .iter()
-            .take(plan.lines)
-            .position(|&line| line == Line::Row(dashboard.selected()))
-        {
+        if dashboard.selected() < plan.lines {
             push_clipped(
                 &mut layer.under,
-                Self::row_rect(&plan, line, frame),
+                Self::row_rect(&plan, dashboard.selected(), frame),
                 frame.theme.selection,
                 area,
             );
         }
-        let skip = first_row(&plan);
-        if shaped.len() > skip {
+        if shaped.len() > 1 {
             layer.text.push(TextRun {
-                lines: first + skip..first + shaped.len(),
+                lines: first + 1..first + shaped.len(),
                 origin: (plan.x, plan.rows_y),
                 clip: area,
                 color: frame.theme.foreground,
@@ -355,7 +269,7 @@ impl Component for DashboardBox {
 
     fn logo_size(&self, editor: &Editor, area: Rect, frame: &Frame<'_>) -> Option<(u32, u32)> {
         let dashboard = editor.dashboard()?;
-        Self::plan(dashboard, has_project(editor), area, frame)?
+        Self::plan(dashboard, area, frame)?
             .logo
             .map(|logo| logo.size)
     }
@@ -372,51 +286,11 @@ impl Component for DashboardBox {
         if !contains(area, point) {
             return None;
         }
-        let project = has_project(editor);
-        let row = Self::plan(dashboard, project, area, frame).and_then(|plan| {
-            block(dashboard)
-                .into_iter()
-                .take(plan.lines)
-                .enumerate()
-                .find_map(|(n, line)| match line {
-                    Line::Row(row) if contains(Self::row_rect(&plan, n, frame), point) => Some(row),
-                    Line::Row(_) | Line::Blank | Line::Heading => None,
-                })
+        let row = Self::plan(dashboard, area, frame).and_then(|plan| {
+            (0..plan.lines).find(|&n| contains(Self::row_rect(&plan, n, frame), point))
         });
         Some(Hit::Dashboard { row })
     }
-}
-
-/// Whether the project line is there.
-fn has_project(editor: &Editor) -> bool {
-    editor.current_project().is_some()
-}
-
-/// The shaped line the rows start at: after the version and the project
-/// line when there is one.
-fn first_row(plan: &Plan) -> usize {
-    if plan.project_y.is_some() { 2 } else { 1 }
-}
-
-/// The project line in at most `cells` chars: the folder icon and the
-/// root, cut from the left after a `…` when too long.
-fn project_text(project: &CurrentProject, cells: usize, frame: &Frame<'_>) -> String {
-    let mut text = String::new();
-    if frame.options.icons {
-        text.push_str(Icon::Project.show(true));
-        text.push(' ');
-    }
-    text.push_str(&cut_left(
-        &project.label,
-        cells.saturating_sub(prefix_cells(frame)).max(1),
-    ));
-    text
-}
-
-/// The cells before a project's path: the folder icon and a space with
-/// icons on, none with them off.
-const fn prefix_cells(frame: &Frame<'_>) -> usize {
-    if frame.options.icons { 2 } else { 0 }
 }
 
 /// `text` in at most `cells` chars, cut at the left after a `…`.
@@ -435,10 +309,6 @@ fn cut_left(text: &str, cells: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use querion_editor::{DashboardAction, ProjectAt};
-
     use super::*;
     use crate::theme::Theme;
 
@@ -461,39 +331,32 @@ mod tests {
         }
     }
 
-    fn row(label: &str, at: ProjectAt) -> DashboardRow {
-        DashboardRow {
-            key: '1',
-            label: label.to_owned(),
-            keys: String::new(),
-            action: DashboardAction::Project(at),
-        }
-    }
-
-    fn drawn(row: &DashboardRow, label_cells: usize, icons: bool) -> String {
+    fn drawn(row: &DashboardRow, label_cells: usize) -> String {
         let theme = Theme::default();
-        let frame = frame(&theme, icons);
+        let frame = frame(&theme, false);
         let plan = Plan {
             logo: None,
             version_y: 0.0,
-            project_y: None,
             x: 0.0,
             rows_y: 0.0,
             lines: 1,
             label_cells,
             keys_cells: 0,
             width: 0.0,
-            room: 80,
         };
-        DashboardBox::row_text(row, true, &plan, &frame).0
+        DashboardBox::row_text(row, &plan, &frame).0
     }
 
     #[test]
-    fn a_project_row_has_the_folder_icon_and_is_cut_from_the_left() {
-        let local = row("/srv/x/app", ProjectAt::local(PathBuf::from("/srv/x/app")));
-        assert_eq!(drawn(&local, 12, true), "1  \u{ea83} /srv/x/app");
-        assert_eq!(drawn(&local, 8, true), "1  \u{ea83} …x/app");
-        assert_eq!(drawn(&local, 10, false), "1  /srv/x/app");
+    fn a_row_is_its_key_label_and_keys_with_the_label_cut_from_the_left() {
+        let row = DashboardRow {
+            key: 'f',
+            label: "Find file".to_owned(),
+            keys: "space f".to_owned(),
+            action: querion_editor::DashboardAction::NewFile,
+        };
+        assert_eq!(drawn(&row, 12), "f  Find file     space f");
+        assert_eq!(drawn(&row, 5), "f  …file  space f");
     }
 
     #[test]

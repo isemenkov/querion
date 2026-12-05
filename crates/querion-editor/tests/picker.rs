@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -9,8 +8,8 @@ use querion_config::{Key, KeyCode, Languages, Modifiers};
 use querion_core::Rope;
 use querion_editor::{
     Axis, CommandEntry, DocumentId, Editor, FileText, Item, KeyPress, Keymap, Mode, Picker,
-    PickerId, PickerKind, Place, ProjectAt, ProjectOpen, PromptKind, RANK_CAP, Ranked, ReadOnly,
-    RecentProjects, Request, Run, Target, picker, typed_commands,
+    PickerId, PickerKind, Place, PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target,
+    picker, typed_commands,
 };
 
 pub(crate) const ROOT: &str = "/w";
@@ -24,7 +23,7 @@ pub(crate) fn editor() -> Editor {
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_keymap(keymap);
-    editor.set_directories(PathBuf::from(ROOT), PathBuf::from(ROOT));
+    editor.set_working_dir(PathBuf::from(ROOT));
     editor.set_languages(Languages::default());
     editor
 }
@@ -897,90 +896,6 @@ fn recent_commands_come_from_the_history() {
     let shown = rows(&editor);
     assert_eq!(shown[..2], [":write", "undo"]);
     assert_eq!(shown.iter().filter(|label| *label == ":write").count(), 1);
-}
-
-fn seeded(hidden: &[&str]) -> Editor {
-    let mut editor = editor();
-    let mut projects = RecentProjects::default();
-    for (n, root) in ["/old", "/home/u", "/w", "/gone", "/home/u/code/x"]
-        .into_iter()
-        .enumerate()
-    {
-        projects.touch(ProjectAt::local(PathBuf::from(root)), n as u64);
-    }
-    editor.seed_projects(
-        &projects,
-        hidden
-            .iter()
-            .map(|root| ProjectAt::local(PathBuf::from(root)))
-            .collect::<BTreeSet<_>>(),
-    );
-    editor.set_home(Some(PathBuf::from("/home/u")));
-    editor
-}
-
-#[test]
-fn space_o_lists_the_recent_projects_newest_first() {
-    let mut editor = seeded(&["/gone"]);
-    keys(&mut editor, "space o");
-    assert_eq!(
-        editor.picker().map(Picker::kind),
-        Some(&PickerKind::Projects)
-    );
-    assert_eq!(rows(&editor), ["~/code/x", "~", "/old"]);
-    keys(&mut editor, "down ret");
-    assert!(editor.picker().is_none());
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/home/u")),
-            how: ProjectOpen::Switch,
-        }]
-    );
-}
-
-#[test]
-fn c_o_in_the_project_picker_opens_a_new_window() {
-    let mut editor = seeded(&["/gone"]);
-    keys(&mut editor, "space o down C-o");
-    assert!(editor.picker().is_none());
-    assert_eq!(
-        taken(&mut editor),
-        [Request::OpenProject {
-            project: ProjectAt::local(PathBuf::from("/home/u")),
-            how: ProjectOpen::NewWindow,
-        }]
-    );
-}
-
-#[test]
-fn a_project_opened_again_comes_back_first_and_shown() {
-    let mut editor = seeded(&["/gone"]);
-    editor.touch_project(ProjectAt::local(PathBuf::from("/gone")), 1);
-    keys(&mut editor, "space o");
-    assert_eq!(rows(&editor), ["/gone", "~/code/x", "~", "/old"]);
-}
-
-#[test]
-fn a_project_does_not_open_in_a_split() {
-    let mut editor = seeded(&[]);
-    keys(&mut editor, "space o C-v");
-    assert_eq!(editor.views().count(), 1);
-    assert_eq!(taken(&mut editor), []);
-}
-
-#[test]
-fn a_gone_project_is_told_and_leaves_the_list() {
-    let mut editor = seeded(&[]);
-    editor.project_gone(&ProjectAt::local(PathBuf::from("/home/u/code/x")));
-    assert_eq!(editor.message(), Some("~/code/x no longer exists"));
-    keys(&mut editor, "esc space o");
-    assert_eq!(rows(&editor), ["/gone", "~", "/old"]);
-    let state = editor.projects_state();
-    assert_eq!(
-        state.forgotten.keys().collect::<Vec<_>>(),
-        [&ProjectAt::local(PathBuf::from("/home/u/code/x"))]
-    );
 }
 
 fn kind_name(editor: &Editor) -> &'static str {

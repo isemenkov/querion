@@ -24,6 +24,7 @@ Each phase becomes one or more change requests with a plan.
 | [002](plans/changes/002-database-client-trim.md) | Trim to a database client: git, language servers, Laravel, global search, hex view, markdown preview and remote projects leave; the editor core, SQL console and database features stay | implemented, CI pending | 0.2.0 (untagged) |
 | [003](plans/changes/003-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (Glyph's change 190, carried over in progress) | planned | next patch (untagged) |
 | [004](plans/changes/004-remote-servers.md) | Databases on an ssh host: Unix sockets through the tunnel, and the connection form finds the servers on its ssh host (`A-f`) | planned | next patch (untagged) |
+| [005](plans/changes/005-no-projects.md) | No projects: every connection shown everywhere, one Querion per user with one saved workspace, files from the working directory; recent projects, switching and binding leave | implemented, CI pending | 0.3.0 (untagged) |
 
 ## From Glyph
 

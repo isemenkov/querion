@@ -17,7 +17,7 @@ const RUN: RunId = RunId(1);
 
 fn editor() -> Editor {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+    editor.set_working_dir(PathBuf::from("/w"));
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor.take_requests();
     editor
@@ -503,16 +503,6 @@ fn a_result_does_not_take_the_view_from_typing_or_another_document() {
     assert_eq!(editor.focused_view().document(), other);
 }
 
-#[test]
-fn leaving_the_project_closes_the_connections() {
-    let (mut editor, _) = paged();
-    editor.leave_project();
-    let requests = editor.take_requests();
-    assert!(requests.contains(&Request::DatabaseClose { session: SESSION }));
-    run(&mut editor, "database_statement");
-    assert!(editor.prompt().is_none());
-}
-
 fn entry(name: &str, kind: EntryKind) -> DirEntry {
     DirEntry {
         name: name.to_owned(),
@@ -973,7 +963,6 @@ fn picked_rows(editor: &Editor) -> Vec<String> {
     assert_eq!(
         *picker.kind(),
         PickerKind::Connections {
-            all: false,
             pick: querion_editor::picker::ConnectionPick::Open
         }
     );
@@ -1089,7 +1078,7 @@ fn a_lost_session_shows_and_connects_on_its_next_statement() {
     assert_eq!(editor.database_status(before), None);
 }
 
-const BOUND: &str = "[connections.shared]\n\
+const LISTED: &str = "[connections.shared]\n\
      engine = \"sqlite\"\n\
      path = \"/s.db\"\n\
      [connections.blog]\n\
@@ -1102,15 +1091,13 @@ const BOUND: &str = "[connections.shared]\n\
      projects = []\n\
      [connections.shop]\n\
      engine = \"sqlite\"\n\
-     path = \"/w.db\"\n\
-     projects = [\"/blog\", \"~/w2\", \"/w\"]\n";
+     path = \"/w.db\"\n";
 
-fn bound(root: &str) -> Editor {
+fn configured(dir: &str) -> Editor {
     let mut editor = editor();
-    editor.set_directories(PathBuf::from(root), PathBuf::from(root));
-    let mut databases = querion_config::Databases::parse(BOUND, std::path::Path::new("/c"))
+    editor.set_working_dir(PathBuf::from(dir));
+    let databases = querion_config::Databases::parse(LISTED, std::path::Path::new("/c"))
         .unwrap_or_else(|err| panic!("{err:?}"));
-    databases.resolve(Some(std::path::Path::new("/home/u")), &|_| None);
     editor.set_databases(databases);
     editor
 }
@@ -1125,69 +1112,39 @@ fn names(editor: &Editor) -> Vec<String> {
 }
 
 #[test]
-fn the_project_s_connections_come_first_then_the_shared_ones() {
-    let mut editor = bound("/w/api");
-    run(&mut editor, "database_connect");
-    assert_eq!(names(&editor), ["shop", "shared"]);
-    let mut editor = bound("/home/u/w2");
-    run(&mut editor, "database_connect");
-    assert_eq!(names(&editor), ["shop", "shared"]);
-    let mut editor = bound("/blog");
-    run(&mut editor, "database_connect");
-    assert_eq!(names(&editor), ["blog", "shop", "shared"]);
-    let mut editor = bound("/w2");
-    run(&mut editor, "database_connect");
-    assert_eq!(names(&editor), ["shared"]);
+fn every_connection_is_listed_in_file_order_from_any_directory() {
+    for dir in ["/w/api", "/blog", "/home/u", "/"] {
+        let mut editor = configured(dir);
+        run(&mut editor, "database_connect");
+        assert_eq!(
+            names(&editor),
+            ["shared", "blog", "nobody", "shop"],
+            "{dir}"
+        );
+        assert_eq!(
+            editor.picker().map(querion_editor::Picker::hints),
+            Some("ret connect  A-n add  A-e edit  A-d remove".to_owned())
+        );
+    }
 }
 
 #[test]
-fn without_a_project_only_shared_connections_are_listed() {
-    let mut editor = bound("/home/u");
+fn the_open_connections_picker_follows_a_changed_file() {
+    let mut editor = configured("/w");
     run(&mut editor, "database_connect");
-    assert_eq!(names(&editor), ["shared"]);
-}
-
-#[test]
-fn alt_o_shows_every_connection_with_its_projects() {
-    let mut editor = bound("/w");
-    run(&mut editor, "database_connect");
-    key(&mut editor, "A-o");
-    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
-    assert_eq!(
-        *picker.kind(),
-        PickerKind::Connections {
-            all: true,
-            pick: querion_editor::picker::ConnectionPick::Open
-        }
+    let fewer = LISTED.replace(
+        "[connections.nobody]\n\
+     engine = \"sqlite\"\n\
+     path = \"/n.db\"\n\
+     projects = []\n",
+        "",
     );
-    assert_eq!(
-        picker.hints(),
-        "ret connect  A-o project  A-b bind  A-n add  A-e edit  A-d remove"
-    );
-    let projects: Vec<(String, String)> = picker
-        .items()
-        .iter()
-        .map(|item| {
-            let cells = &item.cells;
-            (cells[0].text.to_string(), cells[4].text.to_string())
-        })
-        .collect();
-    assert_eq!(
-        projects,
-        [
-            ("shop".to_owned(), "/blog, ~/w2, /w".to_owned()),
-            ("shared".to_owned(), "every project".to_owned()),
-            ("blog".to_owned(), "/blog".to_owned()),
-            ("nobody".to_owned(), "no project".to_owned()),
-        ]
-    );
-    key(&mut editor, "A-o");
-    assert_eq!(names(&editor), ["shop", "shared"]);
-    key(&mut editor, "A-o");
-    key(&mut editor, "down");
-    key(&mut editor, "down");
+    let databases = querion_config::Databases::parse(&fewer, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_databases(databases);
+    assert_eq!(names(&editor), ["shared", "blog", "shop"]);
+    select(&mut editor, "blog");
     key(&mut editor, "ret");
-    assert!(editor.picker().is_none());
     let opened = editor.take_requests();
     assert!(
         opened.iter().any(|request| matches!(
@@ -1198,17 +1155,6 @@ fn alt_o_shows_every_connection_with_its_projects() {
     );
 }
 
-fn edits(editor: &mut Editor) -> Vec<(querion_config::DatabaseEdit, String)> {
-    editor
-        .take_requests()
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::DatabaseEdit { edit, done, .. } => Some((edit, done)),
-            _ => None,
-        })
-        .collect()
-}
-
 fn select(editor: &mut Editor, name: &str) {
     let at = names(editor)
         .iter()
@@ -1217,122 +1163,6 @@ fn select(editor: &mut Editor, name: &str) {
     for _ in 0..at {
         key(editor, "down");
     }
-}
-
-#[test]
-fn database_bind_lists_every_connection_to_bind_or_unbind() {
-    let mut editor = bound("/w/api");
-    run(&mut editor, "database_bind");
-    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
-    assert_eq!(*picker.kind(), PickerKind::Bind);
-    assert_eq!(picker.hints(), "ret bind/unbind");
-    assert_eq!(names(&editor), ["shop", "shared", "blog", "nobody"]);
-    key(&mut editor, "ret");
-    assert!(editor.picker().is_some());
-    assert_eq!(
-        edits(&mut editor),
-        [(
-            querion_config::DatabaseEdit::Unbind {
-                name: "shop".to_owned(),
-                entries: vec!["/w".to_owned()],
-            },
-            "shop unbound from /w".to_owned()
-        )]
-    );
-    select(&mut editor, "blog");
-    key(&mut editor, "ret");
-    assert_eq!(
-        edits(&mut editor),
-        [(
-            querion_config::DatabaseEdit::Bind {
-                name: "blog".to_owned(),
-                entry: "/w/api".to_owned(),
-            },
-            "blog bound to /w/api".to_owned()
-        )]
-    );
-}
-
-#[test]
-fn a_project_under_the_home_is_bound_from_tilde() {
-    let mut editor = bound("/home/u/blog");
-    run(&mut editor, "database_bind");
-    select(&mut editor, "blog");
-    key(&mut editor, "ret");
-    let edits = edits(&mut editor);
-    assert!(
-        matches!(
-            edits.as_slice(),
-            [(querion_config::DatabaseEdit::Bind { entry, .. }, _)] if entry == "~/blog"
-        ),
-        "{edits:?}"
-    );
-}
-
-#[test]
-fn a_shared_connection_is_bound_to_this_project_alone_on_yes() {
-    let mut editor = bound("/w");
-    run(&mut editor, "database_bind");
-    select(&mut editor, "shared");
-    key(&mut editor, "ret");
-    assert_eq!(
-        editor.prompt().map(|prompt| prompt.kind().clone()),
-        Some(PromptKind::BindOnly("shared".to_owned()))
-    );
-    assert_eq!(
-        editor.prompt().map(querion_editor::Prompt::label),
-        Some("shared is in every project; only in this one? y/n")
-    );
-    key(&mut editor, "n");
-    assert_eq!(edits(&mut editor), []);
-    run(&mut editor, "database_bind");
-    select(&mut editor, "shared");
-    key(&mut editor, "ret");
-    key(&mut editor, "y");
-    assert_eq!(
-        edits(&mut editor),
-        [(
-            querion_config::DatabaseEdit::Bind {
-                name: "shared".to_owned(),
-                entry: "/w".to_owned(),
-            },
-            "shared bound to /w".to_owned()
-        )]
-    );
-}
-
-#[test]
-fn binding_without_a_project_says_so() {
-    let mut editor = bound("/home/u");
-    run(&mut editor, "database_bind");
-    select(&mut editor, "blog");
-    key(&mut editor, "ret");
-    assert_eq!(edits(&mut editor), []);
-    assert_eq!(editor.message(), Some("no project here"));
-}
-
-#[test]
-fn alt_b_binds_from_the_connections_picker_and_new_connections_are_listed() {
-    let mut editor = bound("/w");
-    run(&mut editor, "database_connect");
-    assert_eq!(
-        editor.picker().map(querion_editor::Picker::hints),
-        Some("ret connect  A-o all  A-b bind  A-n add  A-e edit  A-d remove".to_owned())
-    );
-    key(&mut editor, "A-b");
-    assert!(editor.picker().is_some());
-    assert!(matches!(
-        edits(&mut editor).as_slice(),
-        [(querion_config::DatabaseEdit::Unbind { name, .. }, _)] if name == "shop"
-    ));
-    let unbound = BOUND.replace(
-        "projects = [\"/blog\", \"~/w2\", \"/w\"]",
-        "projects = [\"/blog\", \"~/w2\"]",
-    );
-    let databases = querion_config::Databases::parse(&unbound, std::path::Path::new("/c"))
-        .unwrap_or_else(|err| panic!("{err:?}"));
-    editor.set_databases(databases);
-    assert_eq!(names(&editor), ["shared"]);
 }
 
 fn form_rows(editor: &Editor) -> Vec<String> {
@@ -1406,8 +1236,8 @@ fn edit_ids(editor: &mut Editor) -> Vec<(u64, querion_config::DatabaseEdit, Stri
 }
 
 #[test]
-fn a_new_connection_is_named_and_bound_after_the_project() {
-    let mut editor = bound("/w");
+fn a_new_connection_is_named_db() {
+    let mut editor = configured("/w");
     run(&mut editor, "database_add");
     assert_eq!(
         editor.picker().map(|picker| picker.kind().clone()),
@@ -1422,7 +1252,7 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
     assert_eq!(
         form_rows(&editor),
         [
-            "name  w",
+            "name  db",
             "engine  postgres",
             "host  missing",
             "port  5432",
@@ -1438,7 +1268,6 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
             "password  ask",
             "read-only  no",
             "commit  manual",
-            "projects  /w",
         ]
     );
     assert_eq!(selected_field(&editor).as_deref(), Some("host"));
@@ -1453,15 +1282,8 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
     let [(id, querion_config::DatabaseEdit::Add(connection), done)] = edits.as_slice() else {
         panic!("{edits:?}");
     };
-    assert_eq!(done, "w added");
-    assert_eq!(connection.name, "w");
-    assert_eq!(
-        connection.projects.as_ref().map(|entries| entries
-            .iter()
-            .map(|e| e.written.clone())
-            .collect::<Vec<_>>()),
-        Some(vec!["/w".to_owned()])
-    );
+    assert_eq!(done, "db added");
+    assert_eq!(connection.name, "db");
     assert!(editor.picker().is_some(), "open until written");
     editor.database_edited(
         *id,
@@ -1469,24 +1291,12 @@ fn a_new_connection_is_named_and_bound_after_the_project() {
         done.clone(),
     );
     assert!(editor.picker().is_none());
-    assert_eq!(editor.message(), Some("w added"));
-}
-
-#[test]
-fn without_a_project_a_new_connection_is_shared() {
-    let mut editor = bound("/home/u");
-    run(&mut editor, "database_add");
-    let rows = form_rows(&editor);
-    assert_eq!(rows[0], "name  db");
-    assert_eq!(
-        rows.last().map(String::as_str),
-        Some("projects  every project")
-    );
+    assert_eq!(editor.message(), Some("db added"));
 }
 
 #[test]
 fn a_cancelled_value_and_a_choice_come_back_to_their_field() {
-    let mut editor = bound("/w");
+    let mut editor = configured("/w");
     run(&mut editor, "database_add");
     select_field(&mut editor, "port");
     key(&mut editor, "ret");
@@ -1504,7 +1314,7 @@ fn a_cancelled_value_and_a_choice_come_back_to_their_field() {
 
 #[test]
 fn esc_on_a_changed_form_asks_before_dropping_it() {
-    let mut editor = bound("/w");
+    let mut editor = configured("/w");
     run(&mut editor, "database_add");
     key(&mut editor, "esc");
     assert!(editor.picker().is_none() && editor.prompt().is_none());
@@ -1524,21 +1334,21 @@ fn esc_on_a_changed_form_asks_before_dropping_it() {
 
 #[test]
 fn an_edit_changes_the_connection_and_a_bad_value_refuses_saving() {
-    let mut editor = bound("/w");
+    let mut editor = configured("/w");
     run(&mut editor, "database_edit");
     assert_eq!(
         editor.picker().map(querion_editor::Picker::hints),
-        Some("ret edit  A-o all  A-b bind  A-n add  A-e edit  A-d remove".to_owned())
+        Some("ret edit  A-n add  A-e edit  A-d remove".to_owned())
     );
     key(&mut editor, "ret");
     assert_eq!(
         editor.picker().map(|picker| picker.kind().clone()),
         Some(PickerKind::ConnectionForm {
-            title: "Connection shop".to_owned()
+            title: "Connection shared".to_owned()
         })
     );
     key(&mut editor, "A-s");
-    assert_eq!(editor.message(), Some("shop is unchanged"));
+    assert_eq!(editor.message(), Some("shared is unchanged"));
     assert!(editor.picker().is_none());
     assert_eq!(edit_ids(&mut editor), []);
     run(&mut editor, "database_edit");
@@ -1555,7 +1365,10 @@ fn an_edit_changes_the_connection_and_a_bad_value_refuses_saving() {
     else {
         panic!("{edits:?}");
     };
-    assert_eq!((name.as_str(), connection.name.as_str()), ("shop", "store"));
+    assert_eq!(
+        (name.as_str(), connection.name.as_str()),
+        ("shared", "store")
+    );
     assert_eq!(done, "store saved");
     key(&mut editor, "A-s");
     assert_eq!(editor.message(), Some("store is being saved"));
@@ -1575,7 +1388,7 @@ fn an_edit_changes_the_connection_and_a_bad_value_refuses_saving() {
 
 #[test]
 fn alt_n_and_alt_e_open_the_form_from_the_connections_picker() {
-    let mut editor = bound("/w");
+    let mut editor = configured("/w");
     run(&mut editor, "database_connect");
     select(&mut editor, "shared");
     key(&mut editor, "A-e");
@@ -1588,7 +1401,7 @@ fn alt_n_and_alt_e_open_the_form_from_the_connections_picker() {
     key(&mut editor, "esc");
     run(&mut editor, "database_connect");
     key(&mut editor, "A-n");
-    assert_eq!(form_rows(&editor)[0], "name  w");
+    assert_eq!(form_rows(&editor)[0], "name  db");
 }
 
 const SERVERS: &str = "[connections.a]\n\
@@ -1596,7 +1409,6 @@ const SERVERS: &str = "[connections.a]\n\
      host = \"db\"\n\
      user = \"me\"\n\
      keyring = true\n\
-     projects = [\"/w\", \"/x\"]\n\
      [connections.b]\n\
      engine = \"postgres\"\n\
      host = \"db\"\n\
@@ -1605,46 +1417,39 @@ const SERVERS: &str = "[connections.a]\n\
      engine = \"mysql\"\n\
      host = \"db\"\n\
      user = \"me\"\n\
-     keyring = true\n\
-     projects = [\"/w\"]\n";
+     keyring = true\n";
 
 fn servers(source: &str) -> querion_config::Databases {
-    let mut databases = querion_config::Databases::parse(source, std::path::Path::new("/c"))
-        .unwrap_or_else(|err| panic!("{err:?}"));
-    databases.resolve(None, &|_| None);
-    databases
+    querion_config::Databases::parse(source, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"))
 }
 
 #[test]
-fn removing_asks_for_this_project_or_everywhere_when_others_have_it() {
+fn removing_asks_yes_or_no() {
     let mut editor = editor();
     editor.set_databases(servers(SERVERS));
     run(&mut editor, "database_remove");
-    assert_eq!(names(&editor), ["a", "c", "b"]);
+    assert_eq!(names(&editor), ["a", "b", "c"]);
     key(&mut editor, "ret");
     assert_eq!(
         editor.prompt().map(querion_editor::Prompt::label),
-        Some("remove a from this project or everywhere? p/e")
-    );
-    key(&mut editor, "p");
-    assert!(matches!(
-        edit_ids(&mut editor).as_slice(),
-        [(_, querion_config::DatabaseEdit::Unbind { name, entries }, _)]
-            if name == "a" && *entries == ["/w".to_owned()]
-    ));
-    run(&mut editor, "database_remove");
-    select(&mut editor, "c");
-    key(&mut editor, "ret");
-    assert_eq!(
-        editor.prompt().map(querion_editor::Prompt::label),
-        Some("remove c? y/n")
+        Some("remove a? y/n")
     );
     key(&mut editor, "n");
     assert_eq!(edit_ids(&mut editor), []);
+    run(&mut editor, "database_remove");
+    select(&mut editor, "c");
+    key(&mut editor, "ret");
+    key(&mut editor, "y");
+    assert!(matches!(
+        edit_ids(&mut editor).as_slice(),
+        [(_, querion_config::DatabaseEdit::Remove { name }, done)]
+            if name == "c" && done == "c removed"
+    ));
 }
 
 #[test]
-fn removing_everywhere_closes_its_sessions_and_forgets_a_password_of_its_own() {
+fn removing_closes_its_sessions_and_forgets_a_password_of_its_own() {
     let mut editor = editor();
     editor.set_databases(servers(SERVERS));
     run(&mut editor, "database_connect");
@@ -1653,14 +1458,14 @@ fn removing_everywhere_closes_its_sessions_and_forgets_a_password_of_its_own() {
     editor.take_requests();
     run(&mut editor, "database_connect");
     key(&mut editor, "A-d");
-    key(&mut editor, "e");
+    key(&mut editor, "y");
     let edits = edit_ids(&mut editor);
     let [(id, querion_config::DatabaseEdit::Remove { name }, done)] = edits.as_slice() else {
         panic!("{edits:?}");
     };
     assert_eq!((name.as_str(), done.as_str()), ("a", "a removed"));
     let without_a = SERVERS.replacen(
-        "[connections.a]\nengine = \"postgres\"\nhost = \"db\"\nuser = \"me\"\nkeyring = true\nprojects = [\"/w\", \"/x\"]\n",
+        "[connections.a]\nengine = \"postgres\"\nhost = \"db\"\nuser = \"me\"\nkeyring = true\n",
         "",
         1,
     );
@@ -1716,8 +1521,7 @@ fn item_of(name: &str, engine: &str, host: &str, port: &str) -> KeyringItem {
     }
 }
 
-/// The form of a new connection `w` of project `/w`, its host and user
-/// typed.
+/// The form of a new connection, its host and user typed.
 fn new_server() -> Editor {
     let mut editor = editor();
     run(&mut editor, "database_add");
@@ -1761,10 +1565,10 @@ fn saving_a_password_asks_to_keep_it_and_stores_it_before_writing() {
     key(&mut editor, "A-s");
     assert_eq!(
         editor.prompt().map(querion_editor::Prompt::label),
-        Some("keep the password of w in the keyring? y/n")
+        Some("keep the password of db in the keyring? y/n")
     );
     key(&mut editor, "y");
-    let item = item_of("w", "postgres", "db", "5432");
+    let item = item_of("db", "postgres", "db", "5432");
     let asked = requests_of(&mut editor, |request| match request {
         Request::DatabaseStore { item, password } => Some((item, password)),
         _ => None,
@@ -1774,7 +1578,7 @@ fn saving_a_password_asks_to_keep_it_and_stores_it_before_writing() {
     };
     assert_eq!((to_keep, password.as_str()), (&item, "hunter2"));
     key(&mut editor, "A-s");
-    assert_eq!(editor.message(), Some("w is being saved"));
+    assert_eq!(editor.message(), Some("db is being saved"));
     editor.database_message(FromHelper::Stored {
         item: item.clone(),
         error: None,
@@ -1783,7 +1587,7 @@ fn saving_a_password_asks_to_keep_it_and_stores_it_before_writing() {
     let [(_, querion_config::DatabaseEdit::Add(connection), done)] = edits.as_slice() else {
         panic!("{edits:?}");
     };
-    assert_eq!(done, "w added");
+    assert_eq!(done, "db added");
     assert!(matches!(&connection.place, querion_config::Place::Server(server) if server.keyring));
     assert!(!format!("{connection:?}{edits:?}").contains("hunter2"));
 }
@@ -1799,7 +1603,7 @@ fn no_keyring_saves_without_the_password_and_says_so() {
     assert_eq!(editor.prompt(), None, "kept already: no question");
     editor.take_requests();
     editor.database_message(FromHelper::Stored {
-        item: item_of("w", "postgres", "db", "5432"),
+        item: item_of("db", "postgres", "db", "5432"),
         error: Some("no keyring is running".to_owned()),
     });
     let edits = edit_ids(&mut editor);
@@ -1808,7 +1612,7 @@ fn no_keyring_saves_without_the_password_and_says_so() {
     };
     assert_eq!(
         done,
-        "w added; the keyring is not available, its password will be asked"
+        "db added; the keyring is not available, its password will be asked"
     );
     assert!(matches!(&connection.place, querion_config::Place::Server(server) if !server.keyring));
 }
@@ -1857,7 +1661,7 @@ fn a_test_offers_the_password_given_and_says_the_server() {
     let mut editor = new_server();
     give_password(&mut editor, "pw");
     key(&mut editor, "A-t");
-    assert_eq!(editor.message(), Some("testing w…"));
+    assert_eq!(editor.message(), Some("testing db…"));
     let (session, connection) = test_session(&mut editor);
     assert!(connection.read_only, "a test changes nothing");
     editor.database_message(secret(session, ASK));
@@ -1999,9 +1803,18 @@ fn tab_in_the_form_s_ssh_completes_the_host_after_the_user() {
 }
 
 #[test]
-fn alt_v_reads_the_project_s_env_and_fills_the_form() {
+fn alt_v_asks_for_the_working_directory_s_env_and_fills_the_form() {
     let mut editor = new_server();
     key(&mut editor, "A-v");
+    assert_eq!(kind(&editor), Some(PromptKind::EnvFile));
+    assert_eq!(
+        editor
+            .prompt()
+            .map(|prompt| (prompt.label().to_owned(), prompt.input().to_owned())),
+        Some((".env file: ".to_owned(), ".env".to_owned()))
+    );
+    key(&mut editor, "ret");
+    assert!(editor.prompt().is_none());
     let reads = requests_of(&mut editor, |request| match request {
         Request::DatabaseEnv { id, path } => Some((id, path)),
         _ => None,
@@ -2026,24 +1839,65 @@ fn alt_v_reads_the_project_s_env_and_fills_the_form() {
         "reading .env connects nowhere"
     );
     key(&mut editor, "A-v");
+    key(&mut editor, "ret");
     let id = requests_of(&mut editor, |request| match request {
         Request::DatabaseEnv { id, .. } => Some(id),
         _ => None,
     });
-    editor.database_env_read(id[0], Err("the project has no .env".to_owned()));
-    assert_eq!(
-        editor.message(),
-        Some(".env not taken: the project has no .env")
-    );
+    editor.database_env_read(id[0], Err("no such file".to_owned()));
+    assert_eq!(editor.message(), Some(".env not taken: no such file"));
 }
 
 #[test]
-fn without_a_project_alt_v_says_so() {
-    let mut editor = editor();
-    editor.set_directories(PathBuf::from("/home/u"), PathBuf::from("/home/u"));
-    run(&mut editor, "database_add");
+fn the_env_prompt_takes_a_path_from_the_working_directory_or_home() {
+    let mut editor = new_server();
+    let env_paths = |editor: &mut Editor, typed: &str| {
+        key(editor, "A-v");
+        key(editor, "C-u");
+        type_text(editor, typed);
+        key(editor, "ret");
+        requests_of(editor, |request| match request {
+            Request::DatabaseEnv { path, .. } => Some(path),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        env_paths(&mut editor, "api/.env.local"),
+        [PathBuf::from("/w/api/.env.local")]
+    );
+    assert_eq!(
+        env_paths(&mut editor, "~/shop/.env"),
+        [PathBuf::from("/home/u/shop/.env")]
+    );
+    assert_eq!(
+        env_paths(&mut editor, "/x/.env"),
+        [PathBuf::from("/x/.env")]
+    );
     key(&mut editor, "A-v");
-    assert_eq!(editor.message(), Some("no project here"));
+    key(&mut editor, "esc");
+    assert!(editor.prompt().is_none());
+    assert!(form_rows(&editor).contains(&"host  db".to_owned()));
+    assert_eq!(editor.take_requests(), []);
+}
+
+#[test]
+fn a_relative_sqlite_path_in_an_env_is_under_the_env_s_directory() {
+    let mut editor = new_server();
+    key(&mut editor, "A-v");
+    key(&mut editor, "C-u");
+    type_text(&mut editor, "api/.env");
+    key(&mut editor, "ret");
+    let id = requests_of(&mut editor, |request| match request {
+        Request::DatabaseEnv { id, .. } => Some(id),
+        _ => None,
+    });
+    editor.database_env_read(
+        id[0],
+        Ok(Answer::new(
+            "DB_CONNECTION=sqlite\nDB_DATABASE=app.sqlite\n".to_owned(),
+        )),
+    );
+    assert!(form_rows(&editor).contains(&"path  /w/api/app.sqlite".to_owned()));
 }
 
 const KEPT: &str = "[connections.a]\n\
@@ -2143,7 +1997,7 @@ fn statement_document(editor: &mut Editor) -> DocumentId {
     editor.focused_view().document()
 }
 
-fn running(name: &str, image: &str, project: &str, dir: &str) -> querion_config::docker::Running {
+fn running(name: &str, image: &str, project: &str) -> querion_config::docker::Running {
     querion_config::docker::Running {
         id: format!("{name}-id"),
         names: name.to_owned(),
@@ -2156,7 +2010,6 @@ fn running(name: &str, image: &str, project: &str, dir: &str) -> querion_config:
         } else {
             "db".to_owned()
         },
-        working_dir: dir.to_owned(),
     }
 }
 
@@ -2188,7 +2041,7 @@ fn picker_labels(editor: &Editor) -> Vec<String> {
 fn docker_connected(editor: &mut Editor, user: Option<&str>) -> querion_config::Connection {
     docker_listed(
         editor,
-        vec![running("shop-db-1", "postgres:17", "shop", "/w")],
+        vec![running("shop-db-1", "postgres:17", "shop")],
         None,
     );
     key(editor, "ret");
@@ -2228,14 +2081,14 @@ fn docker_connected(editor: &mut Editor, user: Option<&str>) -> querion_config::
 }
 
 #[test]
-fn the_docker_picker_lists_the_projects_containers_first() {
+fn the_docker_picker_lists_containers_in_docker_s_order() {
     let mut editor = editor();
     docker_listed(
         &mut editor,
         vec![
-            running("other-db-1", "mysql:8.4", "other", "/elsewhere"),
-            running("shop-db-1", "postgres:17", "shop", "/w"),
-            running("lone", "registry/team/postgres@sha256:00", "", ""),
+            running("other-db-1", "mysql:8.4", "other"),
+            running("shop-db-1", "postgres:17", "shop"),
+            running("lone", "registry/team/postgres@sha256:00", ""),
         ],
         Some("prod"),
     );
@@ -2247,11 +2100,11 @@ fn the_docker_picker_lists_the_projects_containers_first() {
     );
     let rows = picker_labels(&editor);
     assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows[0].starts_with("other/db  mysql"), "{rows:?}");
     assert!(
-        rows[0].starts_with("shop/db  postgres  postgres:17  healthy  prod"),
+        rows[1].starts_with("shop/db  postgres  postgres:17  healthy  prod"),
         "{rows:?}"
     );
-    assert!(rows[1].starts_with("other/db  mysql"), "{rows:?}");
     assert!(rows[2].starts_with("lone  postgres"), "{rows:?}");
 }
 
@@ -2316,7 +2169,7 @@ fn a_configured_connection_on_the_container_is_used_instead() {
     ));
     docker_listed(
         &mut editor,
-        vec![running("shop-db-1", "postgres:17", "shop", "/w")],
+        vec![running("shop-db-1", "postgres:17", "shop")],
         None,
     );
     key(&mut editor, "ret");
@@ -2334,7 +2187,7 @@ fn a_configured_connection_on_the_container_is_used_instead() {
 }
 
 #[test]
-fn a_container_connection_is_saved_through_the_form_bound_to_the_project() {
+fn a_container_connection_is_saved_through_the_form() {
     let mut editor = editor();
     run(&mut editor, "database_docker_save");
     assert_eq!(
@@ -2363,7 +2216,6 @@ fn a_container_connection_is_saved_through_the_form_bound_to_the_project() {
         "docker-password  read from the container's variables",
         "user  shop",
         "database  orders",
-        "projects  /w",
     ] {
         assert!(rows.contains(&row.to_owned()), "{row} in {rows:?}");
     }
@@ -2382,6 +2234,61 @@ fn a_container_connection_is_saved_through_the_form_bound_to_the_project() {
     let back = servers(&text);
     let saved = back.get("db").unwrap_or_else(|| panic!("{text}"));
     assert_eq!(saved.place, connection.place, "{text}");
+}
+
+/// The form filled from a `.env` naming host `db`, and the containers
+/// docker lists for it answered with `listed`.
+fn env_host_checked(listed: Vec<querion_config::docker::Running>) -> Editor {
+    let mut editor = new_server();
+    key(&mut editor, "A-v");
+    key(&mut editor, "ret");
+    let id = requests_of(&mut editor, |request| match request {
+        Request::DatabaseEnv { id, .. } => Some(id),
+        _ => None,
+    });
+    editor.database_env_read(
+        id[0],
+        Ok(Answer::new(
+            "DB_CONNECTION=pgsql\nDB_HOST=db\nDB_USERNAME=me\n".to_owned(),
+        )),
+    );
+    let jobs = requests_of(&mut editor, |request| match request {
+        Request::DatabaseDockerList { job, ssh: None } => Some(job),
+        _ => None,
+    });
+    let [job] = jobs.as_slice() else {
+        panic!("{jobs:?}");
+    };
+    editor.database_docker_listed(*job, Ok((listed, None)));
+    editor
+}
+
+#[test]
+fn an_env_host_that_is_one_running_compose_service_becomes_compose() {
+    let editor = env_host_checked(vec![
+        running("shop-db-1", "postgres:17", "shop"),
+        running("lone", "postgres:17", ""),
+    ]);
+    assert!(
+        form_rows(&editor).contains(&"compose  shop/db".to_owned()),
+        "{:?}",
+        form_rows(&editor)
+    );
+    assert_eq!(
+        editor.message(),
+        Some("db is a compose service: compose = shop/db; empty it to keep the host")
+    );
+}
+
+#[test]
+fn an_env_host_of_two_compose_services_stays_the_host() {
+    let editor = env_host_checked(vec![
+        running("shop-db-1", "postgres:17", "shop"),
+        running("blog-db-1", "postgres:17", "blog"),
+    ]);
+    let rows = form_rows(&editor);
+    assert!(rows.contains(&"compose  none".to_owned()), "{rows:?}");
+    assert!(rows.contains(&"host  db".to_owned()), "{rows:?}");
 }
 
 /// The paged grid, its requests taken.

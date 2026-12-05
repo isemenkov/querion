@@ -11,8 +11,7 @@ use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
 /// One view's status line, the row at the bottom of its pane. For the
-/// focused view: mode, the project's name (none for no project), file
-/// and the modified and read-only icons (`[+]` and `[RO]` with icons
+/// focused view: mode, file and the modified and read-only icons (`[+]` and `[RO]` with icons
 /// off) on the left; on the right error and warning counts (`E2 W1`), pending
 /// keys (with a prompt's `C-r` waiting for a register name), the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
@@ -107,10 +106,7 @@ impl StatusBar {
         }
         parts.push(encoding.to_owned());
         parts.push(ending.to_owned());
-        let project = editor
-            .project_name()
-            .map_or_default(|name| format!("{name}  "));
-        (format!("{mode}  {project}{file}{marks}"), parts.join("  "))
+        (format!("{mode}  {file}{marks}"), parts.join("  "))
     }
 
     /// The session segment of the focused view's database result or bound

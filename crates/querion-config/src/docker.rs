@@ -120,8 +120,7 @@ pub const LIST_FORMAT: &str = concat!(
     "{\"Id\":{{json .ID}},\"Names\":{{json .Names}},\"Image\":{{json .Image}},",
     "\"Ports\":{{json .Ports}},\"Status\":{{json .Status}},",
     "\"Project\":{{json (.Label \"com.docker.compose.project\")}},",
-    "\"Service\":{{json (.Label \"com.docker.compose.service\")}},",
-    "\"WorkingDir\":{{json (.Label \"com.docker.compose.project.working_dir\")}}}"
+    "\"Service\":{{json (.Label \"com.docker.compose.service\")}}}"
 );
 
 /// `docker network inspect`'s template, one line per network.
@@ -670,8 +669,6 @@ pub struct Running {
     pub project: String,
     #[serde(default)]
     pub service: String,
-    #[serde(default)]
-    pub working_dir: String,
 }
 
 impl Running {

@@ -36,7 +36,7 @@ fn editor(blocks: bool) -> Editor {
         text
     });
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor.open_file(
         PathBuf::from("/p/src/long.txt"),
         FileText::new(Rope::from_str(&text)),
@@ -172,7 +172,7 @@ fn scroll_frame_4k_inlays(bencher: Bencher) {
 fn long_line_swatches_frame_4k(bencher: Bencher) {
     let line = "#a1b2c3;  ".repeat(1000);
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor.open_file(
         PathBuf::from("/p/min.txt"),
         FileText::new(Rope::from_str(&format!(
@@ -252,7 +252,7 @@ fn css_editor() -> Editor {
         text
     });
     let mut editor = Editor::with_builtin_commands();
-    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.set_working_dir(PathBuf::from("/p"));
     editor.open_file(
         PathBuf::from("/p/long.css"),
         FileText::new(Rope::from_str(&text)),

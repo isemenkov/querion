@@ -44,7 +44,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 57] = [
+const BUILTIN: [Command; 56] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -245,7 +245,7 @@ const BUILTIN: [Command; 57] = [
     },
     Command {
         name: "file_picker",
-        doc: "Pick a file under the project root to open.",
+        doc: "Pick a file under the working directory to open.",
         run: file_picker,
         scope: Scope::Global,
     },
@@ -253,12 +253,6 @@ const BUILTIN: [Command; 57] = [
         name: "buffer_picker",
         doc: "Pick an open document to show.",
         run: buffer_picker,
-        scope: Scope::Global,
-    },
-    Command {
-        name: "project_picker",
-        doc: "Open a recent project in a new Querion.",
-        run: project_picker,
         scope: Scope::Global,
     },
     Command {
@@ -275,7 +269,7 @@ const BUILTIN: [Command; 57] = [
     },
     Command {
         name: "file_explorer",
-        doc: "Browse the project in the file explorer, where it was left last.",
+        doc: "Browse the working directory in the file explorer, where it was left last.",
         run: file_explorer,
         scope: Scope::Global,
     },
@@ -341,7 +335,7 @@ const BUILTIN: [Command; 57] = [
     },
     Command {
         name: "new_window",
-        doc: "Open another window on this project, showing the same documents.",
+        doc: "Open another window showing the same documents.",
         run: new_window,
         scope: Scope::Global,
     },
@@ -1322,12 +1316,6 @@ fn file_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn buffer_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().buffer_picker();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn project_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().project_picker();
     Ok(())
 }
 

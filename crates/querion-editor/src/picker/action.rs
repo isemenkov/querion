@@ -14,16 +14,9 @@ pub enum ActionId {
     SaveBuffer,
     RemoveJump,
     DeleteMark,
-    ForgetProject,
-    /// Open the project in a new window.
-    NewWindow,
     /// Keep the marked rows, else every matched row, in the Locations
     /// panel.
     SendToList,
-    /// Show every connection, or the project's and the shared ones again.
-    AllConnections,
-    /// Bind the row's connection to this project, or unbind it.
-    Bind,
     /// Open the form of a new connection.
     AddConnection,
     /// Open the form of the row's connection.
@@ -40,7 +33,7 @@ pub enum ActionId {
     TestConnection,
     /// Fill the form from a connection URL.
     FillFromUrl,
-    /// Fill the form from the project's `.env`.
+    /// Fill the form from a `.env` file.
     FillFromEnv,
 }
 
@@ -75,11 +68,8 @@ const C_S: Key = key(KeyCode::Char('s'), Modifiers::CTRL);
 const A_D: Key = key(KeyCode::Char('d'), Modifiers::ALT);
 const A_W: Key = key(KeyCode::Char('w'), Modifiers::ALT);
 const C_Q: Key = key(KeyCode::Char('q'), Modifiers::CTRL);
-const C_O: Key = key(KeyCode::Char('o'), Modifiers::CTRL);
 const A_S: Key = key(KeyCode::Char('s'), Modifiers::ALT);
 const A_U: Key = key(KeyCode::Char('u'), Modifiers::ALT);
-const A_O: Key = key(KeyCode::Char('o'), Modifiers::ALT);
-const A_B: Key = key(KeyCode::Char('b'), Modifiers::ALT);
 const A_N: Key = key(KeyCode::Char('n'), Modifiers::ALT);
 const A_E: Key = key(KeyCode::Char('e'), Modifiers::ALT);
 const A_K: Key = key(KeyCode::Char('k'), Modifiers::ALT);
@@ -147,12 +137,6 @@ const MARKS: [Action; 5] = [
     staying(A_D, "delete", ActionId::DeleteMark, Marks::Many),
 ];
 
-const PROJECTS: [Action; 3] = [
-    action(RET, "open", ActionId::Accept, Marks::One),
-    action(C_O, "new window", ActionId::NewWindow, Marks::One),
-    staying(A_D, "forget", ActionId::ForgetProject, Marks::One),
-];
-
 const SYMBOLS: [Action; 3] = [
     action(RET, "go to", ActionId::Accept, Marks::One),
     SPLITS_ONE[0],
@@ -169,11 +153,9 @@ const EXPORT_FORMATS: [Action; 1] = [action(RET, "export", ActionId::Accept, Mar
 
 /// The connections picker's actions: `ret` for its pick, then the keys
 /// every one has.
-const fn connections(ret: Action, all: &'static str) -> [Action; 6] {
+const fn connections(ret: Action) -> [Action; 4] {
     [
         ret,
-        staying(A_O, all, ActionId::AllConnections, Marks::One),
-        staying(A_B, "bind", ActionId::Bind, Marks::One),
         staying(A_N, "add", ActionId::AddConnection, Marks::One),
         staying(A_E, "edit", ActionId::EditConnection, Marks::One),
         staying(A_D, "remove", ActionId::RemoveConnection, Marks::One),
@@ -183,12 +165,9 @@ const fn connections(ret: Action, all: &'static str) -> [Action; 6] {
 const CONNECT: Action = action(RET, "connect", ActionId::Accept, Marks::One);
 const EDIT: Action = action(RET, "edit", ActionId::Accept, Marks::One);
 const REMOVE: Action = action(RET, "remove", ActionId::Accept, Marks::One);
-const CONNECTIONS: [Action; 6] = connections(CONNECT, "all");
-const ALL_CONNECTIONS: [Action; 6] = connections(CONNECT, "project");
-const EDIT_CONNECTIONS: [Action; 6] = connections(EDIT, "all");
-const ALL_EDIT_CONNECTIONS: [Action; 6] = connections(EDIT, "project");
-const REMOVE_CONNECTIONS: [Action; 6] = connections(REMOVE, "all");
-const ALL_REMOVE_CONNECTIONS: [Action; 6] = connections(REMOVE, "project");
+const CONNECTIONS: [Action; 4] = connections(CONNECT);
+const EDIT_CONNECTIONS: [Action; 4] = connections(EDIT);
+const REMOVE_CONNECTIONS: [Action; 4] = connections(REMOVE);
 
 const CONNECTION_FORM: [Action; 6] = [
     staying(RET, "change", ActionId::ChangeField, Marks::One),
@@ -198,8 +177,6 @@ const CONNECTION_FORM: [Action; 6] = [
     staying(A_U, "URL", ActionId::FillFromUrl, Marks::One),
     staying(A_V, ".env", ActionId::FillFromEnv, Marks::One),
 ];
-
-const BIND: [Action; 1] = [staying(RET, "bind/unbind", ActionId::Bind, Marks::One)];
 
 impl PickerKind {
     /// The kind's actions, `ret` first.
@@ -211,22 +188,17 @@ impl PickerKind {
             Self::Commands { .. } => &COMMANDS,
             Self::Jumps => &JUMPS,
             Self::Marks => &MARKS,
-            Self::Projects => &PROJECTS,
             Self::Symbols { .. } => &SYMBOLS,
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
             Self::ExportFormat => &EXPORT_FORMATS,
-            Self::Connections { all, pick } => match (pick, all) {
-                (ConnectionPick::Open, false) => &CONNECTIONS,
-                (ConnectionPick::Open, true) => &ALL_CONNECTIONS,
-                (ConnectionPick::Edit, false) => &EDIT_CONNECTIONS,
-                (ConnectionPick::Edit, true) => &ALL_EDIT_CONNECTIONS,
-                (ConnectionPick::Remove, false) => &REMOVE_CONNECTIONS,
-                (ConnectionPick::Remove, true) => &ALL_REMOVE_CONNECTIONS,
+            Self::Connections { pick } => match pick {
+                ConnectionPick::Open => &CONNECTIONS,
+                ConnectionPick::Edit => &EDIT_CONNECTIONS,
+                ConnectionPick::Remove => &REMOVE_CONNECTIONS,
             },
-            Self::Bind => &BIND,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
         }
     }
@@ -250,12 +222,10 @@ impl PickerKind {
     pub const fn previews(&self) -> bool {
         !matches!(
             self,
-            Self::Projects
-                | Self::Prefixes
+            Self::Prefixes
                 | Self::Passwords
                 | Self::Containers { .. }
                 | Self::Connections { .. }
-                | Self::Bind
                 | Self::ConnectionForm { .. }
         )
     }
@@ -308,7 +278,7 @@ mod tests {
     use super::*;
     use crate::document::DocumentId;
 
-    fn kinds() -> [PickerKind; 16] {
+    fn kinds() -> [PickerKind; 13] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -320,7 +290,6 @@ mod tests {
             },
             PickerKind::Jumps,
             PickerKind::Marks,
-            PickerKind::Projects,
             PickerKind::Symbols {
                 document: DocumentId(1),
             },
@@ -330,22 +299,14 @@ mod tests {
             PickerKind::Prefixes,
             PickerKind::Passwords,
             PickerKind::Connections {
-                all: false,
                 pick: ConnectionPick::Open,
             },
             PickerKind::Connections {
-                all: true,
-                pick: ConnectionPick::Open,
-            },
-            PickerKind::Connections {
-                all: false,
                 pick: ConnectionPick::Edit,
             },
             PickerKind::Connections {
-                all: true,
                 pick: ConnectionPick::Remove,
             },
-            PickerKind::Bind,
             PickerKind::ConnectionForm {
                 title: "New connection".to_owned(),
             },
@@ -420,7 +381,7 @@ mod tests {
             sending,
             [
                 false, false, false, true, true, false, false, false, false, false, false, false,
-                false, false, false, false
+                false
             ]
         );
     }
@@ -432,15 +393,14 @@ mod tests {
             marking,
             [
                 true, true, false, true, true, false, false, false, false, false, false, false,
-                false, false, false, false
+                false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, true, false, false, false, false, false,
-                false, false, false
+                true, true, true, true, true, true, true, false, false, false, false, false, false
             ]
         );
     }
@@ -456,16 +416,13 @@ mod tests {
                 "ret run  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
-                "ret open  C-o new window  A-d forget",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  A-p preview",
                 "ret type",
                 "ret forget",
-                "ret connect  A-o all  A-b bind  A-n add  A-e edit  A-d remove",
-                "ret connect  A-o project  A-b bind  A-n add  A-e edit  A-d remove",
-                "ret edit  A-o all  A-b bind  A-n add  A-e edit  A-d remove",
-                "ret remove  A-o project  A-b bind  A-n add  A-e edit  A-d remove",
-                "ret bind/unbind",
+                "ret connect  A-n add  A-e edit  A-d remove",
+                "ret edit  A-n add  A-e edit  A-d remove",
+                "ret remove  A-n add  A-e edit  A-d remove",
                 "ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env",
             ]
         );

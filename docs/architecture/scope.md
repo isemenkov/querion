@@ -21,8 +21,9 @@ change [002](../plans/changes/002-database-client-trim.md).
 
 ## Feature priorities
 
-- **Must:** saved connections (`databases.toml`, bound to projects or
-  global), credentials outside the config (`~/.pgpass`, `~/.my.cnf`,
+- **Must:** saved connections (`databases.toml`, every one shown
+  everywhere since change [005](../plans/changes/005-no-projects.md)),
+  credentials outside the config (`~/.pgpass`, `~/.my.cnf`,
   keyring, prompt), PostgreSQL, MySQL / MariaDB and SQLite, TLS,
   read-only connections, SQL console with manual commit and questions
   before dangerous statements, result grids, schema tree.

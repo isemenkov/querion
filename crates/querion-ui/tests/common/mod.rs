@@ -9,7 +9,7 @@ use querion_core::{Rope, Selection};
 use querion_editor::DockSide;
 use querion_editor::{
     Block, BlockSource, Editor, FileText, HIT_CAP, Inlay, InlaySource, KeyPress, Keymap, Measure,
-    Mode, Place, RecentProjects, Request, ViewId,
+    Mode, Place, Request, ViewId,
 };
 use querion_render::{
     CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
@@ -85,10 +85,8 @@ impl Case {
         Self::show(editor, SIZE, Theme::default())
     }
 
-    /// An empty scratch under the dashboard listing `projects`, newest
-    /// first, drawn as the binary draws it, with the picker over it.
-    /// The dashboard with no project open, so without the project line.
-    pub(crate) fn dashboard(size: (f32, f32), projects: &[&str]) -> Self {
+    /// The dashboard over an empty scratch.
+    pub(crate) fn dashboard(size: (f32, f32)) -> Self {
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(with_rust());
         let keymap = Keymap::resolve(
@@ -98,16 +96,8 @@ impl Case {
         )
         .unwrap_or_else(|err| panic!("{err:?}"));
         editor.set_keymap(keymap);
-        editor.set_directories(PathBuf::from("/w"), PathBuf::new());
+        editor.set_working_dir(PathBuf::from("/w"));
         editor.set_home(Some(PathBuf::from("/home/u")));
-        let mut recent = RecentProjects::default();
-        for (n, root) in projects.iter().rev().enumerate() {
-            recent.touch(
-                querion_editor::ProjectAt::local(PathBuf::from(root)),
-                n as u64,
-            );
-        }
-        editor.seed_projects(&recent, std::collections::BTreeSet::new());
         editor.show_dashboard();
         let mut case = Self::show(editor, size, Theme::default());
         let mut compositor = Compositor::new(Theme::default());
@@ -221,13 +211,6 @@ impl Case {
             self.compositor.push(Box::new(DockPane::new(side)));
         }
         self.resize();
-        self
-    }
-
-    /// `root` open as the project.
-    pub(crate) fn project(mut self, root: &str) -> Self {
-        self.editor
-            .set_directories(PathBuf::from("/w"), PathBuf::from(root));
         self
     }
 

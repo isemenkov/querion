@@ -314,7 +314,7 @@ fn the_picker_takes_the_pointer_over_its_box_only() {
 }
 
 fn dashboard_case() -> Case {
-    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]);
+    let mut case = Case::dashboard((400.0, 300.0));
     case.scene(true);
     case
 }
@@ -332,16 +332,14 @@ fn dashboard_rows_take_the_pointer() {
     let mut case = dashboard_case();
     let first = dashboard_line(&mut case, 2);
     assert_eq!(case.hit((200.0, first)), Hit::Dashboard { row: Some(0) });
-    let quit = dashboard_line(&mut case, 7);
-    assert_eq!(case.hit((200.0, quit)), Hit::Dashboard { row: Some(5) });
-    let project = dashboard_line(&mut case, 10);
-    assert_eq!(case.hit((200.0, project)), Hit::Dashboard { row: Some(6) });
+    let quit = dashboard_line(&mut case, 6);
+    assert_eq!(case.hit((200.0, quit)), Hit::Dashboard { row: Some(4) });
 }
 
 #[test]
 fn dashboard_space_between_rows_hits_no_row() {
     let mut case = dashboard_case();
-    for n in [0, 1, 8, 9, 12] {
+    for n in [0, 1, 7, 8, 9] {
         let y = dashboard_line(&mut case, n);
         assert_eq!(
             case.hit((200.0, y)),
@@ -352,22 +350,6 @@ fn dashboard_space_between_rows_hits_no_row() {
     let first = dashboard_line(&mut case, 2);
     assert_eq!(case.hit((2.0, first)), Hit::Dashboard { row: None });
     assert_eq!(case.hit((200.0, 290.0)), Hit::Minibuffer);
-}
-
-#[test]
-fn dashboard_rows_under_the_project_line_take_the_pointer_one_line_lower() {
-    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]).project("/w/querion");
-    case.scene(true);
-    for (n, row) in [
-        (1, None),
-        (2, None),
-        (3, Some(0)),
-        (8, Some(5)),
-        (11, Some(6)),
-    ] {
-        let y = dashboard_line(&mut case, n);
-        assert_eq!(case.hit((200.0, y)), Hit::Dashboard { row }, "line {n}");
-    }
 }
 
 #[test]

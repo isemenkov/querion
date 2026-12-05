@@ -49,8 +49,6 @@ pub mod picker;
 mod pickers;
 pub mod popup;
 mod problems;
-mod project;
-mod projects;
 mod prompt;
 mod question;
 mod quick_open;
@@ -81,7 +79,7 @@ pub use colors::scan_colors;
 pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
-pub use dashboard::{CurrentProject, DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
+pub use dashboard::{Dashboard, DashboardAction, DashboardRow};
 pub use database::ConnectionField;
 pub use database::Link as DatabaseLink;
 pub use database_console::RollbackThen;
@@ -117,14 +115,13 @@ pub use picker::{
     wants_colors,
 };
 pub use popup::{CompletionSettings, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups};
-pub use projects::{Project, ProjectAt, RECENT_PROJECTS, RecentProjects, RunProjects};
 pub use prompt::{FormSecret, HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
 pub use question::{Answer, is_secret};
 pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
     SelectionTarget, is_register,
 };
-pub use request::{PasteError, Place, ProjectOpen, Request};
+pub use request::{PasteError, Place, Request};
 pub use rows::{
     Block, BlockSource, Guide, MAX_GAP, ROW_UNITS, RowGuide, RowMap, Top, ViewRow, ViewRows,
     VirtualRow,
