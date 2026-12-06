@@ -95,7 +95,7 @@ commands. It builds on `querion-core` for text and transactions,
   set) and `focused_at`, the editor's focus count when it last got
   focus; since change
   [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md) its jump list
-  ([jumps and marks](#jumps-and-marks)), copied by a split and kept
+  ([jumps](#jumps)), copied by a split and kept
   when the view shows another document.
   `Editor::set_view_size(view, rows, columns)` sets both sizes
   from the layout each frame. Two views of one
@@ -171,55 +171,10 @@ commands. It builds on `querion-core` for text and transactions,
   the cursor, the scroll-off, the wheel, `set_blocks` and the band the
   wheel keeps the cursor in all walk rows from the top, so they cost
   the rows they cross, without wraps of off-screen lines; the same
-  code runs with wrap off. Since change
-  [147](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/147-code-block-vertical-padding.md) rows
-  have heights: with code blocks drawn, a view counts in units of a
-  quarter row (`ROW_UNITS` = 4), and before a row sits a gap of one
-  unit per code block whose last row is the row before and one per
-  block whose first line starts on it (after its virtual rows), at most
-  two (`MAX_GAP`), at least one of each kind when both meet
-  (`ViewRows::gap`). No gaps inside a wrapped line or with code blocks
-  off. A block whose last line is the first line of
-  a block no deeper (`} else {`) ends on the line above, with its end
-  unit; one whose last line is a deeper block's first leaves no gap
-  below. Since change
-  [153](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/153-sibling-block-gaps.md), where the
-  outermost block ending above a line and the outermost starting on it
-  have one depth (siblings, or two top-level blocks) and no virtual
-  rows part them, one separator unit lies between the end and start
-  units, so a boundary holds three units at most; `gap` returns
-  `(ends, between, starts)`. The first row on
-  screen does not show its own gap, so one row always fits. The block
-  edges come from the same blocks `Editor::code_blocks` draws, found
-  64 lines at a time (eight chunks at most) and, since change
-  [168](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/168-code-block-edges-kept.md), kept per
-  document across edits (`Document::block_edges`, keyed by grammar
-  and tab width). Each edit maps the chunks through it, region by
-  region from the last (over 16 regions drop them all): with a tree,
-  a chunk reading an edited line (or the one above its own) or with a
-  block starting or ending on one is dropped, the ones after move.
-  Without one, an edit keeping its lines' indents and closings keeps
-  every chunk; otherwise the chunks reading the lines from the last
-  non-blank one above the edit through it, or holding a block the
-  edit can reach, are dropped, and all of them when the edit can open
-  or close a block past them. A new tree drops the chunks its changed
-  ranges meet and those holding a block whose ends differ over those
-  ranges, old against new, as tree-sitter's changed ranges can miss a
-  block whose end moved; changed ranges over 512 lines drop all. A
-  version change outside an edit (a generated document's text) starts
-  over.
-  Documents blocked by indentation also keep each line's indent and
-  closing (4 bytes a line, in leaves of up to 1024 lines, measured on
-  first read and spliced on each edit), read by the chunks and by the
-  window scan of `code_blocks`; turning code blocks off or changing
-  the tab width drops all of it. With a grammar `code_blocks` reads
-  its blocks from the same chunks. `units`, `units_between`, `forward_units`,
-  `backward_units` and `fitting` walk by units; scrolling to the
-  cursor, the scroll-off band, `goto_window_*`, `set_blocks` and the
-  label jump count a view's `height × 4` units, the scroll-off and
-  page moves stay in rows (a page is `height − 2` rows of text, the
-  screen shows a few fewer). When the gaps leave no room for the
-  scroll-off on both sides, the one above wins, as before.
+  code runs with wrap off. Glyph's row heights and gaps around code
+  blocks (changes 147, 153, 168) left with code blocks in change
+  [006](../plans/changes/006-database-only-trim.md): every row is one
+  row high. A page is `height − 2` rows of text.
   `j` / `k` move by rows, keeping the wanted
   x in pixels from the row's start (`View::sticky_x`); line motions
   (`x`, `%`, `gh`, `gl`, `home`, `end`) stay line based. While a view
@@ -268,32 +223,6 @@ commands. It builds on `querion-core` for text and transactions,
   10 000 diagnostics on a 100 000-line file with `other-lines` on
   rebuilds the rows in about 55 ms (median, dev container; 90 ms
   before change 225).
-- **Code blocks** (change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md),
-  module `code_block`). On by default; `code-blocks` in `config.toml`
-  sets it (`Editor::set_code_blocks`), `toggle_code_blocks` (`space
-  t b`) flips it for the run and says `code blocks on` / `code blocks
-  off`. `Editor::code_blocks(view, lines) -> CodeBlocks { blocks,
-  cursor }` gives the blocks of two or more lines overlapping the
-  drawn lines, each `CodeBlock { lines, depth, indent }`: from the
-  grammar's `blocks.scm` ([syntax.md](syntax.md#code-blocks)) once its
-  first tree is there, else by indentation. None with it off.
-  - Blocks on the same lines are one level (`foo(|x| { … })` is one
-    box); depth 1 is the outermost, top-level code has none. `indent`
-    is the first line's leading whitespace in cells, tabs to the next
-    multiple of the tab width (`Editor::set_tab_width`, the binary's
-    text layout's, default 4).
-  - The indentation scan: a line, the lines after it indented deeper
-    (blank lines among them count) and the next line when it has the
-    first one's indent and starts with `}`, `)`, `]` or the word
-    `end`. It starts at the last line at indent zero at or above the
-    window that does not close a block.
-  - `cursor` is the innermost block holding the primary cursor's
-    line, the later one on a tie, so on a header line (`fn f() {`,
-    `} else {`) it is the block the line opens. A cursor off the drawn
-    lines looks its block up on its own line.
-  - Each view keeps its last answer while the document, its version,
-    the grammar, the tree, the lines and the tab width stay the same,
-    so moving the cursor on screen costs a lookup in the kept list.
 - **Virtual rows** (change
   [064](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/064-virtual-rows.md), module `rows`). A view
   can show read-only rows that are not text: `Block { line, rows:
@@ -328,56 +257,6 @@ commands. It builds on `querion-core` for text and transactions,
   lines and never land on a virtual row; sessions keep the top line,
   with no block row. A split copies the blocks; showing another
   document drops them.
-- **Inlays** (change [138](../plans/glyph/138-inline-virtual-text.md)).
-  Read-only text and color swatches shown inside a line, before a
-  char, not part of the text. `Inlay { pos, affinity, content }`:
-  `pos` a char offset, `affinity` `Before` (typing at `pos` goes after
-  it) or `After` (it moves along after the typed text), `content`
-  `InlayContent::Text { text, role }` (`Role::Text` is the theme's
-  `inlay-foreground`; control chars show as spaces) or `Swatch {
-  color }`, shaped as a no-break space and a thin space
-  (`SWATCH_TEXT`). They belong to the document, so every view shows
-  the same: `Editor::set_inlays(document, source, inlays)` replaces
-  one `InlaySource`'s (`Test`, and `Colors` since change 139; inlay
-  hints will be a source), each kept sorted by `pos`. At one char they show
-  `Before` ones first, then by source, then as given, which is the
-  order typing there leaves them in. An edit maps each `pos` through
-  the `ChangeSet` with its affinity and drops an inlay whose char was
-  deleted (the char at `pos` for `After`, the one before for
-  `Before`); undo maps them back, a dropped one waits for its source.
-  `Editor::inlays(view, lines)` gives a view's lines' inlays in that
-  order, kept per view until the version, the inlays' generation
-  (`inlays_generation(view)`, raised by every `set_inlays`) or the
-  lines change, as `highlights`. With soft wrap an inlay takes room on
-  the row of the char it sticks to (`wrap::breaks`; `inlay_on_row`
-  says which row of a line shows one at a break), the wrap cache keys
-  on the line's inlays, and new inlays keep a cursor line on screen as
-  new blocks do. Inline diagnostics point past the inlays before
-  their column; label jumps count them when the view is scrolled
-  sideways.
-- **Color preview** (change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md),
-  module `colors`). `InlaySource::Colors` puts a `Swatch` with `After`
-  affinity before each color on a view's lines and 64 lines around
-  them, rebuilt in `take_requests` when the version, the lines, the
-  language's formats or the frozen line changed.
-  The scanner (`scan_colors`, pure) finds candidates by the language's
-  `color-formats` ([config.md](config.md#languagestoml)): `#` with 6
-  or 8 hex digits (`hex`) or 3 or 4 (`hex-short`), no word char or
-  `&` before it and no word char after; a color function's name in
-  any case with no word char before it, up to its matching `)` on the
-  line, at most 128 bytes; a CSS color name or `transparent` as a
-  whole word, no `-` or word char on either side, never a word of hex
-  digits alone (`bad`, `cafe`). `csscolorparser` parses each one,
-  clamped to 8-bit sRGB; one it refuses gets no swatch. Lines over
-  `HIGHLIGHT_LINE_LIMIT` bytes are skipped. Each line's colors are
-  kept until the formats change; an edit drops the lines it touches
-  and renumbers the rest. In insert mode the focused view's primary cursor line
-  keeps the swatches it had, moved by edits, until insert mode ends
-  or the cursor leaves the line, so typing a color never makes
-  swatches blink in. `color-preview` (`set_color_preview`) and
-  `toggle_color_preview` (`space t c`, `color preview shown` /
-  `color preview hidden`, for the run, not in sessions) both have to
-  be on; off, no swatch shows. Documents Querion generates get none.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
   line break on open or reload is `\r\n`, else `Lf` (also without a
   break). `insert_newline` and `open_below` insert it (change 021);
@@ -392,8 +271,8 @@ commands. It builds on `querion-core` for text and transactions,
   from: that view gets the transaction's selection (or its own mapped),
   every other view on the document maps its selection through the
   change. `set_selection` records nothing in the history.
-- **Mode.** `Mode { Normal, Select, Insert }`, one per window
-  ([windows](#windows); one per editor before change 115), following
+- **Mode.** `Mode { Normal, Select, Insert }`, one for the window
+  ([windows](#windows)), following
   focus (select mode since change
   [027](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/027-multiple-selections-and-select-mode.md)).
 - **Seal rules.** The focused document's history is sealed on a mode
@@ -416,9 +295,7 @@ commands. It builds on `querion-core` for text and transactions,
   path the document takes on success). `Quit { force }` and `OpenLog`
   since change 022; `SetSelection { target, text }` and `Paste {
   target, seq }` since change 023 ([registers](#registers)); the
-  `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
-  `NewWindow { window }` and `CloseWindow { window }` since change 115
-  ([windows](#windows)).
+  `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers)).
 
 ## Tabs
 
@@ -439,18 +316,13 @@ from the focused view's, wrapping, through `show` with a jump pushed
 as the buffer picker does. `buffer_close` (`:bc`) closes the focused
 view's document; every view showing it shows the most recently shown
 other tab instead (a new scratch when there is none), and spots on it
-close as with any closed document ([jumps](#jumps-and-marks)). When a
+close as with any closed document ([jumps](#jumps)). When a
 close the user asked for (`:bc` / `:bc!`, `buffer_close`, a middle
-click on a tab, the buffer picker's close) leaves only that new scratch, the window that ran it shows
+click on a tab, the buffer picker's close) leaves only that new scratch, the window shows
 the [dashboard](#dashboard) over it unless `dashboard-on-last-close`
 is `false` (change
-[116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); other linked
-windows stay on the plain scratch. Closes nobody asked for (a
-replaced preview, a closed window's preview) never show it.
-`Editor::marks_on(document, lines)` gives the marks whose primary
-cursor is on those lines, one per line, `a`–`z` before `A`–`Z`, for
-the gutter. Open documents no view shows are not kept in the
-[session](#sessions).
+[116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)). Open
+documents no view shows are not kept in the [session](#sessions).
 
 ## Splits
 
@@ -510,73 +382,32 @@ together.
 
 ## Windows
 
-Change [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md), module
-`querion_editor::window`. One Querion per user owns every OS window
-(change [005](../plans/changes/005-no-projects.md)); all of them share
-one `Editor`. What is about the files is shared: documents (text, undo, saved state), the
-registry, keymap, registers, the `:`, search and command histories,
-marks, languages, the working directory, file
-operations, diagnostics and problems, locations, the last
-search pattern, settings, and the explorer's cut or copied entries.
-What is about what the user looks at or types is per window
-(`WindowState`): layout and its views, focus, mode, pending keys,
-message, prompt, picker, explorer (with its hidden-files toggle and
-last directory), docks, panels and panel focus, popups,
-preview state, pending jump, drag, dashboard, search hits, a paste
-waiting and the recovery offer.
-
-- **Active window.** `Editor` keeps the active window's state inline
-  (`self.window`) and parks the others in a `BTreeMap<WindowId,
-  WindowState>`; commands only ever see the active one. Each view
-  belongs to exactly one window's layout; `views` stays one map.
-  `activate(id)` makes `id` the window input goes to: when input came
-  to another window before, that window's focused document is sealed
-  (two windows in insert mode never share an undo step; its mode
-  stays), and the rankings and preview `id` asked for and has not
-  taken are asked again, since another window's newer job may have
-  taken their place in the binary's newest-wins slots.
-  `show_window(id)` switches without counting it as input (drawing,
-  resizing) and seals nothing. `active_window`, `windows()` (opening
-  order), `window_number(id)` (`(n, count)`, from 1, renumbered when
-  one closes).
-- **New window.** `new_window()` (command `new_window`, `C-w n` /
-  `C-w C-n`, `:new-window`) adds a parked window whose one view shows
-  the focused view's document with its selection, top line, rows and
-  jump list copied, as a split does; normal mode, no picker or panels
-  open, no dashboard, docks at their configured sizes, the explorer
-  settings copied. Every document is a tab in it. It queues
-  `Request::NewWindow { window }`; the window making it stays active.
-- **Close.** `close_window(id)` drops the window and its views (each
-  document keeps its place for a later reopen, a preview document no
-  other view shows closes) and queues `Request::CloseWindow`; closing
-  the active one activates the window whose view had focus last. The
-  last window cannot be closed (`EditorError::LastWindow`).
-  `:quit` on the last view of a window closes that window while
-  another is open, never asking: nothing is lost. On the last window it
-  is the quit of before; `:quit-all` quits everything from any window.
-- **Results.** A worker result acts in the window that asked for it:
-  the window holding the view, the picker or explorer
-  (`window_of_view`, `window_of_picker`), the popup,
-  the paste or the search generation (module `route`: each public
-  `*_result` finds the window and runs the old `*_here` body inside it
-  with `in_window`). A result for a closed window is dropped.
-  Process-wide news without an owner (a file changed on disk, a
-  database session's news) lands in the active window, which the binary keeps
-  on the window focused last.
-- **Explorers.** A file operation refreshes the explorers of every
-  window (`in_every_window`); entries cut or copied in one paste in
-  another, like the clipboard.
+One OS window (Glyph's linked windows of change
+[115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md)
+left in change [006](../plans/changes/006-database-only-trim.md);
+splits show several consoles side by side). Module
+`querion_editor::window`: `WindowState`, `Editor::window`, holds what
+the user looks at or types (layout and its views, focus, mode, pending
+keys, message, prompt, picker, docks, panels and panel focus, popups,
+search preview, pending jump, drag, dashboard, search hits, a paste
+waiting, the recovery offer and the connection form); the rest of
+`Editor` is about the files. A worker result still names the window
+that asked (module `route`, `in_window`), which is always this one;
+change [007](../plans/changes/007-readable-codebase.md) folds that
+routing away. A second launch's files open in this window
+([files.md](files.md#command-line)).
 
 ## Panels
 
-Change [080](../plans/glyph/080-panels.md), modules `dock`, `panel`,
-`panels`, `problems` and `locations`. Three docks lie outside the
+Change [080](../plans/glyph/080-panels.md), modules `dock`, `panel`
+and `panels`. Three docks lie outside the
 split tree: `Docks` holds a left, a right and a bottom `Dock { panels,
 active, open, size }`, `size` in columns for the side docks (12–200)
 and rows for the bottom one (3–100). A panel lives in exactly one
 dock, placed by its kind's `[panels]` key ([config.md](config.md));
-a dock without panels is never drawn. Two panels exist: Problems and
-Locations, both in the bottom dock by default.
+a dock without panels is never drawn. One panel exists: Database, in
+the left dock by default (Glyph's Problems and Locations panels left in
+change [006](../plans/changes/006-database-only-trim.md)).
 
 - **Focus.** `Editor::focused_on()` is `Focus::View(id)` or
   `Focus::Panel(id)`; `focused()` stays the last focused view, so every
@@ -587,78 +418,39 @@ Locations, both in the bottom dock by default.
 - **Docks.** `toggle_left_dock` / `toggle_right_dock` /
   `toggle_bottom_dock` open a closed dock and focus its active panel,
   or close an open one (focus back to the view when it was inside);
-  an empty dock says `no panels in the left dock`. `problems_panel` and
-  `locations_panel` open the panel's dock and focus it; on the focused
-  panel they return to the view. `grow_dock` / `shrink_dock` change the
+  an empty dock says `no panels in the left dock`. `grow_dock` / `shrink_dock` change the
   focused dock, else the one focused last, else the first open one, by
   4 columns or 2 rows times the count (`no dock to resize` without
   one); `resize_dock(side, cells)` sets it, clamped (an edge drag).
   `set_dock_size(side, rows, columns)` from the UI each frame: 0 rows
   means not drawn this frame, and focus inside goes back to the view.
-- **Lists.** A panel's `PanelList` holds a `PanelBody`: `List`, a
-  two-level tree of groups (a file) and items (a place), or `Tree`
-  (change [187](../plans/glyph/187-schema-tree.md)), `Node`s in
-  depth-first order with a key, depth, icon and whether they are a
-  branch, folds kept as a set of expanded keys; both have collapsed groups, a selection, a
-  scroll offset and an optional filter. Rows are built for what is
-  shown only, as plain `PanelRow`s (`depth`, `chevron`, `label`,
-  `spans`, `detail`, `right`, `severity`, `dim`). Groups arrive as
-  `Arc`s; the selection is kept by identity (group key, item key)
-  across a rebuild, else the nearest row; scrolling keeps it in view
-  with one row of margin. The filter (`/`, the prompt's line editing)
-  ranks every item with the picker's `rank` over the item text and
-  its file name; a group shows while any of its items match; `down` /
-  `C-n` and `up` / `C-p` move while it is typed (`C-n` / `C-p` since
-  change [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)); `ret` keeps
-  it, `esc` clears it.
-- **Preview.** Moving the selection shows its place in the last view,
-  focus kept and no jump pushed; `ret` goes there for real: a jump from
-  where the view was before the preview, the view focused.
-  `preview-panel-selection = false` turns the preview off. A preview
-  of a file that is not open opens it as the one preview document
-  (`Editor::preview_document`, its tab dimmed); the next preview
-  replaces it (it closes when unmodified and in no view); it turns
-  ordinary when edited, opened with `ret`, or shown any other way.
-- **Problems.** Every diagnostic of the open documents, grouped by
-  file in tab order, by severity then position within a file. Group:
-  file name, parent directory dimmed, counts `E2 W1`; item: `●` in the
-  severity's color, the message's first line, `source code` dimmed,
-  `line:column` (one-based, grapheme column). Rebuilt when the
-  diagnostics counter moved ([diagnostics](#diagnostics)), at most once per key
-  or frame (`settle_panels`); a document's group is built again only
-  when its diagnostics or path changed, so a publish over 10 000
-  diagnostics in 200 files costs about 0.3 ms (`querion-bench`
-  `panels::problems_rebuild_10k`). Tab count: `E3 W4`; empty: `No
-  problems in open files`.
-- **Locations.** `C-q` in the jumps and marks pickers
-  (`ActionId::SendToList`) keeps the marked rows in item order, else
-  every matched row in rank order: the list is replaced, grouped by
-  file in the order files first come, the picker closes and the panel
-  opens, active, the first item selected, focus staying in the view.
-  The panel takes the picker's title (`jumps`), the tab the item
-  count. Places in open documents map through every edit as jump
-  entries do; in a closed file they keep line and column and the line
-  text they were sent with. `next_location` / `prev_location` (`] l` /
-  `[ l`, `] q` / `[ q` until change 114) select and go to the next or previous item, wrapping, a jump
-  pushed, `location 3 of 12`; `no locations` when empty. Not saved in
-  the session.
+- **Lists.** A panel's `PanelList` is a tree (change
+  [187](../plans/glyph/187-schema-tree.md)): `Node`s in depth-first
+  order with a key, depth, icon and whether they are a branch, folds
+  kept as a set of expanded keys, a selection, a scroll offset and an
+  optional filter. Rows are built for what is shown only, as plain
+  `Row`s. Scrolling keeps the selection in view with one row of
+  margin. The filter (`/`, the prompt's line editing) ranks every
+  node's label with the picker's `rank`; `down` / `C-n` and `up` /
+  `C-p` move while it is typed; `ret` keeps it, `esc` clears it.
 - **Database.** The schema tree of
   [database.md](database.md#schema-tree), left dock by default; its
   count is empty. The filter shows the matching nodes with their
   ancestors.
 - **Keys.** The `[panel]` keymap table ([keymap](#keymap)); unbound
   keys reach only the normal-mode bindings of global commands.
-- **Mouse.** A click on a row selects it and focuses the panel (with
-  the preview), a double click opens it, the wheel scrolls the list, a
+- **Mouse.** A click on a row selects it and focuses the panel, a
+  double click opens it, the wheel scrolls the list, a
   click on a tab shows that panel, a drag on the edge band resizes the
   dock.
 
-## Jumps and marks
+## Jumps
 
 Change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md), module
 `querion_editor::jump`. Each view keeps a jump list of the places far
-moves left; the editor keeps 52 named marks. Both hold `Spot { at,
-selection }`.
+moves left, as `Spot { at, selection }`s. Named marks, the jump and
+mark pickers and `picker_resume` left in change
+[006](../plans/changes/006-database-only-trim.md).
 
 - **Spots.** `at` is `Where::Open(document)`, or `Where::Closed { path,
   line, column }` once that document closed (line and grapheme column
@@ -685,8 +477,7 @@ selection }`.
 - **What pushes.** The spot before the move, when the command succeeds
   and the selection changed: `g g`, `G`, `g e`, `:goto`, `n`, `N`, a
   search accepted with `ret` (from where the prompt opened, not its
-  preview), `] d`, `[ d`, `' <c>`, a jump or mark picker row, a
-  [label jump](#label-jump) (in the view it lands in); and every
+  preview), `] d`, `[ d`; and every
   other document shown in a view (`:open`, the file and buffer
   pickers, `open_file`, a split showing a document pushes in the new
   view), pushed before `show` replaces the document left, so the entry
@@ -705,15 +496,6 @@ selection }`.
   document left. A newer jump or open replaces it; the view showing
   another document or closing drops it. A failed open leaves the view
   and the entry as they are.
-- **Marks.** Letters `a`–`z` and `A`–`Z`, one table for the editor.
-  `set_mark` (`M <c>`) keeps the focused view's document and whole
-  selection under `<c>`, replacing the old one; `goto_mark` (`' <c>`)
-  pushes a jump, then goes to the mark's spot. Both wait for the
-  character as `f` does (shown as `M` / `'`, cancelled by `esc` and the
-  usual keys; from the `:` line too). Errors: `not a mark name: <c>`,
-  `no mark <c>`; nothing changes then. Marks follow edits, closing and
-  reopening as jump entries do.
-
 ## Sessions
 
 Change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md), module
@@ -721,24 +503,25 @@ Change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
 writes as JSON ([files.md](files.md#sessions)), and the editor's side
 of keeping and restoring them.
 
-- **Workspace.** Since change
-  [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) `Editor::session()`
-  is a list of windows in opening order (`SavedWindow`: layout, focused
-  view, docks, focused panel), the active one's index and the marks
-  once, since they are shared; a window whose views are all scratches
-  is left out. Per window as before: the layout tree (`SavedLayout`),
-  the focused view's index in leaf order, per view its path, selection
-  (`SavedSelection`: `[anchor, head]` per range and the primary), top
-  line and jump list, and the marks (`SavedSpot`: path, selection,
-  line, column). Views on documents without a path are removed from a
-  copy of the layout first, so their splits collapse; jump entries and
-  marks on such documents go, the position staying on its entry or the
-  next. `None` with no view left.
+- **Workspace.** `Editor::session()` is the window as a one-entry
+  list (`SavedWindow`: layout, focused view, docks, focused panel; the
+  list and the `active` index are the file format of Glyph's several
+  windows, change
+  [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md)); a window whose
+  views are all scratches is left out. The layout tree
+  (`SavedLayout`), the focused view's index in leaf order, per view its
+  path, selection (`SavedSelection`: `[anchor, head]` per range and the
+  primary), top line and jump list (`SavedSpot`: path, selection, line,
+  column). Views on documents without a path are removed from a copy
+  of the layout first, so their splits collapse; jump entries on such
+  documents go, the position staying on its entry or the next. `None`
+  with no view left. Since change
+  [006](../plans/changes/006-database-only-trim.md) a file of several
+  windows restores the active one alone, and its `marks` are read and
+  dropped (`Dropped`).
 - **Restore.** `restore_session(workspace, fresh)` on a fresh editor
-  builds each saved window (the first in the start window, the others
-  as new windows, the saved one active) and its layout with new views
-  on its empty scratch document,
-  focuses the saved view, puts jump entries and marks in as
+  builds the saved window's layout with new views on its empty
+  scratch document, focuses the saved view, puts jump entries in as
   `Where::Closed` spots (they reopen through the usual rule as files
   arrive) and queues one `Request::Open { path, place: Place::Restored }`
   per distinct path. `open_file` with `Place::Restored` (or
@@ -773,8 +556,8 @@ of keeping and restoring them.
 ### Working directory
 
 `Editor::set_working_dir` takes the directory Querion started in; the
-file picker, the explorer, breadcrumbs, path completion in a scratch,
-popup paths, export paths and the `.env` prompt start there. Glyph's
+file picker, relative paths of `:` prompts, export paths and the
+`.env` prompt start there. Glyph's
 project root (the nearest `.git` ancestor), recent projects and
 switching in place (changes
 [052](../plans/glyph/052-recent-projects.md),
@@ -799,8 +582,7 @@ database console is their only source ([database.md](database.md#consoles)).
   gutter, `Editor::diagnostic_at_cursor()` (the most severe one
   covering the primary cursor) for the minibuffer.
 - **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic`,
-  `copy_diagnostic` (table below), `hover` ([popups](#popups)) and
-  the problems panel ([panels](#panels)).
+  `copy_diagnostic` (table below) and `hover` ([popups](#popups)).
 
 ## Formatting
 
@@ -837,102 +619,49 @@ are in [ui.md](ui.md#popup). The editor keeps every popup's state
 (`Editor::popups()`), so keys and wrapping are tested without a
 window. Since change [002](../plans/changes/002-database-client-trim.md)
 no language server feeds them: hover shows diagnostics, completion
-paths, the database's names and words.
+the database's names. Buffer words and in-document paths left the menu,
+and Markdown left markup, in change
+[006](../plans/changes/006-database-only-trim.md).
 
-- **Markup** (`querion_editor::markup`). Markdown (`pulldown-cmark`, with
-  tables) or plain text, parsed once per answer into blocks: paragraphs,
-  headings, nested lists hanging under their text, quotes behind `│ `,
-  rules, tables as cells joined by two spaces, code fences highlighted
-  by `querion-syntax` when their info string names a language of
-  `languages.toml` by name or file type (other code in the code role),
-  HTML as text. `Markup::rows(width)` lays them out in cells (one char,
-  one cell, cut on grapheme boundaries): prose wraps at spaces, a word
-  wider than the row is cut by grapheme, code is cut with `…`, a rule
-  is as wide as the widest other row; the rows of the last width are
-  cached. Rows carry role spans (heading, code, link, emphasis, dim,
-  severity, highlight name); the UI picks colors. It lays out the
-  database items' documentation.
+- **Markup** (`querion_editor::markup`). Styled rows built in code:
+  paragraphs of role pieces (`push_paragraph`), plain text keeping its
+  breaks (`plain`, `push_plain`) and code (`Markup::code(text,
+  grammar)`) highlighted by `querion-syntax` when a grammar is given
+  and the text is at most 64 KiB, so the grid's JSON cell view
+  highlights with the JSON grammar directly. `Markup::rows(width)`
+  lays them out in cells (one char, one cell, cut on grapheme
+  boundaries): prose wraps at spaces, a word wider than the row is cut
+  by grapheme, code is cut with `…`; the rows of the last width are
+  cached. Rows carry role spans (text, dim, severity, highlight
+  name); the UI picks colors. It lays out hover diagnostics, cell
+  values and the database items' documentation.
   `Editor::set_popup_size(columns, rows)` gives the room.
 - **Hover** (`hover`, `space k`, normal and select mode). The popup
   shows the diagnostics covering the primary cursor at once, most
   severe first, each its severity, full message and `(source code)`;
   without diagnostics the message `no hover information`. `C-d` / `C-u` scroll half a box; any
   other key closes it and then does what it does; an edit closes it.
-- **Completion** (insert mode). With `auto-completion` on, a word
-  char with at least `completion-trigger-len` word chars before the
-  cursor opens the menu after `completion-delay` without another key
-  (`Editor::deadline` / `tick`), and so does `.` in a document bound
-  to a connection; `completion` (`C-x`) opens it at once. Only the
-  primary cursor counts. The items are ranked against the text from
-  the word start to the cursor with `nucleo-matcher` (fuzzy atoms), by
-  source (path entries, the database's, then words), the database's
-  tier, folders before files among path entries, preselected items
-  first while the filter is empty, then score, then their order; no
-  match closes the menu.
-- **Words** (change [133](../plans/glyph/133-buffer-words.md),
-  module `words`, `word-completion` in `config.toml`, on by default).
-  The menu's last source (`completion::Source`) is the words of the
-  open documents. A word is a maximal run
-  of word chars (`class_of`, as `w` uses) of at least 3 chars not
-  starting with a digit. Each document keeps a `WordSet` (its distinct
-  words in one buffer with their counts, at most 50 000) built on a
-  worker when it opens and 1 s after its last edit
-  ([concurrency.md](concurrency.md)); documents over 8 MiB
-  and generated ones get none. When a menu opens the focused view's
-  visible lines are scanned on the UI thread, so a word typed a moment
-  ago is offered at once; the candidates are those lines, the focused
-  document, then the others, the last shown first, each word once, a
-  word from another document showing that document's name as its
-  detail. A word equal to a database item's label or inserted text is
-  left out, and so is the word under the cursor while it occurs once.
-  The best 200 by the matcher's greedy score become items (`tx`, no
-  documentation, no resolve); typing on filters those, a shorter word
-  picks them again. Accepting a word replaces the word before the
-  cursor, and at the other cursors as any item does. With
-  `word-completion = false` nothing is indexed and words are left
-  out. Measured (`querion-bench`, `popups`): 50 000 words for
-  a two-char query 0.1–1.8 ms, the visible lines of a 160-row pane
-  0.12 ms (0.33 ms with every row 400 chars full), a 100 000-line file
-  indexed in 25 ms on a worker.
-- **Paths** (change [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md),
-  module `path_complete`, `path-completion` in `config.toml`, on by
-  default). The token before the primary cursor runs back to
-  whitespace or one of `` "'`()[]{}<>,;=| ``; it is a path when it
-  starts with `/`, `./`, `../` or `~/` and holds no `//`, and a lone
-  `/` is none until a char follows it (`a / b`, `x /= y`). Its part up
-  to the last `/` names a directory: `~` is the home directory, a
-  relative path is taken from the document's directory (the working
-  directory for a scratch). The rest is the query, from which the menu
-  filters, so `.`, `-` and other file-name chars filter as typed.
-  Typing `/` on a path, with `auto-completion` any char typed or
-  deleted on one (at once, no delay or length), and `completion`
-  (`C-x`) list the directory: `Request::ListPathDir` on a worker
-  ([concurrency.md](concurrency.md)), answered at
-  `Editor::path_dir_result`, dropped for a newer request or once the
-  cursor left a path in that directory. The listing (every entry, at
-  most 10 000, symlinks the kind they point to, a read error giving
-  none and no message) is kept while the cursor stays on a path in that
-  directory, so typing and `backspace` in the name refilter, and a
-  menu the filter emptied comes back, without reading again. Items are
-  `fo` (a label ending in `/`, filtered by the name) and `fi`, or their
-  codicons with `icons`; dot entries only on a query starting with
-  `.`. Accepting a folder inserts `name/` and lists it; a file inserts
-  its name, no escaping either way. On a path the menu holds no words.
-  With `path-completion = false` no directory is read.
+- **Completion** (insert mode, in a document bound to a connection;
+  elsewhere nothing opens). With `auto-completion` on, a word char
+  with at least `completion-trigger-len` word chars before the cursor
+  opens the menu after `completion-delay` without another key
+  (`Editor::deadline` / `tick`), and so does `.`; `completion` (`C-x`)
+  opens it at once. Only the primary cursor counts. The items are
+  ranked against the text from the word start to the cursor with
+  `nucleo-matcher` (fuzzy atoms), by the database's tier, preselected
+  items first while the filter is empty, then score, then their order;
+  no match closes the menu.
 - **Keys.** While the menu is open:
   `down` / `C-n`, `up` / `C-p` select (wrapping), `tab` accepts, `ret`
   accepts only after a row was chosen with a key (else it closes the
   menu and inserts the line break), `esc` closes it and leaves insert
   mode; other keys close or refilter it and do what they do. The
-  cursor leaving the word (or path), leaving insert mode, an undo, a click or a
+  cursor leaving the word, leaving insert mode, an undo, a click or a
   change from another view closes it.
 - **Database** (change [189](../plans/glyph/189-schema-completion.md),
-  module `schema_complete`). In a document bound to a connection the
-  menu offers the schema's names after path entries and before the
-  words, from the cache at once, at most 200
-  ([database.md](database.md#schema-completion)); words repeating
-  them are left out. A word char under the auto rules and `.` there
-  open it as words do, with no request. A menu that finds nothing
+  module `schema_complete`). The menu offers the schema's names from
+  the cache at once, at most 200
+  ([database.md](database.md#schema-completion)), with no request. A menu that finds nothing
   while the schema is read opens when it comes; an open one takes the
   new names.
 - **Typing on.** While the menu is open, every transaction from its
@@ -942,12 +671,10 @@ paths, the database's names and words.
   inserted text, else its label, over the word from its start to the
   primary cursor; the same at every other cursor whose text before it
   equals the primary's replaced text (Helix). A function of the schema
-  inserts `name($0)`, snippet text made plain (`snippet::plain`:
-  tabstops dropped, placeholders and variables by their default, a
-  choice by its first option), the cursor at `$0`, else at the end.
-  Glyph's `snippets` experiment (tabstops, mirrors, choices) left in
-  change [002](../plans/changes/002-database-client-trim.md): nothing
-  gives snippets with more than `$0`.
+  inserts `name()` with the cursor between the parentheses
+  (`CompletionItem::cursor`), other items leave it at the end. Glyph's
+  snippet syntax left in change
+  [006](../plans/changes/006-database-only-trim.md).
 
 ## Mouse
 
@@ -1010,60 +737,12 @@ pixels, so every rule is tested without a window.
 - `click_status(view)` focuses; `click_tab(document)` shows it in the
   focused view as `g n` does (a jump pushed); `close_tab(document)`
   closes it as `:bc` does, `Unsaved` for a modified one.
-- `click_breadcrumb(view, part, now)` (change
-  [140](../plans/glyph/140-breadcrumbs.md)): focuses the view, leaves
-  insert mode as `esc` does (the outline and explorer do not open in
-  it), then [opens](#breadcrumbs) what the part leads to.
 - Panels (change 080): `click_panel(side, row, count)`,
   `click_panel_tab(panel)`, `scroll_panel(side, lines)` and
   `resize_dock(side, cells)` ([panels](#panels)).
 - While a prompt, a picker or a system paste has the input, clicks,
   drags and tab clicks return `false` and change nothing (they would
   change what the prompt acts on); scrolling still works.
-
-## Breadcrumbs
-
-Change [140](../plans/glyph/140-breadcrumbs.md), module
-`breadcrumbs`. `Editor::breadcrumbs(view) -> Breadcrumbs` is what the
-row over each pane shows ([ui.md](ui.md#breadcrumbs)): `dirs`, the
-directories of the document's path, each with the directory it is,
-from the working directory (none for a file in it), else from `~` under the
-home directory, else from `/`; `file`, the name (`[scratch]` without a
-path, a generated document's name);
-`icon`, `FileIcon::for_name` of the path; `modified`, `read_only`; and
-`symbols`, the chain of `Crumb { name, kind }` whose ranges hold the
-view's primary cursor, outermost first: the innermost symbol holding
-it (`symbols::innermost`, the outline's rule: start inside, end
-outside, an empty range holding its start; symbols an edit deleted
-skipped), then its parents. Each view has its own chain from its own
-cursor.
-
-- **Symbol cache** (`SymbolCache` on the `Document`, so linked
-  windows share it): the flattened symbols as the outline's (`Symbol`
-  with the tree's parent links), their source and the version they
-  were asked on. Every edit maps their ranges through its `ChangeSet`
-  (start after, end before text inserted at it, as diagnostics), so
-  the chain follows the cursor on every key; a range whose text is
-  deleted is gone from the chain.
-- **Asking** (`queue_breadcrumb_symbols` in `take_requests`, only
-  with `set_breadcrumbs(true)`, which the binary sets unless
-  `breadcrumbs = "off"`, and only for documents some view shows):
-  `Request::SyntaxSymbols` from the tree (none until it is parsed;
-  [syntax.md](syntax.md#symbols)). Asked at once when never asked, or
-  after a reload from disk; after an edit when no edit came for 300 ms
-  (`SYMBOLS_DEBOUNCE`, the editor's `deadline` / `tick`). Symbols the
-  outline took for the text as it is count as asked. One request per
-  document is out at a time; an answer for an older text is dropped
-  and the text as it is asked for at once.
-- **Answers** route by `seq` (`syntax_symbols_result`) to the
-  document that asked before the outline. An empty answer empties the
-  chain.
-- **Clicks** (`click_breadcrumb(view, part, now)`, [mouse](#mouse)):
-  `BreadcrumbPart::Symbol(n)` opens the [outline](#pickers) with that
-  symbol's name path selected; `File` the explorer in the file's
-  directory with the file selected, as `space E`; `Dir(n)` the
-  explorer in that directory with the next directory or the file
-  selected. `false` while a prompt, a picker or a paste has the input.
 
 ## Cursor model
 
@@ -1143,13 +822,6 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   pasted (an empty register, a system paste that failed, timed out or
   was cancelled), `:s` when nothing matched; the other actions settle
   or set the selection themselves.
-- **Inlays stay out of the cursor model** (change
-  [138](../plans/glyph/138-inline-virtual-text.md)). Cursors,
-  motions and sticky columns count the buffer's graphemes; `j` / `k`
-  keep the grapheme column, not the pixel column, past
-  [inlays](#editor-state). A cursor never sits on an inlay and a
-  selection never holds one; only drawing and hit testing step over
-  them.
 
 ## Built-in commands
 
@@ -1198,25 +870,19 @@ key bindings are in the [keymap](#keymap) section.
 | `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end` | The same for WORDs, where word and punctuation graphemes are one class (`W` `B` `E`) | WORDs |
 | `find_next_char`, `till_next_char` | Wait for a character ([keymap](#keymap)), then select from the cursor to the next grapheme that is exactly it (`f`), or to the grapheme before it (`t`, not counting one right after the cursor); `ret` finds any line break, `tab` a tab; the search goes past line ends to the text end. No hit: nothing changes | hits |
 | `find_prev_char`, `till_prev_char` | The same backwards (`F`, `T`) | hits |
-| `goto_label` | Wait for two characters, then jump to a visible pair by its label ([label jump](#label-jump)) | |
 | `repeat_last_motion` | Run the last `find_*` / `till_*`, paragraph or `select_textobject_*` again from the present selections with its character and count (Helix); the editor keeps one, set when such a command runs with its character. Nothing before the first. Its errors are the motion's | times |
 | `goto_next_diagnostic`, `goto_prev_diagnostic` | Select the next diagnostic starting after the cursor / the previous one starting before the selection, wrapping; an empty one selects the grapheme at it; without diagnostics the message `no diagnostics` (change [034](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/034-lsp-foundation.md)) | diagnostics |
 | `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
 | `goto_file_start` | First grapheme of the first line, or of line `count` | line |
 | `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
-| `jump_backward`, `jump_forward` | Back / forward through the view's [jump list](#jumps-and-marks), entries on the present line skipped, clamped to the oldest / newest | entries |
+| `jump_backward`, `jump_forward` | Back / forward through the view's [jump list](#jumps), entries on the present line skipped, clamped to the oldest / newest | entries |
 | `save_selection` | Push the present selection on the jump list; no default key | |
-| `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
-| `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
-| `picker_resume` | Open the last closed picker again with its query, selection and marks; also `:picker-resume` ([pickers](#pickers), change [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) | |
 | `buffer_next`, `buffer_previous` | Show the next / previous [tab](#tabs)'s document in the focused view, wrapping; nothing with one tab (change 046) | tabs |
 | `buffer_close` | Close the focused view's document; no default key ([tabs](#tabs)) | |
-| `copy_location` | Copy where each range is to the clipboard (`+`), one line per range in selection order, spans repeated on the same lines once: `path:line` on one line, else `path:start-end`, lines 1-based, a range ending right after a line break not counting the next line; message `copied <first>` or `copied N locations`. The path is relative to the nearest ancestor holding `.git`, else to the working directory when under it, else absolute, non-UTF-8 lossy: `Request::CopyLocation { path, lines }`, which the binary resolves on a blocking job (it stats) and answers with `Editor::location_result`. Without a file: `no file name`. Also `:copy-location`; no default key (change [063](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/063-copy-location.md)) | |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
 | `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
-| `select_node_label` | Label each syntax node around the primary range; a label selects it with the expand history filled ([node labels](#node-labels)). Errors as `expand_selection` | |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
 | `copy_diagnostic` | Copy the most severe diagnostic under the primary cursor to `+`: its whole message, then ` (<source> <code>)` when it has them; message `copied diagnostic`, or `no diagnostic here` (change [137](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/137-diagnostic-docs.md)) | |
 | `hover`, `completion` | The hover popup at the primary cursor; ask for completion now (insert mode only; [popups](#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | |
@@ -1241,96 +907,6 @@ expand, shrink and the text objects replace the ranges as in normal mode, and su
 `space y/p/P` act on the ranges and return to normal mode first (as
 Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
 selection commands, `u` and `U` stay in select mode.
-
-### Label jump
-
-Change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md), module
-`querion_editor::label`, after leap.nvim. `goto_label` (`g w` in normal
-and select mode) reaches a place on screen with two characters and at
-most one label.
-
-- **First character.** It waits as `f` does (status bar `g w`, then
-  `g w <c>`); committed text only, a key without text cancels. `ret` as
-  the first key repeats the last pair (nothing before the first).
-  Otherwise the pairs starting with that character are marked in every
-  view of the window (only the focused one in select mode), each with a
-  **preview** of the label it gets once its second character is typed:
-  labels are given per pair as below, so the preview is the live label.
-- **Targets.** A pair is a one-char grapheme matching the first
-  character followed by a one-char grapheme matching the second, or
-  `ret` for the line's end (the first grapheme is the line's last).
-  Matching is smart case per character: lowercase matches either case,
-  uppercase only itself. Only text rows of the view's visible rows count
-  (`ViewRows::rows_from(top, fitting)`, the rows that fit with their
-  gaps): virtual rows, rows off screen
-  and, without wrapping, graphemes scrolled off sideways (by the
-  editor's `Measure` against `left` and the text width) are none. A
-  pair overlapping the one before it in its view is skipped (`aa` once
-  in `aaa`), as is the pair at the primary cursor. Only visible lines
-  are read, so documents without whole-file features work; two ASCII
-  chars other than CR LF skip the rope's grapheme walk.
-- **Order and labels.** `assign(targets, origin, labels, safe)` sorts
-  by distance from the primary cursor's screen row and column, the
-  focused view first, then the others by view. The **safe labels** are
-  the `jump-labels` characters with no single-key binding in the mode
-  (a prefix such as `g` counts as bound, as do digits and `"`), read
-  from the live keymap: `r`, `q`, `z` with the default keymap. With
-  one target Querion jumps to it. When every target but the nearest fits
-  in the safe labels, Querion **auto-jumps** to the nearest, which gets
-  no label, and labels the rest with safe labels; otherwise every
-  target is labeled from the full set in groups of its length.
-- **Keys while labels are shown.** A label jumps to its target (after
-  an auto-jump from where the cursor was before it, so `C-o` goes back
-  past both); `space` / `backspace` show the next / previous group,
-  wrapping, when there are several; `esc` / `C-c` drop the labels
-  (after an auto-jump the cursor stays there). Any other key drops them
-  too: after an auto-jump it then runs as a command (`d` deletes at the
-  target), else it is dropped. A click or an edit of a document they
-  were found in drops them as well.
-- **Landing.** The target's first grapheme becomes the only range in
-  normal mode; in select mode the primary range extends to it and the
-  others stay. A target in another view focuses it. The view's
-  selection before goes on that view's jump list.
-- **State.** `Labels` on the window (`Preview` marks, or `Live` with
-  the `Assigned` targets, the group shown and the place before an
-  auto-jump), with the documents and versions they were found in;
-  `Editor::jump_marks(view)` gives the UI each pair, its label and
-  whether it is a preview, nothing once a document changed. Changes [129](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/129-syntax-node-labels.md)
-  and [130](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/130-search-labels.md) reuse `LabelTarget`
-  and `assign`.
-
-### Node labels
-
-Change [129](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/129-syntax-node-labels.md), after
-flash.nvim's Tree-sitter mode. `select_node_label` (`m n` in normal and
-select mode) labels every syntax node around the primary range at once,
-so one label selects the one wanted instead of several `A-o`.
-
-- **Nodes.** The primary range is expanded as `expand_selection` does,
-  one step at a time up to the root (across injected layers), the other
-  ranges left as they are. A step equal to the one before ends the
-  chain, so no two nodes have the same range. Without a tree the
-  errors are the expand ones; with nothing to expand nothing happens.
-- **Labels.** Smallest node first, from the start of `jump-labels`, in
-  groups of its length; no auto-jump. A label is drawn over the node's
-  first char, or over the char after its end when the first is off
-  screen or a smaller node's label is already there (nodes starting at
-  the same place). A place shows when it is on a visible text row and,
-  without wrapping, not scrolled off sideways (as for label jumps). A
-  node with neither place free and on screen gets no label, so nodes
-  with both ends off screen are left out.
-- **Drawing.** The label jump colors; only the node of the first label
-  shown gets the target background, since the nodes nest.
-- **Keys while labels are shown.** A label selects its node:
-  the primary range becomes it, the other ranges stay. The expand
-  history is filled as if `A-o` had been pressed up to it, so `A-i`
-  steps back through each smaller node. `space` / `backspace` show the
-  next / previous group; `esc`, `C-c` or any other key drop the labels,
-  as does an edit of the document.
-- **State.** `Phase::Nodes` on the window's `Labels`: the `Assigned`
-  targets in order, the char each label is drawn over and the
-  selections of every step, so the history holds the unlabeled steps
-  too.
 
 ### Text objects
 
@@ -1362,7 +938,6 @@ shrink follow the same rule.
 | `s` | Subword at the cursor: letters and digits split where digits start or end, before a capital after a lowercase letter, before the last capital of a run followed by a lowercase one (`HTTP` `Server`); on a `_` or `-` the part after it, else before | The part / with one `_` or `-` after it, else before it, when a part is on its other side |
 | `n` | Number literal on the line: decimal with fraction and exponent, `0x` / `0o` / `0b`, `_` between digits; not inside a word (`x1`) | Without sign and suffix / with a `-` or `+` before it that is not a binary operator (`a-1`) and the identifier after it (`u8`, `f64`, `n`) |
 | `u` | URL on the line: `scheme://` and the characters up to whitespace, a quote, `<`, `>` or an unbalanced closing bracket, without a trailing `.` `,` `;` `:` `!` `?` | The URL / the same |
-| `x` | HTML/XML element around the range, by the [surround](#surround) tag scan | Between its tags / with them |
 
 - Syntax objects (`f` `t` `a` `c`) come from the grammar's
   `textobjects.scm` ([syntax.md](syntax.md#text-objects-and-indentation));
@@ -1372,7 +947,7 @@ shrink follow the same rule.
   the expand ones.
 - Plain objects need no tree and work in every file, inside strings and
   comments too. Since change
-  [128](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/128-more-text-objects.md) `q`, `x` and the
+  [128](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/128-more-text-objects.md) `q` and the
   inside of `i` on a range (not a cursor) equal to their result take
   the enclosing one, so repeating grows; around `i` grows by itself.
   The scans of `i`, `s`, `n` and `u` live in `querion_editor::object_scan`;
@@ -1383,8 +958,9 @@ shrink follow the same rule.
 
 `m s <c>` (`surround_add`), `m d <c>` (`surround_delete`) and
 `m r <c> <d>` (`surround_replace`), Helix's keys (change
-[041](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/041-surround.md)); `querion-editor::surround`,
-the tag scan in `querion-editor::tag`. Normal and select mode, select
+[041](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/041-surround.md)); `querion-editor::surround`.
+HTML and XML tags (`t`, the `x` object, the tag scan) left in change
+[006](../plans/changes/006-database-only-trim.md). Normal and select mode, select
 mode staying; insert mode does nothing (gaps only). Each is one undo
 step over all ranges; a read-only document refuses them before the
 character is read.
@@ -1392,7 +968,6 @@ character is read.
 | `<c>` | Pair |
 |---|---|
 | `(` `)`, `[` `]`, `{` `}`, `<` `>` | That bracket pair |
-| `t` | An HTML / XML tag; add and replace read it in the minibuffer |
 | `m` | Find only: the nearest enclosing `()`, `[]` or `{}`, as the `m` object |
 | any other character that is not alphanumeric, whitespace or control (`"` `'` `` ` `` `*` `_` `\|` …) | Itself on both sides |
 
@@ -1402,7 +977,7 @@ Other letters, digits and whitespace: `unknown surround character:
 - **Add.** The opener goes before each range and the closer after it;
   a cursor wraps its grapheme. A line range (more than one grapheme,
   from a line start to right after a line break, as `x` selects) with
-  a bracket or a tag gets the opener and closer on lines of their own
+  a bracket gets the opener and closer on lines of their own
   at its first line's indentation, every line with content one
   `Document::indent_unit()` deeper (`x m s {` on `foo();` gives `{` /
   `    foo();` / `}`), in the document's line ending; with another
@@ -1415,9 +990,8 @@ Other letters, digits and whitespace: `unknown surround character:
   select: brackets as the [text object](#text-objects) (nested same
   pairs counted, a cursor on a bracket takes its pair), `m` the
   smallest of the three kinds, other characters the quote rule on the
-  range's line generalised to any character, tags the
-  [tag scan](#tag-scan). A count `n` takes the `n`-th pair outward:
-  nesting levels for brackets, `m` and tags, the `n`-th character
+  range's line generalised to any character. A count `n` takes the
+  `n`-th pair outward: nesting levels for brackets and `m`, the `n`-th character
   before and after the range on its line otherwise; past the outermost
   there is none. A range already covering a pair finds the one around
   it, as `m a` does.
@@ -1432,30 +1006,7 @@ Other letters, digits and whitespace: `unknown surround character:
   overlap (a quote closing one pair and opening the next) are `surround
   pairs overlap`, nothing changed. No range finding one: `no
   surrounding <name> here`, `<name>` `( pair` for brackets, `brackets`
-  for `m`, `tag` for `t`, else the character.
-- **Tags.** `m s t` and `m r <c> t` open the [prompt](#prompt) `tag: `;
-  `ret` wraps or replaces with `<input>` and `</name>`, `name` the
-  input up to its first whitespace (`m s t div class="x" ret` gives
-  `<div class="x">…</div>`). An empty input or a name not matching
-  `[A-Za-z_][A-Za-z0-9_.:-]*` is `not a tag name: <input>`. `m r t t`
-  starts the input with the found open tag's text without `<` `>`
-  (empty when ranges find different ones), so `ret` rewrites the open
-  tag with the edited input and the close tag with its name. The edit
-  is computed at `ret` from the text and selection then; the prompt
-  kind holds only the action (`TagAction::Add`, `Replace { find,
-  count }`). `m r t <d>` needs no prompt.
-- <a name="tag-scan"></a>**Tag scan** (plain text, no grammar, inside
-  strings too): reading forward from `scan_bound` before the range,
-  tag tokens start at `<`; `>` inside a quoted attribute value is
-  skipped. Self-closing tags, comments, `<!…>` declarations, CDATA,
-  `<?…?>` and a `<` without a name or `/name` after it are no
-  elements. A close tag closes the nearest open tag of its name (ASCII
-  case ignored), dropping the open tags between it as unclosed (HTML
-  `<li>`, `<p>`); a stray close tag is ignored. Elements complete
-  innermost first, so the first whose open tag ends at or before the
-  range's start and whose close tag starts at or after its end (or
-  whose tag holds a cursor) is the pair, and the scan stops at the
-  count-th.
+  for `m`, else the character.
 
 ### Indentation
 
@@ -1655,20 +1206,6 @@ checked by `Request::DatabaseExportPath` and answered with
 messages stay out of the session messages
 ([database.md](database.md#export)).
 
-### Explorer and symbol commands
-
-Experiments until change
-[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md), core since,
-named as Helix names the same command, else without `exp_`. Every
-one has a default key under `space` since change
-[114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md), listed in
-[keymap.md](../keymap.md). The `:explorer-move`, `:explorer-copy`,
-`:explorer-delete` and `:explorer-new`
-([files.md](files.md#file-operations)) lines have no key. A
-`keymap.toml` binding to an `exp_` name no experiment has is a
-warning (`no command named exp_gone, ignored`) and the rest of the
-file applies.
-
 ## Dashboard
 
 Change [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md), an experiment
@@ -1691,10 +1228,8 @@ their code hiding it; this avoids that.
   the last open document, change
   [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)) leaves select or
   insert mode for normal, closes the popups and builds the rows:
-  `f` Find file (`file_picker`), `e` File explorer
-  (`file_explorer`, change
-  [090](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/090-dashboard-explorer-row.md)), `p` Command palette (`command_palette`), `n` New
-  file, `q` Quit (`:quit-all`, so it quits over splits too and asks
+  `f` Find file (`file_picker`), `p` Command palette
+  (`command_palette`), `n` New file, `q` Quit (`:quit-all`, so it quits over splits too and asks
   first when documents are unsaved). Each command's keys are its
   normal-mode binding in the live keymap with the fewest keys (empty
   when unbound, so a rebinding shows), a `:` command's its shortest
@@ -1797,7 +1332,6 @@ Change [022](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
 `Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
 the `:` line, `Search(SearchKind)` for a [pattern](#search), `Quit {
 save }` for the quit question, `Recover` for the recovery offer,
-`SurroundTag(TagAction)` for the tag of a [surround](#surround),
 `Answer` and `Secret` for what ssh asks ([remote.md](remote.md#askpass)),
 `DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
@@ -1853,15 +1387,12 @@ the session (`HISTORY_LEN`), no blank lines and no repeat of the
 newest; `Editor::history()`. Pattern prompts keep their own history
 (`Editor::search_history()`) and `tab` does nothing there. Both are
 kept across runs since change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md)
-([sessions](#sessions)). The surround tag prompt keeps no history: `up`,
-`down` and `tab` do nothing, and `ret` makes the surround edit instead
-of running a line. The `Answer` and `Secret` prompts keep no history
-either: `up`, `down` and `tab` do nothing, `backspace` on an empty
+([sessions](#sessions)). The `Answer` and `Secret` prompts keep no
+history: `up`, `down` and `tab` do nothing, `backspace` on an empty
 line does nothing, `ret` answers, `esc` refuses and `C-c` refuses and
 stops the sync. A `Secret` prompt draws none of its input.
 `KeepPassword` opens by itself, so it takes `y`, `n`, `esc` and `C-c`
-alone. One window shows a question at a time; the next waits, also in
-another window.
+alone. One question shows at a time; the next waits.
 
 **Typed commands** (`querion_editor::typed`). `Editor::run_typed(line,
 now)` splits `name[!] [argument]`: the argument is everything after
@@ -1883,14 +1414,12 @@ unless the mode is insert.
 | `open` / `o` `<path>` | Show the document whose path is the path as written; else `Request::Open` (the binary resolves the path and shows a document already open there) |
 | `write` / `w` `[path]` | `write`; with a path `Save { rename: true }`; `!` sets `force` |
 | `vsplit` / `vs` `[path]`, `hsplit` / `hs` `[path]` | Split the focused view, the new one right / below; with a path `open` into the new view (`Place::Split`) (change [039](../plans/glyph/039-splits.md)) |
-| `new-window` | `new_window`: a [linked window](#windows) showing the focused document (change 115) |
-| `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On a window's last view with other windows open: close the window (change 115). On the last view of the last window: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
-| `quit-all` / `qa` | As `quit` on the last view of the last window, whatever the views and windows; closing the last window runs it (change 039); closing one of several closes only it (change 115) |
+| `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On the last view: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
+| `quit-all` / `qa` | As `quit` on the last view, whatever the views; closing the window runs it (change 039) |
 | `write-quit` / `wq` | `write`, then as `quit`; `!` forces both |
 | `write-all` / `wa` | [Save every modified document](#formatting) with a file; `!` sets `force` (change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)) |
 | `format` / `fmt` | [Format](#formatting) the document (change 051) |
 | `log` | `Request::OpenLog` |
-| `profile` | `Request::ProfileReport`: the binary shows frame and job timings since the last report ([render.md](render.md#profiling), change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/029-profiling.md)) |
 | `recover` | `Request::ScanRecovery` (change [024](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `config-reload` | `Request::ReloadConfig`: the binary reads the config files again and applies what changed ([config.md](config.md#reload), change [117](../plans/glyph/117-config-reload.md)) |
@@ -1938,37 +1467,35 @@ Pickers open from normal and select mode; in insert mode the commands
 do nothing.
 
 - **State.** `Picker { id, kind, query, items, order, walking, ranking,
-  selection, scroll, widths, marks, preview scroll }`. `PickerId` comes from a per-editor counter,
+  selection, scroll, widths, marks }`. `PickerId` comes from a per-editor counter,
   never reused, so answers for a closed picker are dropped. `kind` is
   `Files { root }`, `Buffers`, `Commands { count, register }`
-  (change [038](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/038-command-palette.md)), `Jumps`,
-  `Marks` (change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md)),
-  `Symbols { document }` (change
-  [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), below, with
-  `Target::Symbol { symbol, spot }`), `Line { document }` and
+  (change [038](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/038-command-palette.md)), `Line { document }` and
   `Prefixes` (change
   [082](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/082-picker-grep-and-prefixes.md), below, with
   `Target::Prefix`), `Passwords`
   ([database.md](database.md#passwords), `Target::Password`), and the
-  database's `ExportFormat`, `Connections`, `Bind`, `Containers` and
-  `ConnectionForm` ([database.md](database.md)).
+  database's `ExportFormat`, `Connections`, `Containers` and
+  `ConnectionForm` ([database.md](database.md)). Glyph's jumps, marks
+  and symbol pickers left in change
+  [006](../plans/changes/006-database-only-trim.md).
   `Item { cells, target, bonus }` (change
   [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
-  keys, doc })`, `Target::Spot(Spot)` or `Target::Mark { name, spot }`. `Items` keeps append-only chunks
+  keys, doc })`, `Target::Spot(Spot)` (a place in a document), and the
+  database's `Password`, `Connection`, `ExportFormat` and
+  `NewConnection`. `Items` keeps append-only chunks
   (`Arc<[Item]>`), so a copy for a worker is a few `Arc`s and indices
   stay valid while files stream in.
 - **Cells** (change 081, `picker/item.rs`). A row is `cells: Box<[Cell
   { text, style, matched }]>`, `CellStyle` `Normal`, `Dim` (status text
   color), `Modified` (`warning`), `Error`, `Warning`, `Info`, `Hint`,
-  `Mark`, `Dir` (`explorer-dir`), and since change 079 `Kind { kind,
-  dim }` (a symbol kind's icon or tag), `Fold { open }`, `Folded` and
-  `Struck`, and since change
+  `Mark`, and since change
   [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md) `File(FileIcon)` (a
   file's type icon or a directory's folder with icons on, its text
   `▸` for a directory and empty for a file with icons off;
-  `Cell::file_icon(name)`, `Cell::icon(icon)`) ([ui.md](ui.md#picker)),
-  and since change 202 `Guides { context }`. Each kind has fixed columns (`PickerKind::columns()`, `Column
+  `Cell::file_icon(name)`, `Cell::icon(icon)`) ([ui.md](ui.md#picker)).
+  Each kind has fixed columns (`PickerKind::columns()`, `Column
   { max, cut, fill, align, inline, icon, name }`, `name` since change
   082 for field filters, below; `icon` since change 160 for the
   `File` cell's column (`Column::icon()`); an `inline` column's cell counts
@@ -1981,14 +1508,12 @@ do nothing.
   width with two spaces between, a column without `max` (a path)
   shrinks when they do not fit, the `fill` column takes the rest and
   is not shown without room. Since change 160 the rows naming a file
-  start with an icon column (not matched): files, buffers and jumps
-  first, marks after the letter. Rows per kind: files one
+  start with an icon column (not matched): files and buffers. Rows per
+  kind: files one
   path (cut left); buffers the name (cut left), `[+]` when modified,
   `E<n>` and `W<n>` counts of its error and warning diagnostics (at
   opening, empty when none); commands name (at most 32), keys (`Dim`, at
-  most 24) and doc (`Dim`, fill); jumps `<name>:<line>:<col>` and the
-  line's text (`Dim`, fill, both matched); marks the letter (`Mark`,
-  not matched) before them; go to line one cell; prefixes the char (`Mark`), the
+  most 24) and doc (`Dim`, fill); go to line one cell; prefixes the char (`Mark`), the
   picker's name (at most 20) and what it opens (`Dim`).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
   worker): `nucleo_matcher` with path bonuses for files,
@@ -2024,7 +1549,7 @@ do nothing.
   query is not empty, raise the picker's generation. `take_requests`
   queues one `Request::RankPicker { picker, generation, query, kind,
   items, narrow }` per generation not asked for yet (`narrow` is the
-  shown ranking's, for the picker and the explorer's filter alike); `Editor::picker_ranked`
+  shown ranking's); `Editor::picker_ranked`
   takes an answer when `picker` is open and `generation` is newer
   than the ranking shown. Until then the older ranking stays, so the
   list does not blank while typing. The selection stays on its item
@@ -2037,33 +1562,15 @@ do nothing.
   `Editor::picker_items(picker, labels, done)` appends a chunk (labels
   are paths relative to the root, targets `root.join(label)`);
   `Editor::picker_error(picker, message)` stops the listing with the
-  message `cannot list files: <reason>`. Recent files first (change
-  081, module `frecency`): a path counts a visit when a document with
-  it becomes the focused view's document (`take_requests` compares it
-  with the one counted last), at most once a second; a path's score is
-  its count weighed by the age of its last visit (`×4` within an hour,
-  `×2` within a day, `×1` within a week, `×0.25` older), as zoxide does;
-  when the counts sum past 10 000 they are multiplied by 0.9 and those
-  under 1 dropped. Each listed file with a score goes to the front, best
-  first, the focused document's path last; its `bonus` is
-  `round(4 ln(1 + score))`, at most 16 (one matched char in `nucleo`),
-  so it decides between close matches and never lifts a clearly worse
-  one. The wall clock is `Editor::set_wall_clock` (the system clock
-  by default). Visits are kept in the shared history
-  ([files.md](files.md#sessions)).
+  message `cannot list files: <reason>`. Rows rank by the matcher's
+  score alone; Glyph's recent-files order (frecency) left in change
+  [006](../plans/changes/006-database-only-trim.md), and a `frecency`
+  entry of an older history file is read and dropped.
 - **Buffers** (`buffer_picker`, `space b`). Every open document, the
   most recently shown first (`show` gives the document a raised
   counter); label the path relative to the working directory when
   under it, else the path, `[scratch]` without one, ` [+]` when
   modified.
-- **Jumps** (`jump_picker`, `space j`) and **marks** (`marks_picker`,
-  `space '`), change [044](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/044-marks-and-jump-list.md).
-  The focused view's entries newest first; the set marks `a`–`z` then
-  `A`–`Z`, each row starting with its letter. Label
-  `<name>:<line>:<column>  <line text>` for an open document (`<name>`
-  as the buffer label without ` [+]`, the line's first 120 chars
-  trimmed), `<path>:<line>:<column>` for a closed one, one-based, of
-  the primary cursor.
 - At start Querion takes `XDG_ACTIVATION_TOKEN` out of its environment
   before any thread starts (`instance::take_activation_token`, winit's
   `reset_activation_token_env`) and opens its window with it
@@ -2071,89 +1578,16 @@ do nothing.
   and is not handed to later children. Opening a recent project in a
   new Querion (`project_picker`) left in change
   [005](../plans/changes/005-no-projects.md).
-- **Symbols** (`symbol_picker`, `space s`, change
-  [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md), module
-  `querion_editor::symbols`). The outline of the focused document as a
-  tree. Its symbols come from its Tree-sitter tree
-  (`Request::SyntaxSymbols { document, seq, grammar, tree, text }`,
-  [syntax.md](syntax.md#symbols)); without one `no symbols for this
-  file`, an empty answer `no symbols found`. Answers
-  (`Editor::syntax_symbols_result(seq, symbols)`) are taken when their seq is
-  the one asked last, the outline is still open and the document's
-  version is the one asked on. The picker holds an `Outline` (the
-  symbols; folds by name path) on the shared picker tree
-  (`picker::tree::Tree`, since change
-  [161](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/161-git-status-tree.md): nodes flattened in
-  order with parent, depth and subtree end, which are folded, the rows
-  shown for a query with context rows and the best match, the guides
-  and fold markers; the `Folds` trait folds by the owner's keys); its
-  items are those rows, built again on every query or fold change.
-  Glyph's git status and commit files trees, its other users, left in
-  change [002](../plans/changes/002-database-client-trim.md). The
-  picker keeps a tree's marks by target, those folded away or not
-  matched kept and counted. Until the symbols land the
-  list is loading (`walking`, [ui.md](ui.md#loader)). The selection starts on the innermost
-  symbol whose range holds the cursor, else the last one starting
-  before it, else the first row, its ancestors unfolded.
-  - **Rows**: guide parts from the root (by the rows shown,
-    `Cell::guides`, drawn as lines; `Cell::sketch` reads them as
-    `│ ` `├╴` `└╴`),
-    fold marker `▾` (children shown) or `▸` (folded), the kind's tag
-    (`symbols::kind_tag`, two letters, `??` unknown; drawn as its
-    icon), the name, ` …` on a folded row, the detail (the tree's
-    header text, its first line folded, at most 120 chars) and the
-    one-based line of the name; a deprecated name is `Struck`.
-  - **Query**: empty, the tree with folds. Otherwise every symbol whose
-    name matches (`nucleo`, fzf atoms, smart case) and passes the kind
-    filter, with each ancestor as a context row (name and icon dim,
-    not matched), in document order, folds ignored; the selection goes
-    to the best scored match and moving skips context rows both ways,
-    wrapping. The count is matches / symbols. Kind filter: `@<tag>`
-    keeps a group, several `@` words any of theirs, `!@<tag>` drops
-    one; `@fn` (method, function, constructor), `@type` (class, enum,
-    interface, struct, type parameter), `@struct`, `@enum`, `@trait`,
-    `@field` (field, property), `@variant`, `@const`, `@var`, `@mod`
-    (module, namespace, package), `@key` (string, number, boolean,
-    array, object, key, null). An unknown tag matches nothing and the
-    count starts `no kind <tag> · `.
-  - **Folds**: `A-h` folds the selected symbol (on a leaf its parent,
-    the selection moving there), `A-l` unfolds it, `A-H` folds every
-    symbol with children, `A-L` unfolds all; nothing while the query is
-    not empty. Folds are kept per document by name path while Querion
-    runs, so a refresh and the next opening keep them.
-  - **Preview** (change
-    [110](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/110-outline-centered-picker.md), in place
-    of 079's live follow): moving through the outline leaves the
-    focused view, its selection and top line alone; the preview pane
-    shows the document at the selected symbol's name line with its
-    name range marked (`Target::Symbol` previews as its spot). `ret`
-    goes to the symbol as `ret` on any spot: one jump pushed from the
-    cursor, the name selected fitted to the mode, so `C-o` returns;
-    `esc` / `C-c` have nothing to put back; `C-v` / `C-s` open the
-    symbol in a new split.
-  - **Refresh**: when the document's version changes while the outline
-    is open the symbols are asked again; the selection stays on the
-    symbol with the same name path, else the innermost one holding the
-    cursor.
-  - **Resume**: `space .` asks for the focused document's symbols
-    again, with the query and the selection by name path.
-  - **From the breadcrumbs' symbols** (change
-    [140](../plans/glyph/140-breadcrumbs.md)): when the document's
-    [symbol cache](#breadcrumbs) is of its version, the outline (and
-    its resume) fills from it at once with no request; otherwise it
-    asks as above. Every answer the outline takes for the text as it
-    is is kept in the cache too.
 - **Sources** (`picker/source.rs`). `PickerKind::source()` is
-  `Static` (items given once) or `Streamed` (chunks appended: files,
-  symbols). Glyph's `Live` source, grep's, left in change
+  `Static` (items given once) or `Streamed` (chunks appended: files). Glyph's `Live` source, grep's, left in change
   [002](../plans/changes/002-database-client-trim.md).
 - **Go to line** (`:` prefix, change 082). `PickerKind::Line {
   document }` on the focused document: the query `<line>`,
   `<line>:<col>` or `<line>,<col>` (one-based, the line clamped to the
   document) gives one row `go to line N` or `go to line N, column C`,
   the count `1–<lines>`; an empty query no row and `line <n> of
-  <lines>, type a line number`; other text `not a line number`. The
-  preview shows that line; `ret` goes there and pushes a jump.
+  <lines>, type a line number`; other text `not a line number`. `ret`
+  goes there and pushes a jump.
 - **Prefixes** (change 082, `picker/prefix.rs`). In the file picker a
   query starting with a prefix char switches the picker in place, the
   rest of the query and the caret going to the new kind, which keeps
@@ -2162,18 +1596,17 @@ do nothing.
   the start of a prefixed picker's query switches back to files with
   the query kept. `\` first finds a file whose name starts with a
   prefix char (`\>name`). The prefixes: `>` the command palette (no
-  count or register), `:` go to line, `@` the outline, `?` the list
-  of them (`PickerKind::Prefixes`), where `ret` switches
-  as typing the prefix would. Resume keeps the prefix. Glyph's `/`
-  grep and `#` workspace symbols left in change
-  [002](../plans/changes/002-database-client-trim.md).
+  count or register), `:` go to line, `?` the list of them
+  (`PickerKind::Prefixes`), where `ret` switches as typing the prefix
+  would. Glyph's `/` grep and `#` workspace symbols left in change
+  [002](../plans/changes/002-database-client-trim.md), `@` the outline
+  in change [006](../plans/changes/006-database-only-trim.md).
 - **Field filters** (change 082, `picker/filter.rs`). In every picker
   a query word `%<column>:<text>` matches `<text>` (fzf atoms: `'`,
   `^`, `$`) against that column's cell alone, matched cell or not, its
   chars marked; `!%<column>:<text>` drops the rows it matches; `\%`
   keeps a plain word. Columns: files and buffers `path`;
-  commands `name`, `keys`, `doc`; jumps `path`, `text`; marks
-  `letter`, `path`, `text`; symbols `name`; prefixes `name`, `doc`;
+  commands `name`, `keys`, `doc`; prefixes `name`, `doc`;
   passwords `name`, `engine`, `server`; containers `container`,
   `engine`, `image`, `health`, `context`; export formats `format`,
   `written as`; connections `name`, `engine`, `server`,
@@ -2222,9 +1655,6 @@ do nothing.
 | Files | open (many) | open in splits (many) | — |
 | Buffers | show (many) | show in splits (many) | `A-d` close, `A-w` save (many) |
 | Commands | run | — | — |
-| Jumps | go to | go to in a split | `C-q` to Locations (many), `A-d` remove (many) |
-| Marks | go to | go to in a split | `C-q` to Locations (many), `A-d` delete (many) |
-| Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Go to line | go to | — | — |
 | Prefixes | switch to the prefix's picker | — | — |
 | Passwords | forget | — | — |
@@ -2239,60 +1669,17 @@ do nothing.
   focused view); `C-v` / `C-s` split the focused view for each while
   the split leaves both parts readable (`size / (2 × least)` splits of
   its known size; all while unknown), the rest as tabs, saying `no
-  room for 2 more splits; opened as tabs`. A spot as a tab opens its
-  closed file in no view. `A-d` on buffers closes the unmodified ones
+  room for 2 more splits; opened as tabs`. `A-d` on buffers closes the unmodified ones
   as `buffer_close` does and says `1 buffer has unsaved changes` /
   `<n> buffers have unsaved changes` for the others; `A-w` saves them
   through `save_document` (format on save included, the usual
-  errors). `A-d` on jumps drops the entries from the focused view's
-  list, on marks deletes them.
+  errors).
 - **Marks** (change 081). In a kind with a `Marks::Many` action `tab`
   marks the selected row and moves down, `S-tab` marks and moves up;
   marking a marked row unmarks it; `A-a` marks every row shown, or
   unmarks them all when every one is marked. Elsewhere `tab` / `S-tab`
   move as `down` / `up`. Marks are item indices, so they stay through
   query changes.
-- **Preview** (change 081, `picker/preview.rs`). `Editor::
-  picker_preview()` is the selected row's `PreviewPane { title, body }`
-  while the preview is on (`picker-preview`, toggled by `A-p` for the
-  run) and the kind has previews (all but prefixes and the
-  database pickers: passwords, containers, connections and the
-  connection form). An open document (buffers, and paths
-  and spots whose document is open) is read from its rope with its
-  syntax, so unsaved text shows, at the spot's line with its primary
-  range, else at the line of the focused view's cursor when it shows
-  the document, else where it was left. A closed file is `Request::Preview { picker, generation, path,
-  grammar }` (the grammar from `languages.toml` by path), asked when
-  the layout reported room for the pane (`Editor::set_picker_room(rows,
-  preview)`), the path is not kept and was not the one asked last;
-  `Editor::preview_result` keeps the newest generation's answer
-  (`PreviewFile::Text { text, syntax }` or `Message`) in a cache of
-  the 16 newest paths, emptied when the picker closes. Text that
-  `wants_colors` comes plain first and waits for its colors
-  (`coloring`, change [089](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/089-preview-plain-first-cancel.md)):
-  `Editor::preview_colors` puts the tree into the kept entry when the
-  picker, generation and path are the ones awaited, and a stopped
-  parse leaves it plain. Coming back to a kept plain entry that wants
-  colors and is not awaited asks `Request::PreviewColors { picker,
-  generation, path, grammar, text }` with a new generation.
-  Commands preview
-  their doc, then `keys: <keys>`. Since change 082 a go-to-line
-  row previews its place. The body is `Text { text, syntax,
-  top, line, range }` with `line` a third from the top, `Plain`,
-  `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a
-  line, `S-pageup` / `S-pagedown` its height, kept on the text's lines;
-  a new selection resets the scroll.
-- **Resume** (change 081). Every close keeps the picker's kind, query,
-  caret, selected and marked targets, scroll, preview scroll and items.
-  `picker_resume` (`space .`, `:picker-resume`) opens it again: files
-  are listed again with the kept list shown until the first chunk
-  replaces it; buffers, jumps, marks and commands are built
-  again; the outline asks for its symbols again (above).
-  Go to line and the prefix list are built again,
-  and a picker a prefix opened keeps its prefix (change 082).
-  The selection and the marks are put back by target, as the items
-  arrive, the selection only while the user has not moved.
-  Kept for the run only.
 - **Query history** (change 081). Accepting a row (`ret`, `C-v`, `C-s`)
   with a non-empty query records it for the kind (`PickerKind::name()`),
   newest last, at most `HISTORY_LEN`, no repeats in a row; `C-up` /
@@ -2301,9 +1688,8 @@ do nothing.
   history.
 - **Mouse** (change 081). A click on a row selects it, a double click
   runs `ret`; the wheel scrolls the list (the selection kept in view)
-  or, over the preview, the preview, by `scroll-lines`; a click outside
-  the box closes the picker (`Editor::click_picker`, `scroll_picker`,
-  `scroll_picker_preview`). Off with `mouse = false`.
+  by `scroll-lines`; a click outside the box closes the picker
+  (`Editor::click_picker`, `scroll_picker`). Off with `mouse = false`.
 - **Keys.** While a picker is open every key goes to it and the keymap
   is not used:
 
@@ -2314,13 +1700,10 @@ do nothing.
 | `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
-| `A-p` | Preview on / off for the run |
-| `A-h` `A-l`, `A-H` `A-L` | Outline: fold / unfold the selected row, fold / unfold all |
-| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
 | `ret`, `C-v` / `C-s`, `A-d`, `A-w` | The kind's actions (above) |
-| `ret` on one row | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)), a project as under Projects; nothing without a row |
+| `ret` on one row | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps](#jumps)); nothing without a row |
 | `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command row or without a row (change [039](../plans/glyph/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
@@ -2328,121 +1711,6 @@ Control keys are also tried through the key's `fallback`. The scroll
 offset keeps the selected row among the rows shown, set from
 `Editor::set_picker_room` (the layout's room, remembered for the next
 picker).
-
-## Explorer
-
-Change [073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md), module
-`querion_editor::explorer`. `Editor::explorer()` is
-`Option<&Explorer>`: one directory's entries drawn in the picker's box
-([ui.md](ui.md#picker)). It is a third overlay beside prompt and
-picker; at most one of the three is open (opening one closes the
-others), the recovery offer waits for it, and over the start dashboard
-it takes keys first. It reuses the picker's `Items`, cells,
-`picker::rank`, `LineInput`, the file walk and the preview, without
-being a picker kind.
-
-- `file_explorer_in_current_buffer_directory` opens the focused document's directory with its row
-  on the document (the working directory for a document without a
-  path); `file_explorer` opens where the explorer was left last
-  under the working directory, else the working directory. Normal and select mode; in
-  insert mode nothing. No default key; `:file_explorer_in_current_buffer_directory` and the palette
-  run them.
-- Rows: `Request::ListDir` answers with `DirEntry`s (name, kind, a
-  symlink's target), directories first, each group in natural order
-  (`natural_cmp`: digit runs as numbers, `a2` before `a10`, case
-  folded). Cells `EXPLORER_COLUMNS`: the entry's icon cell
-  (`CellStyle::File(FileIcon::for_name(name, is_dir))`, change 160:
-  folder or file type icon with icons, `▸` on a directory and nothing
-  on a file without; the deep search's rows too), the name (directories in `explorer-dir`), `→
-  target` dimmed for a symlink, `●` open or `●+`
-  modified, `E<n>` `W<n>` diagnostics. On a directory the marks are
-  rolled up from the open documents below it, computed once per
-  listing.
-- Listings are tagged with a generation; an older one is dropped. A
-  listing asked again (`refresh_explorer`: window focus, a save into
-  the directory, `.`) keeps the rows until its first answer, then the
-  selection goes back to its path when still listed.
-- `/` starts the filter: keys edit the `LineInput` as the picker's,
-  ranked by `picker::rank` with path bonuses (`PickerKind::Files`
-  rooted at the directory); `ret` keeps the filter and gives the keys
-  back to the rows, `esc` clears it, `backspace` on an empty filter
-  too. `tab` toggles the deep search: `Request::ListFiles` rooted at
-  the directory under the explorer's own id, its labels relative to
-  it; `h` leaves it.
-- The preview is the picker's (`preview_on`, `picker-preview`, `v` or
-  `A-p`): a file as `Preview::File` / `Preview::Document`, a
-  directory as `Preview::Dir`, listed by `Request::PreviewDir` into the
-  same cache as `PreviewFile::Listing` (names, `/` after a directory's,
-  at most 1000).
-- Per run (`ExplorerState`): hidden entries on or off, the directory
-  left last under the working directory and its row, and the entries taken for
-  a paste.
-- File operations (change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md),
-  [files.md](files.md#file-operations)): `a` adds an empty row under
-  the selection (`+` dimmed) and `r` / `R` make the selected name
-  editable in its row (`ExplorerMode::Edit`, a `LineInput` with the
-  filter's line keys), the caret before the extension (the last `.`
-  not at the start) or at the end. While typing the name is checked
-  (`file_ops::check_name`: not empty, no `.` / `..` / NUL, at most 255
-  bytes a component) and against the listed entries (`<name> already
-  exists`, `<name> is not a directory`); a bad name draws the row in
-  `explorer-error`, says why in the status bar and `ret` is refused. A
-  name ending in `/` makes a directory, a `/` inside goes into
-  subdirectories, missing ones made; a rename with a `/` is a move.
-  `esc` puts the row back.
-- `space` marks the selected row and steps, `A-a` marks every row
-  shown or none (marks are paths, kept through filters and listings;
-  `●` in the two mark cells, `<n> marked ·` before the count). `y` /
-  `x` take the marked rows, else the selected one, to copy / to move
-  (`<n> to copy ·` / `<n> to move ·` in the path bar); `p` pastes them
-  into the directory shown, in order. A taken name in use there gets
-  the next free `<stem> (<n>)<ext>` (`copied 3, lib.rs as lib (1).rs`);
-  with one taken entry the row edit opens on that name first. Marks
-  and taken entries are cleared by the paste.
-- `d` asks in the hint row (shown even with `picker-hints = false`):
-  `trash 2 items: editor.rs, keymap.rs?  y / n` (three names, then
-  `and <n> more`; `<name> has unsaved changes` for a modified open
-  document below them); `y` trashes, any other key keeps them
-  (`nothing deleted`). `a`, `r` and `p` wait for the deep search to be
-  left.
-- `:explorer-move <path>` and `:explorer-copy <path>` move or
-  copy the focused document's file, into a directory that exists
-  keeping its name (also for a path ending in `/`), missing parents
-  made; a copy takes the file as saved (`saving first is needed to
-  copy the changes`). `:explorer-delete` asks the same question in
-  the minibuffer (`PromptKind::FileQuestion`), the document staying
-  open as deleted. `:explorer-new <path>` makes an empty file and
-  opens it, or a directory for a path ending in `/`. Paths resolve
-  against the working directory, `~/` under home; a document without
-  a path says `no file name`. From the palette move and copy open the
-  `:` line holding the document's path relative to the working
-  directory.
-
-| Keys (fixed while open) | Does |
-|---|---|
-| `j` `down` `C-n`, `k` `up` `C-p` | Next / previous row, no wrap |
-| `g g` `home`, `G` `end` | First / last row |
-| `C-d` / `C-u`, `pagedown` / `pageup` | Half page / page down, up |
-| `l` `right` `ret` | Enter a directory; open a file and close |
-| `C-v` / `C-s` | Open a file in a new view right of / below the focused one |
-| `h` `left` `backspace` | Up to the parent with the row on the directory left; out of the deep search; nothing at `/` |
-| `/` | Filter |
-| `tab` | Deep search on / off |
-| `v` `A-p` | Preview on / off |
-| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
-| `.` | Hidden and ignored entries on / off |
-| `~` / `-` / `_` | Home / the focused document's directory / the working directory |
-| `?` | The key list in the rows until the next key |
-| `a` | New entry under the selection; a name ending in `/` makes a directory |
-| `r` / `R` | Rename, the caret before the extension / at the end |
-| `space`, `A-a` | Mark the row and step; mark every row shown, or none |
-| `y` / `x` | Take the marked rows, else the row, to copy / to move |
-| `p` | Paste what was taken into this directory |
-| `d` | Trash the marked rows, else the row, after a question |
-| `q` `esc` `C-c` | Close; `esc` first leaves a row edit, then clears a filter, then the taken entries and marks |
-
-Mouse as the picker's: a click selects, a double click is `ret`, the
-wheel scrolls the list or the preview, a click outside closes.
 
 ## Generated documents
 
@@ -2502,27 +1770,6 @@ cached for the next use.
   `count` times. In normal mode the match becomes the only range; in
   select mode it is added as the new primary range (Helix
   `extend_search_next`).
-- **Search labels.** Change
-  [130](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/130-search-labels.md), after flash.nvim's
-  search mode; `search-labels` in `config.toml`, off by default
-  ([config.md](config.md)). While `/` or `?` has a valid, non-empty
-  pattern, each match of it starting in the focused view's visible rows
-  gets a label one cell after it, with the [label jump](#label-jump)
-  colors and characters, nearest to the cursor the prompt found first
-  (rows, then columns). The match the preview shows gets none, as `ret`
-  picks it; with more matches than labels the farther ones get none
-  (no groups: `space` and `backspace` are pattern keys). A label is
-  never a character right after a visible match, in both cases while
-  the pattern ignores case, so typing such a character goes on with the
-  pattern. Typing a label accepts the search as `ret` does but at that
-  match: the only range, or in select mode one more, the primary; the
-  pattern goes to `/` and the history, the place before joins the jump
-  list, and `n` / `N` go on from the match. For a regex the character
-  after a match does not always decide what the user types next (`fo.`,
-  alternation), so a label can take a character meant for the pattern:
-  `C-o` goes back, `backspace` does not undo an accepted search. `s`,
-  `S`, `K` and `A-K` work on every match and get no labels; nor do
-  documents without whole-file features.
 - **`*` / `A-*`.** The texts of the ranges, regex-escaped, each once,
   joined with `|` into `/`, message `register / set to <pattern>`; `*`
   adds `\b` on a side where the text starts / ends a word (word class
@@ -2687,8 +1934,7 @@ that is a prefix of another, so a timeout would disambiguate nothing
 until the next key completes or cancels them.
 
 Built-in bindings: `crates/querion-config/src/default_keymap.toml`,
-listed with the fixed keys of pickers, the explorer, popups and
-prompts in [keymap.md](../keymap.md) (change
+listed with the fixed keys of pickers, popups and prompts in [keymap.md](../keymap.md) (change
 [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)). Tests check that the
 built-in tables resolve against `Editor::with_builtin_commands()`,
 that every built-in command but `insert_register` (read by input) has

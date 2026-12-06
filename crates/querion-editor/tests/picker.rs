@@ -218,7 +218,7 @@ fn items_arriving_with_a_query_are_ranked_again() {
 fn the_selection_moves_wraps_and_stays_on_its_item() {
     let mut editor = editor();
     listed(&mut editor, &["a1", "b", "a2", "a3", "a4"], true);
-    editor.set_picker_room(2, None);
+    editor.set_picker_room(2);
     keys(&mut editor, "up");
     assert_eq!(selected(&editor).as_deref(), Some("a4"));
     keys(&mut editor, "down");
@@ -783,68 +783,6 @@ fn cursor_line(editor: &Editor) -> usize {
 }
 
 #[test]
-fn space_j_lists_the_jumps_newest_first() {
-    let mut editor = editor();
-    keys(&mut editor, "space j");
-    assert!(editor.picker().is_some());
-    assert_eq!(rows(&editor), Vec::<String>::new());
-    keys(&mut editor, "esc i h i esc");
-    let a = open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
-    keys(&mut editor, "2 G");
-    open(&mut editor, "/w/b.rs", "b\n");
-    editor
-        .close_document(a)
-        .unwrap_or_else(|err| panic!("{err}"));
-    keys(&mut editor, "space j");
-    assert_eq!(rows(&editor), ["a.rs:2:1", "a.rs:1:1", "[scratch]:1:2  hi"]);
-    assert_eq!(editor.picker().map(Picker::kind), Some(&PickerKind::Jumps));
-    keys(&mut editor, "ret");
-    assert!(editor.picker().is_none());
-    assert_eq!(
-        taken(&mut editor),
-        [Request::Open {
-            path: PathBuf::from("/w/a.rs"),
-            place: Place::Focused,
-        }]
-    );
-    open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
-    assert_eq!(cursor_line(&editor), 1);
-    keys(&mut editor, "space j");
-    assert_eq!(rows(&editor)[0], "b.rs:1:1  b");
-}
-
-#[test]
-fn space_quote_lists_the_marks_in_letter_order() {
-    let mut editor = editor();
-    let a = open(&mut editor, "/w/a.rs", "zero\n\tone\ntwo\nthree\n");
-    keys(&mut editor, "2 G M b g e M C g g l M a");
-    keys(&mut editor, "space '");
-    assert_eq!(
-        rows(&editor),
-        [
-            "a  a.rs:1:2  zero",
-            "b  a.rs:2:1  one",
-            "C  a.rs:4:1  three"
-        ]
-    );
-    assert_eq!(editor.picker().map(Picker::kind), Some(&PickerKind::Marks));
-    keys(&mut editor, "down ret");
-    assert_eq!(cursor_line(&editor), 1);
-    keys(&mut editor, "C-o");
-    assert_eq!(cursor_line(&editor), 0);
-    let first = editor.focused();
-    keys(&mut editor, "space ' down down C-v");
-    assert_eq!(editor.views().count(), 2);
-    assert_ne!(editor.focused(), first);
-    assert_eq!(editor.focused_view().document(), a);
-    assert_eq!(cursor_line(&editor), 3);
-    keys(&mut editor, "C-o");
-    assert_eq!(cursor_line(&editor), 0);
-    editor.focus(first).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(cursor_line(&editor), 0);
-}
-
-#[test]
 fn commands_run_from_the_palette_come_first_newest_first() {
     let mut editor = editor();
     open(&mut editor, "/w/a.rs", "abc\n");
@@ -998,7 +936,6 @@ fn question_mark_lists_the_prefixes_and_ret_types_one() {
         [
             ">  Commands  Run a command",
             ":  Go to line  Go to a line of the focused file",
-            "@  Outline  Go to a symbol of the focused file",
             "?  Prefixes  List the prefixes",
         ]
     );

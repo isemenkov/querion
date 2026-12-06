@@ -15,7 +15,7 @@ use querion_core::search::Query;
 use querion_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
 };
-use querion_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, LanguageNames, Span, Syntax, Tree};
+use querion_syntax::{Grammar, Span, Tree};
 
 use crate::activity::{Activities, Loading};
 use crate::command::{Command, Context, Invocation, Registry, Scope};
@@ -27,27 +27,23 @@ use crate::document::{
 };
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
-use crate::inlays::{Inlay, InlaySource};
 use crate::inline_diagnostics::InlineDiagnostics;
 use crate::input::{
     Action, KeyPress, Named, Pending, has_command_modifier, printable, register_named,
 };
-use crate::jump::{self, Marks, Spot, Where};
+use crate::jump::{self, Spot, Where};
 use crate::keymap::{KeyLayer, Keymap};
-use crate::label::Labels;
 use crate::layout::{Axis, Direction, Layout};
-use crate::locations::Locations;
 use crate::mode::Mode;
 use crate::pairs;
 use crate::panels::PanelSettings;
 use crate::pickers::PickerState;
-use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
+use crate::prompt::{self, Prompt, PromptKind, SearchKind};
 use crate::register::{CLIPBOARD, ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
-use crate::rows::{Block, BlockSource, ROW_UNITS, Top, ViewRows, Wrap};
+use crate::rows::{Block, BlockSource, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
 use crate::session::Restoring;
-use crate::surround;
 use crate::typed;
 use crate::view::{FollowX, View, ViewId};
 use crate::window::{WindowId, WindowState};
@@ -129,17 +125,6 @@ struct Highlighted {
     spans: Arc<[Span]>,
 }
 
-/// The inlays a view was given last, for the frames that draw the same
-/// lines of the same text and inlays again.
-#[derive(Debug)]
-struct Inlaid {
-    document: DocumentId,
-    version: u64,
-    generation: u64,
-    lines: ops::Range<usize>,
-    inlays: Arc<[Inlay]>,
-}
-
 /// The find-all asked for last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Wanted {
@@ -188,14 +173,8 @@ impl Waiting {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Editor {
     pub(crate) window: WindowState,
-    /// The other windows, each with its own views of the shared documents.
-    pub(crate) parked: BTreeMap<WindowId, WindowState>,
-    pub(crate) next_window: u32,
-    /// The window input went to last.
-    pub(crate) typing: WindowId,
     /// The last popup request asked, counted over every window.
     popup_seq: u64,
-    pub(crate) explorer_taken: Option<crate::explorer::Taken>,
     pub(crate) documents: BTreeMap<DocumentId, Document>,
     pub(crate) views: BTreeMap<ViewId, View>,
     /// Raised each time a view gets focus.
@@ -205,10 +184,8 @@ pub struct Editor {
     pub(crate) requests: Vec<Request>,
     pub(crate) next_picker: u64,
     pub(crate) pickers: PickerState,
-    pub(crate) file_ops: crate::file_ops::FileOps,
     /// The directory Querion started in: buffer labels are relative to
-    /// it and the file picker, the explorer and path completion start
-    /// from it.
+    /// it and the file picker and path completion start from it.
     pub(crate) working_dir: PathBuf,
     /// Shown as `~` in paths.
     pub(crate) home: Option<PathBuf>,
@@ -237,21 +214,12 @@ pub struct Editor {
     auto_pairs: bool,
     /// Whether views wrap lines wider than their text area.
     soft_wrap: bool,
-    /// Whether document views tint their blocks.
-    pub(crate) code_blocks: bool,
     /// Cells between tab stops.
     pub(crate) tab_width: usize,
-    pub(crate) blocked: RefCell<HashMap<ViewId, crate::code_block::Blocked>>,
     /// How the binary's fonts measure text, raised in generation on
     /// every new one.
     pub(crate) measure: Option<(Measure, u64)>,
     pub(crate) dashboard_on_last_close: bool,
-    /// The characters label jumps use, in order of preference.
-    pub(crate) jump_labels: Vec<char>,
-    /// The pair the last label jump was given, for `g w ret`.
-    pub(crate) last_label_pair: Option<(char, char)>,
-    /// Whether `/` and `?` label the visible matches while typed.
-    pub(crate) search_labels: bool,
     /// The motion `repeat_last_motion` runs again, with what it was run
     /// with.
     pub(crate) last_motion: Option<(&'static str, Invocation)>,
@@ -259,37 +227,22 @@ pub struct Editor {
     pub(crate) inline_diagnostics: InlineDiagnostics,
     /// Whether diagnostics show inside the text this run.
     pub(crate) inline_shown: bool,
-    /// Whether `color-preview` is on.
-    pub(crate) color_preview: bool,
-    /// Whether swatches show this run.
-    pub(crate) colors_shown: bool,
-    /// Whether shown documents keep their symbols for the breadcrumbs.
-    pub(crate) breadcrumbs: bool,
     /// The theme in use, and every theme `:theme` can switch to.
     theme_name: String,
     theme_names: Vec<String>,
     pub(crate) languages: Languages,
-    /// What `languages` calls the languages injected into a document.
-    language_names: LanguageNames,
-    pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
     pub(crate) activities: Activities,
     pub(crate) loading: Loading,
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
     highlighted: RefCell<HashMap<ViewId, Highlighted>>,
-    inlaid: RefCell<HashMap<ViewId, Inlaid>>,
     next_document: u32,
     pub(crate) next_view: u32,
     pub(crate) panel_settings: PanelSettings,
-    /// Raised whenever a document's diagnostics or the open documents
-    /// change, for the Problems panel.
+    /// Raised whenever a document's diagnostics are set; each document
+    /// keeps the value of its last set.
     pub(crate) diagnostics_serial: u64,
-    /// Each document's Problems group, with the diagnostics stamp and the
-    /// path it was built for.
-    pub(crate) problem_cache:
-        BTreeMap<DocumentId, (u64, Option<PathBuf>, Arc<crate::panel::Group>)>,
-    pub(crate) locations: Locations,
     pub(crate) questions: crate::question::Questions,
     pub(crate) asks: crate::format::Asks,
     pub(crate) database: crate::database::DatabaseState,
@@ -313,11 +266,7 @@ impl Editor {
         };
         Self {
             window: WindowState::new(WindowId(0), view),
-            parked: BTreeMap::new(),
-            next_window: 1,
-            typing: WindowId(0),
             popup_seq: 0,
-            explorer_taken: None,
             documents: BTreeMap::from([(document, Document::new(Rope::new(), None))]),
             views: BTreeMap::from([(view, first)]),
             focus_count: 1,
@@ -326,7 +275,6 @@ impl Editor {
             requests: Vec::new(),
             next_picker: 1,
             pickers: PickerState::default(),
-            file_ops: crate::file_ops::FileOps::default(),
             working_dir: PathBuf::new(),
             home: None,
             next_shown: 1,
@@ -345,38 +293,25 @@ impl Editor {
             offered: None,
             auto_pairs: true,
             soft_wrap: false,
-            code_blocks: true,
             tab_width: 4,
-            blocked: RefCell::new(HashMap::new()),
             measure: None,
             dashboard_on_last_close: true,
             last_motion: None,
-            jump_labels: querion_config::JUMP_LABELS_DEFAULT.chars().collect(),
-            last_label_pair: None,
-            search_labels: false,
             experiments: Experiments::default(),
             inline_diagnostics: InlineDiagnostics::default(),
             inline_shown: true,
-            color_preview: true,
-            colors_shown: true,
-            breadcrumbs: false,
             theme_name: String::new(),
             theme_names: Vec::new(),
             languages: Languages::builtin(),
-            language_names: language_names(&Languages::builtin()),
-            marks: Marks::default(),
             restoring: Restoring::default(),
             activities: Activities::default(),
             loading: Loading::default(),
             auto_format: false,
             highlighted: RefCell::new(HashMap::new()),
-            inlaid: RefCell::new(HashMap::new()),
             next_document: 1,
             next_view: 1,
             panel_settings: PanelSettings::default(),
             diagnostics_serial: 0,
-            problem_cache: BTreeMap::new(),
-            locations: Locations::default(),
             questions: crate::question::Questions::default(),
             asks: crate::format::Asks::default(),
             database: crate::database::DatabaseState::default(),
@@ -494,12 +429,6 @@ impl Editor {
         let landing = self.window.pending_jump.take_if(|pending| {
             place == Place::Focused && pending.view == focused && pending.path == path
         });
-        let previewed = place == Place::Focused
-            && self
-                .window
-                .preview_path
-                .take_if(|wanted| *wanted == path)
-                .is_some();
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         let console = self.console_opening(&path);
@@ -511,14 +440,8 @@ impl Editor {
             self.fill_restored(id);
             return id;
         }
-        self.window.previewing = previewed;
-        let shown = self.show_at(id, place, landing.is_none());
-        self.window.previewing = false;
-        if let Err(err) = shown {
+        if let Err(err) = self.show_at(id, place, landing.is_none()) {
             self.set_message(err.to_string());
-        }
-        if previewed {
-            self.replace_preview(id);
         }
         if let Some(landing) = landing {
             let selection = landing.landing(self.documents[&id].rope.slice(..));
@@ -528,18 +451,6 @@ impl Editor {
             self.console_opened(id);
         }
         id
-    }
-
-    /// Makes `id` the preview document; the one before it closes unless
-    /// it is modified or another view shows it.
-    fn replace_preview(&mut self, id: DocumentId) {
-        let Some(old) = self.window.preview_document.replace(id) else {
-            return;
-        };
-        let shown = self.views.values().any(|view| view.document == old);
-        if old != id && !shown {
-            self.close_buffer_of(old, false).ok();
-        }
     }
 
     /// `show_document` at `place`: in a new view split off `from` (the
@@ -617,13 +528,6 @@ impl Editor {
         &self.languages
     }
 
-    /// The grammars injected languages resolve to: by the languages'
-    /// names, then their file types, a later language winning.
-    #[must_use]
-    pub const fn language_names(&self) -> &LanguageNames {
-        &self.language_names
-    }
-
     /// The theme in use, which `:theme` names.
     pub fn set_theme_name(&mut self, name: impl Into<String>) {
         self.theme_name = name.into();
@@ -647,7 +551,6 @@ impl Editor {
     /// The file types and grammars documents are highlighted by; every
     /// open document takes its language again.
     pub fn set_languages(&mut self, languages: Languages) {
-        self.language_names = language_names(&languages);
         self.languages = languages;
         let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
         for id in ids {
@@ -679,15 +582,10 @@ impl Editor {
     /// document without one.
     pub(crate) fn remove_document(&mut self, id: DocumentId) {
         self.database_result_closed(id);
-        self.forget_folds(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };
         self.close_spots(id, doc.path(), doc.rope.slice(..));
-        for window in self.all_windows_mut() {
-            window.preview_document.take_if(|preview| *preview == id);
-        }
-        self.diagnostics_serial += 1;
     }
 
     /// Turns the spots on the document into spots on `path` at their
@@ -696,31 +594,12 @@ impl Editor {
         for view in self.views.values_mut() {
             view.jumps.retain_map(|spot| spot.close(id, path, text));
         }
-        self.marks.retain_map(|spot| spot.close(id, path, text));
-        let before = self.locations.places.len();
-        let mut touched = false;
-        self.locations.places = std::mem::take(&mut self.locations.places)
-            .into_iter()
-            .filter_map(|mut place| {
-                touched |= place.spot.at == Where::Open(id);
-                place.spot = place.spot.close(id, path, text)?;
-                Some(place)
-            })
-            .collect();
-        if touched || self.locations.places.len() != before {
-            self.locations.current = None;
-            self.locations.touched();
-        }
     }
 
     /// Points the spots on the document's path at it again.
     fn reopen_spots(&mut self, id: DocumentId) {
         let Self {
-            documents,
-            views,
-            marks,
-            locations,
-            ..
+            documents, views, ..
         } = self;
         let Some(doc) = documents.get(&id) else {
             return;
@@ -729,16 +608,9 @@ impl Editor {
             return;
         };
         let text = doc.rope.slice(..);
-        let spots = views
-            .values_mut()
-            .flat_map(|view| view.jumps.spots_mut())
-            .chain(marks.spots_mut())
-            .chain(locations.spots_mut());
-        for spot in spots {
+        for spot in views.values_mut().flat_map(|view| view.jumps.spots_mut()) {
             spot.reopen(path, id, text);
         }
-        locations.touched();
-        self.diagnostics_serial += 1;
     }
 
     /// Moves the spots on the document through `changes` to its text.
@@ -753,21 +625,12 @@ impl Editor {
         {
             *selection = selection.map(changes);
         }
-        let spots = self
+        for spot in self
             .views
             .values_mut()
             .flat_map(|view| view.jumps.spots_mut())
-            .chain(self.marks.spots_mut());
-        for spot in spots {
+        {
             spot.map(document, changes);
-        }
-        let mut touched = false;
-        for spot in self.locations.spots_mut() {
-            touched |= spot.at == Where::Open(document);
-            spot.map(document, changes);
-        }
-        if touched {
-            self.locations.touched();
         }
     }
 
@@ -974,16 +837,7 @@ impl Editor {
         let Some(syntax) = doc.syntax.as_mut() else {
             return Err(tree);
         };
-        let before = syntax.tree().map(Tree::id);
         let replaced = syntax.set_tree(tree);
-        doc.block_edges.get_mut().reparsed(
-            syntax,
-            &doc.rope,
-            self.tab_width,
-            doc.version,
-            before,
-            changed.as_deref(),
-        );
         let line_spans = doc.line_spans.get_mut();
         match changed {
             Some(changed) => line_spans.drop_bytes(&doc.rope, &changed),
@@ -1091,9 +945,6 @@ impl Editor {
     /// first. The document shown before stays open unless it has no path,
     /// is unmodified and no other view shows it.
     fn show(&mut self, id: DocumentId, push: bool) {
-        if !self.window.previewing && self.window.preview_document == Some(id) {
-            self.window.preview_document = None;
-        }
         self.seal_focused();
         self.restoring.forget(self.window.focused);
         if let Some(doc) = self.documents.get_mut(&id) {
@@ -1171,29 +1022,6 @@ impl Editor {
         {
             doc.left = Some((replaced.selection, replaced.top.line));
         }
-    }
-
-    /// The marks on `document` whose primary cursor is on a line of
-    /// `lines`, one per line in line order, `a`–`z` before `A`–`Z`.
-    #[must_use]
-    pub fn marks_on(&self, document: DocumentId, lines: ops::Range<usize>) -> Vec<(usize, char)> {
-        let Some(doc) = self.documents.get(&document) else {
-            return Vec::new();
-        };
-        let text = doc.rope.slice(..);
-        let mut out: Vec<(usize, char)> = self
-            .marks
-            .iter()
-            .filter(|(_, spot)| spot.at == Where::Open(document))
-            .map(|(name, spot)| {
-                let pos = cursor::cursor_position(text, spot.selection.primary());
-                (text.char_to_line(pos.min(text.len_chars())), name)
-            })
-            .filter(|(line, _)| lines.contains(line))
-            .collect();
-        out.sort_by_key(|&(line, _)| line);
-        out.dedup_by_key(|&mut (line, _)| line);
-        out
     }
 
     /// The documents the tab bar lists, in open order: every open one
@@ -1331,9 +1159,6 @@ impl Editor {
         revision: Revision,
     ) -> Result<(), EditorError> {
         self.document_mut(document)?.saved = Some(revision);
-        if let Some(path) = self.documents[&document].path().map(Path::to_path_buf) {
-            self.refresh_explorer_for(&path);
-        }
         Ok(())
     }
 
@@ -1409,7 +1234,6 @@ impl Editor {
         doc.history.seal();
         if !changes.is_identity() {
             doc.version += 1;
-            doc.symbols.ask_again();
         }
         Ok(())
     }
@@ -1467,7 +1291,6 @@ impl Editor {
         self.displace_question();
         self.end_preview();
         self.window.picker = None;
-        self.close_explorer_for_overlay();
         self.window.prompt = Some(prompt);
         self.window.message = None;
         self.window.pending.clear();
@@ -1503,7 +1326,6 @@ impl Editor {
     /// Puts the selection and top line the pattern prompt found back, if
     /// the text and the mode did not change since.
     pub(crate) fn end_preview(&mut self) {
-        self.drop_search_labels();
         let Some(preview) = self.window.preview.take() else {
             return;
         };
@@ -1519,11 +1341,9 @@ impl Editor {
     }
 
     /// Shows in the focused view what the pattern typed so far would
-    /// select, and for `/` and `?` labels the other visible matches when
-    /// `search-labels` is on; an invalid pattern leaves the selection as
-    /// it is and shows no labels. Only documents with whole-file features.
+    /// select; an invalid pattern leaves the selection as it is. Only
+    /// documents with whole-file features.
     fn preview_search(&mut self, kind: SearchKind) {
-        self.drop_search_labels();
         let (Some(preview), Some(prompt)) = (&self.window.preview, &self.window.prompt) else {
             return;
         };
@@ -1536,16 +1356,12 @@ impl Editor {
             return;
         }
         let input = prompt.input().to_owned();
-        let mut labeled = None;
         let selection = if input.is_empty() {
             preview.selection.clone()
         } else {
             let Ok(query) = self.query(&input) else {
                 return;
             };
-            if kind.picks_one() {
-                labeled = Some(query.clone());
-            }
             let Some(preview) = &self.window.preview else {
                 return;
             };
@@ -1577,49 +1393,6 @@ impl Editor {
         if !back {
             self.scroll_to_cursor(id);
         }
-        if let Some(query) = labeled
-            && let Some(preview) = &self.window.preview
-        {
-            let from = preview.selection.primary();
-            let picked = (!back)
-                .then(|| self.views.get(&id).map(|view| view.selection.primary()))
-                .flatten();
-            self.label_search(id, &query, from, picked);
-        }
-    }
-
-    /// Accepts the pattern prompt's `line` as `ret` does, but selecting
-    /// `target`, a labeled match: the only range, or in select mode one
-    /// more, the primary.
-    fn accept_search_label(
-        &mut self,
-        line: &str,
-        target: Range,
-        now: Instant,
-    ) -> Result<(), EditorError> {
-        self.window.prompt = None;
-        prompt::remember(&mut self.search_history, line);
-        self.end_preview();
-        self.set_search_pattern(line);
-        let result = jump::jumping(&mut Context::new(self, None, Invocation::new(now)), |ctx| {
-            let selection =
-                search::select_match(ctx.text().slice(..), ctx.selection(), target, ctx.mode());
-            ctx.set_selection(selection)
-        });
-        self.after_command(result)
-    }
-
-    /// The match a key typed into a `/` or `?` prompt names as a label.
-    fn search_label_of(&self, press: &KeyPress) -> Option<Range> {
-        if has_command_modifier(press.key) {
-            return None;
-        }
-        let mut chars = printable(press.text.as_deref())?.chars();
-        let c = chars.next()?;
-        if chars.next().is_some() {
-            return None;
-        }
-        self.search_label_target(c)
     }
 
     /// Runs the pattern accepted with `ret` from the selection the prompt
@@ -1808,7 +1581,6 @@ impl Editor {
         }
         if self.window.prompt.is_none()
             && self.window.picker.is_none()
-            && self.window.explorer.is_none()
             && let Some(question) = self.window.offer.take()
         {
             self.open_prompt(Prompt::new(PromptKind::Recover, question));
@@ -1829,16 +1601,6 @@ impl Editor {
     /// The home directory paths show as `~`.
     pub fn set_home(&mut self, home: Option<PathBuf>) {
         self.home = home.filter(|home| home.is_absolute());
-    }
-
-    /// The root as shown: under the home directory with `~` for it.
-    #[must_use]
-    pub fn root_label(&self, root: &Path) -> String {
-        match self.home.as_deref().map(|home| root.strip_prefix(home)) {
-            Some(Ok(rest)) if rest.as_os_str().is_empty() => "~".to_owned(),
-            Some(Ok(rest)) => format!("~/{}", rest.display()),
-            _ => root.display().to_string(),
-        }
     }
 
     /// The path relative to the working directory when under it, else as
@@ -2192,28 +1954,18 @@ impl Editor {
     /// remain. Nothing changes then.
     pub fn close_document(&mut self, id: DocumentId) -> Result<(), EditorError> {
         self.document(id)?;
-        let emptied = self.all_windows().any(|window| {
-            window
-                .layout
-                .leaves()
-                .iter()
-                .all(|view| self.views[view].document == id)
-        });
-        if emptied {
+        let (on, others): (Vec<ViewId>, Vec<ViewId>) = self
+            .window
+            .layout
+            .leaves()
+            .into_iter()
+            .partition(|view| self.views[view].document == id);
+        if others.is_empty() {
             return Err(EditorError::LastView);
         }
-        self.in_every_window(|editor| {
-            let on: Vec<ViewId> = editor
-                .window
-                .layout
-                .leaves()
-                .into_iter()
-                .filter(|view| editor.views[view].document == id)
-                .collect();
-            for view in on {
-                editor.remove_view(view);
-            }
-        });
+        for view in on {
+            self.remove_view(view);
+        }
         self.remove_document(id);
         Ok(())
     }
@@ -2226,7 +1978,6 @@ impl Editor {
     pub fn focus(&mut self, id: ViewId) -> Result<(), EditorError> {
         self.view(id)?;
         if self.window.panel_focus.take().is_some() {
-            self.window.preview_origin = None;
             self.window.pending.clear();
         }
         if id != self.window.focused {
@@ -2309,11 +2060,9 @@ impl Editor {
         }
     }
 
-    /// Drops the keys typed towards a binding and the labels of a label
-    /// jump.
+    /// Drops the keys typed towards a binding.
     pub(crate) fn clear_pending(&mut self) {
         self.window.pending.clear();
-        self.window.labels = None;
     }
 
     /// The count and keys typed so far towards a binding.
@@ -2395,7 +2144,6 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
-        self.settle_labels();
         self.settle_panels();
         self.settle_dashboard();
         self.settle_popups();
@@ -2420,7 +2168,6 @@ impl Editor {
         match kind {
             PromptKind::Command
             | PromptKind::Search(_)
-            | PromptKind::SurroundTag(_)
             | PromptKind::DatabaseFile
             | PromptKind::Statement(_)
             | PromptKind::ContainerUser
@@ -2430,10 +2177,6 @@ impl Editor {
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
                 self.recover_key(press);
-                Ok(())
-            }
-            PromptKind::FileQuestion => {
-                self.file_question_key(press);
                 Ok(())
             }
             PromptKind::Answer | PromptKind::Secret => {
@@ -2480,18 +2223,11 @@ impl Editor {
         now: Instant,
     ) -> Result<(), EditorError> {
         self.window.message = None;
-        if self.window.labels.as_ref().is_some_and(Labels::is_live) {
-            return self.label_key(press, now);
-        }
         if self.window.picker.is_some() {
             self.close_popups();
             let result = self.picker_key(press, now);
             self.refresh_live_query();
             return result;
-        }
-        if self.window.explorer.is_some() {
-            self.close_popups();
-            return self.explorer_key(press);
         }
         if let Some(kind) = self
             .window
@@ -2645,9 +2381,6 @@ impl Editor {
             let v = self.view(view)?;
             (v.document, v.selection.clone())
         };
-        if self.window.preview_document == Some(document) {
-            self.window.preview_document = None;
-        }
         let doc = self.writable(document)?;
         let fix = keep_breaks(&doc.rope, tx.changes(), doc.line_ending.as_str())
             .map_err(HistoryError::from)?;
@@ -2853,14 +2586,6 @@ impl Editor {
         if let Some(result) = self.prompt_key(press.key, now) {
             return result;
         }
-        if let Some(target) = self.search_label_of(press) {
-            let line = self
-                .window
-                .prompt
-                .as_ref()
-                .map_or_default(|prompt| prompt.input().to_owned());
-            return self.accept_search_label(&line, target, now);
-        }
         if !has_command_modifier(press.key)
             && let Some(text) = printable(press.text.as_deref())
         {
@@ -2983,10 +2708,7 @@ impl Editor {
             None if search => search_history,
             None => history,
         };
-        let unlisted = matches!(
-            kind,
-            PromptKind::SurroundTag(_) | PromptKind::ContainerUser | PromptKind::FormField(_)
-        );
+        let unlisted = matches!(kind, PromptKind::ContainerUser | PromptKind::FormField(_));
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
         match key.code {
@@ -3048,7 +2770,6 @@ impl Editor {
             PromptKind::ExportPath => self.accept_export_path(line),
             PromptKind::EnvFile => self.accept_env_file(line),
             PromptKind::FormSecret(_) => {}
-            PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
             PromptKind::Search(kind) => {
                 prompt::remember(&mut self.search_history, line);
                 return self.accept_search(*kind, line, now);
@@ -3056,7 +2777,6 @@ impl Editor {
             PromptKind::Command
             | PromptKind::Quit { .. }
             | PromptKind::Recover
-            | PromptKind::FileQuestion
             | PromptKind::Answer
             | PromptKind::Secret
             | PromptKind::KeepPassword
@@ -3072,22 +2792,6 @@ impl Editor {
             }
         }
         Ok(())
-    }
-
-    /// The tag prompt's line: the surround edit made with it, as a
-    /// command run.
-    fn accept_tag(
-        &mut self,
-        action: TagAction,
-        line: &str,
-        now: Instant,
-    ) -> Result<(), EditorError> {
-        let result = surround::tag_entered(
-            &mut Context::new(self, None, Invocation::new(now)),
-            action,
-            line,
-        );
-        self.after_command(result)
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -3120,12 +2824,6 @@ impl Editor {
             }
         }
         Ok(())
-    }
-
-    /// `y` answers yes; any other key but a lone modifier no.
-    fn file_question_key(&mut self, press: &KeyPress) {
-        self.window.prompt = None;
-        self.answer_file_question(yes_key(press));
     }
 
     fn recover_key(&mut self, press: &KeyPress) {
@@ -3253,15 +2951,11 @@ impl Editor {
             }
             return Ok(typed);
         }
-        if self.window.explorer.is_some() {
-            return Ok(self.explorer_text(text));
-        }
         if let Some(prompt) = &mut self.window.prompt {
             let line = matches!(
                 prompt.kind(),
                 PromptKind::Command
                     | PromptKind::Search(_)
-                    | PromptKind::SurroundTag(_)
                     | PromptKind::DatabaseFile
                     | PromptKind::EnvFile
                     | PromptKind::Statement(_)
@@ -3385,24 +3079,18 @@ impl Editor {
     pub(crate) fn wrap_of<'a>(&'a self, v: &'a View) -> Option<Wrap<'a>> {
         let (measure, generation) = self.measure.as_ref()?;
         let log = self.database.grids.contains_key(&v.document);
-        let doc = self.documents.get(&v.document)?;
         (self.soft_wrap && !log && v.text_width > 0.0).then_some(Wrap {
             measure,
             generation: *generation,
             width: v.text_width,
             cache: &v.wraps,
-            inlays: &doc.inlays,
         })
     }
 
     /// The rows `v` shows of its document.
     pub(crate) fn layout_of<'a>(&'a self, v: &'a View) -> Option<ViewRows<'a>> {
         let doc = self.documents.get(&v.document)?;
-        let rows = ViewRows::new(&v.rows, doc.rope.slice(..), self.wrap_of(v));
-        Some(match self.block_edges(v) {
-            Some(edges) => rows.with_edges(edges),
-            None => rows,
-        })
+        Some(ViewRows::new(&v.rows, doc.rope.slice(..), self.wrap_of(v)))
     }
 
     /// The rows the view shows of its document.
@@ -3630,21 +3318,13 @@ impl Editor {
     /// The queued requests in the order they were made; empties the queue.
     /// Then a parse for every document whose tree is behind its text, a
     /// find-all for the hits of the focused document when they are stale,
-    /// a ranking for the open picker when its newest query or items are
-    /// not ranked yet and an `IndexWords` for every document never
-    /// indexed. Documents get the swatches of their shown colors.
+    /// and a ranking for the open picker when its newest query or items
+    /// are not ranked yet.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
-        self.queue_word_index();
         self.sync_diagnostic_blocks();
-        self.queue_breadcrumb_symbols();
-        self.sync_colors();
         self.queue_find_all();
-        self.queue_outline();
         self.queue_ranking();
-        self.queue_explorer_ranking();
-        self.note_visit();
-        self.queue_preview();
         self.queue_grid_more();
         std::mem::take(&mut self.requests)
     }
@@ -3784,7 +3464,7 @@ impl Editor {
         self.layout_of(v).is_some_and(|layout| {
             let row = layout.row_of_pos(cursor::cursor_position(text, v.selection.primary()));
             let top = layout.clamp(v.top);
-            v.height > 0 && top <= row && row <= layout.forward_units(top, v.height * ROW_UNITS)
+            v.height > 0 && top <= row && row <= layout.bottom(top, v.height)
         })
     }
 
@@ -3846,109 +3526,6 @@ impl Editor {
         Ok(self.view(view)?.rows.blocks())
     }
 
-    /// Replaces the inlays `source` gave the document. A view's cursor
-    /// line on screen stays on screen when the inlays wrap its lines
-    /// again.
-    ///
-    /// # Errors
-    ///
-    /// `UnknownDocument`.
-    pub fn set_inlays(
-        &mut self,
-        document: DocumentId,
-        source: InlaySource,
-        inlays: Vec<Inlay>,
-    ) -> Result<(), EditorError> {
-        let views: Vec<ViewId> = self
-            .views
-            .iter()
-            .filter(|(_, v)| v.document == document)
-            .map(|(&id, _)| id)
-            .collect();
-        let shown: Vec<ViewId> = views
-            .iter()
-            .copied()
-            .filter(|&id| {
-                self.views
-                    .get(&id)
-                    .is_some_and(|v| self.wrap_of(v).is_some() && self.cursor_line_shown(v))
-            })
-            .collect();
-        let doc = self.document_mut(document)?;
-        let len = doc.rope.len_chars();
-        doc.inlays.set(source, inlays, len);
-        for &view in &views {
-            self.sync_view_diagnostics(view);
-        }
-        for view in shown {
-            let follow = self.views.get(&view).is_some_and(|v| v.follow);
-            self.scroll_to_cursor_keeping(view, false);
-            if let Some(v) = self.views.get_mut(&view) {
-                v.follow = follow;
-            }
-        }
-        Ok(())
-    }
-
-    /// The inlays on `lines` of the view's document in the order they
-    /// show, cached per view until the text, the inlays or the lines
-    /// change.
-    #[must_use]
-    pub fn inlays(&self, view: ViewId, lines: ops::Range<usize>) -> Arc<[Inlay]> {
-        let Some((document, doc)) = self.views.get(&view).and_then(|view| {
-            self.documents
-                .get(&view.document)
-                .map(|doc| (view.document, doc))
-        }) else {
-            return Arc::new([]);
-        };
-        if doc.inlays.is_empty() {
-            return Arc::new([]);
-        }
-        let mut inlaid = self.inlaid.borrow_mut();
-        if let Some(last) = inlaid.get(&view)
-            && last.document == document
-            && last.version == doc.version
-            && last.generation == doc.inlays.generation()
-            && last.lines == lines
-        {
-            return Arc::clone(&last.inlays);
-        }
-        let text = doc.rope.slice(..);
-        let count = text.len_lines();
-        let char_of = |line: usize| {
-            if line >= count {
-                text.len_chars() + 1
-            } else {
-                text.line_to_char(line)
-            }
-        };
-        let (from, to) = (char_of(lines.start), char_of(lines.end));
-        let inlays: Arc<[Inlay]> = doc.inlays.between(from, to).into_iter().cloned().collect();
-        inlaid.retain(|id, _| self.views.contains_key(id));
-        inlaid.insert(
-            view,
-            Inlaid {
-                document,
-                version: doc.version,
-                generation: doc.inlays.generation(),
-                lines,
-                inlays: Arc::clone(&inlays),
-            },
-        );
-        inlays
-    }
-
-    /// The generation of the inlays of the view's document, raised by
-    /// every `set_inlays`; 0 for an unknown view.
-    #[must_use]
-    pub fn inlays_generation(&self, view: ViewId) -> u64 {
-        self.views
-            .get(&view)
-            .and_then(|v| self.documents.get(&v.document))
-            .map_or(0, |doc| doc.inlays.generation())
-    }
-
     fn land_step(&mut self, view: ViewId, document: DocumentId, tx: Option<Transaction>) -> bool {
         let Some(tx) = tx else {
             return false;
@@ -3997,8 +3574,7 @@ impl Editor {
         {
             let version = doc.version;
             doc.version += 1;
-            let windows = std::iter::once(&mut self.window).chain(self.parked.values_mut());
-            for window in windows {
+            for window in std::iter::once(&mut self.window) {
                 if let Some(hits) = window
                     .hits
                     .as_mut()
@@ -4013,25 +3589,6 @@ impl Editor {
             }
         }
     }
-}
-
-/// Each language's name, then each file type, later languages first.
-fn language_names(languages: &Languages) -> LanguageNames {
-    let grammars: Vec<(&querion_config::Language, Grammar)> = languages
-        .iter()
-        .filter_map(|language| Some((language, Grammar::from_name(&language.grammar)?)))
-        .collect();
-    let names = grammars
-        .iter()
-        .rev()
-        .map(|&(language, grammar)| (language.name.clone(), grammar));
-    let types = grammars.iter().rev().flat_map(|&(language, grammar)| {
-        language
-            .file_types
-            .iter()
-            .map(move |file_type| (file_type.clone(), grammar))
-    });
-    LanguageNames::new(names.chain(types).collect::<Vec<_>>())
 }
 
 /// Whether two spots are on the same document with their primary
@@ -4101,27 +3658,6 @@ fn command_on(experiments: &Experiments, name: &str) -> bool {
             .is_some_and(|experiment| experiments.is_on(experiment))
 }
 
-/// `querion_syntax::highlights` over the lines, skipping lines over
-/// `HIGHLIGHT_LINE_LIMIT` bytes.
-pub(crate) fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut run: Option<ops::Range<usize>> = None;
-    for line in lines.start..lines.end.min(text.len_lines()) {
-        let (start, end) = (text.line_to_byte(line), text.line_to_byte(line + 1));
-        if end - start > HIGHLIGHT_LINE_LIMIT {
-            if let Some(bytes) = run.take() {
-                spans.extend(querion_syntax::highlights(syntax, text, bytes));
-            }
-            continue;
-        }
-        run = Some(run.map_or(start..end, |bytes| bytes.start..end));
-    }
-    if let Some(bytes) = run {
-        spans.extend(querion_syntax::highlights(syntax, text, bytes));
-    }
-    spans
-}
-
 /// A view's scroll place and height for `scrolled_top`; `block` keeps
 /// the block above the cursor's line with it.
 #[derive(Debug, Clone, Copy)]
@@ -4132,8 +3668,7 @@ struct Scroll {
 }
 
 /// The top that keeps the primary cursor's row inside `height` rows,
-/// counted in units with the gaps between rows, with the scroll-off
-/// rows around it, moving as little as it can and
+/// with the scroll-off rows around it, moving as little as it can and
 /// not past the last row. With `block`, the rows of the block above the
 /// cursor's line and the line's rows above it show too when they fit
 /// with it and the scroll-off below.
@@ -4151,15 +3686,14 @@ fn scrolled_top(
     let pos = cursor::cursor_position(text, selection.primary());
     let row = layout.row_of_pos(pos);
     let off = scroll_off(height);
-    let units = height * ROW_UNITS;
     let mut low = layout.backward(row, off);
-    if at.block && layout.units_between(Top::line(row.line), row) + off * ROW_UNITS <= units {
+    if at.block && layout.rows_between(Top::line(row.line), row) + off <= height {
         low = low.min(Top::line(row.line));
     }
     let high = layout.forward(row, off);
     let mut new = top;
-    if high > layout.forward_units(new, units) {
-        new = layout.backward_units(high, units);
+    if high > layout.bottom(new, height) {
+        new = layout.backward(high, height - 1);
     }
     if low < new {
         new = low;
@@ -4181,8 +3715,31 @@ mod tests {
 
     use querion_core::{Edit, HistoryError, Range};
 
+    use querion_syntax::{HIGHLIGHT_LINE_LIMIT, Syntax};
+
     use super::*;
     use crate::rows::RowMap;
+
+    /// `querion_syntax::highlights` over the lines, skipping lines over
+    /// `HIGHLIGHT_LINE_LIMIT` bytes.
+    fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
+        let mut spans = Vec::new();
+        let mut run: Option<ops::Range<usize>> = None;
+        for line in lines.start..lines.end.min(text.len_lines()) {
+            let (start, end) = (text.line_to_byte(line), text.line_to_byte(line + 1));
+            if end - start > HIGHLIGHT_LINE_LIMIT {
+                if let Some(bytes) = run.take() {
+                    spans.extend(querion_syntax::highlights(syntax, text, bytes));
+                }
+                continue;
+            }
+            run = Some(run.map_or(start..end, |bytes| bytes.start..end));
+        }
+        if let Some(bytes) = run {
+            spans.extend(querion_syntax::highlights(syntax, text, bytes));
+        }
+        spans
+    }
 
     const STEP: Duration = Duration::from_millis(10);
 
@@ -5294,23 +4851,6 @@ mod tests {
         }
         assert!(parse_now(&mut editor));
         assert_fresh(&editor, doc, view, "redo, parsed");
-    }
-
-    #[test]
-    fn language_names_resolve_through_the_language_table() {
-        let mut editor = Editor::new();
-        let names = editor.language_names();
-        assert_eq!(names.grammar("sql"), Some(Grammar::Sql));
-        assert_eq!(names.grammar("pgsql"), Some(Grammar::Sql));
-        assert_eq!(names.grammar("json"), Some(Grammar::Json));
-        let user = Languages::parse(
-            "[[language]]\nname = \"conf\"\ngrammar = \"toml\"\nfile-types = [\"conf\"]\n",
-            std::path::Path::new("languages.toml"),
-            &querion_syntax::GRAMMARS.map(Grammar::name),
-        )
-        .unwrap_or_else(|errors| panic!("{errors:?}"));
-        editor.set_languages(Languages::builtin().merged(&user));
-        assert_eq!(editor.language_names().grammar("conf"), Some(Grammar::Toml));
     }
 
     #[test]

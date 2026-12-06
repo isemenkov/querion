@@ -18,19 +18,11 @@ const PADDING: f32 = 8.0;
 /// The fewest cells the number column takes.
 const MIN_NUMBER_CELLS: usize = 3;
 
-/// What the sign cell of a line shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Sign {
-    Diagnostic(Severity),
-    Mark(char),
-}
-
 /// Left of a view's text on `gutter-background`: 8 px, the sign cell,
 /// one cell of gap, the line numbers right aligned and one cell of gap
 /// (neither with numbers off). The sign cell shows the severity's icon
 /// (`●` with icons off) in the color of the most severe diagnostic
-/// starting on the line, else the letter of a mark
-/// whose primary cursor is on it. Focused, the primary cursor's line has
+/// starting on the line. Focused, the primary cursor's line has
 /// the current line under it and its number in `line-number-current`.
 #[derive(Debug, Clone, Copy)]
 pub struct Gutter {
@@ -72,11 +64,6 @@ impl Gutter {
         cell_width
     }
 
-    /// The view's gutter gap, at most the gutter's width.
-    pub(crate) fn gap_for(editor: &Editor, view: ViewId, frame: &Frame<'_>) -> f32 {
-        Self::gap(frame.cell_width).min(Self::width_for(editor, view, frame))
-    }
-
     /// The x of the number column from the gutter's left edge.
     fn numbers_x(cell_width: f32) -> f32 {
         PADDING + 2.0 * cell_width
@@ -115,14 +102,12 @@ impl Gutter {
         Some((primary, view.rows(), self.relative(editor, frame)))
     }
 
-    fn signs(self, editor: &Editor, lines: Range<usize>) -> Vec<(usize, Sign)> {
+    fn signs(self, editor: &Editor, lines: Range<usize>) -> Vec<(usize, Severity)> {
         let Some(document) = document_of(editor, self.view) else {
             return Vec::new();
         };
         let text = document.text().slice(..);
-        let id = editor.view(self.view).map(querion_editor::View::document);
-        let marks = id.map_or_else(|_| Vec::new(), |id| editor.marks_on(id, lines.clone()));
-        merge(&signs(text, document.diagnostics(), lines), &marks)
+        signs(text, document.diagnostics(), lines)
     }
 }
 
@@ -152,25 +137,6 @@ pub(crate) const fn number(line: usize, primary: usize, relative: bool) -> usize
     } else {
         line + 1
     }
-}
-
-/// Diagnostic signs over mark signs, one per line, in line order.
-pub(crate) fn merge(
-    diagnostics: &[(usize, Severity)],
-    marks: &[(usize, char)],
-) -> Vec<(usize, Sign)> {
-    let mut out: Vec<(usize, Sign)> = diagnostics
-        .iter()
-        .map(|&(line, severity)| (line, Sign::Diagnostic(severity)))
-        .chain(
-            marks
-                .iter()
-                .filter(|(line, _)| diagnostics.binary_search_by_key(line, |d| d.0).is_err())
-                .map(|&(line, name)| (line, Sign::Mark(name))),
-        )
-        .collect();
-    out.sort_by_key(|&(line, _)| line);
-    out
 }
 
 /// The lines of `lines` where a diagnostic starts, each with the most
@@ -259,13 +225,8 @@ impl Gutter {
                 lines.push(line, &label);
             }
         }
-        for (line, sign) in self.signs(editor, shown) {
-            match sign {
-                Sign::Diagnostic(severity) => {
-                    lines.push(line, Icon::for_severity(severity).show(frame.options.icons));
-                }
-                Sign::Mark(name) => lines.push(line, name.encode_utf8(&mut [0; 4])),
-            }
+        for (line, severity) in self.signs(editor, shown) {
+            lines.push(line, Icon::for_severity(severity).show(frame.options.icons));
         }
     }
 
@@ -311,7 +272,6 @@ impl Gutter {
                 && !current
                 && !(self.focused && numbered[end] == primary)
                 && screen.n_of(numbered[end]) == Some(n + end - k)
-                && !screen.gap_above(n + end - k)
             {
                 end += 1;
             }
@@ -328,7 +288,7 @@ impl Gutter {
             });
             k = end;
         }
-        for (n, (line, sign)) in signs.into_iter().enumerate() {
+        for (n, (line, severity)) in signs.into_iter().enumerate() {
             let at = first + numbers + n;
             if at >= shaped.lines().end {
                 break;
@@ -336,10 +296,7 @@ impl Gutter {
             let Some(sign_y) = y(line) else {
                 continue;
             };
-            let color = match sign {
-                Sign::Diagnostic(severity) => theme.severity(severity),
-                Sign::Mark(_) => theme.mark,
-            };
+            let color = theme.severity(severity);
             layer.text.push(TextRun {
                 lines: at..at + 1,
                 origin: (area.x + PADDING, sign_y),
@@ -393,22 +350,6 @@ mod tests {
         assert_eq!(signs(text, &items, 3..9), [(3, Severity::Warning)]);
         assert_eq!(signs(text, &items, 4..9), []);
         assert_eq!(signs(text, &[], 0..4), []);
-    }
-
-    #[test]
-    fn a_mark_under_a_diagnostic_is_hidden() {
-        let diagnostics = [(1, Severity::Error), (4, Severity::Hint)];
-        let marks = [(0, 'a'), (1, 'b'), (3, 'C'), (4, 'd')];
-        assert_eq!(
-            merge(&diagnostics, &marks),
-            [
-                (0, Sign::Mark('a')),
-                (1, Sign::Diagnostic(Severity::Error)),
-                (3, Sign::Mark('C')),
-                (4, Sign::Diagnostic(Severity::Hint)),
-            ]
-        );
-        assert_eq!(merge(&[], &[]), []);
     }
 
     #[test]

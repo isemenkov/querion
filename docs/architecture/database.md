@@ -947,7 +947,7 @@ its labels is left out. A document bound to nothing is as before.
   after `alias.` that source's columns, after `schema.` its tables; in
   an expression the columns of the statement's sources, innermost
   query first, a name in two sources of one depth or shadowed by a
-  nearer one qualified, then functions (a snippet `name($0)`), then
+  nearer one qualified, then functions (the cursor put between the parentheses), then
   keywords, upper case unless the query is lower case; after `JOIN …
   ON` one preselected condition when exactly one foreign key joins the
   new table to an earlier one; in an `INSERT` list the columns not

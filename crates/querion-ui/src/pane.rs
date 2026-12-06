@@ -1,19 +1,17 @@
 use std::ops;
-use std::sync::Arc;
 
 use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::line_table::{LineSpan, LineTable};
 use querion_core::{Range, RopeSlice};
 use querion_editor::{
-    Document, Editor, EndOfLine, Focus, FollowX, Inlay, InlayContent, JumpMark, Mode, ROW_UNITS,
-    Role, RowMap, Top, View, ViewId, ViewRow, ViewRows, VirtualRow, cursor_position, inlay_on_row,
+    Document, Editor, EndOfLine, Focus, FollowX, Mode, Role, RowMap, Top, View, ViewId, ViewRow,
+    ViewRows, VirtualRow, cursor_position,
 };
 use querion_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, Shape, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::guides::{Cells, Pen};
 use crate::icons::Icon;
-use crate::inlay_map::{InlayMap, NO_INLAYS, insert_inlays};
 use crate::lines::{Lines, Shaped};
 
 /// Above the first line; the gutter left of the text keeps it off the
@@ -35,12 +33,6 @@ const END_OF_LINE_GAP: f32 = 2.0;
 /// The fewest cells the diagnostic after a line is drawn in.
 const END_OF_LINE_ROOM: f32 = 8.0;
 const ELLIPSIS: &str = "…";
-/// Between a text inlay's box and its row's top and bottom.
-const INLAY_INSET: f32 = 2.0;
-const INLAY_RADIUS: f32 = 3.0;
-/// A swatch's square side, of its cell's width.
-const SWATCH_FILL: f32 = 0.7;
-const SWATCH_BORDER: f32 = 1.0;
 
 /// A view's text, search hits, selections, diagnostics and cursors from
 /// the top line the view holds. Unfocused, it draws no current line and its cursors as steady
@@ -145,12 +137,8 @@ pub(crate) struct Screen {
     pub(crate) spans: Vec<(usize, usize, bool)>,
     /// Whether the view wraps its lines.
     pub(crate) wraps: bool,
-    /// Each drawn row's top, below the gap above it.
+    /// Each drawn row's top.
     pub(crate) ys: Vec<f32>,
-    /// The gap above each drawn row in units, of the code blocks ending
-    /// above it, of the separator between siblings and of those
-    /// starting on it; none above the first.
-    pub(crate) gaps: Vec<(usize, usize, usize)>,
     /// The row above the first drawn one, when there is one.
     pub(crate) above: Option<ViewRow>,
     /// The first row's top.
@@ -158,10 +146,6 @@ pub(crate) struct Screen {
     pub(crate) line_height: f32,
     /// Whether the last drawn row is the view's last.
     pub(crate) end: bool,
-    /// The inlays on the drawn lines in the order they show, and each
-    /// drawn row's map of those it shows; no maps without inlays.
-    pub(crate) inlays: Arc<[Inlay]>,
-    pub(crate) maps: Vec<InlayMap>,
 }
 
 impl Screen {
@@ -175,77 +159,18 @@ impl Screen {
         let top = layout.clamp(view.anchor());
         let most = rows_in(area, line_height, f32::ceil) + 1;
         let layout = layout.with_lines(top.line..top.line.saturating_add(most));
-        let mut screen = Self::from_layout(&layout, top, area, line_height);
-        screen.place_inlays(editor, id, layout.text());
-        Some(screen)
-    }
-
-    /// The inlays of the drawn lines placed on their rows.
-    fn place_inlays(&mut self, editor: &Editor, id: ViewId, text: RopeSlice<'_>) {
-        let inlays = editor.inlays(id, self.lines());
-        if inlays.is_empty() {
-            return;
-        }
-        let lines = text.len_lines();
-        self.maps = self
-            .rows
-            .iter()
-            .zip(&self.spans)
-            .map(|(row, &(s, e, last))| {
-                let ViewRow::Line { line, .. } = *row else {
-                    return InlayMap::default();
-                };
-                if line >= lines {
-                    return InlayMap::default();
-                }
-                let start = text.line_to_char(line);
-                let next = if line + 1 < lines {
-                    text.line_to_char(line + 1)
-                } else {
-                    text.len_chars() + 1
-                };
-                let first = inlays.partition_point(|inlay| inlay.pos < start + s);
-                InlayMap::new(
-                    inlays[first..]
-                        .iter()
-                        .enumerate()
-                        .take_while(|(_, inlay)| {
-                            inlay.pos < next && (last || inlay.pos <= start + e)
-                        })
-                        .map(|(k, inlay)| (first + k, (inlay.pos - start).min(e), inlay))
-                        .filter(|&(_, at, inlay)| inlay_on_row(at, inlay.affinity, (s, e), last))
-                        .map(|(index, at, inlay)| (index, at - s, inlay)),
-                )
-            })
-            .collect();
-        self.inlays = inlays;
-    }
-
-    /// Drawn row `n`'s inlays.
-    pub(crate) fn map(&self, n: usize) -> &InlayMap {
-        self.maps.get(n).unwrap_or(&NO_INLAYS)
+        Some(Self::from_layout(&layout, top, area, line_height))
     }
 
     #[allow(clippy::cast_precision_loss)]
     fn from_layout(layout: &ViewRows<'_>, top: Top, area: Rect, line_height: f32) -> Self {
         let origin = area.y + TOP_PADDING;
         let bottom = area.y + area.height;
-        let unit = line_height / ROW_UNITS as f32;
-        let (mut rows, mut ys, mut gaps) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut ys) = (Vec::new(), Vec::new());
         let (mut at, mut y, mut end) = (top, origin, false);
         while line_height > 0.0 && y < bottom {
-            let gap = if rows.is_empty() {
-                (0, 0, 0)
-            } else {
-                layout.gap(at)
-            };
-            y += (gap.0 + gap.1 + gap.2) as f32 * unit;
-            if y >= bottom {
-                break;
-            }
             rows.push(layout.at(at));
             ys.push(y);
-            gaps.push(gap);
             y += line_height;
             let next = layout.forward(at, 1);
             if next == at {
@@ -272,13 +197,10 @@ impl Screen {
             spans,
             wraps: layout.wraps(),
             ys,
-            gaps,
             above,
             origin,
             line_height,
             end,
-            inlays: Arc::new([]),
-            maps: Vec::new(),
         }
     }
 
@@ -294,13 +216,6 @@ impl Screen {
             }
             _ => self.ys[self.ys.len() - 1] + (n - len + 1) as f32 * self.line_height,
         }
-    }
-
-    /// Whether drawn row `n` has a gap above it.
-    pub(crate) fn gap_above(&self, n: usize) -> bool {
-        self.gaps
-            .get(n)
-            .is_some_and(|&(ends, between, starts)| ends + between + starts > 0)
     }
 
     /// The drawn row showing the first row of `line`.
@@ -475,7 +390,6 @@ impl EditorPane {
         let table = LineTable::new(text, screen.lines());
         let grid = editor.grid_of_view(self.view);
         let spans = editor.highlights(self.view, screen.lines());
-        let labels = shown_labels(&editor.jump_marks(self.view), table.chars());
         let mut next = 0;
         for (n, &row) in screen.rows.iter().enumerate() {
             let line = match row {
@@ -525,32 +439,7 @@ impl EditorPane {
                         .syntax_span(span.highlight.name(), bytes, frame.theme.foreground)
                 })
                 .chain(grid_colors.into_iter().flatten());
-            let row_end = if last {
-                span.content_end
-            } else {
-                span.start + end
-            };
-            let hidden = covered(&labels, text, span, (span.start + start, row_end), |at| {
-                content.char_to_byte(at - span.start) - b0
-            });
-            if !screen.map(n).is_empty() {
-                let colors = hide(colors, &hidden);
-                let row = Inlaid {
-                    n,
-                    line,
-                    content,
-                    start,
-                    bytes: b0..b1,
-                };
-                push_inlaid(lines, screen, &row, colors, frame);
-            } else if hidden.is_empty() {
-                push_row(lines, line, span, content, b0..b1, colors);
-            } else {
-                push_row(lines, line, span, content, b0..b1, hide(colors, &hidden));
-            }
-        }
-        for &(_, label, _) in &labels {
-            lines.push(0, label.encode_utf8(&mut [0; 4]));
+            push_row(lines, line, span, content, b0..b1, colors);
         }
         let after = end_of_lines(editor, self.view, screen);
         if !after.is_empty() {
@@ -593,7 +482,6 @@ impl EditorPane {
                 push_clipped(&mut layer.base.quads, rect, frame.theme.current_line, area);
             }
         }
-        rows.code_blocks(editor, self.view, self.focused, frame, layer);
         if let Some(hits) = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document())
@@ -615,11 +503,9 @@ impl EditorPane {
                 rows.underline(range, Stroke::Dashed, color, frame, &mut layer.under);
             }
         }
-        rows.inlays(frame, &mut layer.shapes);
         rows.guides(frame, &mut layer.shapes);
-        let marks = editor.jump_marks(self.view);
-        rows.text(&marks, screen.rows.len(), frame, layer);
-        let base = screen.rows.len() + shown_labels(&marks, rows.visible()).len();
+        rows.text(frame, layer);
+        let base = screen.rows.len();
         rows.end_of_lines(&end_of_lines(editor, self.view, screen), base, frame, layer);
         if self.focused && !frame.cursor_visible {
             return;
@@ -658,7 +544,6 @@ impl EditorPane {
             || editor.focused_on() != Focus::View(self.view)
             || editor.prompt().is_some()
             || editor.picker().is_some()
-            || editor.explorer().is_some()
             || is_empty(area)
         {
             return None;
@@ -679,8 +564,6 @@ impl EditorPane {
     }
 }
 
-/// The labels of `marks` at the chars `from..=to`, each with the char it
-/// is drawn over and whether it is a preview.
 /// The pieces of an underline over `lo..hi`: the whole span solid, or
 /// dashes on the grid of `cell`-wide columns from x zero.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -697,72 +580,6 @@ fn strokes(stroke: Stroke, lo: f32, hi: f32, cell: f32) -> Vec<(f32, f32)> {
             (b > a).then_some((a, b))
         })
         .collect()
-}
-
-fn shown_labels(marks: &[JumpMark], (from, to): (usize, usize)) -> Vec<(usize, char, bool)> {
-    marks
-        .iter()
-        .filter_map(|mark| Some((mark.at, mark.label?, mark.preview)))
-        .filter(|&(at, _, _)| from <= at && at <= to)
-        .collect()
-}
-
-/// The bytes, by `byte_of` a char, of the graphemes labels cover on the
-/// row holding the chars `from..to` of the line `span`, sorted.
-fn covered(
-    labels: &[(usize, char, bool)],
-    text: RopeSlice<'_>,
-    span: &LineSpan<'_>,
-    (from, to): (usize, usize),
-    byte_of: impl Fn(usize) -> usize,
-) -> Vec<ops::Range<usize>> {
-    let mut out: Vec<ops::Range<usize>> = labels
-        .iter()
-        .filter(|&&(at, _, _)| from <= at && at < to)
-        .map(|&(at, _, _)| {
-            let end = next_grapheme_boundary(text, at).min(span.content_end);
-            byte_of(at)..byte_of(end)
-        })
-        .collect();
-    out.sort_by_key(|bytes| bytes.start);
-    out.dedup();
-    out
-}
-
-/// `colors` with the bytes `hidden` cut out of them and drawn clear, so
-/// a label drawn there is the only text.
-fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -> Vec<ColorSpan> {
-    let mut out = Vec::new();
-    for span in colors {
-        let mut at = span.bytes.start;
-        for cut in hidden
-            .iter()
-            .filter(|cut| cut.start < span.bytes.end && cut.end > span.bytes.start)
-        {
-            if cut.start > at {
-                out.push(ColorSpan {
-                    bytes: at..cut.start,
-                    color: span.color,
-                    face: span.face,
-                });
-            }
-            at = at.max(cut.end);
-        }
-        if at < span.bytes.end {
-            out.push(ColorSpan {
-                bytes: at..span.bytes.end,
-                color: span.color,
-                face: span.face,
-            });
-        }
-    }
-    out.extend(hidden.iter().map(|cut| ColorSpan {
-        bytes: cut.clone(),
-        color: Rgba::new(0, 0, 0, 0),
-        face: Face::Regular,
-    }));
-    out.sort_by_key(|span| span.bytes.start);
-    out
 }
 
 /// What the drawn lines whose last row is drawn show after their text.
@@ -783,54 +600,6 @@ fn end_of_line_text(shown: &EndOfLine<'_>, icons: bool) -> String {
         format!("{icon} {message} (+{})", shown.more)
     } else {
         format!("{icon} {message}")
-    }
-}
-
-/// A drawn row with inlays: its index among the drawn rows, its line,
-/// the line's content, the row's first char and its bytes of the line.
-struct Inlaid<'a> {
-    n: usize,
-    line: usize,
-    content: RopeSlice<'a>,
-    start: usize,
-    bytes: ops::Range<usize>,
-}
-
-/// The row's text with its inlays put in, `colors` in bytes of the row
-/// moved with their chars.
-fn push_inlaid(
-    lines: &mut Lines,
-    screen: &Screen,
-    row: &Inlaid<'_>,
-    colors: Vec<ColorSpan>,
-    frame: &Frame<'_>,
-) {
-    let shown = String::from(row.content.byte_slice(row.bytes.clone()));
-    let inserts = screen.map(row.n).inlays().map(|(at, index)| {
-        let inlay = &screen.inlays[index];
-        let byte = row.content.char_to_byte(row.start + at) - row.bytes.start;
-        (byte, inlay.content.text(), inlay_span(inlay, frame))
-    });
-    let (shown, colors) = insert_inlays(&shown, colors, inserts);
-    lines.push_str_colored(row.line, &shown, colors);
-}
-
-/// The color of an inlay's text: a text inlay's role, the theme's inlay
-/// color for `Role::Text`; a swatch's spaces draw nothing.
-fn inlay_span(inlay: &Inlay, frame: &Frame<'_>) -> ColorSpan {
-    let color = match &inlay.content {
-        InlayContent::Text {
-            role: Role::Text, ..
-        } => frame.theme.inlay_foreground,
-        InlayContent::Text { role, .. } => {
-            crate::popup::role_color(frame.theme, *role).unwrap_or(frame.theme.inlay_foreground)
-        }
-        InlayContent::Swatch { .. } => Rgba::new(0, 0, 0, 0),
-    };
-    ColorSpan {
-        bytes: 0..0,
-        color,
-        face: Face::Regular,
     }
 }
 
@@ -901,33 +670,12 @@ struct Row<'a> {
     end: usize,
     last: bool,
     carets: &'a Carets,
-    inlays: &'a InlayMap,
 }
 
 impl Row<'_> {
-    /// The left edge of the char `pos`, after the inlays before it.
+    /// The left edge of the char `pos`.
     fn x(&self, pos: usize) -> f32 {
-        self.carets.x(self.inlays.start(pos - self.start))
-    }
-
-    /// The right edge of the char before `pos`, before the inlays at
-    /// `pos`.
-    fn x_end(&self, pos: usize) -> f32 {
-        self.carets.x(self.inlays.end(pos - self.start))
-    }
-
-    /// Where text typed at `pos` shows.
-    fn x_caret(&self, pos: usize) -> f32 {
-        self.carets.x(self.inlays.caret(pos - self.start))
-    }
-
-    /// The edges of the chars `a..b` of the range `from..to` on the row:
-    /// over the inlays at `a` and at `b` where the range goes on past
-    /// them.
-    fn span_x(&self, (from, to): (usize, usize), (a, b): (usize, usize)) -> (f32, f32) {
-        let x1 = if from < a { self.x_end(a) } else { self.x(a) };
-        let x2 = if to > b { self.x(b) } else { self.x_end(b) };
-        (x1, x2)
+        self.carets.x(pos - self.start)
     }
 }
 
@@ -995,53 +743,6 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// The view's code blocks tinted by depth under the drawn rows, in
-    /// the layer's base, and in the focused view a rule beside the
-    /// cursor's block.
-    fn code_blocks(
-        &self,
-        editor: &Editor,
-        view: ViewId,
-        focused: bool,
-        frame: &Frame<'_>,
-        layer: &mut Layer,
-    ) {
-        let above = match self.screen.above {
-            Some(ViewRow::Line { line, .. }) => line,
-            Some(ViewRow::Virtual { line, .. }) => line.saturating_sub(1),
-            None => self.lines.start,
-        };
-        let found = editor.code_blocks(view, above.min(self.lines.start)..self.lines.end);
-        let place = crate::code_block::Place {
-            rows: &self.screen.rows[..self.count],
-            ys: &self.screen.ys[..self.count],
-            gaps: &self.screen.gaps[..self.count],
-            line_height: self.line_height,
-            clip: self.clip,
-            origin: self.origin.0,
-            cell: frame.cell_width,
-            end: self.screen.end && self.count == self.screen.rows.len(),
-        };
-        crate::code_block::tints(
-            &found.blocks,
-            &place,
-            &frame.theme.code_blocks,
-            &mut layer.base.quads,
-        );
-        if focused && let Some(cursor) = &found.cursor {
-            let gap = crate::gutter::Gutter::gap_for(editor, view, frame);
-            let clip = Rect::new(
-                self.clip.x - gap,
-                self.clip.y,
-                self.clip.width + gap,
-                self.clip.height,
-            );
-            for rect in crate::code_block::rule(&found.blocks, cursor, &place) {
-                push_clipped(&mut layer.under, rect, frame.theme.code_block_scope, clip);
-            }
-        }
-    }
-
     /// The `n`th drawn row, when it shows text of `line`.
     fn row_n(&self, n: usize, line: usize) -> Option<Row<'a>> {
         if n >= self.count {
@@ -1062,7 +763,6 @@ impl<'a> Rows<'a> {
             end: if last { span.end } else { content_end },
             last,
             carets: shaped.carets(),
-            inlays: self.screen.map(n),
         })
     }
 
@@ -1123,7 +823,7 @@ impl<'a> Rows<'a> {
             for row in self.rows_of(line) {
                 let (a, b) = (from.max(row.start), to.min(row.content_end));
                 if a < b {
-                    let (x1, x2) = row.span_x((from, to), (a, b));
+                    let (x1, x2) = (row.x(a), row.x(b));
                     self.span(&row, x1, x2, color, quads);
                 }
                 if row.last && to > row.content_end && from < row.end && row.end > row.content_end {
@@ -1153,7 +853,7 @@ impl<'a> Rows<'a> {
                 let (a, b) = (start.max(row.start), end.min(row.content_end));
                 let holds_start = row.start <= start && (start < row.content_end || row.last);
                 let (x1, x2) = if a < b {
-                    row.span_x((start, end), (a, b))
+                    (row.x(a), row.x(b))
                 } else if line == start_line && holds_start {
                     let at = start.clamp(row.start, row.content_end);
                     (row.x(at), row.x(at) + frame.cell_width)
@@ -1174,7 +874,7 @@ impl<'a> Rows<'a> {
     fn block_x(&self, row: &Row, pos: usize, cell: f32) -> (f32, f32) {
         let x1 = row.x(pos);
         let x2 = if pos < row.content_end {
-            row.x_end(next_grapheme_boundary(self.text, pos).min(row.content_end))
+            row.x(next_grapheme_boundary(self.text, pos).min(row.content_end))
         } else {
             x1 + cell
         };
@@ -1189,55 +889,18 @@ impl<'a> Rows<'a> {
         Some(self.rect(&row, x1, x2))
     }
 
-    /// The drawn rows' text, the targets of the labels, and each label on
-    /// the cell of its mark, its text the frame's line `base` and on:
-    /// a live one over its own background, a preview one dimmed.
-    fn text(&self, marks: &[JumpMark], base: usize, frame: &Frame<'_>, layer: &mut Layer) {
+    /// The drawn rows' text.
+    fn text(&self, frame: &Frame<'_>, layer: &mut Layer) {
+        if self.count == 0 {
+            return;
+        }
         let first = self.shaped.lines().start;
-        let mut from = 0;
-        for n in 1..=self.count {
-            if n < self.count && !self.screen.gap_above(n) {
-                continue;
-            }
-            layer.text.push(TextRun {
-                lines: first + from..first + n,
-                origin: (self.origin.0, self.y_of(from)),
-                clip: self.clip,
-                color: frame.theme.foreground,
-            });
-            from = n;
-        }
-        for range in marks.iter().filter_map(|mark| mark.target) {
-            self.spans(range, frame.theme.jump_target, frame, &mut layer.under);
-        }
-        let labels = shown_labels(marks, self.visible());
-        for (k, &(at, _, preview)) in labels.iter().enumerate() {
-            let n = base + k;
-            if self.shaped.get(n).is_none() {
-                continue;
-            }
-            let Some(row) = self.row_at(at) else {
-                continue;
-            };
-            let (x1, x2) = self.block_x(&row, at, frame.cell_width);
-            let color = if preview {
-                frame.theme.jump_label_preview
-            } else {
-                push_clipped(
-                    &mut layer.under,
-                    self.rect(&row, x1, x2),
-                    frame.theme.jump_label_background,
-                    self.clip,
-                );
-                frame.theme.jump_label
-            };
-            layer.text.push(TextRun {
-                lines: first + n..first + n + 1,
-                origin: (self.origin.0 + x1, row.y),
-                clip: self.clip,
-                color,
-            });
-        }
+        layer.text.push(TextRun {
+            lines: first..first + self.count,
+            origin: (self.origin.0, self.y_of(0)),
+            clip: self.clip,
+            color: frame.theme.foreground,
+        });
     }
 
     /// Each line's diagnostic after its last row's text, the frame's
@@ -1301,9 +964,6 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// A box under each text inlay on the drawn rows, and each swatch's
-    /// square: its color made opaque, with a border so a color close to
-    /// the background still shows.
     /// The guides of each drawn virtual row, from its shaped text, in
     /// their roles' colors.
     fn guides(&self, frame: &Frame<'_>, shapes: &mut Vec<Shape>) {
@@ -1342,74 +1002,6 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn inlays(&self, frame: &Frame<'_>, shapes: &mut Vec<Shape>) {
-        for n in 0..self.count {
-            let map = self.screen.map(n);
-            if map.is_empty() {
-                continue;
-            }
-            let Some(carets) = self.shaped.get(n).map(|line| line.carets()) else {
-                continue;
-            };
-            let y = self.y_of(n);
-            for placed in map.placed() {
-                let x = self.origin.0 + carets.x(placed.shaped.start);
-                match &self.screen.inlays[placed.index].content {
-                    InlayContent::Text { .. } => {
-                        let width = carets.x(placed.shaped.end) - carets.x(placed.shaped.start);
-                        let rect = Rect::new(
-                            x,
-                            y + INLAY_INSET,
-                            width,
-                            self.line_height - 2.0 * INLAY_INSET,
-                        );
-                        if let Some(rect) = clipped(rect, self.clip) {
-                            shapes.push(Shape::RoundBox {
-                                rect,
-                                radius: INLAY_RADIUS,
-                                color: frame.theme.inlay_background,
-                            });
-                        }
-                    }
-                    InlayContent::Swatch { color } => {
-                        let cell =
-                            carets.x(placed.shaped.start + 1) - carets.x(placed.shaped.start);
-                        let side = (cell * SWATCH_FILL).min(self.line_height).round();
-                        let rect = Rect::new(
-                            (x + (cell - side) / 2.0).round(),
-                            (y + (self.line_height - side) / 2.0).round(),
-                            side,
-                            side,
-                        );
-                        let Rgba([red, green, blue, _]) = Rgba(color.0);
-                        let inner = Rect::new(
-                            rect.x + SWATCH_BORDER,
-                            rect.y + SWATCH_BORDER,
-                            rect.width - 2.0 * SWATCH_BORDER,
-                            rect.height - 2.0 * SWATCH_BORDER,
-                        );
-                        let radius = side / 5.0;
-                        let boxes = [
-                            (rect, radius, frame.theme.separator),
-                            (inner, radius - SWATCH_BORDER, Rgba::rgb(red, green, blue)),
-                        ];
-                        for (rect, radius, color) in boxes {
-                            if let Some(rect) =
-                                clipped(rect, self.clip).filter(|rect| rect.width > 0.0)
-                            {
-                                shapes.push(Shape::RoundBox {
-                                    rect,
-                                    radius: radius.max(0.0),
-                                    color,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// The widest drawn row.
     fn widest(&self) -> f32 {
         (0..self.count)
@@ -1420,7 +1012,7 @@ impl<'a> Rows<'a> {
 
     fn bar(&self, pos: usize) -> Option<Rect> {
         let row = self.row_at(pos)?;
-        let x = row.x_caret(pos);
+        let x = row.x(pos);
         Some(self.rect(&row, x, x + BAR_WIDTH))
     }
 }
@@ -1478,7 +1070,7 @@ mod tests {
         text
     }
 
-    fn editor_of(text: &str, wrap: bool, blocks: bool) -> (Editor, ViewId) {
+    fn editor_of(text: &str, wrap: bool) -> (Editor, ViewId) {
         let mut editor = Editor::with_builtin_commands();
         let empty = editor.focused_view().document();
         let document = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/p/m.rs")));
@@ -1486,7 +1078,6 @@ mod tests {
         editor.close_document(empty).expect("closed scratch");
         editor.set_measure(Measure::cells(8.0, 4));
         editor.set_soft_wrap(wrap);
-        editor.set_code_blocks(blocks);
         for request in editor.take_requests() {
             if let Request::Parse {
                 document,
@@ -1521,9 +1112,9 @@ mod tests {
         let text = nested();
         assert!(Rope::from_str(&text).chunks().count() > 10);
         let area = Rect::new(0.0, 0.0, 480.0, 610.0);
-        for (wrap, blocks) in [(false, false), (true, false), (false, true), (true, true)] {
-            let (mut editor, view) = editor_of(&text, wrap, blocks);
-            let (mut gaps, mut parts) = (false, false);
+        for wrap in [false, true] {
+            let (mut editor, view) = editor_of(&text, wrap);
+            let mut parts = false;
             loop {
                 let screen = Screen::new(&editor, view, area, 20.0).expect("a screen");
                 let layout = editor.view_rows(view).expect("rows");
@@ -1531,9 +1122,8 @@ mod tests {
                 assert_eq!(
                     screen,
                     Screen::from_layout(&layout, top, area, 20.0),
-                    "wrap {wrap}, blocks {blocks}, top {top:?}"
+                    "wrap {wrap}, top {top:?}"
                 );
-                gaps |= (0..screen.rows.len()).any(|n| screen.gap_above(n));
                 parts |= screen
                     .rows
                     .iter()
@@ -1542,11 +1132,7 @@ mod tests {
                     break;
                 }
             }
-            assert_eq!(
-                (gaps, parts),
-                (blocks, wrap),
-                "wrap {wrap}, blocks {blocks}"
-            );
+            assert_eq!(parts, wrap, "wrap {wrap}");
         }
     }
 

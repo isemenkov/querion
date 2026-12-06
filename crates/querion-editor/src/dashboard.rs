@@ -143,9 +143,8 @@ pub(crate) struct Shown {
 }
 
 /// The menu: its key, label and command.
-const MENU: [(char, &str, Menu); 5] = [
+const MENU: [(char, &str, Menu); 4] = [
     ('f', "Find file", Menu::Registered("file_picker")),
-    ('e', "File explorer", Menu::Registered("file_explorer")),
     ('p', "Command palette", Menu::Registered("command_palette")),
     ('n', "New file", Menu::NewFile),
     ('q', "Quit", Menu::Typed("quit-all")),
@@ -346,7 +345,10 @@ mod tests {
     fn dashboard() -> Dashboard {
         Dashboard::new(vec![
             row('f', DashboardAction::Run(Run::Registered("file_picker"))),
-            row('e', DashboardAction::Run(Run::Registered("file_explorer"))),
+            row(
+                'p',
+                DashboardAction::Run(Run::Registered("command_palette")),
+            ),
             row('n', DashboardAction::NewFile),
         ])
     }
@@ -372,7 +374,7 @@ mod tests {
     fn row_keys_and_enter_run_and_esc_closes() {
         let mut dashboard = dashboard();
         assert_eq!(dashboard.key(key("n")), Step::Run(2));
-        assert_eq!(dashboard.key(key("e")), Step::Run(1));
+        assert_eq!(dashboard.key(key("p")), Step::Run(1));
         dashboard.key(key("j"));
         assert_eq!(dashboard.key(key("ret")), Step::Run(1));
         assert_eq!(dashboard.key(key("esc")), Step::Close);

@@ -136,7 +136,6 @@ impl Editor {
             }
             Prefix::Line => self.line_picker(rest, cursor),
             Prefix::Help => self.prefix_picker(rest, cursor),
-            Prefix::Outline => self.open_outline(None, rest, cursor),
         }
         if let Some(picker) = &mut self.window.picker
             && Some(picker.id()) != before

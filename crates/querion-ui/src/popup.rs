@@ -7,12 +7,11 @@ use querion_editor::completion::matched_all;
 use querion_editor::{Editor, MarkupRow, Menu, Role};
 use querion_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
-use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Over, Places, Size, clipped, is_empty};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
-use crate::rounded::{Corners, RoundedBox, inset};
+use crate::rounded::{CORNER, Corners, RoundedBox, inset};
 use crate::theme::Theme;
 
 const PADDING: f32 = 4.0;
@@ -190,10 +189,6 @@ fn cut(text: &str, room: usize) -> String {
 pub(crate) fn role_color(theme: &Theme, role: Role) -> Option<Rgba> {
     match role {
         Role::Text => None,
-        Role::Heading => Some(theme.markup_heading),
-        Role::Code => Some(theme.markup_code),
-        Role::Link => Some(theme.markup_link),
-        Role::Emphasis => Some(theme.mark),
         Role::Dim => Some(theme.status_inactive_foreground),
         Role::Severity(severity) => Some(theme.severity(severity)),
         Role::Syntax(name) => theme.syntax_style(name).and_then(|style| style.color),

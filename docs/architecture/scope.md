@@ -17,7 +17,14 @@ long values and the config files are edited with Helix-style
 selection-first modal editing. What only a code editor needed (git,
 language servers, global search, remote projects, the hex view and
 markdown preview, grammars other than SQL, JSON and TOML) left in
-change [002](../plans/changes/002-database-client-trim.md).
+change [002](../plans/changes/002-database-client-trim.md). Change
+[006](../plans/changes/006-database-only-trim.md) removed the rest a
+database client does not need: the file explorer and file operations,
+a second window, symbols, outline and breadcrumbs, label jumps, color
+swatches and inline hints, code-block tinting, word and in-document
+path completion, the Problems and Locations panels, marks, place
+pickers, picker previews and frecency, the in-app profiler, injected
+languages and the file icons of other languages.
 
 ## Feature priorities
 

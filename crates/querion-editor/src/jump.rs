@@ -1,8 +1,7 @@
-//! Places the cursor jumped from, per view, and named marks. Spots follow
+//! Places the cursor jumped from, per view. Spots follow
 //! the text of their document while it is open and keep its path once it
 //! closes.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use querion_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
@@ -18,7 +17,7 @@ use crate::mode::Mode;
 /// Entries a jump list keeps; the oldest goes first.
 pub const JUMP_LIMIT: usize = 30;
 
-pub(crate) const BUILTIN: [Command; 7] = [
+pub(crate) const BUILTIN: [Command; 3] = [
     Command {
         name: "jump_backward",
         doc: "Go back to the place jumped from, or count places back.",
@@ -36,30 +35,6 @@ pub(crate) const BUILTIN: [Command; 7] = [
         doc: "Add the selection to the jump list.",
         run: save_selection,
         scope: Scope::Text,
-    },
-    Command {
-        name: "set_mark",
-        doc: "Keep the selection under the letter typed next.",
-        run: set_mark,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "goto_mark",
-        doc: "Go to the selection kept under the letter typed next.",
-        run: goto_mark,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "jump_picker",
-        doc: "Pick a place from the jump list.",
-        run: jump_picker,
-        scope: Scope::Global,
-    },
-    Command {
-        name: "marks_picker",
-        doc: "Pick a mark.",
-        run: marks_picker,
-        scope: Scope::Global,
     },
 ];
 
@@ -287,63 +262,6 @@ impl JumpList {
     }
 }
 
-/// Named spots, `a`–`z` and `A`–`Z`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Marks {
-    spots: BTreeMap<char, Spot>,
-}
-
-/// Whether `c` names a mark.
-pub(crate) const fn is_mark(c: char) -> bool {
-    c.is_ascii_alphabetic()
-}
-
-impl Marks {
-    /// # Errors
-    ///
-    /// `NotAMarkName` for a character other than an ASCII letter.
-    pub(crate) fn set(&mut self, name: char, spot: Spot) -> Result<(), EditorError> {
-        if !is_mark(name) {
-            return Err(EditorError::NotAMarkName(name));
-        }
-        self.spots.insert(name, spot);
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// `NotAMarkName`; `NoMark` when it is not set.
-    pub(crate) fn get(&self, name: char) -> Result<&Spot, EditorError> {
-        if !is_mark(name) {
-            return Err(EditorError::NotAMarkName(name));
-        }
-        self.spots.get(&name).ok_or(EditorError::NoMark(name))
-    }
-
-    pub(crate) fn remove(&mut self, name: char) {
-        self.spots.remove(&name);
-    }
-
-    /// The set marks, `a`–`z` then `A`–`Z`.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (char, &Spot)> {
-        let lower = self.spots.range('a'..='z');
-        let upper = self.spots.range('A'..='Z');
-        lower.chain(upper).map(|(&name, spot)| (name, spot))
-    }
-
-    pub(crate) fn retain_map(&mut self, mut f: impl FnMut(Spot) -> Option<Spot>) {
-        let spots = std::mem::take(&mut self.spots);
-        self.spots = spots
-            .into_iter()
-            .filter_map(|(name, spot)| f(spot).map(|spot| (name, spot)))
-            .collect();
-    }
-
-    pub(crate) fn spots_mut(&mut self) -> impl Iterator<Item = &mut Spot> {
-        self.spots.values_mut()
-    }
-}
-
 /// Runs `f`, a move within the focused view's document; when it succeeds
 /// and the selection changed, the place it left joins the jump list.
 ///
@@ -387,41 +305,6 @@ fn jump_forward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn save_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.push_jump();
-    Ok(())
-}
-
-fn set_mark(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let Some(name) = ctx.char_arg() else {
-        ctx.wait_for_char();
-        return Ok(());
-    };
-    let editor = ctx.editor_mut();
-    let spot = editor.focused_spot();
-    editor.marks.set(name, spot)
-}
-
-fn goto_mark(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let Some(name) = ctx.char_arg() else {
-        ctx.wait_for_char();
-        return Ok(());
-    };
-    let spot = ctx.editor().marks.get(name)?.clone();
-    let editor = ctx.editor_mut();
-    if editor.focused_spot() != spot {
-        editor.push_jump(editor.focused());
-    }
-    editor.go_to_spot(spot)
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn jump_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().jump_picker();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn marks_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().marks_picker();
     Ok(())
 }
 
@@ -721,22 +604,6 @@ mod tests {
         assert!(fitted.is_within(0));
         let fitted = fit(text.slice(..), &Selection::single(3, 9), Mode::Insert);
         assert_eq!(fitted, Selection::point(0));
-    }
-
-    #[test]
-    fn marks_take_letters_only_and_list_lower_case_first() {
-        let mut marks = Marks::default();
-        assert_eq!(marks.set('1', at(1)), Err(EditorError::NotAMarkName('1')));
-        assert_eq!(marks.get('ä'), Err(EditorError::NotAMarkName('ä')));
-        assert_eq!(marks.get('a'), Err(EditorError::NoMark('a')));
-        for (name, line) in [('B', 1), ('a', 2), ('A', 3), ('z', 4), ('a', 5)] {
-            assert_eq!(marks.set(name, at(line)), Ok(()));
-        }
-        let names: Vec<char> = marks.iter().map(|(name, _)| name).collect();
-        assert_eq!(names, ['a', 'z', 'A', 'B']);
-        assert_eq!(marks.get('a'), Ok(&at(5)));
-        marks.retain_map(|spot| (!same(&spot, &at(5))).then_some(spot));
-        assert_eq!(marks.get('a'), Err(EditorError::NoMark('a')));
     }
 
     #[derive(Debug, Clone)]

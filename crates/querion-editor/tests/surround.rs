@@ -3,9 +3,7 @@ use std::time::Instant;
 
 use crate::common::{file_editor, keys, parse, state, try_keys};
 use querion_core::Rope;
-use querion_editor::{
-    Editor, EditorError, FileText, Invocation, Mode, Place, PromptKind, ReadOnly, TagAction,
-};
+use querion_editor::{Editor, EditorError, FileText, Invocation, Mode, Place, ReadOnly};
 
 const N: Mode = Mode::Normal;
 const S: Mode = Mode::Select;
@@ -44,16 +42,6 @@ fn error(before: &str, typed: &str) -> EditorError {
     };
     assert_eq!(state(&e), before, "{typed} changed {before:?}");
     err
-}
-
-fn tag_prompt(e: &Editor) -> Option<(PromptKind, String, String)> {
-    e.prompt().map(|prompt| {
-        (
-            prompt.kind().clone(),
-            prompt.label().to_owned(),
-            prompt.input().to_owned(),
-        )
-    })
 }
 
 fn type_in(e: &mut Editor, text: &str) {
@@ -109,88 +97,6 @@ fn delete_on_a_block_leaves_no_blank_lines() {
 }
 
 #[test]
-fn tags_through_the_prompt() {
-    let mut e = editor(N, "#[ab|]#");
-    keys(&mut e, "m s t");
-    assert_eq!(
-        tag_prompt(&e),
-        Some((
-            PromptKind::SurroundTag(TagAction::Add),
-            "tag: ".to_owned(),
-            String::new()
-        ))
-    );
-    assert!(e.pending().is_empty());
-    type_in(&mut e, "div class=\"x\"");
-    keys(&mut e, "up tab ret");
-    assert_eq!(state(&e), "#[<div class=\"x\">ab</div>|]#");
-    assert!(e.prompt().is_none());
-
-    let mut e = check(
-        "<a href=\"u\">#[x|]#</a>",
-        "m r t t",
-        "<a href=\"u\">#[x|]#</a>",
-    );
-    assert_eq!(
-        tag_prompt(&e).map(|(_, _, input)| input),
-        Some("a href=\"u\"".to_owned())
-    );
-    keys(&mut e, "C-u");
-    type_in(&mut e, "span href=\"u\"");
-    keys(&mut e, "ret");
-    assert_eq!(state(&e), "<span href=\"u\">#[x|]#</span>");
-
-    let mut e = check("(#[x|]#)", "m r ( t", "(#[x|]#)");
-    assert_eq!(
-        tag_prompt(&e).map(|(_, _, input)| input),
-        Some(String::new())
-    );
-    type_in(&mut e, "p");
-    keys(&mut e, "ret");
-    assert_eq!(state(&e), "<p>#[x|]#</p>");
-
-    check("<p>#[x|]#</p>", "m r t (", "(#[x|]#)");
-    check("<p>\n  #[x|]#\n</p>\n", "m d t", "  #[x|]#\n");
-    check("<b><i>#[x|]#</i></b>", "2 m d t", "<i>#[x|]#</i>");
-}
-
-#[test]
-fn rename_with_different_tags_starts_empty() {
-    let mut e = editor(N, "<a>#[x|]#</a><b>#(y|)#</b>");
-    keys(&mut e, "m r t t");
-    assert_eq!(
-        tag_prompt(&e).map(|(_, _, input)| input),
-        Some(String::new())
-    );
-    type_in(&mut e, "i");
-    keys(&mut e, "ret");
-    assert_eq!(state(&e), "<i>#[x|]#</i><i>#(y|)#</i>");
-}
-
-#[test]
-fn the_tag_prompt_cancels_and_checks_the_name() {
-    for cancel in ["esc", "C-c"] {
-        let mut e = editor(N, "#[ab|]#");
-        keys(&mut e, "m s t");
-        type_in(&mut e, "div");
-        keys(&mut e, cancel);
-        assert!(e.prompt().is_none());
-        assert_eq!(state(&e), "#[ab|]#");
-        assert_eq!(revisions(&e), 1);
-    }
-    for (input, shown) in [("1x", "1x"), ("", ""), ("  ", "")] {
-        let mut e = editor(N, "#[ab|]#");
-        keys(&mut e, "m s t");
-        type_in(&mut e, input);
-        assert_eq!(
-            try_keys(&mut e, "ret"),
-            Err(EditorError::NotATagName(shown.to_owned()))
-        );
-        assert_eq!(state(&e), "#[ab|]#");
-    }
-}
-
-#[test]
 fn ranges_without_a_pair_stay() {
     check("(#[a|]#) #(b|)#", "m r ( [", "[#[a|]#] #(b|)#");
 }
@@ -200,9 +106,9 @@ fn errors_leave_text_and_selection() {
     let none = |name: &str| EditorError::NoSurround(name.to_owned());
     assert_eq!(error("#[a|]#", "m d ("), none("( pair"));
     assert_eq!(error("#[a|]#", "m d m"), none("brackets"));
-    assert_eq!(error("#[a|]#", "m d t"), none("tag"));
+    assert_eq!(error("#[a|]#", "m d t"), EditorError::UnknownSurround('t'));
     assert_eq!(error("#[a|]#", "m d *"), none("*"));
-    assert_eq!(error("#[a|]#", "m r t t"), none("tag"));
+    assert_eq!(error("#[a|]#", "m s t"), EditorError::UnknownSurround('t'));
     assert_eq!(error("#[a|]#", "m s w"), EditorError::UnknownSurround('w'));
     assert_eq!(error("#[a|]#", "m d 1"), EditorError::UnknownSurround('1'));
     assert_eq!(error("#[a|]#", "m s m"), EditorError::UnknownSurround('m'));
@@ -304,17 +210,6 @@ fn a_read_only_document_refuses() {
         assert!(e.pending().is_empty());
     }
     assert_eq!(e.focused_document().text().to_string(), "(a)");
-
-    let mut e = editor(N, "#[x|]#");
-    keys(&mut e, "m s t");
-    e.open_file(PathBuf::from("/ro"), read_only(), Place::Focused);
-    assert!(e.prompt().is_some());
-    type_in(&mut e, "p");
-    assert_eq!(
-        try_keys(&mut e, "ret"),
-        Err(EditorError::ReadOnly(ReadOnly::Binary))
-    );
-    assert_eq!(e.focused_document().text().to_string(), "(a)");
 }
 
 #[test]
@@ -323,7 +218,7 @@ fn undo_restores_every_edit() {
         ("#[a|]#\n#(b|)#\n", "m s ("),
         ("#[a\nb\n|]#", "m s {"),
         ("{\n  #[a|]#\n}\n", "m d {"),
-        ("<p>#[a|]#</p>", "m r t ["),
+        ("<#[a|]#>", "m r < ["),
     ] {
         let mut e = editor(N, before);
         keys(&mut e, typed);

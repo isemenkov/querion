@@ -7,16 +7,12 @@ use querion_core::{ChangeError, HistoryError};
 use crate::document::{DocumentId, ReadOnly};
 use crate::request::PasteError;
 use crate::view::ViewId;
-use crate::window::WindowId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorError {
     UnknownDocument(DocumentId),
     UnknownView(ViewId),
-    UnknownWindow(WindowId),
     LastView,
-    /// The only window cannot be closed; quitting closes it.
-    LastWindow,
     /// A split of the focused view would leave a half too small to read.
     NoRoom,
     UnknownCommand(String),
@@ -58,11 +54,8 @@ pub enum EditorError {
     /// The pairs two ranges found share a character in different roles,
     /// or one lies where another range's edit goes.
     SurroundOverlap,
-    NotATagName(String),
     /// An experimental command whose experiment is off.
     ExperimentOff(String),
-    NotAMarkName(char),
-    NoMark(char),
     /// Closing a modified document without `!`.
     Unsaved,
 }
@@ -72,9 +65,7 @@ impl fmt::Display for EditorError {
         match self {
             Self::UnknownDocument(id) => write!(f, "document {id} does not exist"),
             Self::UnknownView(id) => write!(f, "view {id} does not exist"),
-            Self::UnknownWindow(id) => write!(f, "window {id} does not exist"),
             Self::LastView => write!(f, "the last view cannot be closed"),
-            Self::LastWindow => write!(f, "the last window cannot be closed"),
             Self::NoRoom => write!(f, "no room to split the view"),
             Self::UnknownCommand(name) => write!(f, "no command named {name}"),
             Self::DuplicateCommand(name) => {
@@ -109,12 +100,9 @@ impl fmt::Display for EditorError {
             Self::UnknownSurround(c) => write!(f, "unknown surround character: {c}"),
             Self::NoSurround(name) => write!(f, "no surrounding {name} here"),
             Self::SurroundOverlap => write!(f, "surround pairs overlap"),
-            Self::NotATagName(input) => write!(f, "not a tag name: {input}"),
             Self::ExperimentOff(name) => {
                 write!(f, "{name} is an experimental feature that is off")
             }
-            Self::NotAMarkName(c) => write!(f, "not a mark name: {c}"),
-            Self::NoMark(c) => write!(f, "no mark {c}"),
             Self::Unsaved => write!(f, "the document has unsaved changes, add ! to close it"),
         }
     }
@@ -154,18 +142,6 @@ mod tests {
     use querion_core::Revision;
 
     use super::*;
-
-    #[test]
-    fn window_errors_name_the_window() {
-        assert_eq!(
-            EditorError::UnknownWindow(WindowId(3)).to_string(),
-            "window 3 does not exist"
-        );
-        assert_eq!(
-            EditorError::LastWindow.to_string(),
-            "the last window cannot be closed"
-        );
-    }
 
     #[test]
     fn display_names_the_values() {
@@ -290,9 +266,6 @@ mod tests {
                 "no surrounding brackets here",
             ),
             (EditorError::SurroundOverlap, "surround pairs overlap"),
-            (EditorError::NotATagName("1a".into()), "not a tag name: 1a"),
-            (EditorError::NotAMarkName('1'), "not a mark name: 1"),
-            (EditorError::NoMark('b'), "no mark b"),
             (
                 EditorError::ExperimentOff("demo".into()),
                 "demo is an experimental feature that is off",

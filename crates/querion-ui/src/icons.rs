@@ -1,5 +1,4 @@
 use querion_editor::completion::kind_tag;
-use querion_editor::symbols::kind_tag as symbol_tag;
 use querion_editor::{FileIcon, Severity, TreeIcon};
 
 /// A mark the UI draws: an icon from the bundled icon face, or with
@@ -16,20 +15,8 @@ pub enum Icon {
     Secret,
     /// An LSP `CompletionItemKind`.
     Kind(u32),
-    /// An LSP `SymbolKind`.
-    Symbol(u32),
-    /// Before an outline row with children: open, or folded.
-    Fold {
-        open: bool,
-    },
-    /// After a folded outline row's name.
-    Folded,
-    /// Before the window number in the minibuffer of linked windows.
-    Windows,
     /// A file's type or a directory, before its name.
     File(FileIcon),
-    /// Between two parts of the breadcrumbs.
-    Crumb,
     /// Before the name of a key column of a result grid.
     Key,
     /// Before a row of the schema tree.
@@ -61,9 +48,8 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a window number or a schema tree
-    /// row, `▸` for a directory, nothing for a file and `›`
-    /// between breadcrumbs.
+    /// two-letter tag, nothing before a schema tree row, `▸` for a
+    /// directory and nothing for a file.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -71,14 +57,9 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Windows | Self::Tree(_) => "",
+            Self::Tree(_) => "",
             Self::Kind(kind) => kind_tag(kind),
-            Self::Symbol(kind) => symbol_tag(kind),
-            Self::Fold { open: true } => "▾",
-            Self::Fold { open: false } => "▸",
-            Self::Folded => "…",
             Self::File(icon) => icon.text(),
-            Self::Crumb => "›",
             Self::Key => "*",
         }
     }
@@ -98,11 +79,6 @@ impl Icon {
             Self::Modified => "\u{ea71}",
             Self::ReadOnly | Self::Secret => "\u{ea75}",
             Self::Kind(19) => "\u{ea83}",
-            Self::Symbol(kind) => symbol_glyph(kind),
-            Self::Fold { open: true } => "\u{eab4}",
-            Self::Fold { open: false } | Self::Crumb => "\u{eab6}",
-            Self::Folded => "\u{ea7c}",
-            Self::Windows => "\u{eb23}",
             Self::File(icon) => file_glyph(icon),
             Self::Key => "\u{eb11}",
             Self::Tree(icon) => tree_glyph(icon),
@@ -152,72 +128,15 @@ const fn tree_glyph(icon: TreeIcon) -> &'static str {
     }
 }
 
-/// A file type's Seti-UI icon, `dev-rust` for Cargo's files, the
-/// codicons `folder` and `file` for a directory and any other file.
+/// A file type's Seti-UI icon, the codicons `folder` and `file` for a
+/// directory and any other file.
 const fn file_glyph(icon: FileIcon) -> &'static str {
     match icon {
         FileIcon::Folder => "\u{ea83}",
         FileIcon::File => "\u{ea7b}",
-        FileIcon::Rust => "\u{e68b}",
-        FileIcon::Cargo => "\u{e7a8}",
         FileIcon::Config => "\u{e615}",
-        FileIcon::Yaml => "\u{e6a8}",
         FileIcon::Json => "\u{e60b}",
-        FileIcon::Markdown => "\u{e609}",
-        FileIcon::Readme => "\u{e66a}",
-        FileIcon::Shell => "\u{e691}",
-        FileIcon::Python => "\u{e606}",
-        FileIcon::JavaScript => "\u{e60c}",
-        FileIcon::TypeScript => "\u{e628}",
-        FileIcon::React => "\u{e625}",
-        FileIcon::Vue => "\u{e6a0}",
-        FileIcon::Html => "\u{e60e}",
-        FileIcon::Css => "\u{e614}",
-        FileIcon::Sass => "\u{e603}",
-        FileIcon::C => "\u{e649}",
-        FileIcon::Cpp => "\u{e646}",
-        FileIcon::Go => "\u{e627}",
-        FileIcon::Lua => "\u{e620}",
-        FileIcon::Php => "\u{e608}",
         FileIcon::Sql => "\u{e64d}",
-        FileIcon::Git => "\u{e65d}",
-        FileIcon::Docker => "\u{e650}",
-        FileIcon::Make => "\u{e673}",
-        FileIcon::Image => "\u{e60d}",
-        FileIcon::Svg => "\u{e698}",
-        FileIcon::Archive => "\u{e6aa}",
-        FileIcon::Lock => "\u{e672}",
-        FileIcon::License => "\u{e60a}",
-    }
-}
-
-/// The codicon VS Code shows for a symbol kind; a space for an unknown
-/// one. `symbol_null` is not in `glyphnames.json` 3.5.1, so null takes
-/// `symbol_boolean`, the same codepoint.
-const fn symbol_glyph(kind: u32) -> &'static str {
-    match kind {
-        1 => "\u{eb60}",
-        2 | 3 | 19 => "\u{ea8b}",
-        4 => "\u{eb29}",
-        5 => "\u{eb5b}",
-        6 | 9 | 12 => "\u{ea8c}",
-        7 => "\u{eb65}",
-        8 => "\u{eb5f}",
-        10 => "\u{ea95}",
-        11 => "\u{eb61}",
-        13 => "\u{ea88}",
-        14 => "\u{eb5d}",
-        15 => "\u{eb8d}",
-        16 => "\u{ea90}",
-        17 | 21 => "\u{ea8f}",
-        18 => "\u{ea8a}",
-        20 => "\u{ea93}",
-        22 => "\u{eb5e}",
-        23 => "\u{ea91}",
-        24 => "\u{ea86}",
-        25 => "\u{eb64}",
-        26 => "\u{ea92}",
-        _ => " ",
     }
 }
 
@@ -238,51 +157,18 @@ mod tests {
             Icon::Secret,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
-        icons.extend((1..=26).map(Icon::Symbol));
-        icons.extend([
-            Icon::Fold { open: true },
-            Icon::Fold { open: false },
-            Icon::Folded,
-        ]);
-        icons.extend([Icon::Windows, Icon::Crumb, Icon::Key]);
+        icons.push(Icon::Key);
         icons.extend(FILE_ICONS.map(Icon::File));
         icons.extend(TreeIcon::ALL.map(Icon::Tree));
         icons
     }
 
-    const FILE_ICONS: [FileIcon; 32] = [
+    const FILE_ICONS: [FileIcon; 5] = [
         FileIcon::Folder,
         FileIcon::File,
-        FileIcon::Rust,
-        FileIcon::Cargo,
         FileIcon::Config,
-        FileIcon::Yaml,
         FileIcon::Json,
-        FileIcon::Markdown,
-        FileIcon::Readme,
-        FileIcon::Shell,
-        FileIcon::Python,
-        FileIcon::JavaScript,
-        FileIcon::TypeScript,
-        FileIcon::React,
-        FileIcon::Vue,
-        FileIcon::Html,
-        FileIcon::Css,
-        FileIcon::Sass,
-        FileIcon::C,
-        FileIcon::Cpp,
-        FileIcon::Go,
-        FileIcon::Lua,
-        FileIcon::Php,
         FileIcon::Sql,
-        FileIcon::Git,
-        FileIcon::Docker,
-        FileIcon::Make,
-        FileIcon::Image,
-        FileIcon::Svg,
-        FileIcon::Archive,
-        FileIcon::Lock,
-        FileIcon::License,
     ];
 
     #[test]
@@ -292,8 +178,7 @@ mod tests {
             assert_eq!(Icon::File(icon).show(false), text, "{icon:?}");
         }
         assert_eq!(Icon::File(FileIcon::Folder).querion(), '\u{ea83}');
-        assert_eq!(Icon::File(FileIcon::Rust).querion(), '\u{e68b}');
-        assert_eq!(Icon::File(FileIcon::Cargo).querion(), '\u{e7a8}');
+        assert_eq!(Icon::File(FileIcon::Sql).querion(), '\u{e64d}');
     }
 
     #[test]
@@ -304,10 +189,6 @@ mod tests {
         }
         for kind in [0, 26, 99] {
             assert_eq!(Icon::for_kind(kind).querion(), ' ');
-        }
-        for kind in [0, 27, 99] {
-            assert_eq!(Icon::Symbol(kind).querion(), ' ');
-            assert_eq!(Icon::Symbol(kind).show(false), "??");
         }
     }
 
@@ -323,8 +204,6 @@ mod tests {
         }
         assert_eq!(Icon::Modified.show(false), "[+]");
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
-        assert_eq!(Icon::Windows.show(false), "");
-        assert_eq!(Icon::Windows.querion(), '\u{eb23}');
         for kind in 0..=26 {
             assert_eq!(Icon::for_kind(kind).show(false), kind_tag(kind));
         }

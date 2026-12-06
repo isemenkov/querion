@@ -151,18 +151,13 @@ pub struct Grid {
     /// The offsets of each row that is not plain.
     offsets: Vec<Option<Offsets>>,
     bytes: usize,
-    statement: String,
 }
 
 impl Grid {
     /// A grid of `columns` sized to them and `rows`, the first page,
     /// with its text and whether a cap was reached.
     #[must_use]
-    pub fn new(
-        columns: Vec<Column>,
-        rows: Vec<Vec<Cell>>,
-        statement: &str,
-    ) -> (Self, String, bool) {
+    pub fn new(columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> (Self, String, bool) {
         let widths = columns
             .iter()
             .enumerate()
@@ -177,7 +172,6 @@ impl Grid {
                 widest.clamp(MIN_WIDTH, MAX_WIDTH)
             })
             .collect();
-        let statement = statement.lines().next().unwrap_or_default().trim();
         let mut grid = Self {
             plain: plain_offsets(&[]),
             columns,
@@ -185,7 +179,6 @@ impl Grid {
             widths,
             offsets: Vec::new(),
             bytes: 0,
-            statement: one_line(statement),
         };
         grid.plain = plain_offsets(&grid.widths);
         let (text, capped) = grid.append(rows);
@@ -271,12 +264,6 @@ impl Grid {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
-    }
-
-    /// The first line of the statement, control chars shown.
-    #[must_use]
-    pub fn statement(&self) -> &str {
-        &self.statement
     }
 
     #[must_use]
@@ -1146,15 +1133,7 @@ fn cell_markup(cell: &Cell, class: Class) -> Markup {
                 .flatten();
             match json {
                 Some(json) => {
-                    let mut fence = "```".to_owned();
-                    while json.contains(fence.as_str()) {
-                        fence.push('`');
-                    }
-                    let languages = querion_config::Languages::default();
-                    markup.append(Markup::markdown(
-                        &format!("{fence}json\n{json}\n{fence}"),
-                        &languages,
-                    ));
+                    markup.append(Markup::code(&json, Some(querion_syntax::Grammar::Json)));
                 }
                 None if text.is_empty() => {
                     markup.push_paragraph(vec![("empty text".to_owned(), Role::Dim)]);
@@ -1341,6 +1320,24 @@ mod tests {
     }
 
     #[test]
+    fn a_json_cell_shows_indented_and_highlighted() {
+        let cell = Cell::text(br#"{"a": [1, "b"]}"#);
+        let markup = cell_markup(&cell, Class::Json);
+        let rows = markup.rows(40);
+        let shown: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!(
+            shown,
+            ["{", "  \"a\": [", "    1,", "    \"b\"", "  ]", "}"]
+        );
+        assert!(
+            rows.iter()
+                .flat_map(|row| &row.spans)
+                .any(|span| matches!(span.role, Role::Syntax(_))),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
     fn plain_rows_share_their_offsets() {
         let (grid, text, _) = Grid::new(
             vec![column("a", Class::Text), column("b", Class::Number)],
@@ -1348,7 +1345,6 @@ mod tests {
                 vec![Cell::text(b"x"), Cell::text(b"12")],
                 vec![Cell::text("é".as_bytes()), Cell::Null],
             ],
-            "select",
         );
         assert_eq!(text, "x   │   12\né   │ NULL");
         assert!(grid.offsets.iter().all(Option::is_none));

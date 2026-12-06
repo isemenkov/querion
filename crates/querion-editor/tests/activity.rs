@@ -193,7 +193,6 @@ fn progress_changes_the_label_and_unknown_ids_are_ignored() {
 fn a_list_says_it_loads_after_the_delay_from_the_first_look() {
     let start = Instant::now();
     let mut editor = Editor::with_builtin_commands();
-    editor.set_picker_preview(false);
     editor.set_working_dir(PathBuf::from("/w"));
     run(&mut editor, "file_picker");
     let Some(Request::ListFiles { picker, .. }) = editor.take_requests().pop() else {

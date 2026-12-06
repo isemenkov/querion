@@ -1528,7 +1528,7 @@ impl Component for Timed {
         self.inner.viewports(editor, area, frame, out);
     }
 
-    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
+    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<usize> {
         self.inner.picker_rows(area, frame)
     }
 

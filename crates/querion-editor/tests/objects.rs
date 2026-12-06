@@ -191,7 +191,7 @@ fn missing_and_unknown_objects() {
     );
     assert_eq!(
         error("/a/notes.txt", "#[a|]# b", "m a x"),
-        EditorError::NoTextObject("tag pair")
+        EditorError::UnknownTextObject('x')
     );
     assert_eq!(
         error("/a/notes.txt", "(#[a|]#", "m i ("),
@@ -329,18 +329,6 @@ fn new_plain_objects() {
         "see (https://x.#[o|]#rg/a).",
         "m i u",
         "see (#[https://x.org/a|]#).",
-    );
-    plain("<a><b>#[x|]#y</b></a>", "m i x", "<a><b>#[xy|]#</b></a>");
-    plain(
-        "<a><b>#[x|]#y</b></a>",
-        "m i x m i x",
-        "<a>#[<b>xy</b>|]#</a>",
-    );
-    plain("<a><b>#[x|]#y</b></a>", "m a x", "<a>#[<b>xy</b>|]#</a>");
-    plain(
-        "<a><b>#[x|]#y</b></a>",
-        "m a x m a x",
-        "#[<a><b>xy</b></a>|]#",
     );
 }
 

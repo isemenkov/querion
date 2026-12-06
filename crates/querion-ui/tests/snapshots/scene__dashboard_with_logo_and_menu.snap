@@ -26,19 +26,16 @@ layer 2
   image 304.00 120.00 192.00 200.00 48x50
   text 4..5 at <x> 340.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
     0 "Querion <version>"
-  text 5..10 at 286.00 380.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
+  text 5..9 at 286.00 380.00 clip 0.00 0.00 800.00 616.00 #bcbec4ff
     1 "f  Find file        space f"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    2 "e  File explorer    space e"
+    2 "p  Command palette  space ?"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    3 "p  Command palette  space ?"
+    3 "n  New file"
       0..1 #548af7ff
-      20..27 #9da0a8ff
-    4 "n  New file"
-      0..1 #548af7ff
-    5 "q  Quit             :qa"
+    4 "q  Quit             :qa"
       0..1 #548af7ff
       20..23 #9da0a8ff
 layer 3

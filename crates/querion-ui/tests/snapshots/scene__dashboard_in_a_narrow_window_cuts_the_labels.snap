@@ -25,19 +25,16 @@ layer 2
   under 2.60 140.00 142.80 20.00 #214283ff
   text 4..5 at <x> 60.00 clip 0.00 0.00 150.00 276.00 #bcbec4ff
     0 "Querion <version>"
-  text 5..10 at 11.00 100.00 clip 0.00 0.00 150.00 276.00 #bcbec4ff
+  text 5..9 at 11.00 100.00 clip 0.00 0.00 150.00 276.00 #bcbec4ff
     1 "f  …le  space f"
       0..1 #548af7ff
       10..17 #9da0a8ff
-    2 "e  …er  space e"
+    2 "p  …te  space ?"
       0..1 #548af7ff
       10..17 #9da0a8ff
-    3 "p  …te  space ?"
+    3 "n  …le"
       0..1 #548af7ff
-      10..17 #9da0a8ff
-    4 "n  …le"
-      0..1 #548af7ff
-    5 "q  …it  :qa"
+    4 "q  …it  :qa"
       0..1 #548af7ff
       10..13 #9da0a8ff
 layer 3

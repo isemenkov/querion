@@ -18,8 +18,6 @@ querion-config.workspace = true
 querion-db-protocol.workspace = true
 querion-syntax.workspace = true
 insta.workspace = true
-png.workspace = true
-proptest.workspace = true
 wgpu.workspace = true
 
 [lints]

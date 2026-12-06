@@ -517,7 +517,7 @@ fn listed(editor: &mut Editor, dir: &str, entries: &[DirEntry]) {
         panic!("{requests:?}");
     };
     assert_eq!(asked, &PathBuf::from(dir));
-    assert!(editor.path_dir_result(*seq, entries.to_vec()));
+    assert!(editor.path_dir_result(*seq, entries));
 }
 
 #[test]
@@ -785,75 +785,6 @@ fn keeping_a_password_is_asked_for() {
     }
 }
 
-#[test]
-fn a_second_question_waits_while_another_window_shows_one() {
-    let mut editor = opening();
-    let first = editor.active_window();
-    run(&mut editor, "new_window");
-    let second = *editor
-        .windows()
-        .iter()
-        .find(|&&id| id != first)
-        .unwrap_or_else(|| panic!("no window"));
-    editor
-        .show_window(second)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let to = |editor: &mut Editor, window| {
-        editor
-            .activate(window)
-            .unwrap_or_else(|err| panic!("{err}"));
-    };
-    to(&mut editor, first);
-    editor.take_requests();
-    editor.database_message(secret(SESSION, ASK));
-    type_text(&mut editor, "one");
-    to(&mut editor, second);
-    editor.database_message(secret(SESSION, AskId(5)));
-    assert_eq!(editor.prompt(), None, "the first window shows one");
-    to(&mut editor, first);
-    key(&mut editor, "ret");
-    assert_eq!(editor.take_requests(), [answered("one")]);
-    assert_eq!(kind(&editor), Some(PromptKind::Secret), "the second");
-    to(&mut editor, second);
-    editor.database_ended("lost");
-    to(&mut editor, first);
-    assert_eq!(editor.prompt(), None, "closed in the other window");
-}
-
-#[test]
-fn the_question_of_a_closed_window_opens_again() {
-    let mut editor = opening();
-    let first = editor.active_window();
-    run(&mut editor, "new_window");
-    let second = *editor
-        .windows()
-        .iter()
-        .find(|&&id| id != first)
-        .unwrap_or_else(|| panic!("no window"));
-    editor
-        .show_window(second)
-        .and_then(|()| editor.activate(second))
-        .unwrap_or_else(|err| panic!("{err}"));
-    editor.database_message(secret(SESSION, ASK));
-    assert_eq!(kind(&editor), Some(PromptKind::Secret));
-    editor
-        .close_window(second)
-        .unwrap_or_else(|err| panic!("{err}"));
-    editor.activate(first).unwrap_or_else(|err| panic!("{err}"));
-    editor.take_requests();
-    run(&mut editor, "command_mode");
-    key(&mut editor, "esc");
-    assert_eq!(kind(&editor), Some(PromptKind::Secret));
-    key(&mut editor, "esc");
-    assert_eq!(
-        editor.take_requests(),
-        [Request::DatabaseAnswer {
-            ask: ASK,
-            answer: None,
-        }]
-    );
-}
-
 fn item(name: &str, ssh: &str) -> KeyringItem {
     KeyringItem {
         label: format!("Querion: {name}"),
@@ -902,8 +833,6 @@ fn a_password_is_picked_and_forgotten() {
         item: item("shop", "box"),
     });
     assert_eq!(editor.message(), Some("forgot the password of shop"));
-    run(&mut editor, "picker_resume");
-    assert_eq!(editor.message(), Some("nothing to resume"));
 }
 
 #[test]

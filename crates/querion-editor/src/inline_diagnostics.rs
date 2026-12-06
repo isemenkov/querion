@@ -9,7 +9,6 @@ use crate::cursor;
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::inlays::Affinity;
 use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
 use crate::rows::{Block, BlockSource, Guide, RowGuide, VirtualRow};
@@ -63,8 +62,6 @@ pub(crate) struct DiagnosticsKey {
     width: usize,
     /// The wrap width's bits and the measure's generation, when lines wrap.
     wrap: Option<(u32, u64)>,
-    /// The generation of the document's inlays.
-    inlays: u64,
     settings: InlineDiagnostics,
 }
 
@@ -80,27 +77,15 @@ fn passes(severity: Severity, threshold: Option<Severity>) -> bool {
 }
 
 /// The cells of `text` from its start to char `to`, tabs reaching the
-/// next multiple of `tab_width`, with the cells of the texts `inlays`
-/// show before the chars they are at, sorted, up to `to` itself. A `to`
-/// inside a grapheme counts the whole grapheme.
-fn column(text: RopeSlice<'_>, to: usize, tab_width: usize, inlays: &[(usize, &str)]) -> usize {
+/// next multiple of `tab_width`. A `to` inside a grapheme counts the
+/// whole grapheme.
+fn column(text: RopeSlice<'_>, to: usize, tab_width: usize) -> usize {
     let mut at = 0;
     let mut cells = 0;
-    let mut inlays = inlays.iter().peekable();
-    let mut graphemes = graphemes(text);
-    loop {
-        while let Some(&&(pos, shown)) = inlays.peek()
-            && pos <= at
-        {
-            cells += shown.width();
-            inlays.next();
-        }
+    for grapheme in graphemes(text) {
         if at >= to {
             break;
         }
-        let Some(grapheme) = graphemes.next() else {
-            break;
-        };
         if grapheme == "\t" {
             let tab = tab_width.max(1);
             cells = (cells / tab + 1) * tab;
@@ -502,7 +487,6 @@ impl Editor {
             cursor_line: (settings.cursor_line != settings.other_lines).then_some(cursor_line),
             width: v.width,
             wrap: wrap.map(|wrap| (wrap.width.to_bits(), wrap.generation)),
-            inlays: doc.inlays.generation(),
             settings,
         };
         if v.diagnostics_key == Some(key) {
@@ -534,17 +518,8 @@ impl Editor {
                     });
                     let row_start = start + part;
                     let from = text.slice(row_start..chars.end);
-                    let inlays: Vec<(usize, &str)> = doc
-                        .inlays
-                        .between(row_start, item.start + 1)
-                        .into_iter()
-                        .filter(|inlay| {
-                            inlay.pos > row_start || part == 0 || inlay.affinity == Affinity::After
-                        })
-                        .map(|inlay| (inlay.pos - row_start, inlay.content.text()))
-                        .collect();
                     Placed {
-                        column: column(from, offset - part, self.tab_width, &inlays),
+                        column: column(from, offset - part, self.tab_width),
                         item,
                     }
                 })
@@ -824,15 +799,13 @@ mod tests {
     #[test]
     fn columns_count_tabs_and_wide_chars() {
         let text = RopeSlice::from("\tab\u{4e2d}x");
-        assert_eq!(column(text, 0, 4, &[]), 0);
-        assert_eq!(column(text, 1, 4, &[]), 4);
-        assert_eq!(column(text, 3, 4, &[]), 6);
-        assert_eq!(column(text, 4, 4, &[]), 8);
-        assert_eq!(column(RopeSlice::from("ab\tc"), 3, 4, &[]), 4);
-        assert_eq!(column(RopeSlice::from("e\u{301}x"), 2, 4, &[]), 1);
-        assert_eq!(column(RopeSlice::from("ab"), 9, 4, &[]), 2);
-        let inlays = [(0, "xy"), (3, crate::SWATCH_TEXT), (4, "no")];
-        assert_eq!(column(RopeSlice::from("ab\tc"), 3, 4, &inlays), 10);
+        assert_eq!(column(text, 0, 4), 0);
+        assert_eq!(column(text, 1, 4), 4);
+        assert_eq!(column(text, 3, 4), 6);
+        assert_eq!(column(text, 4, 4), 8);
+        assert_eq!(column(RopeSlice::from("ab\tc"), 3, 4), 4);
+        assert_eq!(column(RopeSlice::from("e\u{301}x"), 2, 4), 1);
+        assert_eq!(column(RopeSlice::from("ab"), 9, 4), 2);
     }
 
     #[test]
@@ -877,26 +850,11 @@ mod tests {
         assert!(!passes(Severity::Error, None));
     }
 
-    fn stepped_column(
-        text: RopeSlice<'_>,
-        to: usize,
-        tab_width: usize,
-        inlays: &[(usize, &str)],
-    ) -> usize {
+    fn stepped_column(text: RopeSlice<'_>, to: usize, tab_width: usize) -> usize {
         let to = to.min(text.len_chars());
         let mut at = 0;
         let mut cells = 0;
-        let mut inlays = inlays.iter().peekable();
-        loop {
-            while let Some(&&(pos, shown)) = inlays.peek()
-                && pos <= at
-            {
-                cells += shown.width();
-                inlays.next();
-            }
-            if at >= to {
-                break;
-            }
+        while at < to {
             let next = next_grapheme_boundary(text, at).max(at + 1);
             let grapheme = text.slice(at..next.min(text.len_chars())).to_string();
             if grapheme == "\t" {
@@ -923,7 +881,6 @@ mod tests {
             pieces in prop::collection::vec(piece(), 1..3000),
             at in 0usize..6000,
             tab_width in 0usize..9,
-            inlays in prop::collection::vec((0usize..200, "[xy]{0,3}"), 0..4),
         ) {
             let rope = Rope::from_str(&pieces.concat());
             let text = rope.slice(..);
@@ -936,14 +893,9 @@ mod tests {
                 text.len_chars()
             };
             let to = at - start;
-            let mut inlays: Vec<(usize, &str)> = inlays
-                .iter()
-                .map(|(pos, shown)| (pos % (to + 1), shown.as_str()))
-                .collect();
-            inlays.sort_by_key(|&(pos, _)| pos);
             prop_assert_eq!(
-                column(text.slice(start..end), to, tab_width, &inlays),
-                stepped_column(text.slice(start..), to, tab_width, &inlays)
+                column(text.slice(start..end), to, tab_width),
+                stepped_column(text.slice(start..), to, tab_width)
             );
         }
     }

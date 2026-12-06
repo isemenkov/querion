@@ -336,7 +336,8 @@ fn synced_line(created: bool, synced: &Synced) -> String {
 
 /// What looking for a theme by name found.
 enum Found {
-    Theme(Box<Theme>),
+    /// The theme and the warnings about its file.
+    Theme(Box<Theme>, Vec<String>),
     NotAName,
     Missing,
     /// The file is bad: its problems, the last naming the file.
@@ -348,18 +349,22 @@ fn find_theme(dir: Option<&Path>, name: &str) -> Found {
     if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
         return Found::NotAName;
     }
-    let builtin = || ThemeFile::builtin(name).map(|file| Box::new(file.resolve()));
+    let builtin = || {
+        ThemeFile::builtin(name).map_or(Found::Missing, |file| {
+            Found::Theme(Box::new(file.resolve()), Vec::new())
+        })
+    };
     let Some(dir) = dir else {
-        return builtin().map_or(Found::Missing, Found::Theme);
+        return builtin();
     };
     let path = dir.join(THEMES_DIR).join(format!("{name}.toml"));
     let parsed = match read(&path) {
         Ok(Some(source)) => ThemeFile::parse(&source, &path).map_err(|e| vec![e.to_string()]),
-        Ok(None) => return builtin().map_or(Found::Missing, Found::Theme),
+        Ok(None) => return builtin(),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
-        Ok(file) => Found::Theme(Box::new(file.resolve())),
+        Ok((file, warnings)) => Found::Theme(Box::new(file.resolve()), lines(warnings)),
         Err(errors) => {
             let mut problems = Vec::new();
             reject(&path, "theme", errors, &mut problems);
@@ -378,7 +383,10 @@ pub(crate) fn load_theme(
     problems: &mut Vec<String>,
 ) -> Theme {
     match find_theme(Some(dir), name) {
-        Found::Theme(theme) => *theme,
+        Found::Theme(theme, warnings) => {
+            problems.extend(warnings);
+            *theme
+        }
         Found::NotAName => {
             problems.push(format!(
                 "theme {name:?} is not a file name, using {DEFAULT_THEME}"
@@ -400,7 +408,7 @@ pub(crate) fn load_theme(
 /// one in use.
 pub(crate) fn switch_theme(dir: Option<&Path>, name: &str) -> Result<Theme, Vec<String>> {
     match find_theme(dir, name) {
-        Found::Theme(theme) => Ok(*theme),
+        Found::Theme(theme, _) => Ok(*theme),
         Found::NotAName | Found::Missing => Err(vec![format!("no theme named {name}")]),
         Found::Bad(problems) => Err(problems),
     }
@@ -434,12 +442,15 @@ pub(crate) fn load_languages(
     let path = dir.join(LANGUAGES_FILE);
     let names: Vec<&str> = GRAMMARS.into_iter().map(Grammar::name).collect();
     let user = match read(&path) {
-        Ok(None) => Ok(Languages::default()),
-        Ok(Some(source)) => Languages::parse(&source, &path, &names).map_err(lines),
+        Ok(None) => Ok((Languages::default(), Vec::new())),
+        Ok(Some(source)) => Languages::parse_with_warnings(&source, &path, &names).map_err(lines),
         Err(problem) => Err(vec![problem]),
     };
     match user {
-        Ok(user) => Languages::builtin().merged(&user),
+        Ok((user, warnings)) => {
+            problems.extend(lines(warnings));
+            Languages::builtin().merged(&user)
+        }
         Err(errors) => {
             reject(&path, "languages", errors, problems);
             previous.clone()

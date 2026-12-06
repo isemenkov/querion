@@ -1,29 +1,20 @@
 #![allow(clippy::expect_used)]
 
-mod preview;
-
 use std::cmp::Reverse;
 use std::hint::black_box;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use divan::Bencher;
-use divan::counter::BytesCount;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
-use preview::{INPUTS, frame, input};
-use querion_core::Rope;
 use querion_editor::{
     Cell, CellChar, CellStyle, Item, Items, PickerKind, RANK_CAP, Ranked, Row, Target, picker,
 };
-use querion_syntax::{Syntax, highlights, parse, parse_until};
 
 const FILES: usize = 100_000;
-/// Few samples: the largest inputs parse in a quarter second.
-const PARSE_SAMPLES: u32 = 20;
 
 fn main() {
     divan::main();
@@ -69,6 +60,15 @@ fn spot_rows(count: usize) -> Items {
         .collect()
 }
 
+/// A kind whose rows match on two cells, as the command palette's name
+/// and doc.
+const fn pairs_kind() -> PickerKind {
+    PickerKind::Commands {
+        count: None,
+        register: None,
+    }
+}
+
 fn kind() -> PickerKind {
     PickerKind::Files {
         root: PathBuf::from("/r"),
@@ -84,59 +84,7 @@ fn rank_one_cell(bencher: Bencher, query: &str) {
 #[divan::bench(args = ["file", "mod5fil"])]
 fn rank_two_cells(bencher: Bencher, query: &str) {
     let items = spots();
-    bencher.bench(|| black_box(picker::rank(&items, query, &PickerKind::Jumps, RANK_CAP)));
-}
-
-/// The preview job's first step: the file's bytes checked as UTF-8.
-#[divan::bench(args = INPUTS)]
-fn preview_decode(bencher: Bencher, name: &str) {
-    let (_, bytes) = input(name);
-    bencher
-        .counter(BytesCount::new(bytes.len()))
-        .bench(|| black_box(std::str::from_utf8(&bytes).is_ok()));
-}
-
-#[divan::bench(args = INPUTS)]
-fn preview_rope(bencher: Bencher, name: &str) {
-    let (_, bytes) = input(name);
-    let text = String::from_utf8(bytes).expect("UTF-8");
-    bencher
-        .counter(BytesCount::new(text.len()))
-        .bench(|| black_box(Rope::from_str(&text)));
-}
-
-#[divan::bench(args = INPUTS, sample_count = PARSE_SAMPLES)]
-fn preview_parse(bencher: Bencher, name: &str) {
-    let (grammar, bytes) = input(name);
-    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
-    bencher
-        .counter(BytesCount::new(bytes.len()))
-        .bench(|| black_box(parse(grammar, &rope, None).expect("a tree")));
-}
-
-/// `parse_until` asked to stop when a newer preview generation comes,
-/// which never happens here: the cost of the check.
-#[divan::bench(args = INPUTS, sample_count = PARSE_SAMPLES)]
-fn preview_parse_until_newer(bencher: Bencher, name: &str) {
-    let (grammar, bytes) = input(name);
-    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
-    let latest = AtomicU64::new(1);
-    bencher.counter(BytesCount::new(bytes.len())).bench(|| {
-        black_box(
-            parse_until(grammar, &rope, || latest.load(Ordering::Relaxed) != 1).expect("a tree"),
-        )
-    });
-}
-
-/// The highlights of the preview's first frame once the parse is in.
-#[divan::bench(args = INPUTS)]
-fn preview_first_frame(bencher: Bencher, name: &str) {
-    let (grammar, bytes) = input(name);
-    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
-    let mut syntax = Syntax::new(grammar);
-    syntax.set_tree(parse(grammar, &rope, None).expect("a tree"));
-    let lines = frame(&rope);
-    bencher.bench(|| black_box(highlights(&syntax, &rope, lines.clone())));
+    bencher.bench(|| black_box(picker::rank(&items, query, &pairs_kind(), RANK_CAP)));
 }
 
 const ROW_COUNTS: [usize; 3] = [10_000, 100_000, 1_000_000];
@@ -165,11 +113,7 @@ fn rows(cells: usize, count: usize) -> Items {
 }
 
 fn kind_of(cells: usize) -> PickerKind {
-    if cells == 1 {
-        kind()
-    } else {
-        PickerKind::Jumps
-    }
+    if cells == 1 { kind() } else { pairs_kind() }
 }
 
 fn config_of(cells: usize) -> Config {
@@ -226,7 +170,7 @@ fn score(items: &[&Item], ids: &[usize], pattern: &Pattern, config: &Config) -> 
             let item = items[n];
             let text = hay.of(item);
             let score = pattern.score(text, &mut matcher)?;
-            Some((Reverse(score.saturating_add(item.bonus)), text.len(), n))
+            Some((Reverse(score), text.len(), n))
         })
         .collect()
 }

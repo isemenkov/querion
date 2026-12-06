@@ -8,7 +8,7 @@ agrees.
 |---|---|
 | `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers, per-color overrides (`[colors]`) |
 | `keymap.toml` | Bindings per mode (keymap layers later), to command names |
-| `languages.toml` | File types, grammar, auto-pairs, formatter, color formats |
+| `languages.toml` | File types, grammar, auto-pairs, formatter |
 | `databases.toml` | Database connections ([below](#databasestoml)) |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
 
@@ -50,25 +50,17 @@ error.
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
 | `mouse` | `true`, `false`; `false` makes pointer buttons and the wheel do nothing, for touchpads that click by accident ([editing-model.md](editing-model.md#mouse), change [049](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/049-mouse.md)); the pointer shape still follows | `true` |
 | `soft-wrap` | `true`, `false`; `true` draws a line wider than its view on several rows instead of scrolling sideways, `j` / `k` moving by rows (change [125](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/125-soft-wrap.md)); `toggle_soft_wrap` (`space t w`) flips it until the next reload | `false` |
-| `code-blocks` | `true`, `false`; `true` tints each multi-line block of a document view by its nesting depth and rules the left edge of the cursor's block in the focused view (change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md)); `toggle_code_blocks` (`space t b`) flips it until the next reload | `true` |
-| `color-preview` | `true`, `false`; `true` shows a swatch before each color written in a file, found in the forms of its language's `color-formats` ([editing-model.md](editing-model.md#editor-state), change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md)); `false` shows none; `toggle_color_preview` (`space t c`) flips it for the rest of the run, a reload leaving the toggle | `true` |
 | `scroll-lines` | integer 1 to 100; lines one wheel notch scrolls (touchpads scroll by their travel, one line per line height) (change 049); a sideways notch or Shift with a vertical one scrolls twice as many cells (change 124) | `3` |
-| `jump-labels` | string of at least two characters, each printable (no space or control character), a grapheme on its own and listed once; the characters a [label jump](editing-model.md#label-jump) labels with, in order of preference, so another keyboard layout can put its home row first (change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md)). A bad value names the character (`jump-labels: `a` is listed twice`) | `"sfnjklhodweimbuyvrgtaqpcxz"` |
-| `search-labels` | `true`, `false`; `true` labels the visible matches of `/` and `?` while the pattern is typed, typing a label accepting the search at that match ([editing-model.md](editing-model.md#search), change [130](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/130-search-labels.md)); `false` keeps typing in the prompt as pattern text only. Applied on reload | `false` |
 | `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask for completions by itself: after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor, and after a `.` in a document bound to a connection ([editing-model.md](editing-model.md#popups), change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
 | `completion-trigger-len` | integer 1 to 10; word chars before the cursor that start completion (change 050) | `2` |
 | `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
-| `word-completion` | `true`, `false`; `true` makes the completion menu also offer words from the open documents, after the schema's names in a bound document, by the same triggers ([editing-model.md](editing-model.md#popups), change [133](../plans/glyph/133-buffer-words.md)); `false` indexes nothing | `true` |
-| `path-completion` | `true`, `false`; `true` makes the completion menu offer a directory's entries after a path starting with `/`, `./`, `../` or `~/`, relative paths taken from the document's directory, first and in place of words ([editing-model.md](editing-model.md#popups), change [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md)); `false` reads no directory | `true` |
-| `restore-session` | `true`, `false`; `true` makes a start without a file bring back the last layout, views, jump lists and marks, from any directory, and keeps them at quit ([files.md](files.md#sessions), change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md), one workspace since change [005](../plans/changes/005-no-projects.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
-| `dashboard-on-last-close` | `true`, `false`; `true` makes closing the last open document (`:bc`, a tab's middle click, the buffer picker) show the [dashboard](editing-model.md#dashboard) over the new scratch in that window (change [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); `false` leaves the bare scratch | `true` |
+| `restore-session` | `true`, `false`; `true` makes a start without a file bring back the last layout, views and jump lists, from any directory, and keeps them at quit ([files.md](files.md#sessions), change [045](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/045-sessions.md), one workspace since change [005](../plans/changes/005-no-projects.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
+| `dashboard-on-last-close` | `true`, `false`; `true` makes closing the last open document (`:bc`, a tab's middle click, the buffer picker) show the [dashboard](editing-model.md#dashboard) over the new scratch (change [116](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/116-dashboard-on-last-close.md)); `false` leaves the bare scratch | `true` |
 | `auto-format` | `true`, `false`; `true` makes saving format the document first, with its language's `formatter` ([editing-model.md](editing-model.md#formatting), change [051](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/051-lsp-navigation.md)); a language's own `auto-format` in `languages.toml` wins | `false` |
 | `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
-| `breadcrumbs` | `full`, `file`, `symbols`, `off`; what the [breadcrumbs](ui.md#breadcrumbs) row over each pane shows: the directories, the file and the symbols around the cursor; the file and the symbols; the symbols alone; no row, the text taking it back and no symbols asked for (change [140](../plans/glyph/140-breadcrumbs.md)) | `full` |
-| `picker-preview` | `true`, `false`; whether pickers show the selected row's [preview](editing-model.md#pickers) beside the list when the box has 80 cells for it; `A-p` toggles it for the run (change [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) | `true` |
 | `picker-hints` | `true`, `false`; whether pickers list their keys in a row at the bottom of the box ([ui.md](ui.md#picker)) (change 081) | `true` |
-| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds ([ui.md](ui.md#icons), change [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md)), file type icons in the explorer and the file pickers (change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
+| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds ([ui.md](ui.md#icons), change [075](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/075-nerd-font-icons.md)), file type icons in the file pickers (change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/glyph/032-tree-sitter-highlighting.md)) | `dark` (change [148](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/148-dark-theme.md)) |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/glyph/080-panels.md)) | as listed there |
@@ -99,6 +91,24 @@ message already names the key, only the table path goes before it:
 searches arrays of tables, so a `[[language]]` error reads
 `language.grammar: …`.
 
+### Retired keys
+
+Keys of features removed in change
+[006](../plans/changes/006-database-only-trim.md) are read and
+ignored, each with a start-up warning naming its line
+(`config.toml:4: code-blocks is no longer used, ignored`), so a file
+written before still applies; every other unknown key stays an error.
+`parse_retiring` takes them out of the parsed table, by the table they
+are in, before `deny_unknown_fields` sees them; arrays of tables
+(`[[language]]`) are searched entry by entry.
+
+| File | Keys |
+|---|---|
+| `config.toml` | `code-blocks`, `color-preview`, `jump-labels`, `search-labels`, `word-completion`, `path-completion`, `breadcrumbs`, `picker-preview`; `panels.problems`, `panels.locations`, `panels.preview-panel-selection`; the theme keys below under `colors.` |
+| theme files | `ui.` and: `mark`, `tree-guide`, `markup-heading`, `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`, `code-block-1` … `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `inlay-foreground`, `inlay-background`, and every `file-icon-<type>` but `file-icon-config` and `file-icon-json` |
+| `languages.toml` | `language.color-formats` |
+| `keymap.toml` | bindings to the removed commands ([below](#keymaptoml)) |
+
 ### Panels
 
 Change [080](../plans/glyph/080-panels.md); the docks and panels of
@@ -109,13 +119,10 @@ Change [080](../plans/glyph/080-panels.md); the docks and panels of
 | `left-size` | integer 12 to 200; the left dock's width in columns | `32` |
 | `right-size` | integer 12 to 200; the right dock's width in columns | `40` |
 | `bottom-size` | integer 3 to 100; the bottom dock's height in rows | `12` |
-| `problems` | `left`, `right`, `bottom`; the dock the Problems panel is in | `bottom` |
-| `locations` | `left`, `right`, `bottom`; the dock the Locations panel is in | `bottom` |
 | `database` | `left`, `right`, `bottom`; the dock the Database panel is in (change [187](../plans/glyph/187-schema-tree.md)) | `left` |
-| `preview-panel-selection` | `true`, `false`; whether moving the selection in a panel shows its place in the last view | `true` |
 
 Errors read as other keys' (`config.toml:2: panels.left-size: must be
-between 12 and 200, got 11`, `panels.problems: "top" is not a dock,
+between 12 and 200, got 11`, `panels.database: "top" is not a dock,
 use left, right or bottom`). A size from the session wins at start; a
 size changed in the config applies when the config is read.
 
@@ -147,7 +154,8 @@ promoting and removing one are in
 dashboard of change [053](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/053-start-dashboard.md) was
 promoted in change [054](../plans/glyph/054-dashboard-core.md); the
 explorer (`explorer`) and symbol pickers (`symbols`) in change
-[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md).
+[112](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/112-git-explorer-symbols-core.md),
+both removed in change [006](../plans/changes/006-database-only-trim.md).
 Glyph's `laravel` and `snippets` experiments left in change
 [002](../plans/changes/002-database-client-trim.md). There are no
 current experiments.
@@ -242,52 +250,17 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `hint` | hint diagnostics | `#868a91` |
 | `picker-background` | the picker's box (change [037](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
 | `picker-match` | chars of a picker row the query matched | `#548af7` |
-| `tree-guide` | the lines of the outline picker's tree rows (change [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md)) | `#6f737a` |
 | `gutter-background` | the [gutter](ui.md#gutter) of every view (change [145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)) | `#1e1f22` |
 | `line-number` | gutter line numbers (change [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |
-| `mark` | mark letters in the gutter's sign cell | `#b189f5` |
 | `scrollbar` | scrollbar thumb of a view without focus | `#ffffff26` (15 %) |
 | `scrollbar-focused` | scrollbar thumb of the focused view | `#ffffff4d` (30 %) |
 | `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | `#72d6d6` |
 | `popup-background` | the box of the hover popup, the completion menu and its documentation (change [050](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/050-lsp-popups.md)) | `#2b2d30` |
-| `markup-heading` | headings in hover text and documentation | `#cf8e6d` |
-| `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | `#d5b778` |
-| `markup-link` | links in hover text and documentation | `#548af7` |
-| `explorer-dir` | directory names, `▸` and with icons the folder icon in the file explorer (change [073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md)) | `#dfe1e5` |
-| `explorer-error` | a file explorer row whose typed name cannot be used (change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md)) | `#f75464` |
 | `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/glyph/080-panels.md)) | `#2b2d30` |
-| `code-block-1` … `code-block-4` | the tint of a code block by depth (change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md)), going back and forth past the fourth, 1 2 3 4 3 2 1 2 …, so neighbouring depths always differ by one step (change [156](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/156-code-block-tint-bounce.md)); a ramp of cool grays, lighter per depth, so nesting reads as elevation without competing with syntax colors; (change [154](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/154-gray-code-blocks.md)); even steps of ΔE 6 to 8 between neighbouring depths, text keeping 4.5 : 1 through depth 3 and 3.7 : 1 on the rare depth 4 (change [155](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/155-code-block-gray-steps.md)) | `#a8adb80a` (4 %), `#a8adb817` (9 %), `#a8adb826` (15 %), `#a8adb838` (22 %) |
-| `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#868a91` |
-| `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md)) | `#1e1f22` |
-| `jump-label-background` | the cell under a label | `#cf8e6d` |
-| `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
-| `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
-| `inlay-foreground` | text shown inside lines that is not part of the file, such as inlay hints (change [138](../plans/glyph/138-inline-virtual-text.md)) | `#7a7e85` (the `comment` color) |
-| `inlay-background` | the box under that text | `#2142834d` (`selection` at 30 %) |
-| `file-icon` | any other file's icon (`cod-file`) in the explorer and the file pickers ([ui.md](ui.md#icons), change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)) | `#9da0a8` |
-| `file-icon-rust` | Rust: `.rs`, `Cargo.toml`, `Cargo.lock` | `#dea584` |
+| `file-icon` | any other file's icon (`cod-file`) in the file pickers ([ui.md](ui.md#icons), change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)) | `#9da0a8` |
 | `file-icon-config` | config: `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `#8c9bb0` |
 | `file-icon-json` | JSON | `#cbcb41` |
-| `file-icon-markdown` | Markdown and `README*` | `#519aba` |
-| `file-icon-shell` | shell scripts | `#89e051` |
-| `file-icon-python` | Python | `#ffbc03` |
-| `file-icon-javascript` | JavaScript | `#cbcb41` |
-| `file-icon-typescript` | TypeScript, `.jsx`, `.tsx` | `#519aba` |
-| `file-icon-vue` | Vue | `#8dc149` |
-| `file-icon-html` | HTML | `#e44d26` |
-| `file-icon-css` | CSS, Sass | `#42a5f5` |
-| `file-icon-c` | C and C++ | `#599eff` |
-| `file-icon-go` | Go, `go.mod`, `go.sum` | `#00add8` |
-| `file-icon-lua` | Lua | `#51a0cf` |
-| `file-icon-php` | PHP | `#a074c4` |
-| `file-icon-git` | `.git*` files | `#f14c28` |
-| `file-icon-docker` | Dockerfiles and compose files | `#458ee6` |
-| `file-icon-make` | Makefiles, `.mk` | `#6d8086` |
-| `file-icon-image` | images and SVG | `#a074c4` |
-| `file-icon-archive` | archives | `#eca517` |
-| `file-icon-lock` | lock files other than `Cargo.lock` | `#bbbbbb` |
-| `file-icon-license` | `LICENSE*`, `COPYING*` | `#d0bf41` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. The defaults are the
@@ -321,7 +294,6 @@ keyword = "#cf8e6d"
 "function.macro" = "#56a8f5"
 "function.call" = "#bcbec4"
 constant = { color = "#c77dbb", italic = true }
-"markup.strong" = { bold = true }
 ```
 
 - `[syntax]` keys are highlight names, the capture names of the
@@ -340,13 +312,10 @@ constant = { color = "#c77dbb", italic = true }
   as the scheme's constants and doc comments. Since change
   [150](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/150-call-highlights.md) it draws
   `function.call` and `function.method.call` in the text color, as the
-  scheme draws calls, and declarations in `function`'s blue. Since
-  change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md) the `markup.*`
-  names, which rendered Markdown (completion documentation) uses: `markup.heading` bold orange (every level), `markup.strong`
-  bold and `markup.italic` italic in the text color, `markup.quote`
-  italic grey, `markup.raw` green, `markup.link` blue with
-  `markup.link.url` grey, `markup.list` cyan, `markup.strikethrough`
-  grey (no strikethrough style: change 149's deferral).
+  scheme draws calls, and declarations in `function`'s blue. Its
+  `markup.*` names, for Glyph's rendered Markdown, left in change
+  [006](../plans/changes/006-database-only-trim.md) with the Markdown
+  renderer; a user theme naming them still loads.
 - Unknown keys outside `[syntax]`, unknown keys in a style table,
   non-boolean styles and bad colors are errors with file and line, as
   in `config.toml`.
@@ -382,8 +351,7 @@ apply while Querion runs:
 - A bad file keeps the value in use, with the problems as at start.
 - Only what changed is applied: editor settings, panel docks (a size
   only when its value changed, so a resized dock stays), drawing
-  options and theme in every window, the font (every window lays out
-  again), `log-level` (`QUERION_LOG` still wins), `mouse`,
+  options and theme, the font (the window lays out again), `log-level` (`QUERION_LOG` still wins), `mouse`,
   `scroll-lines`, the keymap (pending keys dropped) and the languages
   (each document takes its language again), and the connections (sessions open keep theirs).
   `restore-session` decides from then on whether the
@@ -407,7 +375,6 @@ file-names = [".babelrc"]   # whole file names
 auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"' }   # or false
 formatter = { command = "prettier", args = ["--stdin-filepath", "%{path}"] }
 auto-format = true          # format on save; left out: config.toml's auto-format
-color-formats = ["hex", "functions"]   # forms that get a color swatch
 ```
 
 - Grammars: `json`, `sql`, `toml` ([syntax.md](syntax.md#grammars)).
@@ -473,16 +440,6 @@ color-formats = ["hex", "functions"]   # forms that get a color swatch
   of `config.toml` applies (`Language::auto_format` is `Option<bool>`,
   the editor resolves it). Both are read at start; the built-in
   languages set neither.
-- `color-formats` (change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md))
-  lists the color forms in the language's text that get a swatch:
-  `hex` (`#rrggbb`, `#rrggbbaa`), `hex-short` (`#rgb`, `#rgba`),
-  `functions` (`rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`,
-  `oklch()`, `color()` and their alpha forms) and `names` (the CSS
-  named colors and `transparent`). Another word names the list
-  (`language.color-formats: "rgb" is not a color format, use hex,
-  hex-short, functions or names`). Left out, and for files with no
-  language, it is `["hex", "functions"]`; `[]` finds none. Applied on
-  reload.
 
 ## `databases.toml`
 
@@ -644,10 +601,7 @@ u = ""
   so the Ctrl key can stay down; since change 080 `C-w >` / `C-w +`
   grow and `C-w <` / `C-w -` shrink the focused or last focused dock,
   `space [`, `space ]` and `space -` toggle the left, right and bottom
-  docks, `space d` and `space l` show Problems and Locations, `] l` /
-  `[ l` (`] q` / `[ q` until change
-  [114](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/114-keymap-redesign.md)) step through the
-  locations, and `[panel]` binds `j`/`down`/`C-n`,
+  docks, and `[panel]` binds `j`/`down`/`C-n`,
   `k`/`up`/`C-p`, `g g`/`home`, `G`/`end`, `C-d`/`pagedown`,
   `C-u`/`pageup`, `l`/`right` (expand), `h`/`left` (collapse), `ret`
   (open), `/` (filter), `tab`/`S-tab` (next and previous panel), `q`
@@ -660,8 +614,18 @@ u = ""
   with their file and line (`keymap.toml:12: no command named
   move_wrod`) and the keymap is rejected
   ([editing-model.md](editing-model.md#keymap)), except bindings to
-  unregistered `exp_` commands, which `resolve_with_warnings` returns
-  as warnings ([experimental features](#experimental-features)).
+  unregistered `exp_` commands ([experimental
+  features](#experimental-features)) and to the commands removed in
+  change [006](../plans/changes/006-database-only-trim.md)
+  (`RETIRED` in `keymap.rs`: `file_explorer`,
+  `file_explorer_in_current_buffer_directory`, `new_window`,
+  `symbol_picker`, `goto_label`, `select_node_label`,
+  `toggle_color_preview`, `toggle_code_blocks`, `problems_panel`,
+  `locations_panel`, `next_location`, `prev_location`,
+  `copy_location`, `set_mark`, `goto_mark`, `marks_picker`,
+  `jump_picker`, `picker_resume`), which `resolve_with_warnings`
+  returns as warnings (`keymap.toml:3: no command named set_mark,
+  ignored`) and leaves out before the merge.
 
 ### Key notation
 

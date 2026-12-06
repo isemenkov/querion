@@ -5,14 +5,13 @@ use querion_editor::dock::{BOTTOM_MIN, SIDE_MIN};
 use querion_editor::{DockSide, Editor, Focus, Panel, PanelId, PanelRow};
 use querion_render::{ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun, TextSystem};
 
-use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::minibuffer::Minibuffer;
 use crate::picker::cut_right;
-use crate::rounded::{Corners, RoundedBox, inset};
+use crate::rounded::{CORNER, Corners, RoundedBox, inset};
 use crate::status_bar::StatusBar;
 use crate::tab_bar::TabBar;
 
@@ -131,15 +130,7 @@ impl DockPane {
             .panels()
             .iter()
             .filter_map(|&id| editor.panel(id))
-            .map(|panel| {
-                let count = panel.count();
-                let label = if count.is_empty() {
-                    panel.title().to_owned()
-                } else {
-                    format!("{} {count}", panel.title())
-                };
-                (panel.id(), label)
-            })
+            .map(|panel| (panel.id(), panel.title().to_owned()))
             .collect()
     }
 }
@@ -193,8 +184,8 @@ fn plan(editor: &Editor, frame: &Frame<'_>) -> [Option<f32>; 3] {
     [left, right, bottom]
 }
 
-/// A row as drawn in `columns` cells: indentation, chevron or severity
-/// dot, the label cut with `…` and the detail dimmed as room allows; the
+/// A row as drawn in `columns` cells: indentation, chevron, icon, the
+/// label cut with `…` and the detail dimmed as room allows; the
 /// right column apart, never cut.
 fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
     let theme = frame.theme;
@@ -217,9 +208,6 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
     push(&mut text, &"  ".repeat(usize::from(row.depth)), None);
     if let Some(expanded) = row.chevron {
         push(&mut text, if expanded { "▾ " } else { "▸ " }, Some(dim));
-    }
-    if let Some(severity) = row.severity {
-        push(&mut text, "● ", Some(theme.severity(severity)));
     }
     if let Some(icon) = row.icon
         && frame.options.icons
@@ -545,8 +533,6 @@ impl Component for DockPane {
 
 #[cfg(test)]
 mod tests {
-    use querion_editor::Severity;
-
     use super::*;
     use crate::theme::Theme;
 
@@ -569,14 +555,15 @@ mod tests {
     fn row(label: &str, detail: &str, right: &str) -> PanelRow {
         let editor = Editor::new();
         let panel = editor
-            .panel_of(querion_editor::PanelKind::Problems)
+            .panel_of(querion_editor::PanelKind::Database)
             .unwrap_or_else(|| panic!("no panel"));
         let mut row = panel.list().rows()[0].clone();
         row.depth = 1;
+        row.chevron = Some(true);
         row.label = label.to_owned();
         row.detail = detail.to_owned();
         row.right = right.to_owned();
-        row.severity = Some(Severity::Error);
+        row.icon = None;
         row.dim = false;
         row
     }
@@ -586,12 +573,12 @@ mod tests {
         let theme = Theme::default();
         let frame = frame(&theme, (400.0, 300.0));
         let drawn = row_text(&row("a long message", "rustc", "12:4"), 20, &frame);
-        assert_eq!(drawn.text, "  ● a long mes…");
+        assert_eq!(drawn.text, "  ▾ a long mes…");
         assert_eq!(drawn.right, "12:4");
         let drawn = row_text(&row("short", "rustc E1", "1:1"), 40, &frame);
-        assert_eq!(drawn.text, "  ● short  rustc E1");
+        assert_eq!(drawn.text, "  ▾ short  rustc E1");
         let drawn = row_text(&row("short", "rustc", "1:1"), 13, &frame);
-        assert_eq!(drawn.text, "  ● short");
+        assert_eq!(drawn.text, "  ▾ short");
     }
 
     #[test]

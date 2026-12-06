@@ -59,15 +59,7 @@ name = "format"
 harness = false
 
 [[bench]]
-name = "labels"
-harness = false
-
-[[bench]]
 name = "picker"
-harness = false
-
-[[bench]]
-name = "preview_walk"
 harness = false
 
 [[bench]]
@@ -80,10 +72,6 @@ harness = false
 
 [[bench]]
 name = "frames"
-harness = false
-
-[[bench]]
-name = "symbols"
 harness = false
 
 [[bench]]

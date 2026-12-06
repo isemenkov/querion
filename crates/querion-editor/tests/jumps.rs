@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::common::{keys, taken, try_keys};
+use crate::common::{keys, taken};
 use querion_config::keymap::{self, KeymapFile};
 use querion_core::{ChangeSet, Edit, Range, Rope, Selection, Transaction};
 use querion_editor::{
-    Diagnostic, DocumentId, Editor, EditorError, Encoding, FileText, Keymap, Mode, Place, Request,
-    Severity, Where, cursor_position,
+    Diagnostic, DocumentId, Editor, Encoding, FileText, Keymap, Mode, Place, Request, Severity,
+    Where, cursor_position,
 };
 
 const TEXT: &str = "zero\none x\ntwo\nthree x x x\nfour\nfive\nsix x\nseven (y)\neight\nnine\n";
@@ -477,92 +477,4 @@ fn save_selection_adds_the_present_place() {
 
 fn state(editor: &Editor) -> String {
     crate::common::state(editor)
-}
-
-#[test]
-fn a_mark_is_kept_and_gone_back_to() {
-    let (mut editor, _) = editor();
-    go(&mut editor, 5);
-    keys(&mut editor, "M");
-    assert_eq!(editor.pending().to_string(), "M");
-    keys(&mut editor, "a");
-    assert!(editor.pending().is_empty());
-    go(&mut editor, 2);
-    keys(&mut editor, "M A g e '");
-    assert_eq!(editor.pending().to_string(), "'");
-    keys(&mut editor, "a");
-    assert_eq!(line(&editor), 5);
-    keys(&mut editor, "' A");
-    assert_eq!(line(&editor), 2);
-    keys(&mut editor, "C-o");
-    assert_eq!(line(&editor), 5);
-    keys(&mut editor, "C-o");
-    assert_eq!(line(&editor), 9);
-    go(&mut editor, 8);
-    keys(&mut editor, "M a g g ' a");
-    assert_eq!(line(&editor), 8);
-}
-
-#[test]
-fn mark_names_are_letters_and_unset_ones_are_errors() {
-    let (mut editor, _) = editor();
-    go(&mut editor, 5);
-    assert_eq!(
-        try_keys(&mut editor, "M 1"),
-        Err(EditorError::NotAMarkName('1'))
-    );
-    assert_eq!(
-        try_keys(&mut editor, "' 1"),
-        Err(EditorError::NotAMarkName('1'))
-    );
-    assert_eq!(try_keys(&mut editor, "' b"), Err(EditorError::NoMark('b')));
-    assert_eq!(line(&editor), 5);
-    assert_eq!(jumps(&editor), Vec::<usize>::new());
-    keys(&mut editor, "M esc");
-    assert!(editor.pending().is_empty());
-    keys(&mut editor, "a");
-    assert_eq!(editor.mode(), Mode::Insert);
-}
-
-#[test]
-fn a_mark_follows_edits_from_another_view() {
-    let (mut editor, _) = editor();
-    go(&mut editor, 5);
-    keys(&mut editor, "M a C-w v g g i");
-    editor
-        .insert_text("new\n", Instant::now())
-        .unwrap_or_else(|err| panic!("{err}"));
-    keys(&mut editor, "esc C-w w ' a");
-    assert_eq!(line(&editor), 6);
-}
-
-#[test]
-fn a_mark_in_a_closed_file_opens_it() {
-    let (mut editor, a) = editor();
-    go(&mut editor, 5);
-    keys(&mut editor, "M a");
-    let b = open(&mut editor, "/t/b.txt", "b\n");
-    close(&mut editor, a);
-    keys(&mut editor, "' a");
-    assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/a.txt")]);
-    open(&mut editor, "/t/a.txt", TEXT);
-    assert_eq!(line(&editor), 5);
-    keys(&mut editor, "C-o");
-    assert_eq!(editor.focused_view().document(), b);
-    assert_eq!(open_requests(&mut editor), Vec::<PathBuf>::new());
-}
-
-#[test]
-fn the_command_line_waits_for_the_letter() {
-    let (mut editor, _) = editor();
-    go(&mut editor, 5);
-    editor
-        .run_typed("set_mark", Instant::now())
-        .unwrap_or_else(|err| panic!("{err}"));
-    keys(&mut editor, "q g g");
-    editor
-        .run_typed("goto_mark", Instant::now())
-        .unwrap_or_else(|err| panic!("{err}"));
-    keys(&mut editor, "q");
-    assert_eq!(line(&editor), 5);
 }

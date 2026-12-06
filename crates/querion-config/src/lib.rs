@@ -11,12 +11,12 @@ mod theme;
 
 pub use color::Color;
 pub use config::{
-    BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, Breadcrumbs, COMPLETION_DELAY_MAX, Colors,
+    BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, COMPLETION_DELAY_MAX, Colors,
     CompletionDelay, Config, Diagnostics, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize,
-    JUMP_LABELS_DEFAULT, JumpLabels, LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN,
-    LineHeight, LineNumbers, LogLevel, PanelDock, Panels, SCROLL_LINES_MAX, SCROLL_LINES_MIN,
-    SIDE_DOCK_MAX, SIDE_DOCK_MIN, ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN,
-    TabBar, Threshold, TriggerLen, UserColors, UserConfig, UserDiagnostics, UserPanels,
+    LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, LineHeight, LineNumbers, LogLevel,
+    PanelDock, Panels, SCROLL_LINES_MAX, SCROLL_LINES_MIN, SIDE_DOCK_MAX, SIDE_DOCK_MIN,
+    ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN, TabBar, Threshold, TriggerLen,
+    UserColors, UserConfig, UserDiagnostics, UserPanels,
 };
 pub use databases::{
     ClientCertificate, CommitMode, Connection, DatabaseEdit, Databases, EditError, Engine, Fill,
@@ -29,8 +29,5 @@ pub use experimental::{
 };
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
-pub use languages::{
-    ColorFormat, DEFAULT_COLOR_FORMATS, DEFAULT_PAIRS, Formatter, Language, Languages,
-    PATH_PLACEHOLDER, Pairs,
-};
+pub use languages::{DEFAULT_PAIRS, Formatter, Language, Languages, PATH_PLACEHOLDER, Pairs};
 pub use theme::{DEFAULT_THEME, SyntaxStyle, Theme, ThemeFile};

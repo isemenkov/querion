@@ -96,7 +96,7 @@ impl Candidates<'_> {
 type Scored = (Reverse<u32>, usize, usize);
 
 /// Every item matching `query` scored, the best `cap` kept in order of
-/// score plus the item's bonus, then shorter haystack, then item order.
+/// score, then shorter haystack, then item order.
 /// The haystack is the item's matched cells joined by two spaces. The
 /// query is fzf syntax as `nucleo_matcher` parses it: words matched
 /// separately, `'` exact, `^` prefix, `$` suffix, `!` negation; smart
@@ -145,9 +145,6 @@ fn ranked_on(
         PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
         PickerKind::Buffers
         | PickerKind::Commands { .. }
-        | PickerKind::Jumps
-        | PickerKind::Marks
-        | PickerKind::Symbols { .. }
         | PickerKind::Line { .. }
         | PickerKind::Prefixes
         | PickerKind::Passwords
@@ -341,7 +338,7 @@ fn score(
     let mut scored = Vec::new();
     let mut one = |n: usize, item: &Item| {
         if let Some((score, len)) = pattern.score(&mut hay, item, &mut matcher) {
-            scored.push((Reverse(score.saturating_add(item.bonus)), len, n));
+            scored.push((Reverse(score), len, n));
         }
     };
     let earlier = candidates.matched.len();
@@ -565,6 +562,12 @@ mod tests {
         assert_eq!(rows[0].indices, [at(0, 0), at(0, 1)]);
     }
 
+    fn connections() -> PickerKind {
+        PickerKind::Connections {
+            pick: super::super::ConnectionPick::Open,
+        }
+    }
+
     fn spots(rows: &[(&str, &str, &str)]) -> Items {
         rows.iter()
             .map(|(letter, place, text)| {
@@ -584,15 +587,15 @@ mod tests {
     #[test]
     fn matched_cells_join_and_indices_map_back_across_them() {
         let items = spots(&[("a", "\u{e9}.rs:1:1", "let x"), ("b", "b.rs:2:1", "fn")]);
-        let rows = rank(&items, "rs let", &PickerKind::Marks, RANK_CAP).rows;
+        let rows = rank(&items, "rs let", &connections(), RANK_CAP).rows;
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].indices,
             [at(2, 2), at(2, 3), at(3, 0), at(3, 1), at(3, 2)]
         );
-        let rows = rank(&items, "a", &PickerKind::Marks, RANK_CAP);
+        let rows = rank(&items, "a", &connections(), RANK_CAP);
         assert_eq!(rows.total, 0);
-        let rows = rank(&items, "fn", &PickerKind::Marks, RANK_CAP).rows;
+        let rows = rank(&items, "fn", &connections(), RANK_CAP).rows;
         assert_eq!(rows[0].indices, [at(3, 0), at(3, 1)]);
     }
 
@@ -607,21 +610,6 @@ mod tests {
             [at(2, 0), at(2, 1), at(3, 0), at(3, 1)]
         );
         assert_eq!(cell_chars(item, &[9]), []);
-    }
-
-    #[test]
-    fn a_bonus_decides_between_close_matches_only() {
-        let mut items: Vec<Item> = files(&["src/lib.rs", "src/lid.rs", "lib.rs"])
-            .iter()
-            .cloned()
-            .collect();
-        let plain = rank(&items.iter().cloned().collect(), "lib", &paths(), RANK_CAP);
-        let plain = labels(&items.iter().cloned().collect(), &plain);
-        assert_eq!(plain[0], "lib.rs");
-        items[0].bonus = 16;
-        let boosted: Items = items.into_iter().collect();
-        let order = labels(&boosted, &rank(&boosted, "lib", &paths(), RANK_CAP));
-        assert_eq!(order[0], "src/lib.rs");
     }
 
     fn commands(rows: &[(&str, &'static str)]) -> Items {
@@ -686,7 +674,7 @@ mod tests {
             .filter_map(|(n, item)| {
                 let text = hay.of(item);
                 let score = pattern.score(text, &mut matcher)?;
-                Some((Reverse(score.saturating_add(item.bonus)), text.len(), n))
+                Some((Reverse(score), text.len(), n))
             })
             .collect();
         let total = scored.len();
@@ -710,16 +698,14 @@ mod tests {
         (rows, total)
     }
 
-    fn row(cells: &[String], bonus: u32) -> Item {
-        let mut item = Item::new(
+    fn row(cells: &[String]) -> Item {
+        Item::new(
             cells
                 .iter()
                 .map(|text| Cell::matched(text.as_str()))
                 .collect::<Vec<_>>(),
             Target::Path(PathBuf::from("/x")),
-        );
-        item.bonus = bonus;
-        item
+        )
     }
 
     fn text() -> impl Strategy<Value = String> {
@@ -734,8 +720,7 @@ mod tests {
 
     fn rows() -> impl Strategy<Value = Vec<Item>> {
         prop::collection::vec(
-            (prop::collection::vec(text(), 1..3), 0u32..3)
-                .prop_map(|(cells, bonus)| row(&cells, bonus)),
+            prop::collection::vec(text(), 1..3).prop_map(|cells| row(&cells)),
             0..12,
         )
     }
@@ -759,7 +744,7 @@ mod tests {
     }
 
     fn kinds() -> [PickerKind; 2] {
-        [paths(), PickerKind::Jumps]
+        [paths(), connections()]
     }
 
     proptest! {
@@ -804,23 +789,23 @@ mod tests {
             ("a", "src/a.rs:1:1", "let x"),
             ("b", "test/b.rs:2:1", "let y"),
         ]);
-        let found = rank(&items, "%path:src let", &PickerKind::Marks, RANK_CAP);
+        let found = rank(&items, "%server:src let", &connections(), RANK_CAP);
         assert_eq!(found.total, 1);
         assert_eq!(
             found.rows[0].indices,
             [at(2, 0), at(2, 1), at(2, 2), at(3, 0), at(3, 1), at(3, 2)]
         );
-        let letter = rank(&items, "%letter:b", &PickerKind::Marks, RANK_CAP);
+        let letter = rank(&items, "%name:b", &connections(), RANK_CAP);
         assert_eq!(
             letter.rows.iter().map(|row| row.item).collect::<Vec<_>>(),
             [1]
         );
-        let negated = rank(&items, "!%path:test", &PickerKind::Marks, RANK_CAP);
+        let negated = rank(&items, "!%server:test", &connections(), RANK_CAP);
         assert_eq!(
             negated.rows.iter().map(|row| row.item).collect::<Vec<_>>(),
             [0]
         );
-        let unknown = rank(&items, "%size:1", &PickerKind::Marks, RANK_CAP);
+        let unknown = rank(&items, "%size:1", &connections(), RANK_CAP);
         assert_eq!((unknown.rows.len(), unknown.total), (0, 0));
         assert!(!extends("%pa", "%path:x"));
         assert!(extends("%path:a", "%path:ab"));

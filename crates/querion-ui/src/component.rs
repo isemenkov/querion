@@ -27,26 +27,11 @@ pub enum TabBarMode {
     Never,
 }
 
-/// What the header row over each pane's text shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BreadcrumbsMode {
-    /// The directories, the file and the symbols.
-    #[default]
-    Full,
-    /// The file and the symbols.
-    File,
-    /// The symbols alone.
-    Symbols,
-    /// No header row.
-    Off,
-}
-
 /// The settings that change only how the window is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBarMode,
-    pub breadcrumbs: BreadcrumbsMode,
     /// Whether the picker shows its keys in a row at the bottom.
     pub picker_hints: bool,
     /// Whether marks are Nerd Font icons rather than text.
@@ -58,7 +43,6 @@ impl Default for Options {
         Self {
             line_numbers: LineNumbers::default(),
             tab_bar: TabBarMode::default(),
-            breadcrumbs: BreadcrumbsMode::default(),
             picker_hints: true,
             icons: true,
         }
@@ -152,10 +136,9 @@ pub trait Component: fmt::Debug {
     ) {
     }
 
-    /// How many picker rows fit `area` and the preview pane's rows when
-    /// the box has room for it, for `Editor::set_picker_room`, if this
-    /// component draws the picker.
-    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
+    /// How many picker rows fit `area`, for `Editor::set_picker_room`,
+    /// if this component draws the picker.
+    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<usize> {
         None
     }
 
@@ -220,12 +203,6 @@ pub trait Component: fmt::Debug {
         _point: (f32, f32),
     ) -> Option<Hit> {
         None
-    }
-
-    /// The pointer is over `hit`, `Hit::None` when it left the window;
-    /// true when what this component draws changed.
-    fn hover(&self, _hit: Hit) -> bool {
-        false
     }
 
     /// The char offset in `view`'s text nearest `point` moved inside the

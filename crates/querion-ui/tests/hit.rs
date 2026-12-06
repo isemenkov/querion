@@ -4,13 +4,9 @@ mod common;
 use std::time::Instant;
 
 use common::Case;
-use querion_config::Color;
 use querion_core::Selection;
 use querion_core::grapheme::next_grapheme_boundary;
-use querion_editor::{
-    Affinity, Axis, Block, BlockSource, Inlay, InlayContent, InlaySource, Invocation, Mode, Role,
-    VirtualRow,
-};
+use querion_editor::{Axis, Block, BlockSource, Invocation, Mode, VirtualRow};
 use querion_render::Rect;
 use querion_ui::{Bar, HBar, Hit, Side};
 
@@ -332,14 +328,14 @@ fn dashboard_rows_take_the_pointer() {
     let mut case = dashboard_case();
     let first = dashboard_line(&mut case, 2);
     assert_eq!(case.hit((200.0, first)), Hit::Dashboard { row: Some(0) });
-    let quit = dashboard_line(&mut case, 6);
-    assert_eq!(case.hit((200.0, quit)), Hit::Dashboard { row: Some(4) });
+    let quit = dashboard_line(&mut case, 5);
+    assert_eq!(case.hit((200.0, quit)), Hit::Dashboard { row: Some(3) });
 }
 
 #[test]
 fn dashboard_space_between_rows_hits_no_row() {
     let mut case = dashboard_case();
-    for n in [0, 1, 7, 8, 9] {
+    for n in [0, 1, 6, 7, 8] {
         let y = dashboard_line(&mut case, n);
         assert_eq!(
             case.hit((200.0, y)),
@@ -372,16 +368,14 @@ fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
     use querion_editor::{DockSide, PanelKind, PanelSettings};
     let mut case = Case::sized("one\ntwo\n", Some("a.rs"), (640.0, 240.0));
     case.editor.set_panel_settings(PanelSettings {
-        problems: DockSide::Left,
-        database: DockSide::Bottom,
-        locations: DockSide::Left,
+        database: DockSide::Left,
         ..PanelSettings::default()
     });
     let mut case = case.with_docks().keys("space [");
     case.scene(true);
-    let problems = case
+    let database = case
         .editor
-        .panel_of(PanelKind::Problems)
+        .panel_of(PanelKind::Database)
         .map_or_else(|| panic!("no panel"), querion_editor::Panel::id);
     let left = case.editor.docks().get(DockSide::Left);
     let (_, columns) = left.drawn().unwrap_or_else(|| panic!("not drawn"));
@@ -390,7 +384,7 @@ fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
         case.hit((5.0, 5.0)),
         Hit::PanelTab {
             side: DockSide::Left,
-            panel: problems
+            panel: database
         }
     );
     assert_eq!(
@@ -628,109 +622,4 @@ fn a_wrapping_view_shows_no_horizontal_scrollbar() {
         Hit::Text { .. } | Hit::None
     ));
     assert_eq!(case.scrollbar_left(view, 50.0, 0.0), None);
-}
-
-const NESTED: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
-
-fn padded() -> Case {
-    Case::sized(NESTED, Some("main.rs"), (400.0, 300.0))
-        .code_blocks()
-        .parsed()
-}
-
-#[test]
-fn rows_with_gaps_hit_their_own_line_and_a_gap_the_row_below() {
-    let mut case = padded();
-    let view = case.editor.focused();
-    let text = case.editor.focused_document().text().clone();
-    for line in 0..9 {
-        let pos = text.line_to_char(line);
-        let block = block_at(&mut case, pos);
-        let point = (block.x + 1.0, middle(block));
-        assert_eq!(case.hit(point), Hit::Text { view, pos }, "line {line}");
-    }
-    let above = block_at(&mut case, text.line_to_char(4));
-    let below = block_at(&mut case, text.line_to_char(5));
-    assert!(
-        below.y > above.y + above.height,
-        "a gap between lines 5 and 6"
-    );
-    let gap = (below.x + 1.0, above.y + above.height + 1.0);
-    assert_eq!(case.text_at(view, gap), Some(text.line_to_char(5)));
-}
-
-#[test]
-fn a_drag_across_a_gap_selects_both_sides() {
-    let mut case = padded();
-    let view = case.editor.focused();
-    let text = case.editor.focused_document().text().clone();
-    let first = block_at(&mut case, text.line_to_char(3));
-    let last = block_at(&mut case, text.line_to_char(6));
-    let from = case.text_at(view, (first.x + 1.0, middle(first)));
-    let to = case.text_at(view, (last.x + 1.0, middle(last)));
-    assert_eq!(from, Some(text.line_to_char(3)));
-    assert_eq!(to, Some(text.line_to_char(6)));
-}
-
-#[test]
-fn clicks_on_an_inlay_go_to_its_char() {
-    let hint = Inlay {
-        pos: 7,
-        affinity: Affinity::Before,
-        content: InlayContent::Text {
-            text: ": fn".to_owned(),
-            role: Role::Text,
-        },
-    };
-    let swatch = Inlay {
-        pos: 16,
-        affinity: Affinity::After,
-        content: InlayContent::Swatch {
-            color: Color::rgb(0xff, 0, 0),
-        },
-    };
-    let mut case = Case::new("fn main() {\n    body();\n}\n", None).inlays(vec![hint, swatch]);
-    case.scene(true);
-    let view = case.editor.focused();
-    let area = case.text_area(view);
-    let cell = 8.4;
-    let at = |cells: f32, row: f32| (area.x + cells * cell, area.y + 4.0 + 20.0 * row + 10.0);
-    let hits = |points: &[(f32, f32)]| -> Vec<Hit> {
-        points
-            .iter()
-            .map(|&point| case.hit(at(point.0, point.1)))
-            .collect()
-    };
-    let text = |pos| Hit::Text { view, pos };
-    assert_eq!(
-        hits(&[
-            (6.75, 0.0),
-            (7.5, 0.0),
-            (10.5, 0.0),
-            (11.25, 0.0),
-            (11.75, 0.0)
-        ]),
-        [text(7), text(7), text(7), text(7), text(8)]
-    );
-    assert_eq!(
-        hits(&[
-            (3.75, 1.0),
-            (4.25, 1.0),
-            (4.9, 1.0),
-            (5.5, 1.0),
-            (30.0, 1.0)
-        ]),
-        [text(16), text(16), text(16), text(16), text(23)]
-    );
-    let document = case.editor.focused_view().document();
-    assert_eq!(
-        case.editor
-            .set_inlays(document, InlaySource::Test, Vec::new()),
-        Ok(())
-    );
-    assert_eq!(
-        case.hit(at(7.5, 0.0)),
-        Hit::None,
-        "drawn before the inlays changed"
-    );
 }

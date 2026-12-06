@@ -72,7 +72,7 @@ check is left to the `CI` workflow.
 
 Implemented in 0.3.1 (untagged): `pin-project-lite` 0.2.19 in
 `Cargo.lock`, `make deny`, `make build` and `make lint` pass. `CI`
-pending.
+passed on ac8a045.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

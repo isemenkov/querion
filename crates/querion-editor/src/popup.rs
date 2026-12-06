@@ -1,36 +1,27 @@
 //! The hover popup with the diagnostics under the cursor and the
-//! completion menu. The menu offers the words of the open documents. On
-//! a path before the cursor it offers that directory's entries first,
-//! read on a worker, and no words. In a document bound to a database it
-//! offers the schema's names first, from the cache at once.
+//! completion menu, which offers the schema's names in a document bound
+//! to a database, from the cache at once.
 
-use std::cmp::Reverse;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use querion_config::{Key, KeyCode, Languages, Modifiers};
+use querion_config::{Key, KeyCode, Modifiers};
 use querion_core::grapheme::snap_to_grapheme_next;
 use querion_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 
 use crate::command::{Command, Context, Scope};
 use crate::commands;
-use crate::completion::{self, CompletionItem, Source, is_word, word_start};
+use crate::completion::{self, CompletionItem, is_word, word_start};
 use crate::cursor;
 use crate::diagnostic;
-use crate::document::{Document, DocumentId};
+use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::explorer::DirEntry;
 use crate::input::KeyPress;
 use crate::markup::{Markup, Role};
 use crate::mode::Mode;
 use crate::motion::{Class, class_of};
-use crate::path_complete::{self, PathToken};
-use crate::request::Request;
 use crate::schema_complete::{DATABASE_ITEMS, Pool};
 use crate::view::ViewId;
-use crate::words::{self, WORD_ITEMS, WordSource};
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
@@ -41,7 +32,7 @@ pub(crate) const BUILTIN: [Command; 2] = [
     },
     Command {
         name: "completion",
-        doc: "Show completions at the cursor: a directory's entries after a path, the database's names in a bound document, then words from open documents. Insert mode only.",
+        doc: "Show the database's names at the cursor in a document bound to a database. Insert mode only.",
         run: completion,
         scope: Scope::Text,
     },
@@ -52,41 +43,14 @@ pub const MENU_ROWS: usize = 10;
 /// Cells the completion menu is wide at most.
 pub const MENU_CELLS: usize = 60;
 
-/// Documentation of a completion item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Doc {
-    pub markdown: bool,
-    pub text: String,
-}
-
-impl Doc {
-    #[must_use]
-    pub fn markup(&self, languages: &Languages) -> Markup {
-        if self.markdown {
-            Markup::markdown(&self.text, languages)
-        } else {
-            Markup::plain(&self.text)
-        }
-    }
-}
-
 /// When completion asks by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct CompletionSettings {
     pub auto: bool,
     /// Word chars before the cursor needed to ask.
     pub trigger_len: usize,
     /// Time without another key before asking.
     pub delay: Duration,
-    /// Whether the menu offers words from the open documents; off until
-    /// the config turns it on, so an editor without one asks for no
-    /// index.
-    pub words: bool,
-    /// Whether the menu offers a directory's entries after a path; off
-    /// until the config turns it on, so an editor without one reads no
-    /// directory.
-    pub paths: bool,
 }
 
 impl Default for CompletionSettings {
@@ -95,8 +59,6 @@ impl Default for CompletionSettings {
             auto: true,
             trigger_len: 2,
             delay: Duration::from_millis(250),
-            words: false,
-            paths: false,
         }
     }
 }
@@ -136,33 +98,6 @@ impl HoverPopup {
     }
 }
 
-/// The directory of the path a menu is on.
-#[derive(Debug, Clone)]
-struct PathMenu {
-    dir: PathBuf,
-    /// Whether its path items include hidden entries; `None` before the
-    /// listing came.
-    hidden: Option<bool>,
-}
-
-#[derive(Debug, Clone)]
-struct PathAsk {
-    seq: u64,
-    view: ViewId,
-    document: DocumentId,
-    dir: PathBuf,
-}
-
-/// The last listing read, kept while the cursor stays on a path in its
-/// directory.
-#[derive(Debug, Clone)]
-struct Listing {
-    view: ViewId,
-    document: DocumentId,
-    dir: PathBuf,
-    entries: Vec<DirEntry>,
-}
-
 /// The database's items of a menu: what they were picked from, for the
 /// query they were picked for, and whether every match was kept.
 #[derive(Debug, Clone)]
@@ -178,10 +113,7 @@ pub struct Menu {
     view: ViewId,
     document: DocumentId,
     start: usize,
-    /// The path items, then the database's, then the word items.
     items: Vec<CompletionItem>,
-    /// The query the word items were picked for; `None` without words.
-    words_query: Option<String>,
     /// Indices into `items`, best first.
     ranked: Vec<usize>,
     query: String,
@@ -192,7 +124,6 @@ pub struct Menu {
     width: usize,
     doc: Option<Markup>,
     version: u64,
-    path: Option<PathMenu>,
     database: Option<DatabasePick>,
 }
 
@@ -203,7 +134,6 @@ impl Menu {
             document,
             start,
             items,
-            words_query: None,
             ranked: Vec::new(),
             query: String::new(),
             selected: 0,
@@ -212,7 +142,6 @@ impl Menu {
             width: 0,
             doc: None,
             version: u64::MAX,
-            path: None,
             database: None,
         }
     }
@@ -274,62 +203,12 @@ impl Menu {
         self.doc.as_ref()
     }
 
-    fn count(&self, source: Source) -> usize {
-        self.items
-            .iter()
-            .filter(|item| item.source == source)
-            .count()
-    }
-
-    /// The database's items, which no word item repeats.
-    fn taken_items(&self) -> &[CompletionItem] {
-        let from = self.count(Source::Path);
-        &self.items[from..from + self.count(Source::Database)]
-    }
-
-    fn word_items(&self) -> &[CompletionItem] {
-        let from = self.count(Source::Path) + self.count(Source::Database);
-        &self.items[from..]
-    }
-
-    /// `items` in place of the database's, picked for `query`; the word
-    /// items they repeat go.
+    /// `items` in place of the database's, picked for `query`.
     fn set_database(&mut self, query: String, items: Vec<CompletionItem>, full: bool) {
-        let from = self.count(Source::Path);
-        let to = from + self.count(Source::Database);
-        self.items.splice(from..to, items);
-        let taken: HashSet<String> = taken_texts(self.taken_items())
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let kept: Vec<bool> = self
-            .items
-            .iter()
-            .map(|item| item.source != Source::Words || !taken.contains(item.label.as_str()))
-            .collect();
-        let mut keep = kept.iter();
-        self.items.retain(|_| keep.next().copied().unwrap_or(true));
+        self.items = items;
         if let Some(pick) = &mut self.database {
             pick.query = query;
             pick.full = full;
-        }
-    }
-
-    /// The path and database items followed by `words`.
-    fn set_words(&mut self, query: String, words: Vec<CompletionItem>) {
-        let kept = self.items.len() - self.word_items().len();
-        self.items.truncate(kept);
-        self.items.extend(words);
-        self.words_query = Some(query);
-    }
-
-    /// `paths` in place of the path items, listed with hidden entries
-    /// when `hidden`.
-    fn set_paths(&mut self, paths: Vec<CompletionItem>, hidden: bool) {
-        let old = self.count(Source::Path);
-        self.items.splice(0..old, paths);
-        if let Some(path) = &mut self.path {
-            path.hidden = Some(hidden);
         }
     }
 
@@ -384,8 +263,6 @@ pub struct Popups {
     /// When a delayed completion request is due, for the view and
     /// document it was typed in.
     due: Option<(Instant, ViewId, DocumentId)>,
-    path_ask: Option<PathAsk>,
-    listing: Option<Listing>,
     /// Where a menu found nothing while the database's names were being
     /// read: it opens when they come.
     database_wait: Option<(ViewId, DocumentId, usize)>,
@@ -425,26 +302,14 @@ impl Popups {
         self.hover.is_some() || self.menu.is_some()
     }
 
-    /// Whether an answer with `seq` is one this window waits for.
-    pub(crate) fn asked(&self, seq: u64) -> bool {
-        self.path_ask.as_ref().is_some_and(|ask| ask.seq == seq)
-    }
-
-    /// The menu closed; a directory listed or read stays.
     fn close_menu(&mut self) {
-        self.drop_menu();
+        self.menu = None;
         self.due = None;
         self.database_wait = None;
     }
 
-    fn drop_menu(&mut self) {
-        self.menu = None;
-    }
-
     pub(crate) fn close_completion(&mut self) {
         self.close_menu();
-        self.path_ask = None;
-        self.listing = None;
     }
 
     fn close_hover(&mut self) {
@@ -517,11 +382,7 @@ impl Editor {
         self.window.popups.clamp_hover();
     }
 
-    /// Takes `settings`; turning words off drops every document's words.
     pub fn set_completion_settings(&mut self, settings: CompletionSettings) {
-        if !settings.words {
-            self.forget_words();
-        }
         for window in self.all_windows_mut() {
             window.popups.settings = settings;
         }
@@ -556,16 +417,13 @@ impl Editor {
         self.window.popups.close_completion();
     }
 
-    /// When `tick` has something to do: a delayed completion request, a
-    /// save giving up on its formatting, or the words or symbols of an
-    /// edited document.
+    /// When `tick` has something to do: a delayed completion request or
+    /// a save giving up on its formatting.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
             self.window.popups.due.map(|(at, _, _)| at),
             self.held_deadline(),
-            self.words_deadline(),
-            self.breadcrumbs_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -587,8 +445,6 @@ impl Editor {
             }
         }
         self.release_held_saves(now);
-        self.words_tick(now);
-        self.breadcrumbs_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.
@@ -654,38 +510,20 @@ impl Editor {
         self.window.popups.clamp_hover();
     }
 
-    /// Opens the completion menu at the primary cursor: on a path, its
-    /// directory's entries once listed; else the database's names and the
-    /// words. Nothing outside insert mode.
+    /// Opens the menu of the database's names at the primary cursor,
+    /// ranked at once; nothing outside insert mode, in a document bound
+    /// to no database, or with none matching. Finding none while the
+    /// names are read, it waits for them.
     pub(crate) fn ask_completion(&mut self) {
         if self.window.mode != Mode::Insert {
             return;
         }
-        if let Some(token) = self.path_token_here() {
-            self.list_path(&token);
-        } else {
-            self.open_word_menu();
-        }
-    }
-
-    /// The menu of the database's names and the words at the primary
-    /// cursor, ranked at once; nothing with words off in a document bound
-    /// to no database, or none matching. Finding none while the names are
-    /// read, it waits for them.
-    fn open_word_menu(&mut self) {
         let pos = self.primary_cursor();
         let text = self.focused_document().text();
         let start = word_start(text.slice(..), pos);
-        let database = self.database_items(start);
-        if !self.words_on() && database.is_none() {
+        let Some((database, items, loading)) = self.database_items(start) else {
             return;
-        }
-        let (database, mut items, loading) = match database {
-            Some((pick, picked, loading)) => (Some(pick), picked, loading),
-            None => (None, Vec::new(), false),
         };
-        let (words_query, words) = self.words_for(start, &items, None);
-        items.extend(words);
         let document = self.focused_view().document();
         if items.is_empty() {
             self.window.popups.close_completion();
@@ -696,8 +534,7 @@ impl Editor {
         }
         self.window.popups.close_completion();
         let mut menu = Menu::new(self.window.focused, document, start, items);
-        menu.words_query = words_query;
-        menu.database = database;
+        menu.database = Some(database);
         self.window.popups.menu = Some(menu);
         self.refilter_menu();
     }
@@ -742,7 +579,7 @@ impl Editor {
             .popups
             .menu
             .as_ref()
-            .filter(|menu| menu.view == view && menu.document == document && menu.path.is_none())
+            .filter(|menu| menu.view == view && menu.document == document)
             .map(|menu| menu.start)
             .filter(|&start| fits(start));
         if let Some(start) = menu {
@@ -761,7 +598,7 @@ impl Editor {
         }
         if waited && self.window.popups.menu.is_none() {
             self.window.popups.database_wait = None;
-            self.open_word_menu();
+            self.ask_completion();
         }
     }
 
@@ -784,228 +621,9 @@ impl Editor {
         self.refilter_menu();
     }
 
-    /// The path before the primary cursor, with path completion on.
-    fn path_token_here(&self) -> Option<PathToken> {
-        if !self.window.popups.settings.paths {
-            return None;
-        }
-        let doc = self.focused_document();
-        let base = doc
-            .path()
-            .and_then(Path::parent)
-            .unwrap_or_else(|| self.working_dir());
-        path_complete::token(
-            doc.text().slice(..),
-            self.primary_cursor(),
-            base,
-            self.home.as_deref(),
-        )
-    }
-
-    /// The items of the held listing of `dir` for the focused view.
-    fn listed_items(&self, dir: &Path, hidden: bool) -> Option<Vec<CompletionItem>> {
-        let listing = self.window.popups.listing.as_ref()?;
-        let here = listing.view == self.window.focused
-            && listing.document == self.focused_view().document()
-            && listing.dir == dir;
-        here.then(|| path_complete::items(&listing.entries, hidden))
-    }
-
-    /// Lists the directory `token` names: from the held listing at once,
-    /// else asked of a worker unless asked already.
-    fn list_path(&mut self, token: &PathToken) {
-        let view = self.window.focused;
-        let document = self.focused_view().document();
-        let popups = &self.window.popups;
-        let ours =
-            |v: ViewId, d: DocumentId, dir: &Path| v == view && d == document && dir == token.dir;
-        if popups
-            .listing
-            .as_ref()
-            .is_some_and(|l| ours(l.view, l.document, &l.dir))
-        {
-            let shown = popups.menu.as_ref().is_some_and(|m| {
-                m.path
-                    .as_ref()
-                    .is_some_and(|p| p.hidden.is_some() && ours(m.view, m.document, &p.dir))
-            });
-            if !shown {
-                self.show_path_items();
-            }
-            return;
-        }
-        if popups
-            .path_ask
-            .as_ref()
-            .is_some_and(|a| ours(a.view, a.document, &a.dir))
-        {
-            return;
-        }
-        let seq = self.next_popup_seq();
-        self.window.popups.listing = None;
-        self.window.popups.path_ask = Some(PathAsk {
-            seq,
-            view,
-            document,
-            dir: token.dir.clone(),
-        });
-        self.requests.push(Request::ListPathDir {
-            seq,
-            dir: token.dir.clone(),
-        });
-    }
-
-    /// The answer to `Request::ListPathDir`; dropped unless it is the
-    /// latest asked and the cursor is still on a path in that directory.
-    /// True when taken.
-    pub(crate) fn path_dir_result_here(&mut self, seq: u64, entries: Vec<DirEntry>) -> bool {
-        let Some(ask) = self.window.popups.path_ask.take_if(|ask| ask.seq == seq) else {
-            return false;
-        };
-        let here = self.window.mode == Mode::Insert
-            && self.window.focused == ask.view
-            && self.focused_view().document() == ask.document
-            && self
-                .path_token_here()
-                .is_some_and(|token| token.dir == ask.dir);
-        if !here {
-            return true;
-        }
-        let mut entries = entries;
-        entries.truncate(path_complete::PATH_ENTRIES);
-        self.window.popups.listing = Some(Listing {
-            view: ask.view,
-            document: ask.document,
-            dir: ask.dir,
-            entries,
-        });
-        self.show_path_items();
-        self.refresh_doc();
-        true
-    }
-
-    /// The held listing's items at the path before the primary cursor: in
-    /// place of the path items of a menu on it, else in a new menu.
-    fn show_path_items(&mut self) {
-        let Some(token) = self.path_token_here() else {
-            return;
-        };
-        let hidden = token.query.starts_with('.');
-        let Some(paths) = self.listed_items(&token.dir, hidden) else {
-            return;
-        };
-        let view = self.window.focused;
-        let document = self.focused_view().document();
-        let on_it = self.window.popups.menu.as_ref().is_some_and(|m| {
-            m.view == view
-                && m.document == document
-                && m.start == token.start
-                && m.path.as_ref().is_some_and(|p| p.dir == token.dir)
-        });
-        if on_it {
-            if let Some(menu) = &mut self.window.popups.menu {
-                menu.set_paths(paths, hidden);
-                menu.version = u64::MAX;
-            }
-        } else {
-            let mut menu = Menu::new(view, document, token.start, paths);
-            menu.path = Some(PathMenu {
-                dir: token.dir,
-                hidden: Some(hidden),
-            });
-            self.window.popups.drop_menu();
-            self.window.popups.menu = Some(menu);
-        }
-        self.refilter_menu();
-    }
-
-    /// The word items for the word from `start` to the primary cursor,
-    /// with the query they were picked for: `kept`, those picked for a
-    /// shorter query, filtered on when the word grew from it, else picked
-    /// again. `None` with words off.
-    fn words_for(
-        &self,
-        start: usize,
-        server: &[CompletionItem],
-        kept: Option<(String, Vec<CompletionItem>)>,
-    ) -> (Option<String>, Vec<CompletionItem>) {
-        if !self.words_on() {
-            return (None, Vec::new());
-        }
-        let pos = self.primary_cursor();
-        let text = self.focused_document().text().slice(..);
-        let query: String = text.slice(start.min(pos)..pos).chars().collect();
-        let taken = taken_texts(server);
-        let words = match kept {
-            Some((old, words)) if query.starts_with(&old) => words
-                .into_iter()
-                .filter(|item| !taken.contains(item.label.as_str()))
-                .collect(),
-            _ => self.word_items(&query, &taken),
-        };
-        (Some(query), words)
-    }
-
-    /// The best `WORD_ITEMS` words for `query`: from the focused view's
-    /// visible lines, then its document's, then every other open
-    /// document's, the last shown first; without `taken` and the word
-    /// under the cursor while it occurs once.
-    fn word_items(&self, query: &str, taken: &HashSet<&str>) -> Vec<CompletionItem> {
-        let view = self.focused_view();
-        let focused = view.document();
-        let here = self.focused_document();
-        let text = here.text().slice(..);
-        let pos = self.primary_cursor();
-        let cursor_line = text.char_to_line(pos);
-        let top = view.top().min(cursor_line);
-        let bottom = view
-            .top()
-            .saturating_add(view.height())
-            .max(cursor_line + 1);
-        let visible = words::scan_lines(text, top..bottom);
-        let start = word_start(text, pos);
-        let mut end = pos;
-        while end < text.len_chars() && class_of(text.char(end)) == Class::Word {
-            end += 1;
-        }
-        let under: String = text.slice(start..end).chars().collect();
-        let mut others: Vec<&Document> = self
-            .documents
-            .iter()
-            .filter(|&(&id, other)| id != focused && !other.words.set.is_empty())
-            .map(|(_, other)| other)
-            .collect();
-        others.sort_by_key(|other| Reverse(other.shown));
-        let names: Vec<String> = others.iter().map(|other| other.name()).collect();
-        let lone = visible.count(&under).max(here.words.set.count(&under)) < 2
-            && others
-                .iter()
-                .all(|other| other.words.set.count(&under) == 0);
-        let mut sources = vec![
-            WordSource {
-                words: &visible,
-                detail: None,
-            },
-            WordSource {
-                words: &here.words.set,
-                detail: None,
-            },
-        ];
-        sources.extend(others.iter().zip(&names).map(|(other, name)| WordSource {
-            words: &other.words.set,
-            detail: Some(name),
-        }));
-        let skip = |word: &str| taken.contains(word) || (lone && word == under);
-        words::candidates(&sources, query, &skip, WORD_ITEMS)
-            .into_iter()
-            .map(|found| CompletionItem::word(found.word, found.detail))
-            .collect()
-    }
-
     /// The menu filtered by the text from its query start to the cursor;
-    /// closed when nothing matches. Its words are picked again when the
-    /// word shrank below their query, its path items when hidden entries
-    /// come or go.
+    /// closed when nothing matches. The database's names are picked again
+    /// when the word left the query they were picked for.
     fn refilter_menu(&mut self) {
         let Some(menu) = &self.window.popups.menu else {
             return;
@@ -1016,11 +634,7 @@ impl Editor {
         }
         let text = self.focused_document().text().slice(..);
         let pos = self.primary_cursor();
-        let start = menu.start;
-        let from = start.min(pos);
-        let query: String = text.slice(from..pos).chars().collect();
-        let word_start = menu.start.min(pos);
-        let word: String = text.slice(word_start..pos).chars().collect();
+        let word: String = text.slice(menu.start.min(pos)..pos).chars().collect();
         let repick = menu
             .database
             .as_ref()
@@ -1031,59 +645,27 @@ impl Editor {
         {
             menu.set_database(word.clone(), items, full);
         }
-        let Some(menu) = &self.window.popups.menu else {
-            return;
-        };
-        let shrank = menu
-            .words_query
-            .as_ref()
-            .is_some_and(|old| !word.starts_with(old.as_str()));
-        if shrank {
-            let taken = taken_texts(menu.taken_items());
-            let words = self.word_items(&word, &taken);
-            if let Some(menu) = &mut self.window.popups.menu {
-                menu.set_words(word, words);
-            }
-        }
-        let hidden = query.starts_with('.');
-        let relist = self
-            .window
-            .popups
-            .menu
-            .as_ref()
-            .and_then(|menu| menu.path.as_ref())
-            .filter(|path| path.hidden.is_some_and(|held| held != hidden))
-            .and_then(|path| self.listed_items(&path.dir, hidden));
         let Some(menu) = &mut self.window.popups.menu else {
             return;
         };
-        if let Some(paths) = relist {
-            menu.set_paths(paths, hidden);
-        }
         menu.version = version;
-        menu.refilter(query);
-        if !menu.is_empty() {
-            self.refresh_doc();
-        } else if menu.path.is_some() {
-            self.window.popups.drop_menu();
-        } else {
+        menu.refilter(word);
+        if menu.is_empty() {
             self.window.popups.close_completion();
+        } else {
+            self.refresh_doc();
         }
     }
 
     fn refresh_doc(&mut self) {
-        let languages = &self.languages;
         if let Some(menu) = &mut self.window.popups.menu {
             menu.doc = menu.item(menu.selected).and_then(|item| {
-                if item.source != Source::Database {
-                    return None;
-                }
                 let mut markup = Markup::default();
                 if let Some(detail) = item.detail.as_deref().filter(|d| !d.is_empty()) {
-                    markup.push_paragraph(vec![(detail.to_owned(), Role::Code)]);
+                    markup.push_paragraph(vec![(detail.to_owned(), Role::Dim)]);
                 }
                 if let Some(doc) = &item.documentation {
-                    markup.append(doc.markup(languages));
+                    markup.append(Markup::plain(doc));
                 }
                 (!markup.is_empty()).then_some(markup)
             });
@@ -1169,12 +751,8 @@ impl Editor {
         let selection = self.focused_view().selection().clone();
         let primary = cursor::cursor_position(slice, selection.primary());
         let start = menu.start.min(primary);
-        let (new_text, offset) = if item.snippet {
-            completion::plain_snippet(item.new_text())
-        } else {
-            (item.new_text().to_owned(), None)
-        };
-        let offset = offset.unwrap_or_else(|| new_text.chars().count());
+        let new_text = item.new_text().to_owned();
+        let offset = item.cursor.unwrap_or_else(|| new_text.chars().count());
         let cursors: Vec<usize> = selection
             .iter()
             .map(|&range| cursor::cursor_position(slice, range))
@@ -1206,11 +784,6 @@ impl Editor {
         if let Some(selection) = settled {
             self.set_selection(view, selection)?;
         }
-        if path_complete::is_folder(&item)
-            && let Some(token) = self.path_token_here()
-        {
-            self.list_path(&token);
-        }
         Ok(())
     }
 
@@ -1221,8 +794,7 @@ impl Editor {
         let Some(c) = text.chars().last() else {
             return;
         };
-        let bound = self.bind_console(document);
-        if self.words_on() || bound {
+        if self.bind_console(document) {
             let word = class_of(c) == Class::Word;
             let settings = self.window.popups.settings;
             if word && settings.auto && self.window.popups.menu.is_none() {
@@ -1232,28 +804,18 @@ impl Editor {
                     self.window.popups.due =
                         Some((now + settings.delay, self.window.focused, document));
                 }
-            } else if bound && text == "." && settings.auto {
+            } else if text == "." && settings.auto {
                 self.window.popups.due =
                     Some((now + settings.delay, self.window.focused, document));
             } else if !word {
                 self.window.popups.due = None;
             }
         }
-        if let Some(token) = self.path_token_here()
-            && (c == '/' || self.window.popups.settings.auto)
-        {
-            self.list_path(&token);
-        }
     }
 
     /// After an insert-mode command other than typing changed the text,
     /// such as `backspace`.
     pub(crate) fn popups_edited(&mut self) {
-        if self.window.popups.settings.auto
-            && let Some(token) = self.path_token_here()
-        {
-            self.list_path(&token);
-        }
         self.window.popups.due = None;
     }
 
@@ -1301,7 +863,7 @@ impl Editor {
 
     /// After a key, typed text or a command: popups whose view lost focus
     /// or whose mode ended close, the completion closes once the cursor
-    /// left its word or path and is filtered by what is typed now.
+    /// left its word and is filtered by what is typed now.
     pub(crate) fn settle_popups(&mut self) {
         if self
             .window
@@ -1319,51 +881,15 @@ impl Editor {
         let focused = (self.window.focused, self.focused_view().document());
         let pos = self.primary_cursor();
         let text = self.focused_document().text().slice(..);
-        let token = self.path_token_here();
-        let in_dir = |view: ViewId, document: DocumentId, dir: &Path| {
-            (view, document) == focused && token.as_ref().is_some_and(|t| t.dir == dir)
-        };
-        let fits =
-            |view: ViewId, document: DocumentId, start: usize, dir: Option<&PathBuf>| match dir {
-                Some(dir) => {
-                    in_dir(view, document, dir) && token.as_ref().is_some_and(|t| t.start == start)
-                }
-                None => (view, document) == focused && start <= pos && is_word(text, start, pos),
-            };
-        let popups = &self.window.popups;
-        let menu_ok = popups
-            .menu
-            .as_ref()
-            .is_none_or(|m| fits(m.view, m.document, m.start, m.path.as_ref().map(|p| &p.dir)));
-        let ask_ok = popups
-            .path_ask
-            .as_ref()
-            .is_none_or(|a| in_dir(a.view, a.document, &a.dir));
-        let listing_ok = popups
-            .listing
-            .as_ref()
-            .is_none_or(|l| in_dir(l.view, l.document, &l.dir));
-        if !ask_ok {
-            self.window.popups.path_ask = None;
-        }
-        if !listing_ok {
-            self.window.popups.listing = None;
-        }
+        let menu_ok = self.window.popups.menu.as_ref().is_none_or(|m| {
+            (m.view, m.document) == focused && m.start <= pos && is_word(text, m.start, pos)
+        });
         if !menu_ok {
             self.window.popups.close_menu();
             return;
         }
         self.refilter_menu();
     }
-}
-
-/// The texts the database's items insert or show, which no word item
-/// repeats.
-fn taken_texts(taken: &[CompletionItem]) -> HashSet<&str> {
-    taken
-        .iter()
-        .flat_map(|item| [item.label.as_str(), item.new_text()])
-        .collect()
 }
 
 #[allow(clippy::unnecessary_wraps)]

@@ -7,11 +7,10 @@ use common::{Case, TEXT_MARKS};
 use std::time::{Duration, Instant};
 
 use insta::assert_snapshot;
-use querion_config::Color;
 use querion_core::{Range, Rope, Selection};
 use querion_editor::{
-    ActivityId, Affinity, Block, Diagnostic, Encoding, FileText, Inlay, InlayContent, Mode,
-    RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, VirtualRow,
+    ActivityId, Block, Diagnostic, Encoding, FileText, Mode, RANK_CAP, ReadOnly, Request, Role,
+    RoleSpan, Severity, VirtualRow,
 };
 use querion_render::Rgba;
 use querion_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
@@ -380,34 +379,6 @@ fn caret_follows_the_prompt() {
     assert_eq!(case.caret(), Some("33.20 178.00 2.00 20.00".to_owned()));
     let mut case = case.keys("esc");
     assert_eq!(case.caret(), Some("58.40 4.00 8.40 20.00".to_owned()));
-}
-
-#[test]
-fn minibuffer_numbers_linked_windows() {
-    let mut case = Case::new(CODE, None);
-    assert_eq!(Minibuffer::indicator(&case.editor, true), None);
-    let second = case.editor.new_window();
-    assert_eq!(
-        Minibuffer::indicator(&case.editor, true),
-        Some("\u{eb23} 1/2".to_owned())
-    );
-    assert_eq!(
-        Minibuffer::indicator(&case.editor, false),
-        Some("[1/2]".to_owned())
-    );
-    assert_eq!(case.editor.show_window(second), Ok(()));
-    assert_eq!(
-        Minibuffer::indicator(&case.editor, true),
-        Some("\u{eb23} 2/2".to_owned())
-    );
-}
-
-#[test]
-fn a_long_message_is_cut_before_the_window_number() {
-    let mut case = Case::new(CODE, None);
-    case.editor.new_window();
-    case.editor.set_message("m".repeat(200));
-    assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
@@ -828,7 +799,7 @@ fn the_picker_selection_stays_inside_the_border() {
 #[test]
 fn a_short_window_shows_only_the_picker_input() {
     let mut case = file_picker(Case::sized(CODE, None, (400.0, 74.0)), &["a.rs"], true, "a");
-    assert_eq!(case.viewports().1, Some((0, None)));
+    assert_eq!(case.viewports().1, Some(0));
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -878,17 +849,9 @@ const MANY_KEYS: &str = "[normal]\n\"space a\" = \"search_selection\"\n\"space c
 
 #[test]
 fn command_palette_shows_names_keys_and_docs_in_columns() {
-    let mut case = Case::sized(CODE, None, (1000.0, 200.0));
-    case.editor.set_picker_preview(false);
+    let case = Case::sized(CODE, None, (1000.0, 200.0));
     let mut case = command_palette(case, MANY_KEYS, "search_sel");
     assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn the_palette_previews_the_doc_and_keys() {
-    let case = Case::sized(CODE, None, (1000.0, 300.0));
-    let mut case = command_palette(case, MANY_KEYS, "search_selection_d");
-    assert_snapshot!(case.layer(3));
 }
 
 #[test]
@@ -911,44 +874,6 @@ fn buffer_rows_show_modified_and_diagnostic_counts() {
 }
 
 #[test]
-fn jump_rows_show_the_place_and_the_line() {
-    let case = Case::new(&numbered(30), Some("notes.txt")).keys("g e g g");
-    let mut case = case.with_picker().keys("space j");
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn a_wide_picker_previews_the_sql_document_beside_the_list() {
-    let theme = Theme {
-        syntax: BTreeMap::from([
-            (
-                "keyword".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ),
-            (
-                "function".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
-            ),
-        ]),
-        ..Theme::default()
-    };
-    let case = Case::themed(QUERY, Some("/tmp/q.sql"), (1000.0, 300.0), theme).parsed();
-    let mut case = case.keys("j").with_picker().keys("space b");
-    assert_eq!(case.viewports().1, Some((8, Some(7))));
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn a_narrow_box_leaves_the_preview_out() {
-    let mut case = Case::new(CODE, Some("/tmp/main.rs"))
-        .with_picker()
-        .keys("space b");
-    assert_eq!(case.viewports().1, Some((4, None)));
-    let layer = case.layer(3);
-    assert!(!layer.contains("main.rs:1"), "{layer}");
-}
-
-#[test]
 fn hints_off_give_the_row_to_the_list() {
     let options = Options {
         picker_hints: false,
@@ -956,7 +881,7 @@ fn hints_off_give_the_row_to_the_list() {
     };
     let case = Case::new(CODE, Some("/tmp/main.rs")).options(options);
     let mut case = case.with_picker().keys("space b");
-    assert_eq!(case.viewports().1, Some((5, None)));
+    assert_eq!(case.viewports().1, Some(5));
     assert!(!case.layer(3).contains("ret show"));
 }
 
@@ -1176,7 +1101,6 @@ fn the_cursor_at_the_end_draws_after_cursors_above_the_screen() {
 const RELATIVE: Options = Options {
     line_numbers: LineNumbers::Relative,
     tab_bar: TabBarMode::Multiple,
-    breadcrumbs: querion_ui::BreadcrumbsMode::Off,
     picker_hints: true,
     icons: false,
 };
@@ -1206,14 +1130,6 @@ fn line_numbers_off_keep_the_sign_cell() {
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
     assert_eq!(case.viewports().0[0].columns, 44);
     assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn marks_show_in_the_sign_cell_under_diagnostics() {
-    let case = Case::new(CODE, Some("main.rs")).keys("M Z M b j M a j M c");
-    let items = vec![diagnostic(12, 14, Severity::Warning, "w")];
-    let mut case = with_diagnostics(case, items);
-    assert_snapshot!(case.snapshot(false));
 }
 
 #[test]
@@ -1517,271 +1433,60 @@ fn a_cut_tab_label_keeps_its_icon() {
     assert_eq!(modified.chars().count(), LABEL_CELLS + 2);
 }
 
-/// The explorer opened on `dir` as the working directory, its listing
-/// answered with `names` (a `/` after a directory's).
-fn explorer(case: Case, dir: &str, names: &[&str]) -> Case {
-    let mut case = case.with_picker();
-    case.editor.set_home(Some("/home/u".into()));
-    case.editor.set_working_dir(dir.into());
-    case.editor
-        .run(
-            "file_explorer",
-            querion_editor::Invocation::new(Instant::now()),
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-    list_dir(case, names)
-}
+const CONNECTIONS: &str = "[connections.shop]\n\
+     engine = \"postgres\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     [connections.notes]\n\
+     engine = \"sqlite\"\n\
+     path = \"/data/notes.db\"\n";
 
-/// The newest listing the explorer asked for answered with `names`.
-fn list_dir(mut case: Case, names: &[&str]) -> Case {
-    let asked = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::ListDir {
-                explorer,
-                generation,
-                ..
-            } => Some((explorer, generation)),
-            _ => None,
-        })
-        .next_back();
-    let Some((id, generation)) = asked else {
-        panic!("no ListDir");
-    };
-    let entries = names
-        .iter()
-        .map(|name| {
-            let (name, kind) = match name.strip_suffix('/') {
-                Some(name) => (name, querion_editor::EntryKind::Dir),
-                None => (*name, querion_editor::EntryKind::File),
-            };
-            querion_editor::DirEntry {
-                name: name.to_owned(),
-                kind,
-                link: (name == "link").then(|| "../target".to_owned()),
-            }
-        })
-        .collect();
-    assert!(case.editor.explorer_listed(id, generation, entries, true));
-    case
-}
-
-const ENTRIES: [&str; 5] = ["crates/", "docs/", "Cargo.toml", "link", "README.md"];
-
-#[test]
-fn the_explorer_lists_directories_first_under_its_path_bar() {
-    let mut case = explorer(Case::new(CODE, None), "/home/u/code/querion", &ENTRIES).keys("j");
-    assert_snapshot!(case.layer(3));
-    assert_eq!(
-        case.hit((200.0, 75.0)),
-        querion_ui::Hit::Explorer { row: Some(1) }
-    );
-    assert_eq!(
-        case.hit((200.0, 35.0)),
-        querion_ui::Hit::Explorer { row: None }
-    );
-}
-
-#[test]
-fn the_explorer_filter_row_shows_under_the_path_bar() {
-    let case = explorer(Case::new(CODE, None), "/home/u/code/querion", &ENTRIES).keys("/");
-    let mut case = rank_query(case, "rs");
-    assert!(case.caret().is_some());
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn the_explorer_deep_search_counts_every_file_below() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("tab");
-    let picker = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::ListFiles { picker, .. } => Some(picker),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no ListFiles"));
-    let labels = ["crates/a.rs", "docs/b.md"].map(str::to_owned).to_vec();
-    assert!(case.editor.picker_items(picker, labels, true));
-    let layer = case.layer(3);
-    assert!(layer.contains("deep · 2/2"), "{layer}");
-    assert_snapshot!(layer);
-}
-
-#[test]
-fn the_explorer_previews_the_selected_directory() {
-    let mut case = explorer(
-        Case::sized(CODE, None, (1000.0, 300.0)),
-        "/w",
-        &["src/", "a.rs"],
-    );
-    case.scene(true);
-    let asked = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::PreviewDir {
-                picker,
-                generation,
-                path,
-                ..
-            } => Some((picker, generation, path)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no PreviewDir"));
-    let listing = querion_editor::PreviewFile::Listing("lib.rs\nmain.rs\n".to_owned());
-    assert!(
-        case.editor
-            .preview_result(asked.0, asked.1, asked.2, listing)
-    );
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn the_explorer_says_when_a_directory_is_empty_or_unreadable() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &[]);
-    let layer = case.layer(3);
-    assert!(layer.contains("empty"), "{layer}");
-    let mut case = case.keys("_");
-    let (id, generation) = case
-        .editor
-        .take_requests()
-        .into_iter()
-        .find_map(|request| match request {
-            Request::ListDir {
-                explorer,
-                generation,
-                ..
-            } => Some((explorer, generation)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no ListDir"));
-    assert!(
-        case.editor
-            .explorer_list_failed(id, generation, "Permission denied")
-    );
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn the_explorer_path_bar_is_cut_from_the_left() {
-    let dir = "/home/u/projects/a-long-directory-name/with/many/nested/levels/inside";
-    let mut case = explorer(Case::sized(CODE, None, (300.0, 200.0)), dir, &["x"]);
-    let layer = case.layer(3);
-    assert!(layer.contains("…"), "{layer}");
-    assert!(layer.contains("inside"), "{layer}");
-    assert_snapshot!(layer);
-}
-
-#[test]
-fn the_explorer_lists_its_keys_on_question_mark() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("?");
-    let layer = case.layer(3);
-    assert!(layer.contains("next / previous row"), "{layer}");
-    assert!(!layer.contains("Cargo.toml"), "{layer}");
-}
-
-#[test]
-fn the_explorer_names_a_new_entry_in_a_row_under_the_selection() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j a n e w");
-    let caret = case.caret();
-    assert!(caret.is_some());
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn the_explorer_draws_a_name_in_use_in_the_error_color() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j j R C-u d o c s");
-    assert_eq!(case.editor.message(), Some("docs already exists"));
-    let layer = case.layer(3);
-    assert!(layer.contains("#f75464ff"), "{layer}");
-    assert_snapshot!(layer);
-}
-
-#[test]
-fn the_explorer_marks_rows_and_counts_what_is_taken() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j space space y space");
-    let layer = case.layer(3);
-    assert!(layer.contains("2 to copy · 3 marked · "), "{layer}");
-    assert_snapshot!(layer);
-}
-
-#[test]
-fn the_explorer_asks_before_trashing_in_the_hint_row() {
-    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j d");
-    let layer = case.layer(3);
-    assert!(layer.contains("y / n"), "{layer}");
-    assert_snapshot!(layer);
-}
-
-fn problems(case: &mut Case) {
-    let doc = case.editor.focused_view().document();
-    let diagnostic = |start, end, severity, message: &str| Diagnostic {
-        start,
-        end,
-        severity,
-        message: message.to_owned(),
-        source: Some("rustc".to_owned()),
-        code: Some("E0425".to_owned()),
-        server: 0,
-    };
-    case.editor.set_inline_diagnostics_shown(false);
-    case.editor
-        .set_diagnostics(
-            doc,
-            vec![
-                diagnostic(3, 7, Severity::Warning, "function `main` is never used"),
-                diagnostic(
-                    16,
-                    20,
-                    Severity::Error,
-                    "cannot find function `body` in this scope",
-                ),
-            ],
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
+fn connections(case: &mut Case) {
+    let databases = querion_config::Databases::parse(CONNECTIONS, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    case.editor.set_databases(databases);
     case.editor.settle_panels();
 }
 
-fn left_problems() -> Case {
+fn left_database() -> Case {
     let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 240.0));
     case.editor
         .set_panel_settings(querion_editor::PanelSettings {
-            problems: querion_editor::DockSide::Left,
-            database: querion_editor::DockSide::Bottom,
+            database: querion_editor::DockSide::Left,
             ..querion_editor::PanelSettings::default()
         });
-    problems(&mut case);
+    connections(&mut case);
     case.with_docks()
 }
 
 #[test]
-fn a_left_dock_shows_problems_grouped_by_file() {
-    let mut case = left_problems().keys("space [ j");
+fn a_left_dock_shows_the_connections() {
+    let mut case = left_database().keys("space [ j");
     assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
 fn an_unfocused_dock_draws_its_selection_as_the_current_line() {
-    let mut case = left_problems().keys("space [ esc");
+    let mut case = left_database().keys("space [ esc");
     assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
-fn the_bottom_dock_has_a_tab_per_panel() {
+fn the_bottom_dock_shows_the_database_panel() {
     let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 360.0));
-    problems(&mut case);
+    case.editor
+        .set_panel_settings(querion_editor::PanelSettings {
+            database: querion_editor::DockSide::Bottom,
+            ..querion_editor::PanelSettings::default()
+        });
+    connections(&mut case);
     let mut case = case.with_docks().keys("space -");
     assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
 fn the_filter_line_takes_the_header_with_a_caret() {
-    let mut case = left_problems().keys("space [ / b o d");
+    let mut case = left_database().keys("space [ / s h o");
     assert_snapshot!(case.snapshot(true));
     assert!(case.caret().is_some());
 }
@@ -1791,12 +1496,11 @@ fn long_labels_are_cut_and_positions_kept() {
     let mut case = Case::sized(CODE, Some("main.rs"), (420.0, 240.0));
     case.editor
         .set_panel_settings(querion_editor::PanelSettings {
-            problems: querion_editor::DockSide::Left,
-            database: querion_editor::DockSide::Bottom,
+            database: querion_editor::DockSide::Left,
             left_size: 24,
             ..querion_editor::PanelSettings::default()
         });
-    problems(&mut case);
+    connections(&mut case);
     let mut case = case.with_docks().keys("space [");
     assert_snapshot!(case.snapshot(true));
 }
@@ -1806,8 +1510,7 @@ fn a_narrow_window_hides_the_docks() {
     let mut case = Case::sized(CODE, Some("main.rs"), (240.0, 200.0));
     case.editor
         .set_panel_settings(querion_editor::PanelSettings {
-            problems: querion_editor::DockSide::Left,
-            database: querion_editor::DockSide::Bottom,
+            database: querion_editor::DockSide::Left,
             ..querion_editor::PanelSettings::default()
         });
     let mut case = case.with_docks().keys("space [");
@@ -1845,10 +1548,10 @@ fn docks_are_framed_with_their_pane_facing_corners_rounded() {
     ] {
         let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 360.0));
         case.editor.set_panel_settings(PanelSettings {
-            problems: side,
+            database: side,
             ..PanelSettings::default()
         });
-        problems(&mut case);
+        connections(&mut case);
         let mut case = case.with_docks().keys(keys);
         let scene = case.scene(true);
         let dock = scene
@@ -1962,739 +1665,6 @@ fn a_selection_around_a_block_draws_on_lines_only() {
     assert_snapshot!(case.snapshot(false));
 }
 
-const NESTED: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
-
-fn block_colors(theme: &Theme) -> Vec<Rgba> {
-    theme.code_blocks.to_vec()
-}
-
-#[test]
-fn nested_rust_blocks_tint_by_depth_with_a_rule_on_the_cursors() {
-    let mut case = Case::new(NESTED, Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .select(Selection::single(70, 71));
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn sibling_functions_part_on_the_background() {
-    let mut case = Case::new(
-        "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n",
-        Some("main.rs"),
-    )
-    .code_blocks()
-    .parsed();
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection() {
-    let theme = Theme::default();
-    let mut case = Case::new(NESTED, Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .search("y")
-        .select(Selection::single(40, 50));
-    let scene = case.scene(true);
-    let layer = &scene.layers[1];
-    assert_eq!(layer.base.color, theme.background);
-    let base = &layer.base.quads;
-    let tints: Vec<usize> = (0..base.len())
-        .filter(|&n| block_colors(&theme).contains(&base[n].color))
-        .collect();
-    assert_ne!(tints, [] as [usize; 0]);
-    for (n, &a) in tints.iter().enumerate() {
-        for &b in &tints[n + 1..] {
-            let (a, b) = (base[a].rect, base[b].rect);
-            let apart = a.x + a.width <= b.x + 0.01
-                || b.x + b.width <= a.x + 0.01
-                || a.y + a.height <= b.y + 0.01
-                || b.y + b.height <= a.y + 0.01;
-            assert!(apart, "{a:?} {b:?}");
-        }
-    }
-    let current = base
-        .iter()
-        .position(|quad| quad.color == theme.current_line)
-        .unwrap_or_else(|| panic!("no current line"));
-    assert!(current < tints[0], "current line under the tints");
-    assert!(
-        !base
-            .iter()
-            .any(|quad| quad.color == theme.selection || quad.color == theme.search_hit),
-        "selection or hit in the base"
-    );
-    let at = |color: Rgba| layer.under.iter().position(|quad| quad.color == color);
-    let selection = at(theme.selection).unwrap_or_else(|| panic!("no selection"));
-    let hit = at(theme.search_hit).unwrap_or_else(|| panic!("no hit"));
-    assert!(hit < selection);
-    let text_left = base[current].rect.x;
-    assert!(tints.iter().all(|&n| base[n].rect.x >= text_left - 0.01));
-}
-
-#[test]
-fn boxes_run_to_the_text_areas_right_edge_whatever_the_window_width() {
-    let theme = Theme::default();
-    let edges = |width: f32| {
-        let mut case = Case::sized(NESTED, Some("main.rs"), (width, 200.0))
-            .code_blocks()
-            .parsed()
-            .select(Selection::single(70, 71));
-        let scene = case.scene(true);
-        let area = case.text_area(case.editor.focused());
-        let right = scene.layers[1]
-            .base
-            .quads
-            .iter()
-            .filter(|quad| block_colors(&theme).contains(&quad.color))
-            .map(|quad| quad.rect.x + quad.rect.width)
-            .fold(0.0, f32::max);
-        (area.x + area.width, right)
-    };
-    for width in [common::SIZE.0, 2000.0, 3000.0] {
-        let (area, right) = edges(width);
-        assert!(
-            right < area && right > area - 20.0,
-            "{width}: {right} {area}"
-        );
-    }
-}
-
-#[test]
-fn boxes_round_their_corners_onto_the_box_around_them() {
-    let theme = Theme::default();
-    let mut case = Case::sized(NESTED, Some("main.rs"), (common::SIZE.0, 400.0))
-        .code_blocks()
-        .parsed()
-        .select(Selection::single(70, 71));
-    let scene = case.scene(true);
-    let corners: Vec<_> = scene.layers[1]
-        .base
-        .quads
-        .iter()
-        .filter_map(|quad| quad.corner.map(|corner| (quad.color, corner.outside)))
-        .collect();
-    assert_ne!(corners, [] as [(Rgba, Rgba); 0]);
-    let [one, two, ..] = theme.code_blocks;
-    assert!(corners.contains(&(one, Rgba::TRANSPARENT)), "{corners:?}");
-    assert!(corners.contains(&(two, one)), "{corners:?}");
-}
-
-#[test]
-fn boxes_ending_with_the_document_round_their_bottom_corners() {
-    let mut case = Case::new(NESTED.trim_end(), Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .keys("g e");
-    let scene = case.scene(true);
-    let bottom: Vec<_> = scene.layers[1]
-        .base
-        .quads
-        .iter()
-        .filter_map(|quad| quad.corner)
-        .filter(|corner| corner.outside == Rgba::TRANSPARENT)
-        .map(|corner| corner.at)
-        .collect();
-    assert!(
-        bottom.contains(&querion_render::CornerAt::BottomLeft)
-            && bottom.contains(&querion_render::CornerAt::BottomRight),
-        "{bottom:?}"
-    );
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_wrapped_line_in_a_box_keeps_its_corners() {
-    let body = format!("    let x = \"{}\";", "abcdefghi ".repeat(6));
-    let text = format!("fn f() {{\n{body}\n}}\n");
-    let mut case = Case::new(&text, Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .wrapped();
-    assert_snapshot!(case.snapshot(true));
-}
-
-/// The tops of the rows `runs` draw from the runs in `color`.
-fn run_rows(scene: &querion_render::Scene, color: Rgba) -> Vec<f32> {
-    scene.layers[1]
-        .text
-        .iter()
-        .filter(|run| run.color == color)
-        .flat_map(|run| {
-            let first = run.origin.1;
-            run.lines.clone().scan(first, |y, _| {
-                let at = *y;
-                *y += 20.0;
-                Some(at)
-            })
-        })
-        .collect()
-}
-
-#[test]
-fn with_gaps_numbers_and_highlights_stay_on_their_rows() {
-    let theme = Theme::default();
-    let mut case = Case::sized(NESTED, Some("main.rs"), (common::SIZE.0, 300.0))
-        .code_blocks()
-        .parsed()
-        .select(Selection::single(30, 90));
-    let scene = case.scene(true);
-    let rows = run_rows(&scene, theme.foreground);
-    let mut numbers = run_rows(&scene, theme.line_number);
-    numbers.extend(run_rows(&scene, theme.line_number_current));
-    numbers.sort_by(f32::total_cmp);
-    assert_eq!(rows.len(), 10);
-    assert_eq!(numbers, rows);
-    let steps: Vec<f32> = rows.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    assert!(steps.iter().any(|&step| step > 20.0), "{steps:?}");
-    let selected: Vec<querion_render::Rect> = scene.layers[1]
-        .under
-        .iter()
-        .filter(|quad| quad.color == theme.selection)
-        .map(|quad| quad.rect)
-        .collect();
-    assert!(selected.len() > 2);
-    for rect in selected {
-        assert!(
-            rows.iter().any(|&y| (y - rect.y).abs() < 0.01) && rect.height <= 20.0,
-            "{rect:?} {rows:?}"
-        );
-    }
-}
-
-#[test]
-fn only_the_focused_view_rules_its_cursor_block() {
-    let theme = Theme::default();
-    let mut case = Case::new(NESTED, Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .select(Selection::single(70, 71))
-        .keys("C-w v");
-    let scene = case.scene(true);
-    let rules: Vec<f32> = scene.layers[1]
-        .under
-        .iter()
-        .filter(|quad| quad.color == theme.code_block_scope)
-        .map(|quad| quad.rect.x)
-        .collect();
-    assert_ne!(rules, [] as [f32; 0]);
-    assert!(
-        rules.iter().all(|&x| (x - rules[0]).abs() < 0.01),
-        "{rules:?}"
-    );
-}
-
-#[test]
-fn a_top_level_blocks_rule_lies_in_the_gutter_left_of_the_text() {
-    let theme = Theme::default();
-    let mut case = Case::new(NESTED, Some("main.rs"))
-        .code_blocks()
-        .parsed()
-        .select(Selection::single(3, 4));
-    let scene = case.scene(true);
-    let area = case.text_area(case.editor.focused());
-    let rules: Vec<_> = scene.layers[1]
-        .under
-        .iter()
-        .filter(|quad| quad.color == theme.code_block_scope)
-        .map(|quad| quad.rect)
-        .collect();
-    assert_ne!(rules, []);
-    assert!(
-        rules
-            .iter()
-            .all(|r| r.x > 0.0 && r.x + r.width <= area.x - 1.0 + 0.01),
-        "{rules:?} {area:?}"
-    );
-}
-
-#[test]
-fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
-    let theme = Theme::default();
-    let tinted = |case: &mut Case| {
-        let scene = case.scene(true);
-        scene
-            .layers
-            .iter()
-            .flat_map(|layer| layer.base.quads.iter().chain(&layer.under))
-            .any(|quad| {
-                block_colors(&theme).contains(&quad.color) || quad.color == theme.code_block_scope
-            })
-    };
-    let mut off = Case::new(NESTED, Some("main.rs"))
-        .parsed()
-        .select(Selection::single(70, 71));
-    assert!(!tinted(&mut off));
-    let mut on = Case::new(NESTED, Some("main.rs")).code_blocks().parsed();
-    assert!(tinted(&mut on));
-    let mut dashboard = Case::dashboard(common::SIZE).code_blocks();
-    assert!(!tinted(&mut dashboard));
-}
-
-fn jump_quads(scene: &querion_render::Scene, color: Rgba) -> Vec<querion_render::Rect> {
-    scene.layers[1]
-        .under
-        .iter()
-        .filter(|quad| quad.color == color)
-        .map(|quad| quad.rect)
-        .collect()
-}
-
-fn jump_runs(scene: &querion_render::Scene, color: Rgba) -> Vec<(f32, f32)> {
-    scene.layers[1]
-        .text
-        .iter()
-        .filter(|run| run.color == color && run.lines.len() == 1)
-        .map(|run| run.origin)
-        .collect()
-}
-
-#[test]
-fn labels_sit_on_the_cell_after_their_pair() {
-    let theme = Theme::default();
-    let mut case = Case::new("x ab ab ab ab ab\n", None).keys("g w a b");
-    let scene = case.scene(true);
-    let targets = jump_quads(&scene, theme.jump_target);
-    let cells = jump_quads(&scene, theme.jump_label_background);
-    let runs = jump_runs(&scene, theme.jump_label);
-    assert_eq!(targets.len(), 5);
-    assert_eq!(cells.len(), 5);
-    assert_eq!(runs.len(), 5);
-    for ((target, cell), run) in targets.iter().zip(&cells).zip(&runs) {
-        assert!(
-            (target.x + target.width - cell.x).abs() < 0.01,
-            "{target:?} {cell:?}"
-        );
-        assert!((cell.y - target.y).abs() < 0.01);
-        assert!((run.0 - cell.x).abs() < 0.01 && (run.1 - cell.y).abs() < 0.01);
-    }
-    assert_eq!(jump_runs(&scene, theme.jump_label_preview), []);
-}
-
-#[test]
-fn search_labels_sit_on_the_cell_after_their_match() {
-    let theme = Theme::default();
-    let mut case = Case::new("x ab ab ab\n", None);
-    case.editor.set_search_labels(true);
-    let mut case = case.keys("/ a");
-    let scene = case.scene(true);
-    let targets = jump_quads(&scene, theme.jump_target);
-    let cells = jump_quads(&scene, theme.jump_label_background);
-    let runs = jump_runs(&scene, theme.jump_label);
-    assert_eq!(targets.len(), 2);
-    assert_eq!(cells.len(), 2);
-    assert_eq!(runs.len(), 2);
-    for ((target, cell), run) in targets.iter().zip(&cells).zip(&runs) {
-        assert!(
-            (target.x + target.width - cell.x).abs() < 0.01,
-            "{target:?} {cell:?}"
-        );
-        assert!((cell.y - target.y).abs() < 0.01);
-        assert!((run.0 - cell.x).abs() < 0.01 && (run.1 - cell.y).abs() < 0.01);
-    }
-    let mut case = case.keys("esc");
-    let scene = case.scene(true);
-    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
-}
-
-#[test]
-fn node_labels_sit_on_node_starts_and_after_shared_starts() {
-    let theme = Theme::default();
-    let mut case = Case::new("{\"a\": [[1], 2]}\n", Some("a.json"))
-        .parsed()
-        .select(Selection::single(8, 9))
-        .keys("m n");
-    let scene = case.scene(true);
-    let targets = jump_quads(&scene, theme.jump_target);
-    assert_eq!(targets.len(), 1);
-    let target = targets[0];
-    let cell = target.width / 3.0;
-    let cells = jump_quads(&scene, theme.jump_label_background);
-    assert_eq!(jump_runs(&scene, theme.jump_label).len(), 5);
-    let expected = [
-        (false, 0.0),
-        (false, 1.0),
-        (false, 6.0),
-        (false, 7.0),
-        (true, 0.0),
-    ];
-    assert_eq!(cells.len(), expected.len());
-    for (below, column) in expected {
-        let x = target.x + (column - 7.0) * cell;
-        assert!(
-            cells
-                .iter()
-                .any(|quad| (quad.x - x).abs() < 0.01 && (quad.y > target.y + 0.01) == below),
-            "{below} {column} {cells:?}"
-        );
-    }
-}
-
-#[test]
-fn preview_labels_are_dimmed_without_a_cell() {
-    let theme = Theme::default();
-    let mut case = Case::new("x ab ab ab ab ab ac\n", None).keys("g w a");
-    let scene = case.scene(true);
-    assert_eq!(jump_quads(&scene, theme.jump_target).len(), 6);
-    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
-    assert_eq!(jump_runs(&scene, theme.jump_label_preview).len(), 5);
-}
-
-#[test]
-fn views_without_targets_draw_no_labels() {
-    let theme = Theme::default();
-    let mut case = Case::new("x ab ab ab ab ab\n", None);
-    let scene = case.scene(true);
-    assert_eq!(jump_quads(&scene, theme.jump_target), []);
-    assert_eq!(jump_runs(&scene, theme.jump_label), []);
-    let mut case = case.keys("g w a b esc");
-    let scene = case.scene(true);
-    assert_eq!(jump_quads(&scene, theme.jump_target), []);
-    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
-}
-
-fn hint(pos: usize, affinity: Affinity, text: &str) -> Inlay {
-    Inlay {
-        pos,
-        affinity,
-        content: InlayContent::Text {
-            text: text.to_owned(),
-            role: Role::Text,
-        },
-    }
-}
-
-fn swatch(pos: usize, color: Color) -> Inlay {
-    Inlay {
-        pos,
-        affinity: Affinity::After,
-        content: InlayContent::Swatch { color },
-    }
-}
-
-fn inlaid() -> Case {
-    inlaid_in(Case::new(CODE, Some("main.rs")))
-}
-
-/// `case` showing `CODE` with a type hint after `main`, a red swatch
-/// before `body` and a clear one before `}`.
-fn inlaid_in(case: Case) -> Case {
-    case.inlays(vec![
-        hint(7, Affinity::Before, ": fn"),
-        swatch(16, Color::rgb(0xff, 0x00, 0x00)),
-        swatch(24, Color::rgba(0, 0, 0, 0)),
-    ])
-}
-
-#[test]
-fn inlays_draw_inside_their_lines_with_the_block_after_them() {
-    let mut case = inlaid().select(Selection::single(7, 8));
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_selection_across_inlays_is_one_quad_per_row() {
-    let mut case = inlaid().select(Selection::single(3, 22));
-    assert_eq!(case.boxes(1, Theme::default().selection).len(), 3);
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn insert_bars_at_inlays_go_by_affinity() {
-    let ranges = vec![Range::point(7), Range::point(16)];
-    let selection = Selection::new(ranges, 0).unwrap_or_else(|err| panic!("{err}"));
-    let mut case = inlaid().mode(Mode::Insert).select(selection);
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn syntax_colors_and_underlines_after_an_inlay_stay_on_their_chars() {
-    let item = Diagnostic {
-        start: 22,
-        end: 26,
-        severity: Severity::Warning,
-        message: "unknown".to_owned(),
-        source: None,
-        code: None,
-        server: 0,
-    };
-    let theme = Theme {
-        syntax: BTreeMap::from([
-            (
-                "keyword".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ),
-            (
-                "function".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
-            ),
-            (
-                "punctuation".to_owned(),
-                SyntaxStyle::from(Rgba::rgb(0x93, 0x99, 0xb2)),
-            ),
-        ]),
-        ..Theme::default()
-    };
-    let case = Case::themed(QUERY, Some("q.sql"), common::SIZE, theme)
-        .parsed()
-        .inlays(vec![
-            hint(10, Affinity::Before, ": int"),
-            swatch(22, Color::rgb(0xff, 0x00, 0x00)),
-            swatch(26, Color::rgba(0, 0, 0, 0)),
-        ]);
-    let mut case = with_diagnostics(case, vec![item]).select(Selection::point(0));
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn a_wrapped_line_keeps_a_hint_with_the_char_before_it() {
-    let text = "let value = compute(first, second, third);\n";
-    let mut case = Case::sized(text, None, (300.0, 120.0))
-        .wrapped()
-        .inlays(vec![hint(9, Affinity::Before, ": usize")])
-        .select(Selection::point(0));
-    assert_snapshot!(case.snapshot(true));
-}
-
-#[test]
-fn an_inlay_inside_an_arabic_line_keeps_the_cursor_on_its_text() {
-    let line = "مرحبا بالعالم";
-    for pos in 0..=line.chars().count() {
-        let mut case = Case::new(line, None)
-            .inlays(vec![hint(5, Affinity::Before, ": x")])
-            .select(Selection::point(pos));
-        case.scene(true);
-        assert!(case.caret().is_some(), "{pos}");
-    }
-}
-
-#[test]
-fn a_selection_from_the_row_above_covers_an_inlay_at_a_wrapped_row_start() {
-    let text = "let value = compute(first, second, third);\n";
-    let mut case = Case::sized(text, None, (300.0, 120.0))
-        .wrapped()
-        .inlays(vec![
-            hint(9, Affinity::Before, ": usize"),
-            swatch(12, Color::rgb(0, 0x80, 0)),
-        ])
-        .select(Selection::single(4, 20));
-    let view = case.editor.focused();
-    let rows = case.editor.view_rows(view).map(|rows| rows.span(0, 1));
-    assert_eq!(rows, Ok((12, 35)));
-    let selected = case.boxes(1, Theme::default().selection);
-    let area = case.text_area(view);
-    assert_eq!(selected.len(), 2, "{selected:?}");
-    assert!((selected[1].x - area.x).abs() < 0.01, "{selected:?}");
-}
-
-mod breadcrumbs {
-    use std::path::PathBuf;
-
-    use insta::assert_snapshot;
-    use querion_core::Selection;
-    use querion_editor::{Axis, BreadcrumbPart, ViewId};
-    use querion_render::Rect;
-    use querion_ui::{BreadcrumbsMode, Hit, Theme};
-
-    use super::common::Case;
-
-    const CODE: &str =
-        "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1\n    },\n    \"length\": []\n  }\n}\n";
-    const PATH: &str = "/w/src/ui/shapes.json";
-
-    /// `CODE` at `PATH` in the working directory `/w`, the cursor on `x`,
-    /// drawn with breadcrumbs in `mode`.
-    fn case(mode: BreadcrumbsMode, size: (f32, f32)) -> Case {
-        let mut case = Case::sized(CODE, Some(PATH), size);
-        case.editor.set_working_dir(PathBuf::from("/w"));
-        let x = CODE.find("\"x\"").unwrap_or_else(|| panic!("no x"));
-        let view = case.editor.focused();
-        case.editor
-            .set_selection(view, Selection::point(x))
-            .unwrap_or_else(|err| panic!("{err}"));
-        case.breadcrumbs(mode)
-    }
-
-    /// What a click at each x along the header row of `view` hits, each
-    /// part once, left to right.
-    fn parts(case: &mut Case, view: ViewId) -> Vec<BreadcrumbPart> {
-        case.scene(true);
-        let area = case.text_area(view);
-        let y = area.y - 10.0;
-        let mut found = Vec::new();
-        let mut x = 0.0;
-        while x < 640.0 {
-            if let Hit::Breadcrumb { view: at, part } = case.hit((x, y))
-                && at == view
-                && found.last() != Some(&part)
-            {
-                found.push(part);
-            }
-            x += 1.0;
-        }
-        found
-    }
-
-    fn rows(case: &mut Case) -> usize {
-        let (viewports, _) = case.viewports();
-        viewports[0].rows
-    }
-
-    #[test]
-    fn the_header_shows_directories_file_and_symbols() {
-        let mut case = case(BreadcrumbsMode::Full, (480.0, 160.0));
-        assert_snapshot!(case.snapshot(true));
-    }
-
-    #[test]
-    fn every_mode_shows_its_parts() {
-        use BreadcrumbPart::{Dir, File, Symbol};
-        for (mode, expected) in [
-            (
-                BreadcrumbsMode::Full,
-                vec![Dir(0), Dir(1), File, Symbol(0), Symbol(1), Symbol(2)],
-            ),
-            (
-                BreadcrumbsMode::File,
-                vec![File, Symbol(0), Symbol(1), Symbol(2)],
-            ),
-            (
-                BreadcrumbsMode::Symbols,
-                vec![Symbol(0), Symbol(1), Symbol(2)],
-            ),
-            (BreadcrumbsMode::Off, vec![]),
-        ] {
-            let mut case = case(mode, (640.0, 200.0));
-            let view = case.editor.focused();
-            assert_eq!(parts(&mut case, view), expected, "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn the_header_takes_one_row_whatever_the_cursor_is_in() {
-        let mut off = case(BreadcrumbsMode::Off, (640.0, 200.0));
-        let mut full = case(BreadcrumbsMode::Full, (640.0, 200.0));
-        assert_eq!(rows(&mut full) + 1, rows(&mut off));
-        let view = full.editor.focused();
-        full.editor
-            .set_selection(view, Selection::point(CODE.len()))
-            .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(
-            full.editor.breadcrumbs(view).map(|b| b.symbols.len()),
-            Some(0)
-        );
-        assert_eq!(rows(&mut full) + 1, rows(&mut off));
-        full.scene(true);
-        let area = full.text_area(view);
-        full.editor
-            .set_selection(
-                view,
-                Selection::point(CODE.find("\"x\"").unwrap_or_default()),
-            )
-            .unwrap_or_else(|err| panic!("{err}"));
-        full.scene(true);
-        assert_eq!(full.text_area(view), area);
-    }
-
-    #[test]
-    fn a_short_pane_drops_the_header_before_the_status_line() {
-        let mut short = case(BreadcrumbsMode::Full, (640.0, 60.0));
-        let mut off = case(BreadcrumbsMode::Off, (640.0, 60.0));
-        assert_eq!(rows(&mut short), rows(&mut off));
-        let view = short.editor.focused();
-        assert_eq!(parts(&mut short, view), []);
-    }
-
-    #[test]
-    fn a_narrow_pane_hides_outer_parts_behind_their_innermost() {
-        let mut case = case(BreadcrumbsMode::Full, (640.0, 200.0));
-        for _ in 0..2 {
-            case.editor
-                .split_view(Axis::Vertical)
-                .unwrap_or_else(|err| panic!("{err}"));
-        }
-        case.resize();
-        let view = case.editor.focused();
-        let shown = parts(&mut case, view);
-        assert!(shown.contains(&BreadcrumbPart::Symbol(2)), "{shown:?}");
-        assert!(!shown.contains(&BreadcrumbPart::Dir(0)), "{shown:?}");
-        assert_eq!(shown.first(), Some(&BreadcrumbPart::Dir(1)), "{shown:?}");
-    }
-
-    #[test]
-    fn every_view_shows_its_own_cursor_and_only_the_focused_is_bright() {
-        let mut case = case(BreadcrumbsMode::Symbols, (640.0, 200.0));
-        let first = case.editor.focused();
-        case.editor
-            .split_view(Axis::Vertical)
-            .unwrap_or_else(|err| panic!("{err}"));
-        let second = case.editor.focused();
-        let length = CODE.find("length").unwrap_or_else(|| panic!("no fn"));
-        case.editor
-            .set_selection(second, Selection::point(length))
-            .unwrap_or_else(|err| panic!("{err}"));
-        case.resize();
-        assert_eq!(parts(&mut case, first).len(), 3);
-        assert_eq!(parts(&mut case, second).len(), 2);
-        let scene = case.scene(true);
-        let theme = Theme::default();
-        let header = |view: ViewId| {
-            let area = case.text_area(view);
-            Rect::new(area.x - 80.0, area.y - 24.0, area.width + 80.0, 24.0)
-        };
-        let colors = |rect: Rect| {
-            scene
-                .layers
-                .iter()
-                .flat_map(|layer| &layer.text)
-                .filter(|run| {
-                    run.clip.y >= rect.y
-                        && run.clip.y + run.clip.height <= rect.y + rect.height + 0.5
-                })
-                .filter(|run| run.clip.x >= rect.x.max(0.0) && run.clip.x < rect.x + rect.width)
-                .map(|run| run.color)
-                .collect::<Vec<_>>()
-        };
-        let unfocused = colors(header(first));
-        assert_ne!(unfocused.len(), 0);
-        assert!(
-            unfocused
-                .iter()
-                .all(|&color| color == theme.status_inactive_foreground)
-        );
-        assert!(colors(header(second)).contains(&theme.foreground));
-    }
-
-    #[test]
-    fn the_hovered_part_is_drawn_on_the_current_line_color() {
-        let mut case = case(BreadcrumbsMode::Full, (640.0, 200.0));
-        let view = case.editor.focused();
-        let theme = Theme::default();
-        let lit = |case: &mut Case| {
-            let scene = case.scene(true);
-            scene
-                .layers
-                .iter()
-                .flat_map(|layer| &layer.under)
-                .any(|quad| {
-                    quad.color == theme.current_line && quad.rect.y < case.text_area(view).y
-                })
-        };
-        assert!(!lit(&mut case));
-        let file = Hit::Breadcrumb {
-            view,
-            part: BreadcrumbPart::File,
-        };
-        assert!(case.hover(file));
-        assert!(!case.hover(file));
-        assert!(lit(&mut case));
-        assert!(case.hover(Hit::None));
-        assert!(!lit(&mut case));
-        assert!(!case.hover(Hit::None));
-    }
-}
-
 /// `case` with an activity running for `seconds`.
 fn busy(mut case: Case, label: &str, seconds: u64) -> Case {
     let start = Instant::now();
@@ -2746,19 +1716,6 @@ fn the_loader_shows_without_a_message() {
     assert!(layer.contains("\"opening main.rs\""), "{layer}");
     let color = Theme::default().status_foreground;
     assert_eq!(dots(&mut case, MINIBUFFER, color).len(), 8);
-}
-
-#[test]
-fn the_loader_is_left_of_the_window_number() {
-    let mut case = busy(Case::new(CODE, None), "saving a", 1);
-    case.editor.new_window();
-    let scene = case.scene(false);
-    let text = &scene.layers[MINIBUFFER].text;
-    let (number, loader) = (text[0].origin.0, text[1].origin.0);
-    assert!(loader < number, "{loader} {number}");
-    let color = Theme::default().status_foreground;
-    let dots = dots(&mut case, MINIBUFFER, color);
-    assert!(dots.iter().all(|dot| dot.x + dot.width < loader));
 }
 
 #[test]
@@ -2816,44 +1773,23 @@ fn a_label_too_long_for_half_the_row_is_cut() {
 }
 
 #[test]
-fn a_picker_and_an_explorer_without_rows_say_they_load() {
+fn a_picker_without_rows_says_it_loads() {
     let start = Instant::now();
-    for command in ["file_picker", "file_explorer"] {
-        let mut case = Case::new(CODE, None).with_picker();
-        case.editor.set_working_dir("/w".into());
-        assert!(
-            case.editor
-                .run(command, querion_editor::Invocation::new(start))
-                .is_ok()
-        );
-        case.editor.tick_activities(start);
-        assert!(!case.layer(3).contains("loading…"), "{command}: not yet");
+    let mut case = Case::new(CODE, None).with_picker();
+    case.editor.set_working_dir("/w".into());
+    assert!(
         case.editor
-            .tick_activities(start + Duration::from_millis(300));
-        let layer = case.layer(3);
-        assert!(layer.contains("\"loading…\""), "{command}: {layer}");
-        let color = Theme::default().status_foreground;
-        assert_eq!(dots(&mut case, 3, color).len(), 8, "{command}");
-    }
-}
-
-#[test]
-fn a_preview_says_it_loads_until_its_text_comes() {
-    let start = Instant::now();
-    let mut case = file_picker(
-        Case::sized(CODE, None, (1000.0, 300.0)),
-        &["a.rs"],
-        true,
-        "",
+            .run("file_picker", querion_editor::Invocation::new(start))
+            .is_ok()
     );
-    case.editor.set_picker_preview(true);
-    case.scene(false);
     case.editor.tick_activities(start);
-    assert!(!case.layer(3).contains("loading…"));
+    assert!(!case.layer(3).contains("loading…"), "not yet");
     case.editor
         .tick_activities(start + Duration::from_millis(300));
     let layer = case.layer(3);
     assert!(layer.contains("\"loading…\""), "{layer}");
+    let color = Theme::default().status_foreground;
+    assert_eq!(dots(&mut case, 3, color).len(), 8);
 }
 
 #[test]
@@ -2879,7 +1815,7 @@ fn a_restored_view_names_the_file_it_waits_for() {
             focus_panel: None,
         }],
         active: 0,
-        marks: BTreeMap::new(),
+        marks: querion_editor::Dropped,
     });
     case.resize();
     let status = |case: &Case| StatusBar::texts(&case.editor, case.editor.focused(), false).0;
@@ -2895,41 +1831,6 @@ fn a_restored_view_names_the_file_it_waits_for() {
     case.editor
         .tick_activities(start + Duration::from_millis(301));
     assert!(!case.layer(1).contains("opening main.rs"));
-}
-
-/// The outline of a nested Rust file in the picker, the preview off.
-fn outline_picker(case: Case) -> Case {
-    let mut case = case.parsed().with_picker();
-    case.editor
-        .run(
-            "symbol_picker",
-            querion_editor::Invocation::new(Instant::now()),
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-    case.symbols();
-    case.editor.set_picker_preview(false);
-    case.resize();
-    case
-}
-
-const OUTLINE: &str = "{\n  \"outer\": {\n    \"Point\": {\n      \"x\": 1,\n      \"y\": 2\n    },\n    \"length\": []\n  },\n  \"main\": {}\n}\n";
-
-#[test]
-fn outline_tree_guides_are_lines_joined_across_rows() {
-    let mut case = outline_picker(Case::sized(OUTLINE, Some("/w/a.json"), (800.0, 300.0)));
-    assert_snapshot!(case.layer(3));
-}
-
-#[test]
-fn a_query_draws_the_context_rows_guides_fainter() {
-    let case = outline_picker(Case::sized(OUTLINE, Some("/w/a.json"), (800.0, 300.0)));
-    let mut case = case.keys("y");
-    assert!(
-        case.editor
-            .picker()
-            .is_some_and(|picker| picker.is_context(0))
-    );
-    assert_snapshot!(case.layer(3));
 }
 
 mod grid {

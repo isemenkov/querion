@@ -225,19 +225,19 @@ fn other_cursors_with_the_same_word_get_the_same_edit() {
 }
 
 #[test]
-fn snippet_items_are_inserted_as_plain_text() {
+fn an_item_s_cursor_lands_inside_its_text() {
     let now = Instant::now();
     let (mut editor, _) = served("\n", 0);
     keys(&mut editor, "i", now);
-    let snippet = CompletionItem {
-        insert_text: Some("foo(${1:a}, $2)$0;".to_owned()),
-        snippet: true,
+    let call = CompletionItem {
+        insert_text: Some("foo();".to_owned()),
+        cursor: Some(4),
         ..item("foo")
     };
-    menu_of(&mut editor, vec![snippet]);
+    menu_of(&mut editor, vec![call]);
     keys(&mut editor, "tab", now);
-    assert_eq!(text(&editor), "foo(a, );\n");
-    assert_eq!(cursor(&editor), 8);
+    assert_eq!(text(&editor), "foo();\n");
+    assert_eq!(cursor(&editor), 4);
 }
 
 #[test]

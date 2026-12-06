@@ -7,7 +7,7 @@ use crate::common::keys;
 use querion_config::keymap::{self, KeymapFile};
 use querion_core::{Range, Rope, Selection};
 use querion_editor::{
-    Axis, DocumentId, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
+    Axis, DocumentId, Dropped, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
     SavedLayout, SavedSelection, SavedSpot, SavedView, SavedWindow, Where, Workspace,
 };
 
@@ -131,7 +131,7 @@ fn workspace(layout: SavedLayout, focused: usize) -> Workspace {
             focus_panel: None,
         }],
         active: 0,
-        marks: BTreeMap::new(),
+        marks: Dropped,
     }
 }
 
@@ -146,14 +146,13 @@ fn path_of(editor: &Editor, document: DocumentId) -> Option<PathBuf> {
         .and_then(|doc| doc.path().map(Path::to_path_buf))
 }
 
-/// A, then B split right of it, then A again split below B; jumps, a
-/// mark, several ranges and scrolled views.
+/// A, then B split right of it, then A again split below B; jumps,
+/// several ranges and scrolled views.
 fn worked_editor() -> Editor {
     let mut editor = editor();
     open(&mut editor, A, &text(60));
     size_all(&mut editor, 10);
     keys(&mut editor, "g e");
-    keys(&mut editor, "M a");
     select(&mut editor, selection(&[(14, 10), (30, 33)], 1));
     editor
         .split_view(Axis::Vertical)
@@ -161,7 +160,6 @@ fn worked_editor() -> Editor {
     open(&mut editor, B, &text(40));
     size_all(&mut editor, 10);
     keys(&mut editor, "g e");
-    keys(&mut editor, "M b");
     editor
         .split_view(Axis::Horizontal)
         .unwrap_or_else(|err| panic!("{err}"));
@@ -181,7 +179,6 @@ fn worked_editor() -> Editor {
 fn a_restored_session_comes_back_the_same_once_its_files_open() {
     let before = worked_editor();
     let saved = session(&before);
-    assert_eq!(saved.marks.len(), 2);
     let (mut after, opens) = restore(saved.clone());
     assert_eq!(opens, [PathBuf::from(A), PathBuf::from(B)]);
     answer(&mut after, B, &text(40));
@@ -361,8 +358,8 @@ fn spot(path: &str, at: usize, line: usize) -> SavedSpot {
 }
 
 #[test]
-fn jumps_and_marks_reopen_their_files() {
-    let mut ws = workspace(
+fn jumps_reopen_their_files() {
+    let ws = workspace(
         SavedLayout::View(SavedView {
             jumps: vec![spot(B, 7, 1)],
             jump_position: 1,
@@ -370,24 +367,17 @@ fn jumps_and_marks_reopen_their_files() {
         }),
         0,
     );
-    ws.marks.insert('a', spot(B, 14, 2));
     let (mut editor, _) = restore(ws);
     answer(&mut editor, A, "a\n");
     keys(&mut editor, "C-o");
     assert_eq!(opens(&mut editor), [(PathBuf::from(B), Place::Focused)]);
     editor.open_file(PathBuf::from(B), file(&text(5)), Place::Focused);
     assert_eq!(editor.focused_view().selection(), &Selection::single(7, 8));
-    keys(&mut editor, "g g");
-    keys(&mut editor, "' a");
-    assert_eq!(
-        editor.focused_view().selection(),
-        &Selection::single(14, 15)
-    );
 }
 
 #[test]
 fn a_jump_to_a_file_still_being_restored_waits_for_it() {
-    let mut ws = workspace(
+    let ws = workspace(
         split(
             querion_editor::SavedAxis::Vertical,
             vec![
@@ -401,7 +391,6 @@ fn a_jump_to_a_file_still_being_restored_waits_for_it() {
         ),
         0,
     );
-    ws.marks.insert('a', spot(B, 14, 2));
     let (mut editor, _) = restore(ws);
     answer(&mut editor, A, "a\n");
     keys(&mut editor, "C-o");
@@ -440,9 +429,8 @@ fn scratch_views_are_left_out_and_their_splits_collapse() {
     editor
         .show_document(scratch)
         .unwrap_or_else(|err| panic!("{err}"));
-    keys(&mut editor, "M a");
     let ws = session(&editor);
-    assert!(ws.marks.is_empty());
+    assert_eq!(ws.windows.len(), 1);
     assert_eq!(ws.windows[0].focused, 0);
     assert_eq!(
         ws.windows[0].layout,
@@ -560,82 +548,30 @@ fn a_register_too_large_is_not_kept() {
 }
 
 #[test]
-fn every_window_comes_back_with_its_layout() {
-    let mut editor = editor();
-    open(&mut editor, A, "a\n");
-    let second = editor.new_window();
-    let third = editor.new_window();
-    assert_eq!(editor.show_window(second), Ok(()));
-    open(&mut editor, B, "b\n");
-    editor
-        .split_view(Axis::Vertical)
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(editor.show_window(third), Ok(()));
-    keys(&mut editor, "M a");
-    let ws = session(&editor);
-    assert_eq!(ws.windows.len(), 3);
-    assert_eq!(ws.active, 2);
-    assert!(ws.marks.contains_key(&'a'));
-    assert!(matches!(ws.windows[1].layout, SavedLayout::Split { .. }));
-    let mut restored = editor_restoring(ws.clone());
-    assert_eq!(restored.windows().len(), 3);
-    let active = restored.active_window();
-    assert_eq!(restored.window_number(active), Some((3, 3)));
-    let requests = restored.take_requests();
-    let new_windows = requests
-        .iter()
-        .filter(|request| matches!(request, Request::NewWindow { .. }))
-        .count();
-    assert_eq!(new_windows, 2);
-    let mut opens: Vec<&PathBuf> = requests
-        .iter()
-        .filter_map(|request| match request {
-            Request::Open {
-                path,
-                place: Place::Restored,
-            } => Some(path),
-            _ => None,
-        })
-        .collect();
-    opens.sort();
-    assert_eq!(opens, [&PathBuf::from(A), &PathBuf::from(B)]);
-    restored.open_file(PathBuf::from(A), file("a\n"), Place::Restored);
-    restored.open_file(PathBuf::from(B), file("b\n"), Place::Restored);
-    assert!(!restored.is_restoring());
-    assert_eq!(restored.session(), Some(ws));
-}
-
-fn editor_restoring(ws: Workspace) -> Editor {
-    let mut editor = editor();
-    editor.restore_session(ws);
-    editor
-}
-
-#[test]
-fn a_closed_window_is_gone_from_the_next_write() {
-    let mut editor = editor();
-    open(&mut editor, A, "a\n");
-    let second = editor.new_window();
-    assert_eq!(session(&editor).windows.len(), 2);
-    editor
-        .close_window(second)
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(session(&editor).windows.len(), 1);
-}
-
-#[test]
-fn a_window_of_scratches_alone_is_left_out() {
-    let mut editor = editor();
-    open(&mut editor, A, "a\n");
-    let second = editor.new_window();
-    assert_eq!(editor.show_window(second), Ok(()));
-    let scratch = editor.open_document(Rope::from_str("s"), None);
-    editor
-        .show_document(scratch)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let ws = session(&editor);
-    assert_eq!(ws.windows.len(), 1);
-    assert_eq!(ws.active, 0);
+fn only_the_active_window_of_an_older_file_comes_back() {
+    let mut ws = workspace(SavedLayout::View(view(A, &Selection::point(0))), 0);
+    ws.windows.push(SavedWindow {
+        layout: split(
+            querion_editor::SavedAxis::Vertical,
+            vec![
+                SavedLayout::View(view(B, &Selection::single(0, 1))),
+                SavedLayout::View(view(B, &Selection::single(0, 1))),
+            ],
+        ),
+        focused: 1,
+        docks: querion_editor::SavedDocks::default(),
+        focus_panel: None,
+    });
+    ws.active = 1;
+    let (mut editor, opens) = restore(ws.clone());
+    assert_eq!(opens, [PathBuf::from(B)]);
+    answer(&mut editor, B, "b\n");
+    assert_eq!(editor.layout().leaves().len(), 2);
+    let saved = session(&editor);
+    assert_eq!(saved.windows.len(), 1);
+    assert_eq!(saved.windows[0].layout, ws.windows[1].layout);
+    assert_eq!(saved.windows[0].focused, 1);
+    assert_eq!(saved.active, 0);
 }
 
 #[test]

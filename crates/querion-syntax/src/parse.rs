@@ -1,89 +1,27 @@
-use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use querion_core::Rope;
-use tree_sitter::{InputEdit, Node, Parser};
+use tree_sitter::{InputEdit, Node, Parser, Point};
 
 use crate::grammar::Grammar;
-use crate::inject::{LanguageNames, Layer, Old, Parse};
-use crate::layers::Layers;
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
-/// A parsed syntax tree with the trees of the languages injected into
-/// it. Copies are cheap; two trees are equal when one is an unedited
-/// copy of the other.
+/// A parsed syntax tree. Copies are cheap; two trees are equal when one
+/// is an unedited copy of the other.
 #[derive(Debug, Clone)]
 pub struct Tree {
     pub(crate) root: tree_sitter::Tree,
     grammar: Grammar,
-    layers: Layers,
-    /// The id of the tree this one was parsed from and the byte ranges
-    /// of the document's own tree that changed against it.
-    changed: Option<(u64, Vec<Range<usize>>)>,
-    /// What the injected languages' names resolved through.
-    names: LanguageNames,
-    /// The bytes the edits since the parse wrote and one either side,
-    /// in the edited text.
-    edits: Vec<Range<usize>>,
     serial: u64,
 }
 
-/// One tree of a `Tree`: its own or an injected one.
-#[derive(Clone, Copy)]
-pub(crate) struct LayerRef<'a> {
-    pub(crate) grammar: Grammar,
-    pub(crate) root: Node<'a>,
-    /// `None` for the document's own tree.
-    pub(crate) layer: Option<&'a Layer>,
-}
-
-impl LayerRef<'_> {
-    pub(crate) const fn depth(&self) -> u8 {
-        match self.layer {
-            Some(layer) => layer.depth,
-            None => 0,
-        }
-    }
-
-    /// The parts of `bytes` the tree covers.
-    pub(crate) fn clips(&self, bytes: &Range<usize>) -> Vec<Range<usize>> {
-        self.layer
-            .map_or_else(|| vec![bytes.clone()], |layer| layer.clips(bytes))
-    }
-}
-
 impl Tree {
-    fn new(
-        root: tree_sitter::Tree,
-        grammar: Grammar,
-        layers: Vec<Arc<Layer>>,
-        names: LanguageNames,
-        changed: Option<(u64, Vec<Range<usize>>)>,
-    ) -> Self {
-        Self {
-            root,
-            grammar,
-            layers: Layers::new(layers),
-            changed,
-            names,
-            edits: Vec::new(),
-            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
-        }
-    }
-
     fn edit(&mut self, edits: &[InputEdit]) {
         for edit in edits {
             self.root.edit(edit);
-            for range in &mut self.edits {
-                crate::inject::shift(range, edit);
-            }
-            self.edits
-                .push(edit.start_byte.saturating_sub(1)..edit.new_end_byte + 1);
         }
-        self.layers.edit(edits);
         self.serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -99,80 +37,18 @@ impl Tree {
         self.root.root_node().has_error()
     }
 
-    /// The tree as an S-expression of its named nodes, without the
-    /// injected ones.
+    /// The tree as an S-expression of its named nodes.
     #[must_use]
     pub fn to_sexp(&self) -> String {
         self.root.root_node().to_sexp()
     }
 
-    /// The grammars injected into the tree, one per layer, shallow ones
-    /// first.
-    #[must_use]
-    pub fn injected(&self) -> Vec<Grammar> {
-        (0..self.layers.len())
-            .map(|slot| self.layers.parsed(slot).grammar)
-            .collect()
+    pub(crate) const fn grammar(&self) -> Grammar {
+        self.grammar
     }
 
-    fn own(&self) -> LayerRef<'_> {
-        LayerRef {
-            grammar: self.grammar,
-            root: self.root.root_node(),
-            layer: None,
-        }
-    }
-
-    fn layer(&self, slot: usize) -> LayerRef<'_> {
-        let layer = self.layers.get(slot);
-        LayerRef {
-            grammar: layer.grammar,
-            root: layer.tree.root_node(),
-            layer: Some(&**layer),
-        }
-    }
-
-    /// The tree itself, then its layers, shallow ones first; brings every
-    /// layer up to the edits, so for workers.
-    pub(crate) fn all(&self) -> impl Iterator<Item = LayerRef<'_>> {
-        std::iter::once(self.own()).chain((0..self.layers.len()).map(|slot| self.layer(slot)))
-    }
-
-    /// The tree itself, then the layers with a range sharing a byte with
-    /// `bytes` and maybe a few next to them, shallow ones first.
-    pub(crate) fn over(&self, bytes: &Range<usize>) -> impl Iterator<Item = LayerRef<'_>> {
-        let slots = self.layers.over(bytes.end, bytes.start);
-        std::iter::once(self.own()).chain(slots.into_iter().map(|slot| self.layer(slot)))
-    }
-
-    /// The trees one of whose ranges holds all of `bytes`, the innermost
-    /// first and the document's own last.
-    pub(crate) fn at(&self, bytes: &Range<usize>) -> Vec<LayerRef<'_>> {
-        let mut found: Vec<LayerRef<'_>> = std::iter::once(self.own())
-            .chain(
-                self.layers
-                    .over(bytes.start.saturating_add(1), bytes.end)
-                    .into_iter()
-                    .map(|slot| self.layer(slot))
-                    .filter(|layer| layer.layer.is_some_and(|layer| layer.holds(bytes))),
-            )
-            .collect();
-        found.reverse();
-        found
-    }
-
-    /// The layers lying inside `bytes`, shallow ones first.
-    pub(crate) fn inside(&self, bytes: &Range<usize>) -> impl Iterator<Item = LayerRef<'_>> {
-        let slots = self.layers.over(bytes.end.saturating_add(1), bytes.start);
-        slots
-            .into_iter()
-            .map(|slot| self.layer(slot))
-            .filter(move |layer| {
-                layer.layer.is_some_and(|layer| {
-                    let extent = layer.extent();
-                    bytes.start <= extent.start && extent.end <= bytes.end
-                })
-            })
+    pub(crate) fn root_node(&self) -> Node<'_> {
+        self.root.root_node()
     }
 }
 
@@ -187,31 +63,15 @@ impl Eq for Tree {}
 /// The byte ranges of `new` whose syntax differs from `old`, the tree
 /// `new` was parsed from after it was edited to `new`'s text; sorted and
 /// apart. Tree-sitter compares the node structure, so a token whose text
-/// changed but whose kind stayed may be left out. A layer only one of
-/// them has changes all its ranges.
+/// changed but whose kind stayed may be left out.
 #[must_use]
 pub fn changed_bytes(old: &Tree, new: &Tree) -> Vec<Range<usize>> {
-    let span = |range: tree_sitter::Range| range.start_byte..range.end_byte;
-    let mut changed: Vec<Range<usize>> = match &new.changed {
-        Some((from, changed)) if *from == old.serial => changed.clone(),
-        _ => old.root.changed_ranges(&new.root).map(span).collect(),
-    };
-    let mut gone: HashMap<u64, &Layer> = old
-        .all()
-        .filter_map(|layer| layer.layer)
-        .map(|layer| (layer.key, layer))
+    let mut changed: Vec<Range<usize>> = old
+        .root
+        .changed_ranges(&new.root)
+        .map(|range| range.start_byte..range.end_byte)
+        .filter(|range| range.start < range.end)
         .collect();
-    for layer in new.all().filter_map(|layer| layer.layer) {
-        match gone.remove(&layer.key) {
-            Some(kept) if std::ptr::eq(kept, layer) => {}
-            Some(kept) => changed.extend(kept.tree.changed_ranges(&layer.tree).map(span)),
-            None => changed.extend(layer.ranges.iter().copied().map(span)),
-        }
-    }
-    for kept in gone.values() {
-        changed.extend(kept.ranges.iter().copied().map(span));
-    }
-    changed.retain(|range| range.start < range.end);
     changed.sort_unstable_by_key(|range| (range.start, range.end));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(changed.len());
     for range in changed {
@@ -223,89 +83,30 @@ pub fn changed_bytes(old: &Tree, new: &Tree) -> Vec<Range<usize>> {
     merged
 }
 
-/// Parses `text` reading it chunk by chunk, with the languages its
-/// injections name resolved as grammar names; `old` is the document's
+/// Parses `text` reading it chunk by chunk; `old` is the document's
 /// previous tree, edited to the text with `input_edits`, so the parse
 /// reuses what did not change. `None` when the parser gives up.
 #[must_use]
 pub fn parse(grammar: Grammar, text: &Rope, old: Option<&Tree>) -> Option<Tree> {
-    parse_with(grammar, text, old, &LanguageNames::default())
+    run(grammar, text, old.map(|old| &old.root))
 }
 
-/// `parse` with the injected languages' names resolved through `names`.
-#[must_use]
-pub fn parse_with(
-    grammar: Grammar,
-    text: &Rope,
-    old: Option<&Tree>,
-    names: &LanguageNames,
-) -> Option<Tree> {
-    run(grammar, text, old, names, None)
-}
-
-/// Parses `text` like `parse` without an old tree, asking `stop` every
-/// so often while it runs; `None` once `stop` says true while the
-/// document's own tree parses, that tree without injections when it
-/// says so later. Tree-sitter asks about every hundred parse steps, so a
-/// parse that ends sooner never calls it.
-#[must_use]
-pub fn parse_until(grammar: Grammar, text: &Rope, stop: impl FnMut() -> bool) -> Option<Tree> {
-    parse_until_with(grammar, text, &LanguageNames::default(), stop)
-}
-
-/// `parse_until` with the injected languages' names resolved through
-/// `names`.
-#[must_use]
-pub fn parse_until_with(
-    grammar: Grammar,
-    text: &Rope,
-    names: &LanguageNames,
-    mut stop: impl FnMut() -> bool,
-) -> Option<Tree> {
-    run(grammar, text, None, names, Some(&mut stop))
-}
-
-fn run(
-    grammar: Grammar,
-    text: &Rope,
-    old: Option<&Tree>,
-    names: &LanguageNames,
-    stop: Option<&mut dyn FnMut() -> bool>,
-) -> Option<Tree> {
-    let mut parse = Parse {
-        parser: Parser::new(),
-        text,
-        names,
-        stop,
-        stopped: false,
-        queries: crate::inject::query,
+fn run(grammar: Grammar, text: &Rope, old: Option<&tree_sitter::Tree>) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(&grammar.language()).ok()?;
+    let mut read = |byte: usize, _: Point| -> &[u8] {
+        if byte >= text.len_bytes() {
+            return &[];
+        }
+        let (chunk, start, _, _) = text.chunk_at_byte(byte);
+        &chunk.as_bytes()[byte - start..]
     };
-    let root = parse.tree(grammar, &[], old.map(|old| &old.root))?;
-    let injects = (parse.queries)(grammar).is_some();
-    let changed: Option<(u64, Vec<Range<usize>>)> = old.filter(|_| injects).map(|old| {
-        let changed = old.root.changed_ranges(&root);
-        (
-            old.serial,
-            changed
-                .map(|range| range.start_byte..range.end_byte)
-                .collect(),
-        )
-    });
-    let settled = old.map_or_default(|old| old.layers.settled());
-    let layers = {
-        let old = old
-            .zip(changed.as_ref())
-            .filter(|(old, _)| old.grammar == grammar && old.names == *names)
-            .map(|(old, (_, changed))| Old {
-                layers: &settled,
-                edits: &old.edits,
-                changed,
-            });
-        parse
-            .layers(grammar, &root, old.as_ref())
-            .unwrap_or_default()
-    };
-    Some(Tree::new(root, grammar, layers, names.clone(), changed))
+    let root = parser.parse_with_options(&mut read, old, None)?;
+    Some(Tree {
+        root,
+        grammar,
+        serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+    })
 }
 
 /// A document's grammar and its last tree, kept in step with the text by
@@ -442,42 +243,6 @@ mod tests {
         assert_ne!(syntax.tree(), Some(&tree));
     }
 
-    #[test]
-    fn parse_until_a_stop_that_never_fires_gives_the_same_tree() {
-        let text = Rope::from_str(&SAMPLES[0].1.repeat(200));
-        let full = parse(Grammar::Sql, &text, None).map(|tree| tree.to_sexp());
-        let mut asked = 0;
-        let until = parse_until(Grammar::Sql, &text, || {
-            asked += 1;
-            false
-        })
-        .map(|tree| tree.to_sexp());
-        assert!(full.is_some());
-        assert_eq!(until, full);
-        assert!(asked > 0);
-    }
-
-    #[test]
-    fn parse_until_a_stop_at_once_gives_no_tree() {
-        let text = Rope::from_str(&SAMPLES[2].1.repeat(200));
-        assert!(parse_until(Grammar::Json, &text, || true).is_none());
-    }
-
-    #[test]
-    fn parse_until_a_stop_after_some_checks_ends_big_parses_only() {
-        let after = |limit: usize| {
-            let mut asked = 0;
-            move || {
-                asked += 1;
-                asked > limit
-            }
-        };
-        let big = Rope::from_str(&SAMPLES[1].1.repeat(500));
-        assert!(parse_until(Grammar::Toml, &big, after(3)).is_none());
-        let tiny = Rope::from_str("{}");
-        assert!(parse_until(Grammar::Json, &tiny, after(3)).is_some());
-    }
-
     fn reparsed(source: &str, at: usize, inserted: &str) -> (Rope, Vec<Range<usize>>) {
         let before = Rope::from_str(source);
         let Some(mut old) = parse(Grammar::Sql, &before, None) else {
@@ -566,18 +331,6 @@ mod tests {
         let (old, new) = edited_pair(Grammar::Json, "[1,\n2]\n", &[(1, "{\"a\": 3}, ")]);
         assert_ne!(changed_bytes(&old, &new), Vec::<Range<usize>>::new());
         assert_eq!(changed_bytes(&new, &new), Vec::<Range<usize>>::new());
-    }
-
-    #[test]
-    fn the_documents_own_tree_has_depth_zero() {
-        let text = Rope::from_str("select 1;");
-        let tree = parse(Grammar::Sql, &text, None);
-        let depths: Vec<u8> = tree
-            .iter()
-            .flat_map(Tree::all)
-            .map(|layer| layer.depth())
-            .collect();
-        assert_eq!(depths, [0]);
     }
 
     #[test]

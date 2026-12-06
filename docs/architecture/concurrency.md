@@ -53,8 +53,8 @@ helper's process.
   still running waits; then `force`, or no modified document, exits;
   otherwise the quit is cancelled with `not quit: <name> [and N more]
   not saved`, which covers a failed save and an edit made while
-  waiting. A second window close while the quit question is open or a
-  quit waits exits at once, so a hung save cannot trap the user.
+  waiting. Closing the window again while the quit question is open or
+  a quit waits exits at once, so a hung save cannot trap the user.
 - **First job** (change 017): loading the font system at startup runs
   while the window and GPU come up; nothing is drawn until it arrives,
   and a panic in it ends the app with `cannot load fonts`.
@@ -83,22 +83,10 @@ helper's process.
   At most one runs (`find::Latest<FindJob>`, generic since change 037);
   a newer request waits in place of any older waiting one, so typing in
   a large file never stacks scans.
-- **Word index** (change
-  [133](../plans/glyph/133-buffer-words.md),
-  [editing-model.md](editing-model.md#popups)): `take_requests` asks
-  `Request::IndexWords` with a rope clone for a document never indexed,
-  and `tick` one 1 s after a document's last edit (its own deadline in
-  `Editor::deadline`, reset by each edit). The blocking job
-  (`words.rs`, `words::scan`) answers at `Editor::words_result`, which
-  drops an answer older than the words held and hands back the set it
-  replaced, freed off the UI thread. At most one index runs
-  (`words::Indexes`); meanwhile the newest asked for each document
-  waits, in place of its older one, so a session restoring many
-  documents starts one thread at a time.
 - **Path listing** (change
-  [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md),
-  [editing-model.md](editing-model.md#popups)): `Request::ListPathDir`
-  starts a blocking job reading one directory (`list_dir::path_entries`,
+  [135](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/135-path-completion.md)):
+  the database file prompt's completion asks `Request::ListPathDir`,
+  which starts a blocking job reading one directory (`list_dir::path_entries`,
   plain `read_dir`, at most 10 000 entries in natural order, folders
   first), since network mounts and large directories can block. It
   answers at `Editor::path_dir_result` with the request's `seq`; a
@@ -120,45 +108,7 @@ helper's process.
   generation; at most one runs (`Latest<RankJob>`), the newest waiting
   in place of older ones, and `Editor::picker_ranked` drops answers
   for a closed picker or an older generation than the one shown.
-  `Request::Preview` (change
-  [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)) is a blocking job
-  (`preview::PreviewJob`) reading a closed file for the picker's
-  preview: at most `PREVIEW_BYTES` (8 MiB) of a regular file, `file too
-  large to preview` above, `binary file` for a NUL in its first 8 KiB,
-  the text as `open` decodes it (BOM dropped, invalid UTF-8 lossy).
-  When `wants_colors` (a grammar named, at most 1 MiB) the job answers
-  twice (change [089](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/089-preview-plain-first-cancel.md)):
-  the plain text at once through `Spawner::deliver`, then the tree of
-  `parse_until`, `None` when stopped. The stop is an `AtomicU64` in
-  `App` holding the newest preview generation asked, stored before
-  `Latest::request`, and 0 once that request's picker is gone
-  (`check_walk`); a job stops when the value is not its generation.
-  `Request::PreviewColors` parses kept plain text without a read. At
-  most one runs (`Latest<PreviewJob>`), freed on a job's last answer,
-  the newest waiting in place of older ones; `Editor::preview_result`
-  and `Editor::preview_colors` drop an answer for a closed picker or
-  one not the newest asked. A panic after the text answer delivers a
-  stopped parse, before it the `cannot read the file` message.
   `nucleo`'s own thread pool is not used.
-- **Explorer** (change [073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md)):
-  `Request::ListDir` is a blocking job (`list_dir::ListDir`) reading
-  one directory with `ignore`'s `WalkBuilder` at depth 1 (the file
-  picker's filters unless hidden entries are on), a `metadata` and
-  `read_link` per symlink, sorted, then delivered in chunks of 512, the
-  last as the job's result. Each runs on its own; the editor drops
-  answers of an older generation or a closed explorer. The deep search
-  is a `Request::ListFiles` walk under the explorer's id, stopped like
-  the picker's (`Editor::listing_id`). `Request::PreviewDir` rides the
-  preview's `Latest<PreviewJob>` (`PreviewWork::List`), so a directory
-  preview and a file preview never run together; the preview stop
-  follows `Editor::overlay_id`, the open picker or explorer.
-- **File operations** (change
-  [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md),
-  [files.md](files.md#file-operations)): `Request::ResolveFileOps` and
-  `Request::FileOp` are blocking jobs, one batch at a time (the editor
-  refuses a second while one runs); the batch job also stats the moved
-  documents' new paths. Answers carry the batch id, so a stale one is
-  dropped.
 - **Parses** (change
   [032](../plans/glyph/032-tree-sitter-highlighting.md),
   [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a
@@ -229,22 +179,15 @@ helper's process.
   activation token is taken out of the environment at the top of
   `main` (`instance::take_activation_token`), before any thread starts,
   since changing the environment races `getenv` in other threads.
-- **Linked windows** (change
+- **Joining starts** (change
   [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md),
   [files.md](files.md#command-line)): the owner's socket is answered
   on a `querion-instance` thread, one start at a time with a 500 ms
   timeout each way; a hand-off goes to the UI thread through a
   `Spawner` (held until `App` takes them, so a start answered before
-  the event loop runs is kept). Dropping the listener sets a stop flag,
-  connects once to wake `accept`, joins the thread and removes the
-  socket. All windows share the UI thread: before handling a
-  `WindowEvent` it activates that window's state, and requests queued
-  meanwhile are drained before the next activation. Worker results go
-  to the window that asked (by view, picker, popup, load or sequence
-  number). File listings are kept per picker, so one
-  window's picker never stops another's; ranking and preview keep
-  their newest-wins slot (`Latest`), and a window asks again on its
-  next activation for what it did not get.
+  the event loop runs is kept), which opens its files in the one
+  window. Dropping the listener sets a stop flag, connects once to
+  wake `accept`, joins the thread and removes the socket.
 - **Config reload** (change
   [117](../plans/glyph/117-config-reload.md),
   [config.md](config.md#reload)): a blocking job reads and parses the
@@ -285,8 +228,8 @@ helper's process.
   (`Group`): the files of a restored session.
   `activity::shown` says for every `Request` where its work shows, with
   no wildcard arm as `route`. Followed instead of guarded by a job, as
-  they span several: a paste and a file operation batch, each held by
-  `App::follow` while the editor waits for it.
+  they span several: a paste, held by `App::follow` while the editor
+  waits for it.
   The loader moves by a deadline in `about_to_wait` (`App::animate`,
   every 100 ms while a spinner shows, none otherwise), so an idle Querion
   has no wakeups.

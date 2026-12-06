@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::editor::Editor;
-use crate::picker::{PickerId, PreviewBody};
+use crate::picker::PickerId;
 use crate::view::ViewId;
 
 /// How long work runs before anything says so.
@@ -167,9 +167,8 @@ fn seconds(since: Instant, now: Instant) -> Option<u64> {
 /// Something shown empty until work ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Wait {
-    /// The rows of a picker or explorer.
+    /// The rows of a picker.
     List(PickerId),
-    Preview(PickerId),
     /// A view of a restored session waiting for its file.
     View(ViewId),
 }
@@ -235,25 +234,11 @@ impl Editor {
     /// drawn changed.
     pub fn tick_activities(&mut self, now: Instant) -> bool {
         let mut waits: Vec<Wait> = self.restoring_views().map(Wait::View).collect();
-        self.in_every_window(|editor| {
-            let Some(id) = editor.overlay_id() else {
-                return;
-            };
-            let stale = match (&editor.window.picker, &editor.window.explorer) {
-                (Some(picker), _) => picker.is_stale(),
-                (None, Some(explorer)) => explorer.is_stale(),
-                (None, None) => false,
-            };
-            if stale {
-                waits.push(Wait::List(id));
-            }
-            if editor
-                .picker_preview()
-                .is_some_and(|pane| matches!(pane.body, PreviewBody::Loading))
-            {
-                waits.push(Wait::Preview(id));
-            }
-        });
+        if let Some(picker) = &self.window.picker
+            && picker.is_stale()
+        {
+            waits.push(Wait::List(picker.id()));
+        }
         let loading = self.loading.sync(&waits, now);
         let closed = self.close_idle_tree_sessions(now);
         self.activities.tick(now) || loading || closed
@@ -277,19 +262,12 @@ impl Editor {
         self.loader().is_some() || self.loading.any()
     }
 
-    /// Whether the open picker or explorer waits for rows long enough to
+    /// Whether the open picker waits for rows long enough to
     /// say so.
     #[must_use]
     pub fn list_loading(&self) -> bool {
         self.overlay_id()
             .is_some_and(|id| self.loading.says(Wait::List(id)))
-    }
-
-    /// Whether the preview waits for its text long enough to say so.
-    #[must_use]
-    pub fn preview_loading(&self) -> bool {
-        self.overlay_id()
-            .is_some_and(|id| self.loading.says(Wait::Preview(id)))
     }
 
     /// Whether the view waits for the file of a restored session long

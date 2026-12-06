@@ -7,10 +7,7 @@ use querion_db_protocol::{
     Catalog, CatalogColumn, CatalogTable, FromHelper, Function, Keyword, Names, RunId, SchemaRead,
     SessionId,
 };
-use querion_editor::words;
-use querion_editor::{
-    CompletionSettings, DocumentId, Editor, FileText, Invocation, KeyPress, Mode, Place, Request,
-};
+use querion_editor::{DocumentId, Editor, FileText, Invocation, KeyPress, Mode, Place, Request};
 
 const CONNECTIONS: &str = "[connections.shop]\n\
      engine = \"postgres\"\n\
@@ -455,32 +452,6 @@ fn a_table_missing_from_the_cache_is_asked_for_once() {
         },
     });
     assert_eq!(labels(&editor), ["id", "body"]);
-}
-
-#[test]
-fn a_word_the_database_offers_comes_once() {
-    let sql = "select * from ord;\n-- orders ordinal\n";
-    let (mut editor, _) = loaded(sql);
-    editor.set_completion_settings(CompletionSettings {
-        words: true,
-        ..CompletionSettings::default()
-    });
-    for request in editor.take_requests() {
-        if let Request::IndexWords {
-            document,
-            version,
-            text,
-        } = request
-        {
-            assert!(
-                editor
-                    .words_result(document, version, words::scan(text.slice(..)))
-                    .is_ok()
-            );
-        }
-    }
-    menu_at(&mut editor, end_of(sql, "from ord"));
-    assert_eq!(labels(&editor), ["orders", "ordinal"]);
 }
 
 #[test]

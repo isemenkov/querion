@@ -25,19 +25,16 @@ layer 2
   under 77.60 100.00 243.60 20.00 #214283ff
   text 4..5 at <x> 60.00 clip 0.00 0.00 400.00 276.00 #bcbec4ff
     0 "Querion <version>"
-  text 5..10 at 86.00 100.00 clip 0.00 0.00 400.00 276.00 #bcbec4ff
+  text 5..9 at 86.00 100.00 clip 0.00 0.00 400.00 276.00 #bcbec4ff
     1 "f  Find file        space f"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    2 "e  File explorer    space e"
+    2 "p  Command palette  space ?"
       0..1 #548af7ff
       20..27 #9da0a8ff
-    3 "p  Command palette  space ?"
+    3 "n  New file"
       0..1 #548af7ff
-      20..27 #9da0a8ff
-    4 "n  New file"
-      0..1 #548af7ff
-    5 "q  Quit             :qa"
+    4 "q  Quit             :qa"
       0..1 #548af7ff
       20..23 #9da0a8ff
 layer 3

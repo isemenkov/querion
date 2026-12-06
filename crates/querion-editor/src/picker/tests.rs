@@ -144,11 +144,7 @@ fn line_keys_edit_the_query() {
     );
     assert_eq!(key(&mut p, "esc"), KeyResult::Close);
     assert_eq!(key(&mut p, "C-c"), KeyResult::Close);
-    assert_eq!(key(&mut p, "A-p"), KeyResult::TogglePreview);
-    assert_eq!(key(&mut p, "S-down"), KeyResult::PreviewLines(1));
-    assert_eq!(key(&mut p, "S-up"), KeyResult::PreviewLines(-1));
-    assert_eq!(key(&mut p, "S-pagedown"), KeyResult::PreviewPages(1));
-    assert_eq!(key(&mut p, "S-pageup"), KeyResult::PreviewPages(-1));
+    assert_eq!(key(&mut p, "A-p"), KeyResult::Other);
     assert_eq!(key(&mut p, "C-up"), KeyResult::History(true));
     assert_eq!(key(&mut p, "C-down"), KeyResult::History(false));
     assert_eq!(key(&mut p, "x"), KeyResult::Other);
@@ -159,11 +155,11 @@ fn line_keys_edit_the_query() {
 #[test]
 fn items_arriving_with_a_query_make_the_ranking_stale() {
     let mut p = Picker::new(PickerId(1), paths(), Items::default(), true);
-    assert_eq!(p.append(files(&["a"]).iter().cloned().collect(), false), 0);
+    p.append(files(&["a"]).iter().cloned().collect(), false);
     assert_eq!(p.wanted_ranking(), None);
     p.insert("a");
     assert_eq!(p.wanted_ranking(), Some((1, "a".to_owned())));
-    assert_eq!(p.append(files(&["b"]).iter().cloned().collect(), true), 1);
+    p.append(files(&["b"]).iter().cloned().collect(), true);
     assert!(!p.walking());
     assert_eq!(p.wanted_ranking(), Some((2, "a".to_owned())));
     p.append(Vec::new(), true);
@@ -197,24 +193,15 @@ fn tab_marks_and_moves_and_marks_stay_through_queries() {
 }
 
 #[test]
-fn the_front_comes_first_and_the_last_last() {
+fn the_front_comes_first() {
     let mut p = picker(&["a", "b", "c", "d", "e"]);
-    p.add_front(3, 2.0);
-    p.add_front(1, 5.0);
-    p.add_front(4, 2.0);
-    p.set_last(0);
-    assert_eq!(shown(&p), ["b", "d", "e", "c", "a"]);
-    p.add_front(0, 9.0);
-    assert_eq!(shown(&p), ["b", "d", "e", "c", "a"]);
-    p.set_last(1);
-    assert_eq!(shown(&p), ["d", "e", "a", "c", "b"]);
+    p.set_front(vec![3, 1, 3, 9]);
+    assert_eq!(shown(&p), ["d", "b", "a", "c", "e"]);
     for n in 0..5 {
         let item = p.item_of(n).unwrap_or(99);
         assert_eq!(p.order.row(item, 5), Some(n), "{n}");
     }
     assert_eq!(p.item_of(5), None);
-    p.set_front(vec![2, 2, 9]);
-    assert_eq!(shown(&p)[0], "c");
 }
 
 #[test]
@@ -233,37 +220,6 @@ fn rebuilt_items_keep_marks_and_selection_by_target() {
     assert_eq!(p.selected_item().map(Item::label).as_deref(), Some("d"));
     p.replace_items(files(&["y"]));
     assert_eq!((p.marked_count(), p.selected()), (0, Some(0)));
-}
-
-#[test]
-fn a_resumed_file_list_is_replaced_by_the_first_chunk() {
-    let mut p = Picker::new(PickerId(1), paths(), files(&["a", "b", "c"]), true);
-    p.replace_on_next_chunk();
-    let c = Target::Path(PathBuf::from("/r/c"));
-    let a = Target::Path(PathBuf::from("/r/a"));
-    p.restore(
-        Some(c),
-        vec![a.clone(), Target::Path(PathBuf::from("/r/gone"))],
-    );
-    assert_eq!(p.selected(), Some(2));
-    assert_eq!(marked(&p), ["a"]);
-    p.append(files(&["b"]).iter().cloned().collect(), false);
-    assert_eq!(shown(&p), ["b"]);
-    assert_eq!(p.marked_count(), 0);
-    p.append(files(&["c", "a"]).iter().cloned().collect(), true);
-    assert_eq!(shown(&p), ["b", "c", "a"]);
-    assert_eq!(marked(&p), ["a"]);
-    assert_eq!(p.selected(), Some(1));
-}
-
-#[test]
-fn moving_before_the_item_arrives_keeps_the_move() {
-    let mut p = Picker::new(PickerId(1), paths(), Items::default(), true);
-    p.restore(Some(Target::Path(PathBuf::from("/r/c"))), Vec::new());
-    p.append(files(&["a", "b"]).iter().cloned().collect(), false);
-    key(&mut p, "down");
-    p.append(files(&["c"]).iter().cloned().collect(), true);
-    assert_eq!(p.selected(), Some(1));
 }
 
 #[test]
@@ -289,17 +245,6 @@ fn history_steps_through_queries_with_the_typed_prefix() {
     assert_eq!(p.query(), "mo");
     p.browse(&history, true);
     assert_eq!(p.query(), "mod");
-}
-
-#[test]
-fn preview_scroll_belongs_to_the_selected_item() {
-    let mut p = picker(&["a", "b"]);
-    p.set_preview_scroll(4);
-    assert_eq!(p.preview_scroll(), 4);
-    key(&mut p, "down");
-    assert_eq!(p.preview_scroll(), 0);
-    key(&mut p, "up");
-    assert_eq!(p.preview_scroll(), 4);
 }
 
 #[test]

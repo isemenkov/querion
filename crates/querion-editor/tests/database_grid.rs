@@ -21,7 +21,7 @@ fn text(value: &str) -> Cell {
 }
 
 fn grid(columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> (Grid, String) {
-    let (grid, text, _) = Grid::new(columns, rows, "select *\nfrom t");
+    let (grid, text, _) = Grid::new(columns, rows);
     (grid, text)
 }
 
@@ -30,7 +30,6 @@ fn an_empty_result_has_columns_and_no_text() {
     let (grid, text) = grid(vec![column("id", Class::Number)], Vec::new());
     assert_eq!(text, "");
     assert_eq!((grid.len(), grid.widths()), (0, &[3][..]));
-    assert_eq!(grid.statement(), "select *");
     let (grid, text) = grid_without_columns();
     assert_eq!(text, "\n");
     assert_eq!(grid.column_at(0, 0), None);
@@ -352,35 +351,6 @@ fn select(editor: &mut Editor, ranges: Vec<Range>) {
     editor
         .set_selection(view, selection)
         .unwrap_or_else(|err| panic!("{err}"));
-}
-
-#[test]
-fn the_grid_breadcrumbs_name_the_connection_and_the_statement() {
-    let (editor, _) = people();
-    let crumbs = editor.breadcrumbs(editor.focused());
-    assert_eq!(crumbs.as_ref().map(|c| c.file.as_str()), Some("shop.db"));
-    assert_eq!(
-        crumbs.map(|c| c.symbols.iter().map(|s| s.name.clone()).collect::<Vec<_>>()),
-        Some(vec!["select * from t".to_owned()])
-    );
-}
-
-#[test]
-fn the_grid_breadcrumbs_say_read_only_and_their_statement_opens_nothing() {
-    let (mut editor, _) = people();
-    let view = editor.focused();
-    let crumbs = editor.breadcrumbs(view);
-    assert_eq!(crumbs.map(|c| c.read_only), Some(true));
-    assert_eq!(
-        editor.click_breadcrumb(
-            view,
-            querion_editor::BreadcrumbPart::Symbol(0),
-            Instant::now()
-        ),
-        Ok(true)
-    );
-    assert!(editor.picker().is_none());
-    assert_eq!(editor.message(), None);
 }
 
 #[test]

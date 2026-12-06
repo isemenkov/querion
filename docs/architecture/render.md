@@ -119,26 +119,19 @@ mode types text; since change 016 (S11) keys go through the keymap
 presses. Since change 054 the sample is gone: a bare start shows the
 dashboard over an empty scratch.
 
-Since change [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) one Querion
-can own several OS windows ([editing-model.md](editing-model.md#windows)).
-The process has one `Gpu` (instance, adapter, device, queue), made with
-the first window's surface by `WindowSurface::open`, and one
-`TextSystem`; each later window gets its surface from
-`WindowSurface::attach(gpu, window, size, forced)`, which refuses a
-surface the adapter cannot present to (`is_surface_supported`). Per
-window: its `WindowSurface`, its own `Renderer` (atlases and per-frame
-buffers, made for that surface's format, so one window's frame never
-overwrites another's before it is presented), `Compositor`, scale,
-pointer, modifiers, IME state and logo. The binary keeps the shown
-window's parts inline and parks the others by editor `WindowId`, as
-the editor does with its window state. Every `WindowEvent` makes its
-window the active (input) or shown (redraw, resize, scale) one before
-it is handled. Each window has its own `request_redraw` and
-`pre_present_notify`, so a hidden window's missing frame callback holds
-only its own redraws. One blink timer: the window with the keyboard
-focus (the one focused last) blinks, the others draw their cursor steady.
-A window that cannot open closes its editor window with the message; the
-first one failing fails the start as before.
+One Querion owns one OS window since change
+[006](../plans/changes/006-database-only-trim.md) (Glyph's linked
+windows of change
+[115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md)
+left). The process has one `Gpu` (instance, adapter, device, queue),
+made with the window's surface by `WindowSurface::open`, and one
+`TextSystem`; a window opened again after the first keeps the `Gpu`
+and gets its surface from `WindowSurface::attach(gpu, window, size,
+forced)`, which refuses a surface the adapter cannot present to
+(`is_surface_supported`). The window has its `WindowSurface`,
+`Renderer` (atlases and per-frame buffers, made for that surface's
+format), `Compositor`, scale, pointer, modifiers, IME state and logo.
+A window that cannot open fails the start.
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
@@ -266,11 +259,10 @@ Since change 014 (S09). Modules `querion_render::scene`, `quad`, `shape`,
   shader without blending: each pixel is written once, where stacked
   blended quads wrote it once per quad. A cell under a second corner
   keeps its quads from that corner on as pieces blended over it (one
-  instance draws one arc). The pane puts its row backgrounds and marks,
-  the current line and the code block tints in its base over the
-  theme's background; everything drawn after the tints (the cursor
-  block's rule, inline changes, conflicts, search hits, selections)
-  stays in `under`. Images equal the blended ones within 2 per
+  instance draws one arc). The pane puts its row backgrounds and the
+  current line in its base over the theme's background; everything
+  drawn after them (inline changes, conflicts, search hits,
+  selections) stays in `under`. Images equal the blended ones within 2 per
   channel (no 8-bit rounding between quads).
 - Rounded corners (change 146): a `Quad` may carry a `Corner`
   (`CornerAt`, its `square` in logical px, outside color). The quad
@@ -668,7 +660,11 @@ across graphemes are not measured; soft wrap leaves 1 px of slack.
 
 2026-11-02, dev image (Mesa 25.0.7), `make bench ARGS="--bench text"`
 (release), JetBrains Mono 14 px, lines from this repository's sources.
-Allocation figures are `divan`'s `AllocProfiler`.
+Allocation figures are `divan`'s `AllocProfiler`. The figures below
+are Glyph's, as measured; the code-block benches they name
+(`code_blocks_4k`, `code_blocks_key_4k`, the nested Rust screen) left
+with code-block tinting in change
+[006](../plans/changes/006-database-only-trim.md).
 
 | Measure | Target | Result |
 |---|---|---|
@@ -815,26 +811,9 @@ Findings:
 
 Change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/029-profiling.md) (S35).
 
-- **Frame phases, always on.** `redraw` in the binary stamps five
-  points with `Instant::now` and pushes one `FrameSample` per presented
-  frame into a ring of the last 1024 (`crates/querion/src/profile.rs`):
-  key to frame start (when a key caused the frame), layout (dock and
-  view sizes, picker and popup room, `Compositor::frame`), `prepare`,
-  draw (render, submit, present notify, present) and key to present.
-  Background jobs go into a second ring of 256: `Workers` delivers each
-  result of `blocking` and `spawn` with the time from start to
-  delivery, and the binary files it under its kind (fonts, open, save,
-  disk check, recovery, session write, search, word index, file and
-  directory list, picker rank, preview, parse, symbols, file
-  operations, format, logo, config); a system paste is timed from the
-  request to its answer. Database helper messages, file watches and
-  the clipboard's own events are not jobs and are not timed. The rings allocate once.
-- **`:profile`** shows key to present p50 / p99, the frame count and the
-  build kind (`debug` or `release`) in the status bar, writes the whole
-  table (p50, p99, max and samples per phase and job kind, startup to
-  first frame) to the log at `info`, then clears the rings. Latency is
-  judged on release builds; the build kind keeps a debug number from
-  reading as a regression.
+- The in-app profiler (frame phase and job rings, `:profile`) left in
+  change [006](../plans/changes/006-database-only-trim.md); latency is
+  measured with the benches below and `perf`.
 - **`make profile ARGS="<file>"`** builds `querion` with the `profiling`
   profile (release plus line tables, not stripped, in
   `profiling/` of the target directory) and runs it under

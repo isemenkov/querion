@@ -47,23 +47,18 @@ pub enum LineIndent {
 pub fn indent_for_line(syntax: &Syntax, text: &Rope, byte: usize) -> Option<LineIndent> {
     let tree = syntax.tree()?;
     let byte = byte.min(text.len_bytes());
-    for layer in tree.at(&(byte..byte)) {
-        match indent_in(layer.grammar, layer.root, text, byte) {
-            Decided::Indent(indent, closer) => {
-                return Some(LineIndent::In {
-                    base_line: indent.base_line,
-                    levels: indent.levels,
-                    closer: closer
-                        .and_then(|range| text.get_byte_slice(range))
-                        .map(|slice| slice.to_string())
-                        .filter(|closer| !closer.is_empty()),
-                });
-            }
-            Decided::Ignored | Decided::Outside { headers: true } => return None,
-            Decided::Outside { headers: false } => {}
-        }
+    match indent_in(tree.grammar(), tree.root_node(), text, byte) {
+        Decided::Indent(indent, closer) => Some(LineIndent::In {
+            base_line: indent.base_line,
+            levels: indent.levels,
+            closer: closer
+                .and_then(|range| text.get_byte_slice(range))
+                .map(|slice| slice.to_string())
+                .filter(|closer| !closer.is_empty()),
+        }),
+        Decided::Ignored | Decided::Outside { headers: true } => None,
+        Decided::Outside { headers: false } => Some(LineIndent::Top),
     }
-    Some(LineIndent::Top)
 }
 
 /// The indentation of a line break inserted at `byte`: one level more
@@ -84,25 +79,20 @@ pub fn indent_for_line(syntax: &Syntax, text: &Rope, byte: usize) -> Option<Line
 /// An `@indent.tag` node (an HTML element) is an `@indent` node whose
 /// delimiters are its first and last children, its start and end tags.
 ///
-/// The innermost layer holding `byte` decides; outside every indent node
-/// of it, the layer around it does. `None` inside an `@indent.ignore`
+/// `None` inside an `@indent.ignore`
 /// node (strings, comments), outside every indent node, or without a
 /// tree.
 #[must_use]
 pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<Indent> {
     let tree = syntax.tree()?;
     let byte = byte.min(text.len_bytes());
-    for layer in tree.at(&(byte..byte)) {
-        match indent_in(layer.grammar, layer.root, text, byte) {
-            Decided::Indent(indent, _) => return Some(indent),
-            Decided::Ignored => return None,
-            Decided::Outside { .. } => {}
-        }
+    match indent_in(tree.grammar(), tree.root_node(), text, byte) {
+        Decided::Indent(indent, _) => Some(indent),
+        Decided::Ignored | Decided::Outside { .. } => None,
     }
-    None
 }
 
-/// What one layer says about a line break.
+/// What the tree says about a line break.
 enum Decided {
     /// With the byte range of the node's closing delimiter.
     Indent(Indent, Option<std::ops::Range<usize>>),

@@ -5,12 +5,11 @@ pub enum Prefix {
     Commands,
     Line,
     Help,
-    Outline,
 }
 
 impl Prefix {
     /// In the order the `?` list shows them.
-    pub const ALL: [Self; 4] = [Self::Commands, Self::Line, Self::Outline, Self::Help];
+    pub const ALL: [Self; 3] = [Self::Commands, Self::Line, Self::Help];
 
     #[must_use]
     pub const fn char(self) -> char {
@@ -18,7 +17,6 @@ impl Prefix {
             Self::Commands => '>',
             Self::Line => ':',
             Self::Help => '?',
-            Self::Outline => '@',
         }
     }
 
@@ -34,7 +32,6 @@ impl Prefix {
             Self::Commands => "Commands",
             Self::Line => "Go to line",
             Self::Help => "Prefixes",
-            Self::Outline => "Outline",
         }
     }
 
@@ -45,7 +42,6 @@ impl Prefix {
             Self::Commands => "Run a command",
             Self::Line => "Go to a line of the focused file",
             Self::Help => "List the prefixes",
-            Self::Outline => "Go to a symbol of the focused file",
         }
     }
 }
@@ -77,7 +73,7 @@ mod tests {
         assert_eq!(split(">save"), Some((Prefix::Commands, "save")));
         assert_eq!(split(":12:4"), Some((Prefix::Line, "12:4")));
         assert_eq!(split("?"), Some((Prefix::Help, "")));
-        assert_eq!(split("@run"), Some((Prefix::Outline, "run")));
+        assert_eq!(split("@run"), None);
         assert_eq!(split("src/>x"), None);
         assert_eq!(split("\\>x"), None);
         assert_eq!(split(""), None);

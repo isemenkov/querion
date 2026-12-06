@@ -648,13 +648,6 @@ fn log_asks_for_the_log_file() {
 }
 
 #[test]
-fn profile_asks_for_the_timings_report() {
-    let mut editor = scratch("#[a|]#");
-    typed(&mut editor, "profile");
-    assert_eq!(taken(&mut editor), [Request::ProfileReport]);
-}
-
-#[test]
 fn every_typed_command_has_a_doc_and_unique_names() {
     let mut names: Vec<&str> = querion_editor::typed_commands()
         .iter()

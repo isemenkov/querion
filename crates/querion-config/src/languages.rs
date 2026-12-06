@@ -7,11 +7,14 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
-use crate::config::parse_toml;
+use crate::config::parse_retiring;
 use crate::error::{ConfigError, Location, line_of};
 
 const DEFAULT: &str = include_str!("default_languages.toml");
 const DEFAULT_FILE: &str = "built-in languages";
+
+/// The `[[language]]` keys that are no longer used.
+const RETIRED: &[(&str, &[&str])] = &[("language", &["color-formats"])];
 
 /// Opening and closing characters typing pairs, in file order.
 pub type Pairs = Vec<(char, char)>;
@@ -41,57 +44,6 @@ pub struct Language {
     pub formatter: Option<Formatter>,
     /// Whether saving formats first; `None` takes the global setting.
     pub auto_format: Option<bool>,
-    /// The color forms found in its text; `None` for the default ones.
-    pub color_formats: Option<Vec<ColorFormat>>,
-}
-
-/// A form of color written in a file that gets a swatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "String")]
-pub enum ColorFormat {
-    /// `#rrggbb` and `#rrggbbaa`.
-    Hex,
-    /// `#rgb` and `#rgba`.
-    HexShort,
-    /// CSS color functions such as `rgb()` and `oklch()`.
-    Functions,
-    /// CSS named colors such as `rebeccapurple`.
-    Names,
-}
-
-/// The color formats of a language that names none, and of files with no
-/// language.
-pub const DEFAULT_COLOR_FORMATS: [ColorFormat; 2] = [ColorFormat::Hex, ColorFormat::Functions];
-
-const COLOR_FORMATS: [(&str, ColorFormat); 4] = [
-    ("hex", ColorFormat::Hex),
-    ("hex-short", ColorFormat::HexShort),
-    ("functions", ColorFormat::Functions),
-    ("names", ColorFormat::Names),
-];
-
-impl TryFrom<String> for ColorFormat {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        COLOR_FORMATS
-            .iter()
-            .find(|(name, _)| *name == text)
-            .map(|(_, format)| *format)
-            .ok_or_else(|| {
-                format!("{text:?} is not a color format, use hex, hex-short, functions or names")
-            })
-    }
-}
-
-impl Language {
-    /// The color formats in effect for the language.
-    #[must_use]
-    pub fn color_formats(&self) -> &[ColorFormat] {
-        self.color_formats
-            .as_deref()
-            .unwrap_or(&DEFAULT_COLOR_FORMATS)
-    }
 }
 
 /// A `formatter`: a program given the text on stdin that writes the
@@ -131,7 +83,6 @@ struct Entry {
     auto_pairs: Option<Spanned<PairsEntry>>,
     formatter: Option<FormatterEntry>,
     auto_format: Option<bool>,
-    color_formats: Option<Vec<ColorFormat>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -289,9 +240,20 @@ impl Languages {
     /// The built-in languages: every compiled-in grammar has one or more.
     #[must_use]
     pub fn builtin() -> Self {
-        Self::parse_with(DEFAULT, Path::new(DEFAULT_FILE), None).unwrap_or_default()
+        Self::parse_with(DEFAULT, Path::new(DEFAULT_FILE), None)
+            .map_or_else(|_| Self::default(), |(languages, _)| languages)
     }
 
+    /// `parse_with_warnings` without the warnings.
+    ///
+    /// # Errors
+    ///
+    /// As `parse_with_warnings`.
+    pub fn parse(source: &str, file: &Path, grammars: &[&str]) -> Result<Self, Vec<ConfigError>> {
+        Self::parse_with_warnings(source, file, grammars).map(|(languages, _)| languages)
+    }
+
+    /// The languages with a warning for each key that is no longer used;
     /// `grammars` are the built-in grammar names a language may use;
     /// `file` only labels the errors.
     ///
@@ -300,7 +262,11 @@ impl Languages {
     /// A syntax error, unknown key or bad value alone, otherwise every
     /// unknown grammar, repeated name and bad formatter or pairs. The file
     /// is rejected whole.
-    pub fn parse(source: &str, file: &Path, grammars: &[&str]) -> Result<Self, Vec<ConfigError>> {
+    pub fn parse_with_warnings(
+        source: &str,
+        file: &Path,
+        grammars: &[&str],
+    ) -> Result<(Self, Vec<ConfigError>), Vec<ConfigError>> {
         Self::parse_with(source, file, Some(grammars))
     }
 
@@ -308,8 +274,9 @@ impl Languages {
         source: &str,
         file: &Path,
         grammars: Option<&[&str]>,
-    ) -> Result<Self, Vec<ConfigError>> {
-        let parsed: File = parse_toml(source, file).map_err(|error| vec![error])?;
+    ) -> Result<(Self, Vec<ConfigError>), Vec<ConfigError>> {
+        let (parsed, warnings): (File, _) =
+            parse_retiring(source, file, RETIRED).map_err(|error| vec![error])?;
         let file: Arc<Path> = Arc::from(file);
         let locate = |offset: usize| Location {
             file: Arc::clone(&file),
@@ -372,18 +339,20 @@ impl Languages {
                     auto_pairs,
                     formatter,
                     auto_format: entry.auto_format,
-                    color_formats: entry.color_formats,
                 },
                 at.line,
             ));
         }
         if errors.is_empty() {
-            Ok(Self {
-                languages: languages
-                    .into_iter()
-                    .map(|(language, _)| language)
-                    .collect(),
-            })
+            Ok((
+                Self {
+                    languages: languages
+                        .into_iter()
+                        .map(|(language, _)| language)
+                        .collect(),
+                },
+                warnings,
+            ))
         } else {
             Err(errors)
         }
@@ -543,7 +512,7 @@ mod tests {
                 "[[language]]\nname = \"a\"\ngrammar = \"sql\"\nlanguage-server = { command = \"sqls\" }\n"
             ),
             Err(vec![format!(
-                "{FILE}:4: language: unknown field `language-server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `auto-pairs`, `formatter`, `auto-format`, `color-formats`"
+                "{FILE}:4: language: unknown field `language-server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `auto-pairs`, `formatter`, `auto-format`"
             )])
         );
         assert_eq!(
@@ -722,43 +691,26 @@ mod tests {
     }
 
     #[test]
-    fn color_formats_take_each_word_and_default_to_hex_and_functions() {
-        for (word, format) in COLOR_FORMATS {
-            let languages = parse(&format!(
-                "[[language]]\nname = \"a\"\ngrammar = \"sql\"\ncolor-formats = [\"{word}\"]\n"
-            ));
-            assert_eq!(
-                languages.map(|l| l.iter().next().map(|a| a.color_formats().to_vec())),
-                Ok(Some(vec![format])),
-                "{word}"
-            );
-        }
-        let languages = parse(
-            "[[language]]\nname = \"a\"\ngrammar = \"sql\"\n\n[[language]]\nname = \"b\"\ngrammar = \"sql\"\ncolor-formats = []\n",
-        )
-        .unwrap_or_default();
-        let formats: Vec<&[ColorFormat]> = languages.iter().map(Language::color_formats).collect();
-        assert_eq!(formats, [&DEFAULT_COLOR_FORMATS[..], &[]]);
+    fn retired_keys_warn_and_the_rest_applies() {
+        let source = "[[language]]\nname = \"a\"\ngrammar = \"sql\"\ncolor-formats = [\"hex\"]\n\n[[language]]\nname = \"b\"\ngrammar = \"json\"\ncolor-formats = \"anything\"\nauto-format = true\n";
+        let parsed = Languages::parse_with_warnings(source, Path::new(FILE), &GRAMMARS);
+        let Ok((languages, warnings)) = parsed else {
+            panic!("{parsed:?}");
+        };
         assert_eq!(
-            parse(
-                "[[language]]\nname = \"a\"\ngrammar = \"sql\"\ncolor-formats = [\"hex\", \"rgb\"]\n"
-            ),
-            Err(vec![format!(
-                "{FILE}:4: language.color-formats: \"rgb\" is not a color format, use hex, hex-short, functions or names"
-            )])
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                format!("{FILE}:4: language.color-formats is no longer used, ignored"),
+                format!("{FILE}:9: language.color-formats is no longer used, ignored"),
+            ]
         );
-    }
-
-    #[test]
-    fn builtin_languages_find_the_default_color_forms() {
-        let builtin = Languages::builtin();
-        for name in GRAMMARS {
-            assert_eq!(
-                language(&builtin, name).map(|language| language.color_formats().to_vec()),
-                Some(DEFAULT_COLOR_FORMATS.to_vec()),
-                "{name}"
-            );
-        }
+        assert_eq!(
+            languages
+                .iter()
+                .map(|l| (l.name.as_str(), l.auto_format))
+                .collect::<Vec<_>>(),
+            [("a", None), ("b", Some(true))]
+        );
     }
 
     #[test]

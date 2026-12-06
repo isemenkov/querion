@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use querion_config::keymap::{self, KeymapFile};
@@ -50,21 +51,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 386);
-}
-
-#[test]
-fn explorer_and_symbols_have_default_keys() {
-    let keymap = builtin();
-    let n = |k| keymap.lookup(Mode::Normal, &keys(k));
-    let core_keys = [
-        ("space e", "file_explorer"),
-        ("space E", "file_explorer_in_current_buffer_directory"),
-        ("space s", "symbol_picker"),
-    ];
-    for (k, command) in core_keys {
-        assert_eq!(n(k), Lookup::Command(command), "{k}");
-    }
+    assert_eq!(keymap.len(), 348);
 }
 
 #[test]
@@ -103,10 +90,6 @@ fn builtin_bindings() {
     assert_eq!(n("C-o"), Lookup::Command("jump_backward"));
     assert_eq!(n("C-i"), Lookup::Command("jump_forward"));
     assert_eq!(n("tab"), Lookup::Command("jump_forward"));
-    assert_eq!(n("M"), Lookup::Command("set_mark"));
-    assert_eq!(n("'"), Lookup::Command("goto_mark"));
-    assert_eq!(n("space j"), Lookup::Command("jump_picker"));
-    assert_eq!(n("space '"), Lookup::Command("marks_picker"));
     assert_eq!(
         keymap.lookup(Mode::Select, &keys("C-o")),
         Lookup::Command("jump_backward")
@@ -375,7 +358,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(249));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(230));
 }
 
 #[test]
@@ -443,22 +426,17 @@ fn redesigned_keys_run_their_commands() {
     let n = |k| keymap.lookup(Mode::Normal, &keys(k));
     let i = |k| keymap.lookup(Mode::Insert, &keys(k));
     let normal = [
-        ("] l", "next_location"),
-        ("[ l", "prev_location"),
         ("] b", "buffer_next"),
         ("[ b", "buffer_previous"),
         ("g n", "buffer_next"),
         ("space x", "buffer_close"),
-        ("space Y", "copy_location"),
         ("space =", "format"),
         ("space h", "dashboard"),
         ("space J", "save_selection"),
         ("C-w left", "jump_view_left"),
         ("C-w right", "jump_view_right"),
         ("space t w", "toggle_soft_wrap"),
-        ("space t b", "toggle_code_blocks"),
         ("space t d", "toggle_inline_diagnostics"),
-        ("space t c", "toggle_color_preview"),
     ];
     for (k, command) in normal {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
@@ -566,4 +544,57 @@ fn the_keymap_doc_lists_every_default_binding() {
         .filter(|name| !defaults.contains_key(*name))
         .collect();
     assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+#[test]
+fn bindings_to_removed_commands_warn_and_the_rest_applies() {
+    let removed = [
+        "copy_location",
+        "file_explorer",
+        "file_explorer_in_current_buffer_directory",
+        "goto_label",
+        "goto_mark",
+        "jump_picker",
+        "locations_panel",
+        "marks_picker",
+        "new_window",
+        "next_location",
+        "picker_resume",
+        "prev_location",
+        "problems_panel",
+        "select_node_label",
+        "set_mark",
+        "symbol_picker",
+        "toggle_code_blocks",
+        "toggle_color_preview",
+    ];
+    let keys = (b'a'..=b'r').map(|c| format!("A-{}", char::from(c)));
+    let mut source = "[normal]\n".to_owned();
+    for (key, command) in keys.zip(removed) {
+        writeln!(source, "\"{key}\" = \"{command}\"").unwrap_or_else(|err| panic!("{err}"));
+    }
+    source.push_str("\"A-z\" = \"move_next_word_start\"\n[panel]\nx = \"problems_panel\"\n");
+    let editor = Editor::with_builtin_commands();
+    let resolved =
+        Keymap::resolve_with_warnings(&keymap::defaults(), &user(&source), editor.registry());
+    let Ok((keymap, warnings)) = resolved else {
+        panic!("{resolved:?}");
+    };
+    let mut expected: Vec<String> = removed
+        .iter()
+        .enumerate()
+        .map(|(n, command)| format!("{USER}:{}: no command named {command}, ignored", n + 2))
+        .collect();
+    expected.push(format!(
+        "{USER}:22: no command named problems_panel, ignored"
+    ));
+    assert_eq!(
+        warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        expected
+    );
+    let kept = KeySequence::parse("A-z").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        keymap.lookup(Mode::Normal, kept.keys()),
+        Lookup::Command("move_next_word_start")
+    );
 }

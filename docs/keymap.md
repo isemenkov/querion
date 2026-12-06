@@ -3,7 +3,7 @@
 Every key Querion binds by default. The tables under a `[table]` heading
 are the default `keymap.toml` tables, and a test checks they list
 exactly its bindings; the fixed keys after them belong to pickers,
-the explorer, popups and prompts and cannot be changed.
+popups and prompts and cannot be changed.
 
 Keys are written in [key notation](architecture/config.md#key-notation):
 `C-` is Ctrl, `A-` Alt, `S-` Shift on a named key, and keys separated
@@ -17,8 +17,7 @@ by spaces are pressed one after another (`space q r`).
    go to the next / previous thing, `m` selects by structure, `C-w`
    works on views and docks.
 2. **A bracket letter names a kind** and matches its picker where one
-   exists: `d` diagnostics (`space d`), `l` locations (`space l`), `b`
-   tabs (`space b`), `p` paragraphs.
+   exists: `d` diagnostics, `b` tabs (`space b`), `p` paragraphs.
 3. **Shift is the stronger or reverse form** of the same letter: `w`
    word / `W` long word, `n` next match / `N` previous.
 4. **Every built-in command has a key**, `insert_register` aside (it
@@ -83,7 +82,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `g b` | `goto_window_bottom` | Go to the bottom line on screen, or count lines above it |
 | `g n` | `buffer_next` | Show the next tab's document, or count tabs on |
 | `g p` | `buffer_previous` | Show the previous tab's document, or count tabs back |
-| `g w` | `goto_label` | Jump to a place on screen: type its first two characters, then its label |
 
 ### Next and previous (`]` / `[`)
 
@@ -93,8 +91,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `[ p` | `goto_prev_paragraph` | Select back to the start of the paragraph |
 | `] d` | `goto_next_diagnostic` | Select the next diagnostic, wrapping at the end |
 | `[ d` | `goto_prev_diagnostic` | Select the previous diagnostic, wrapping at the start |
-| `] l` | `next_location` | Go to the next kept location, wrapping |
-| `[ l` | `prev_location` | Go to the previous kept location, wrapping |
 | `] b` | `buffer_next` | Show the next tab's document, or count tabs on |
 | `[ b` | `buffer_previous` | Show the previous tab's document, or count tabs back |
 
@@ -105,7 +101,6 @@ Not in `keymap.toml`; no binding may start with them.
 | `m m` | `match_brackets` | Go to the bracket matching the one under the cursor |
 | `m i` | `select_textobject_inner` | Select inside the text object of the character typed next |
 | `m a` | `select_textobject_around` | Select the text object of the character typed next, with its delimiters or spacing |
-| `m n` | `select_node_label` | Label every syntax node around the primary selection; a label selects its node |
 | `m s` | `surround_add` | Wrap each selection in the pair of the character typed next |
 | `m d` | `surround_delete` | Delete the pair of the character typed next around each selection |
 | `m r` | `surround_replace` | Replace the pair of the character typed first with the pair of the one typed second |
@@ -167,14 +162,12 @@ Not in `keymap.toml`; no binding may start with them.
 | `*` | `search_selection_detect_word_boundaries` | Search for the selected texts, as whole words where they are words |
 | `A-*` | `search_selection` | Search for the selected texts |
 
-### Jumps, marks and files
+### Jumps and files
 
 | Keys | Command | What it does |
 |---|---|---|
 | `C-o` | `jump_backward` | Go back to the place jumped from, or count places back |
 | `C-i`, `tab` | `jump_forward` | Go forward again through the places jumped from |
-| `M` | `set_mark` | Keep the selection under the letter typed next |
-| `'` | `goto_mark` | Go to the selection kept under the letter typed next |
 | `C-s` | `write` | Save the document to its file |
 | `:` | `command_mode` | Read a command in the minibuffer |
 
@@ -185,20 +178,11 @@ Not in `keymap.toml`; no binding may start with them.
 | `space f` | `file_picker` | Pick a file under the working directory to open |
 | `space b` | `buffer_picker` | Pick an open document to show |
 | `space ?` | `command_palette` | Open the command palette |
-| `space j` | `jump_picker` | Pick a place from the jump list |
 | `space J` | `save_selection` | Add the selection to the jump list |
-| `space '` | `marks_picker` | Pick a mark |
-| `space .` | `picker_resume` | Open the last closed picker again with its query, selection and marks |
-| `space s` | `symbol_picker` | Pick from the focused file's symbols, shown as its outline |
-| `space e` | `file_explorer` | Browse the working directory in the file explorer, where it was left last |
-| `space E` | `file_explorer_in_current_buffer_directory` | Browse the focused document's directory in the file explorer |
-| `space d` | `problems_panel` | Show the problems of the open files |
 | `space D` | `copy_diagnostic` | Copy the diagnostic under the cursor |
-| `space l` | `locations_panel` | Show the kept locations |
 | `space k` | `hover` | Show the diagnostics under the cursor |
 | `space =` | `format` | Format the whole document with its language's formatter |
 | `space y` | `yank_to_clipboard` | Copy each selection to the system clipboard |
-| `space Y` | `copy_location` | Copy where each selection is as `path:line` or `path:start-end` |
 | `space p` | `paste_clipboard_after` | Paste the system clipboard after each selection |
 | `space P` | `paste_clipboard_before` | Paste the system clipboard before each selection |
 | `space x` | `buffer_close` | Close the document; its views show another one |
@@ -216,9 +200,7 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | Keys | Command | What it does |
 |---|---|---|
 | `space t w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
-| `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 | `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
-| `space t c` | `toggle_color_preview` | Show swatches before the colors written in files, or stop showing them |
 
 ### Databases (`space q`)
 
@@ -259,7 +241,6 @@ Each `C-w` letter also works with the second key held with `C-`.
 | `C-w s`, `C-w C-s` | `hsplit` | Split the view, the new one below |
 | `C-w q`, `C-w C-q` | `wclose` | Close the view; the last one stays |
 | `C-w o`, `C-w C-o` | `wonly` | Close every other view |
-| `C-w n`, `C-w C-n` | `new_window` | Open another window showing the same documents |
 | `C-w w`, `C-w C-w` | `rotate_view` | Focus the next view |
 | `C-w h`, `C-w C-h`, `C-w left` | `jump_view_left` | Focus the view, or the dock, to the left |
 | `C-w j`, `C-w C-j`, `C-w down` | `jump_view_down` | Focus the view, or the dock, below |
@@ -296,12 +277,12 @@ Keys without a binding, `C-` or `A-` type their text.
 | `end` | `goto_line_end` | Move each cursor to the end of its line |
 | `pagedown` | `page_down` | Scroll a page down, the cursors moving with the text |
 | `pageup` | `page_up` | Scroll a page up, the cursors moving with the text |
-| `C-space`, `C-x` | `completion` | Show completions at the cursor: a directory's entries after a path, the database's names, then words from open documents |
+| `C-space`, `C-x` | `completion` | Show the database's names at the cursor in a document bound to a database. Insert mode only |
 | `C-s` | `write` | Save the document to its file |
 
 ## Panels (`[panel]`)
 
-While a panel (problems, locations) has the focus. Keys the table
+While a panel (the Database panel) has the focus. Keys the table
 leaves free run the normal-mode keys of commands that do not edit
 text, so `space f` and `C-w` work there; no count, no register.
 
@@ -377,41 +358,6 @@ stops it.
 
 ## Fixed keys
 
-### Label jump
-
-While `g w` shows labels ([label jump](architecture/editing-model.md#label-jump)).
-
-| Keys | What it does |
-|---|---|
-| a character, then a second | Label the visible places with that pair; with one place, or with the rest fitting the safe labels, jump to the nearest at once |
-| `ret` as the second | The places where the first character ends a line |
-| `ret` as the first | The last pair again |
-| a label | Jump to its place |
-| `space` / `backspace` | Next / previous group of labels, when they do not all fit |
-| `esc`, `C-c` | Drop the labels |
-| any other key | Drop the labels; after a jump to the nearest place it runs as a command there |
-
-### Search labels
-
-With `search-labels = true` in `config.toml` (default off), while a `/`
-or `?` line is open.
-
-| Keys | What it does |
-|---|---|
-| a label after a visible match | Accept the search at that match; in select mode add it as the primary selection |
-| any other key | Edit the search line; label characters never continue a visible match |
-
-### Node labels
-
-While `m n` shows labels ([node labels](architecture/editing-model.md#node-labels)).
-
-| Keys | What it does |
-|---|---|
-| a label | Select its node |
-| `space` / `backspace` | Next / previous group of labels, when they do not all fit |
-| `esc`, `C-c` | Drop the labels |
-| any other key | Drop the labels |
-
 ### Text objects and surround
 
 The character after `m i` or `m a` names the object, the one after
@@ -432,12 +378,10 @@ The character after `m i` or `m a` names the object, the one after
 | `s` | Subword (`camel`, `Case`, `snake`) |
 | `n` | Number |
 | `u` | URL |
-| `x` | HTML / XML element |
 
 | Character | Pair (`m s`, `m d`, `m r`) |
 |---|---|
 | `(` `)`, `[` `]`, `{` `}`, `<` `>` | That bracket pair |
-| `t` | An HTML / XML tag; adding and replacing ask for its name |
 | `m` | Delete and replace only: the nearest bracket pair of any kind |
 | other punctuation and symbols (`"` `'` `` ` `` `*` `_` `\|` …) | The character on both sides |
 
@@ -454,8 +398,6 @@ Every key goes to an open picker.
 | `tab` / `S-tab` | Mark the row and move down / up; only move where rows cannot be marked |
 | `A-a` | Mark every row shown, or unmark them all |
 | `C-up` / `C-down` | Older / newer query of this kind |
-| `A-p` | Preview on / off |
-| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by a page |
 | `esc`, `C-c` | Close |
 
 A file picker query (`space f`) starting with one of these characters
@@ -465,10 +407,7 @@ switches the picker; `backspace` at its start goes back to files, and
 | First character | Picker |
 |---|---|
 | `>` | Commands |
-| `/` | Search the text of the files under the working directory |
 | `:` | Go to a line of the focused file |
-| `@` | Symbols of the focused file (outline) |
-| `#` | Symbols of the workspace |
 | `?` | List these prefixes |
 
 The actions of each kind (`ret` first; with marked rows, an action
@@ -479,38 +418,11 @@ marked *many* applies to all of them):
 | Files (`space f`) | `ret` open, `C-v` / `C-s` open in a split right / below (many) |
 | Tabs (`space b`) | `ret` show, `C-v` / `C-s` split, `A-d` close, `A-w` save (many) |
 | Commands (`space ?`) | `ret` run |
-| Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
-| Outline (`space s`) | `ret` go to, `C-v` / `C-s` split; `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-n` add, `A-e` edit, `A-d` remove |
 | Export formats (`space q e`) | `ret` export in that format |
 | Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
 | Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in; `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
-
-### Explorer
-
-| Keys | What it does |
-|---|---|
-| `j` `down` `C-n`, `k` `up` `C-p` | Next / previous row |
-| `g g` `home`, `G` `end` | First / last row |
-| `C-d` / `C-u`, `pagedown` / `pageup` | Half a page / a page down, up |
-| `l` `right` `ret` | Enter a directory; open a file |
-| `C-v` / `C-s` | Open a file in a split right / below |
-| `h` `left` `backspace` | Up to the parent; out of the deep search |
-| `/` | Filter the rows |
-| `tab` | Deep search on / off |
-| `v`, `A-p` | Preview on / off |
-| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
-| `.` | Hidden and ignored entries on / off |
-| `~` / `-` / `_` | Home / the focused document's directory / the working directory |
-| `?` | List these keys in the rows until the next key |
-| `a` | New entry; a name ending in `/` makes a directory |
-| `r` / `R` | Rename, the caret before the extension / at the end |
-| `space`, `A-a` | Mark the row and step; mark every row shown, or none |
-| `y` / `x` | Take the marked rows, else the row, to copy / to move |
-| `p` | Paste what was taken here |
-| `d` | Move the marked rows, else the row, to the trash, after asking |
-| `q`, `esc`, `C-c` | Close; `esc` first leaves a rename, then clears the filter, then the taken entries and marks |
 
 ### Dashboard
 
@@ -518,7 +430,7 @@ marked *many* applies to all of them):
 |---|---|
 | `j` `down` `tab` `C-n`, `k` `up` `S-tab` `C-p` | Next / previous row, wrapping |
 | `ret` | Run the selected row |
-| `f` `e` `p` `n` `q` | Run that row: find file, explorer, palette, new file, quit |
+| `f` `p` `n` `q` | Run that row: find file, palette, new file, quit |
 | `esc` | Close |
 
 ### Popups
@@ -551,7 +463,6 @@ marked *many* applies to all of them):
 |---|---|
 | Quit with unsaved files | `y` save and quit, `n` quit without saving, `esc` / `C-c` stay |
 | Restore unsaved documents from a crash | `y` restore, `n` discard, `esc` / `C-c` later (the files stay) |
-| A file operation (overwrite, move to trash) | `y` yes, any other key no |
 | ssh asks (password, passphrase, host key) | Type or paste (`C-v`, `C-r`) the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
 
 ### Mouse
@@ -564,10 +475,9 @@ marked *many* applies to all of them):
 | Wheel | Scroll the view, popup, picker or panel under the pointer; `S-` wheel or a sideways swipe scrolls sideways |
 | Scrollbars | Click the track: jump there; drag the thumb: scroll |
 | Tab bar | Click: show the document; middle click: close it; `…`: show the first hidden tab |
-| Breadcrumbs | Click a symbol: the outline with it selected; a directory or the file: the explorer there |
 | Status line | Click: focus the view |
 | Dock | Click a tab: show that panel; click a row: select it, again: open it; drag the edge: resize |
-| Pickers, explorer | Click: select the row; double click: as `ret` |
+| Pickers | Click: select the row; double click: as `ret` |
 | Dashboard | Click: run the row |
 
 ## Typed commands (`:`)
@@ -582,29 +492,20 @@ argument.
 | `write` [*path*] | `w` | Save the document, to a new path if given; `!` saves over a file changed on disk |
 | `write-all` | `wa` | Save every modified document with a file; `!` as above |
 | `write-quit` | `wq` | Save, then close as `quit` does; `!` saves over a changed file and quits whatever is unsaved |
-| `quit` | `q` | Close the view; on a window's last view the window, else quit, asking about unsaved documents; `!` does not ask |
+| `quit` | `q` | Close the view; on the last view quit, asking about unsaved documents; `!` does not ask |
 | `quit-all` | `qa` | Quit, asking about unsaved documents; `!` does not ask |
 | `buffer-next` | `bn` | Show the next tab's document |
 | `buffer-previous` | `bp` | Show the previous tab's document |
 | `buffer-close` | `bc` | Close the document; `!` closes it unsaved |
 | `vsplit` [*file*] | `vs` | Split the view, the new one to the right |
 | `hsplit` [*file*] | `hs` | Split the view, the new one below |
-| `new-window` | | Open another window showing the same documents |
 | `goto` *number* | `g` | Go to that line; past the end, the last line |
 | `replace` `/pattern/replacement/` | `s` | Replace each regex match inside each selection; any delimiter, `$1` and `${name}` for groups |
 | `format` | `fmt` | Format the document with its language's formatter |
-| `copy-location` | | Copy each selection as `path:line` or `path:start-end` |
-| `picker-resume` | | Open the last closed picker again |
-| `problems` / `locations` | | Show the problems / the kept locations |
-| `explorer-new` *path* | | Create an empty file and open it, or a directory for a path ending in `/` |
-| `explorer-move` *path* | | Move or rename the file |
-| `explorer-copy` *path* | | Copy the file as saved on disk |
-| `explorer-delete` | | Move the file to the trash, after asking |
 | `config-reload` | | Read `config.toml`, the theme, `keymap.toml` and `languages.toml` again |
 | `theme` [*name*] | | Use a theme until the next reload; without a name show the one in use |
 | `recover` | | Look for unsaved documents a crash left and offer to restore them |
 | `log` | | Open the log file |
-| `profile` | | Show how long frames and background jobs took since the last report |
 
 ## Changing keys
 

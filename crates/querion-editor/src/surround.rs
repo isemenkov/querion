@@ -11,8 +11,6 @@ use crate::indent::leading_whitespace;
 use crate::mode::Mode;
 use crate::motion::PAIRS;
 use crate::object::{is_cursor, pair_ends, quote_ends};
-use crate::prompt::{Prompt, PromptKind, TagAction};
-use crate::tag;
 
 pub(crate) const BUILTIN: [Command; 3] = [
     Command {
@@ -41,7 +39,6 @@ enum Kind {
     Bracket(char, char),
     /// The same character on both sides.
     Same(char),
-    Tag,
     /// The nearest of `()`, `[]` and `{}`; only found, never added.
     AnyBracket,
 }
@@ -51,7 +48,6 @@ impl Kind {
         match self {
             Self::Bracket(open, _) => format!("{open} pair"),
             Self::Same(c) => c.to_string(),
-            Self::Tag => "tag".to_owned(),
             Self::AnyBracket => "brackets".to_owned(),
         }
     }
@@ -59,7 +55,7 @@ impl Kind {
 
 /// # Errors
 ///
-/// `UnknownSurround` for a letter other than `t` and `m`, a digit,
+/// `UnknownSurround` for a letter other than `m`, a digit,
 /// whitespace or a control character.
 fn surround_pair(c: char) -> Result<Kind, EditorError> {
     let bracket = |open| {
@@ -74,7 +70,6 @@ fn surround_pair(c: char) -> Result<Kind, EditorError> {
         '[' | ']' => Ok(bracket('[')),
         '{' | '}' => Ok(bracket('{')),
         '<' | '>' => Ok(bracket('<')),
-        't' => Ok(Kind::Tag),
         'm' => Ok(Kind::AnyBracket),
         c if c.is_alphanumeric() || c.is_whitespace() || c.is_control() => {
             Err(EditorError::UnknownSurround(c))
@@ -83,12 +78,18 @@ fn surround_pair(c: char) -> Result<Kind, EditorError> {
     }
 }
 
-/// The pair `c` adds; `Tag` asks for the tag.
-fn added(c: char) -> Result<Kind, EditorError> {
-    match surround_pair(c)? {
-        Kind::AnyBracket => Err(EditorError::UnknownSurround(c)),
-        kind => Ok(kind),
-    }
+/// The pair `c` adds.
+fn added(c: char) -> Result<Wrap, EditorError> {
+    let (open, close, block) = match surround_pair(c)? {
+        Kind::Bracket(open, close) => (open, close, true),
+        Kind::Same(c) => (c, c, false),
+        Kind::AnyBracket => return Err(EditorError::UnknownSurround(c)),
+    };
+    Ok(Wrap {
+        open: open.to_string(),
+        close: close.to_string(),
+        block,
+    })
 }
 
 /// The text of a pair to add; `block` pairs go on lines of their own
@@ -98,37 +99,6 @@ struct Wrap {
     open: String,
     close: String,
     block: bool,
-}
-
-impl Wrap {
-    /// `None` for a tag, which needs its name, and for `AnyBracket`.
-    fn of(kind: Kind) -> Option<Self> {
-        let (open, close, block) = match kind {
-            Kind::Bracket(open, close) => (open, close, true),
-            Kind::Same(c) => (c, c, false),
-            Kind::Tag | Kind::AnyBracket => return None,
-        };
-        Some(Self {
-            open: open.to_string(),
-            close: close.to_string(),
-            block,
-        })
-    }
-
-    /// `<input>` and `</name>`, the name the input up to its first
-    /// whitespace.
-    fn tag(input: &str) -> Result<Self, EditorError> {
-        let input = input.trim();
-        let name = input.split_whitespace().next().unwrap_or_default();
-        if !tag::is_name(name) {
-            return Err(EditorError::NotATagName(input.to_owned()));
-        }
-        Ok(Self {
-            open: format!("<{input}>"),
-            close: format!("</{name}>"),
-            block: true,
-        })
-    }
 }
 
 /// The char spans of the two ends of a found pair.
@@ -148,22 +118,18 @@ impl Ends {
 }
 
 /// The `count`-th pair of `kind` around `range`, as `m a` finds the
-/// first: brackets and tags count nesting levels, the same character
+/// first: brackets count nesting levels, the same character
 /// takes the `count`-th one before and after the range on its line.
 fn find(text: RopeSlice<'_>, range: Range, kind: Kind, count: usize) -> Option<Ends> {
     let level = |range: Range| match kind {
         Kind::Bracket(open, close) => pair_ends(text, range, (open, close)),
-        Kind::AnyBracket | Kind::Same(_) | Kind::Tag => PAIRS
+        Kind::AnyBracket | Kind::Same(_) => PAIRS
             .into_iter()
             .filter_map(|pair| pair_ends(text, range, pair))
             .min_by_key(|&(open, close)| close - open),
     };
     match kind {
         Kind::Same(c) => quote_ends(text, range, c, count).map(|(o, c)| Ends::chars(o, c)),
-        Kind::Tag => tag::enclosing(text, range, count).map(|element| Ends {
-            open: element.open,
-            close: element.close,
-        }),
         Kind::Bracket(..) | Kind::AnyBracket => {
             let mut ends = level(range)?;
             for _ in 1..count {
@@ -370,14 +336,6 @@ fn snap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.set_selection(snapped)
 }
 
-fn open_tag_prompt(ctx: &mut Context<'_>, action: TagAction, input: String) {
-    ctx.editor_mut().open_prompt(Prompt::with_input(
-        PromptKind::SurroundTag(action),
-        "tag: ",
-        input,
-    ));
-}
-
 fn surround_add(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     if ctx.mode() == Mode::Insert {
         return Ok(());
@@ -387,11 +345,7 @@ fn surround_add(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         ctx.wait_for_char();
         return Ok(());
     };
-    let Some(wrap) = Wrap::of(added(c)?) else {
-        open_tag_prompt(ctx, TagAction::Add, String::new());
-        return Ok(());
-    };
-    add(ctx, &wrap)
+    add(ctx, &added(c)?)
 }
 
 fn surround_delete(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -410,17 +364,6 @@ fn surround_delete(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     apply_mapped(ctx, edits)
 }
 
-/// The text inside the open tag every found pair shares, else nothing.
-fn shared_open_tag(text: RopeSlice<'_>, found: &[Ends]) -> String {
-    let inside = |ends: &Ends| text.slice(ends.open.0 + 1..ends.open.1 - 1).to_string();
-    let first = found.first().map_or_default(inside);
-    if found.iter().all(|ends| inside(ends) == first) {
-        first
-    } else {
-        String::new()
-    }
-}
-
 fn surround_replace(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     if ctx.mode() == Mode::Insert {
         return Ok(());
@@ -435,46 +378,11 @@ fn surround_replace(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         ctx.wait_for_second_char();
         return Ok(());
     };
-    let target = added(d)?;
-    let count = ctx.count();
+    let wrap = added(d)?;
     let text = ctx.text().slice(..);
-    let found = find_all(text, ctx.selection(), kind, count)?;
-    let Some(wrap) = Wrap::of(target) else {
-        let input = if kind == Kind::Tag {
-            shared_open_tag(text, &found)
-        } else {
-            String::new()
-        };
-        open_tag_prompt(ctx, TagAction::Replace { find: c, count }, input);
-        return Ok(());
-    };
+    let found = find_all(text, ctx.selection(), kind, ctx.count())?;
     let edits = replace_edits(&found, &wrap)?;
     apply_mapped(ctx, edits)
-}
-
-/// The tag prompt's `input` accepted: the edit is made from the text and
-/// selection as they are now.
-///
-/// # Errors
-///
-/// `ReadOnly`, `NotATagName`, or as the surround command.
-pub(crate) fn tag_entered(
-    ctx: &mut Context<'_>,
-    action: TagAction,
-    input: &str,
-) -> Result<(), EditorError> {
-    ctx.check_writable()?;
-    let wrap = Wrap::tag(input)?;
-    match action {
-        TagAction::Add => add(ctx, &wrap),
-        TagAction::Replace { find, count } => {
-            let kind = surround_pair(find)?;
-            let text = ctx.text().slice(..);
-            let found = find_all(text, ctx.selection(), kind, count)?;
-            let edits = replace_edits(&found, &wrap)?;
-            apply_mapped(ctx, edits)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -501,10 +409,7 @@ mod tests {
 
     fn added_to(text: &str, ranges: &[(usize, usize)], c: char) -> (String, Vec<(usize, usize)>) {
         let rope = Rope::from_str(text);
-        let wrap = added(c)
-            .ok()
-            .and_then(Wrap::of)
-            .unwrap_or_else(|| panic!("no pair for {c}"));
+        let wrap = added(c).unwrap_or_else(|err| panic!("{err}"));
         let (edits, after) = add_edits(rope.slice(..), &sel(ranges), &wrap, "\n", "    ");
         let after = after.iter().map(|r| (r.anchor, r.head)).collect();
         (apply(text, edits), after)
@@ -534,7 +439,7 @@ mod tests {
         let rope = Rope::from_str(text);
         let t = rope.slice(..);
         let found = find_all(t, &sel(ranges), surround_pair(c)?, 1)?;
-        let wrap = Wrap::of(added(d)?).unwrap_or_else(|| panic!("no pair for {d}"));
+        let wrap = added(d)?;
         Ok(apply(text, replace_edits(&found, &wrap)?))
     }
 
@@ -554,38 +459,20 @@ mod tests {
             ('`', Kind::Same('`')),
             ('*', Kind::Same('*')),
             ('\u{ab}', Kind::Same('\u{ab}')),
-            ('t', Kind::Tag),
             ('m', Kind::AnyBracket),
         ] {
             assert_eq!(surround_pair(c), Ok(kind), "{c:?}");
         }
-        for c in ['w', 'T', '1', ' ', '\n', '\t', '\u{7}', '\u{e9}'] {
+        for c in ['w', 't', 'T', '1', ' ', '\n', '\t', '\u{7}', '\u{e9}'] {
             assert_eq!(surround_pair(c), Err(EditorError::UnknownSurround(c)));
         }
         assert_eq!(added('m'), Err(EditorError::UnknownSurround('m')));
-        let names: Vec<String> = "(<*tm"
+        let names: Vec<String> = "(<*m"
             .chars()
             .filter_map(|c| surround_pair(c).ok())
             .map(Kind::name)
             .collect();
-        assert_eq!(names, ["( pair", "< pair", "*", "tag", "brackets"]);
-    }
-
-    #[test]
-    fn tag_wraps() {
-        assert_eq!(
-            Wrap::tag(" div class=\"x\" "),
-            Ok(Wrap {
-                open: "<div class=\"x\">".into(),
-                close: "</div>".into(),
-                block: true
-            })
-        );
-        assert_eq!(Wrap::tag(""), Err(EditorError::NotATagName(String::new())));
-        assert_eq!(
-            Wrap::tag("1a b"),
-            Err(EditorError::NotATagName("1a b".into()))
-        );
+        assert_eq!(names, ["( pair", "< pair", "*", "brackets"]);
     }
 
     #[test]
@@ -648,7 +535,7 @@ mod tests {
             ("(ab)".into(), vec![(0, 4)])
         );
         let rope = Rope::from_str("\ta\r\n");
-        let wrap = Wrap::of(Kind::Bracket('{', '}')).unwrap_or_else(|| panic!("no pair"));
+        let wrap = added('{').unwrap_or_else(|err| panic!("{err}"));
         let (edits, _) = add_edits(rope.slice(..), &sel(&[(0, 4)]), &wrap, "\r\n", "\t");
         assert_eq!(apply("\ta\r\n", edits), "\t{\r\n\t\ta\r\n\t}\r\n");
     }
@@ -703,10 +590,6 @@ mod tests {
             deleted("\"a\"b\"", &[(1, 2), (3, 4)], '"'),
             Err(EditorError::SurroundOverlap)
         );
-        assert_eq!(
-            deleted("<a>\n  x\n</a>\n", &[(6, 7)], 't'),
-            Ok("  x\n".into())
-        );
     }
 
     #[test]
@@ -717,7 +600,6 @@ mod tests {
             replaced("{\n  a\n}\n", &[(4, 5)], 'm', '('),
             Ok("(\n  a\n)\n".into())
         );
-        assert_eq!(replaced("<b>x</b>", &[(3, 4)], 't', '*'), Ok("*x*".into()));
     }
 
     fn word() -> impl Strategy<Value = String> {

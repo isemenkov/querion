@@ -148,15 +148,15 @@ impl Compositor {
         out
     }
 
-    /// How many rows the picker shows in this layout and the preview
-    /// pane's rows when it has room, if a component draws it.
+    /// How many rows the picker shows in this layout, if a component
+    /// draws it.
     #[must_use]
     pub fn picker_rows(
         &self,
         editor: &Editor,
         text: &TextSystem,
         input: FrameInput,
-    ) -> Option<(usize, Option<usize>)> {
+    ) -> Option<usize> {
         let frame = frame_for(
             &self.theme,
             self.options,
@@ -340,15 +340,6 @@ impl Compositor {
             .rev()
             .find_map(|(component, &area)| component.hit(editor, area, &frame, text, point))
             .unwrap_or(Hit::None)
-    }
-
-    /// The pointer is over `hit`, `Hit::None` once it left the window;
-    /// true when the next frame draws something else for it.
-    #[must_use]
-    pub fn hover(&self, hit: Hit) -> bool {
-        self.components
-            .iter()
-            .fold(false, |changed, component| component.hover(hit) | changed)
     }
 
     /// The char offset in `view`'s text nearest `point` moved inside its

@@ -182,12 +182,9 @@ pub(crate) fn window(
     current..current + 1
 }
 
-/// A tab's text color: bright for a document a view shows, else dim; a
-/// panel's preview document always dim.
+/// A tab's text color: bright for a document a view shows, else dim.
 fn color(editor: &Editor, id: DocumentId, frame: &Frame<'_>) -> Rgba {
-    if editor.preview_document() != Some(id)
-        && editor.views().any(|(_, view)| view.document() == id)
-    {
+    if editor.views().any(|(_, view)| view.document() == id) {
         frame.theme.status_foreground
     } else {
         frame.theme.status_inactive_foreground

@@ -279,27 +279,6 @@ fn buffer_close_refuses_a_modified_document_without_a_bang() {
 }
 
 #[test]
-fn marks_on_lists_the_document_marks_by_line() {
-    let mut editor = editor();
-    let a = open(&mut editor, "/t/a.txt");
-    go(&mut editor, 2);
-    keys(&mut editor, "M b M Z");
-    go(&mut editor, 2);
-    keys(&mut editor, "M a");
-    go(&mut editor, 6);
-    keys(&mut editor, "M C");
-    go(&mut editor, 9);
-    keys(&mut editor, "M d");
-    let b = open(&mut editor, "/t/b.txt");
-    go(&mut editor, 3);
-    keys(&mut editor, "M e");
-    assert_eq!(editor.marks_on(a, 0..10), [(2, 'a'), (6, 'C'), (9, 'd')]);
-    assert_eq!(editor.marks_on(a, 3..9), [(6, 'C')]);
-    assert_eq!(editor.marks_on(b, 0..10), [(3, 'e')]);
-    assert_eq!(editor.marks_on(b, 0..3), []);
-}
-
-#[test]
 fn the_language_follows_the_path() {
     let mut editor = editor();
     let a = open(&mut editor, "/t/a.txt");

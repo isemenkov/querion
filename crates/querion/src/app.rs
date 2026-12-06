@@ -2,41 +2,38 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::io;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use log::{LevelFilter, debug, info, warn};
 use querion_config::{
-    Breadcrumbs, Color, Colors, Config, Databases, Languages, LineNumbers, PanelDock, TabBar,
-    Threshold,
+    Color, Colors, Config, Databases, Languages, LineNumbers, PanelDock, TabBar, Threshold,
 };
 use querion_core::{ChangeSet, Rope};
 use querion_editor::{
-    CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
-    FormatSource, InlineDiagnostics, Keymap, Measure, Mode, PanelSettings, PasteError, PickerId,
-    Place, PreviewFile, PromptKind, Request, SelectionTarget, Severity, Unit, Workspace,
-    grapheme_column,
+    CompletionSettings, DockSide, DocumentId, Editor, EditorError, Focus, FormatSource,
+    InlineDiagnostics, Keymap, Measure, Mode, PanelSettings, PasteError, PickerId, Place,
+    PromptKind, Request, SelectionTarget, Severity, Unit, Workspace, grapheme_column,
 };
 use querion_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use querion_ui::{
-    Bar, BreadcrumbsMode, Compositor, DashboardBox, DockPane, FrameInput, HBar, Hit,
-    LineNumbers as UiLineNumbers, Minibuffer, Options, Panes, Picker as PickerBox, Popup,
-    TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
+    Bar, Compositor, DashboardBox, DockPane, FrameInput, HBar, Hit, LineNumbers as UiLineNumbers,
+    Minibuffer, Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
+    Viewport as PaneViewport,
 };
 use wayland_client::Connection;
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
-use winit::platform::startup_notify::{WindowAttributesExtStartupNotify, WindowExtStartupNotify};
+use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{ActivationToken, CursorIcon, Window, WindowId};
 
@@ -48,22 +45,17 @@ use crate::config_watch::{self, ConfigKey, Reloads};
 use crate::database::{Database, DatabaseDone};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
-use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::groups::Groups;
-use crate::link;
-use crate::list_dir::{self, DirListed, ListDir};
+use crate::list_dir;
 use crate::logo::{self, Logo};
 use crate::mouse::{self, Held, Pointer, Shape};
 use crate::parse::{ParseDone, ParseJob, Parses};
-use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
-use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::ssh::config as ssh_config;
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::watch::{self, Changed, Watcher};
-use crate::words::{Indexes, WordsDone, WordsJob};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, log_file, paths};
 
@@ -118,9 +110,7 @@ pub(crate) fn run(
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
     let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
-    let ui_options = options(config);
-    compositor.set_options(ui_options);
-    let first = editor.active_window();
+    compositor.set_options(options(config));
     let loader = {
         let spawner = workers.spawner();
         Loader::new(Arc::new(move |event| {
@@ -134,12 +124,6 @@ pub(crate) fn run(
         text: None,
         gpu: None,
         running: None,
-        shown: first,
-        parked: BTreeMap::new(),
-        focused: first,
-        unopened: Vec::new(),
-        window_tokens: Vec::new(),
-        ui_options,
         blink: Blink::new(Instant::now()),
         editor,
         compositor,
@@ -149,7 +133,6 @@ pub(crate) fn run(
         scroll_lines: config.scroll_lines,
         ime: ImeState::default(),
         key_at: None,
-        profile: Profile::new(),
         fatal: None,
         disk: Disk::default(),
         log,
@@ -161,10 +144,7 @@ pub(crate) fn run(
         held_offer: None,
         opening,
         finder: Latest::default(),
-        indexes: Indexes::default(),
         ranker: Latest::default(),
-        previewer: Latest::default(),
-        preview_stop: (None, Arc::new(AtomicU64::new(0))),
         listings: Listings::default(),
         parses: Parses::default(),
         database: Database::new(groups.clone()),
@@ -173,12 +153,11 @@ pub(crate) fn run(
         quit_write: None,
         activation,
         instance,
-        joined_tokens: BTreeMap::new(),
         logo: Logo::default(),
         config: config_state,
         restoring: loader.group(activity::restored),
         loader,
-        followed: Followed::default(),
+        pasting: None,
         saves: Saves::default(),
         spin: None,
     };
@@ -324,8 +303,6 @@ fn completion_settings(config: &Config) -> CompletionSettings {
         auto: config.auto_completion,
         trigger_len: usize::from(config.completion_trigger_len),
         delay: Duration::from_millis(u64::from(config.completion_delay)),
-        words: config.word_completion,
-        paths: config.path_completion,
     }
 }
 
@@ -367,58 +344,18 @@ pub(crate) fn theme(
         hint: rgba(colors.hint),
         picker_background: rgba(colors.picker_background),
         picker_match: rgba(colors.picker_match),
-        tree_guide: rgba(colors.tree_guide),
         gutter_background: rgba(colors.gutter_background),
         line_number: rgba(colors.line_number),
         line_number_current: rgba(colors.line_number_current),
-        mark: rgba(colors.mark),
         scrollbar: rgba(colors.scrollbar),
         scrollbar_focused: rgba(colors.scrollbar_focused),
         scrollbar_hit: rgba(colors.scrollbar_hit),
         popup_background: rgba(colors.popup_background),
-        markup_heading: rgba(colors.markup_heading),
-        markup_code: rgba(colors.markup_code),
-        markup_link: rgba(colors.markup_link),
-        explorer_dir: rgba(colors.explorer_dir),
-        explorer_error: rgba(colors.explorer_error),
         panel_background: rgba(colors.panel_background),
-        code_blocks: [
-            rgba(colors.code_block_1),
-            rgba(colors.code_block_2),
-            rgba(colors.code_block_3),
-            rgba(colors.code_block_4),
-        ],
-        code_block_scope: rgba(colors.code_block_scope),
-        jump_label: rgba(colors.jump_label),
-        jump_label_background: rgba(colors.jump_label_background),
-        jump_label_preview: rgba(colors.jump_label_preview),
-        jump_target: rgba(colors.jump_target),
-        inlay_foreground: rgba(colors.inlay_foreground),
-        inlay_background: rgba(colors.inlay_background),
         file_icons: [
             rgba(colors.file_icon),
-            rgba(colors.file_icon_rust),
             rgba(colors.file_icon_config),
             rgba(colors.file_icon_json),
-            rgba(colors.file_icon_markdown),
-            rgba(colors.file_icon_shell),
-            rgba(colors.file_icon_python),
-            rgba(colors.file_icon_javascript),
-            rgba(colors.file_icon_typescript),
-            rgba(colors.file_icon_vue),
-            rgba(colors.file_icon_html),
-            rgba(colors.file_icon_css),
-            rgba(colors.file_icon_c),
-            rgba(colors.file_icon_go),
-            rgba(colors.file_icon_lua),
-            rgba(colors.file_icon_php),
-            rgba(colors.file_icon_git),
-            rgba(colors.file_icon_docker),
-            rgba(colors.file_icon_make),
-            rgba(colors.file_icon_image),
-            rgba(colors.file_icon_archive),
-            rgba(colors.file_icon_lock),
-            rgba(colors.file_icon_license),
         ],
     }
 }
@@ -429,14 +366,8 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_soft_wrap(config.soft_wrap);
-    editor.set_code_blocks(config.code_blocks);
-    editor.set_color_preview(config.color_preview);
-    editor.set_breadcrumbs(config.breadcrumbs != Breadcrumbs::Off);
-    editor.set_jump_labels(config.jump_labels.clone());
-    editor.set_search_labels(config.search_labels);
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
-    editor.set_picker_preview(config.picker_preview);
     editor.set_panel_settings(panel_settings(config));
     editor.set_completion_settings(completion_settings(config));
     editor.set_inline_diagnostics(inline_diagnostics(config));
@@ -475,10 +406,7 @@ pub(crate) const fn panel_settings(config: &Config) -> PanelSettings {
         left_size: panels.left_size,
         right_size: panels.right_size,
         bottom_size: panels.bottom_size,
-        problems: side(panels.problems),
-        locations: side(panels.locations),
         database: side(panels.database),
-        preview: panels.preview_panel_selection,
     }
 }
 
@@ -494,12 +422,6 @@ pub(crate) const fn options(config: &Config) -> Options {
             TabBar::Multiple => TabBarMode::Multiple,
             TabBar::Always => TabBarMode::Always,
             TabBar::Never => TabBarMode::Never,
-        },
-        breadcrumbs: match config.breadcrumbs {
-            Breadcrumbs::Full => BreadcrumbsMode::Full,
-            Breadcrumbs::File => BreadcrumbsMode::File,
-            Breadcrumbs::Symbols => BreadcrumbsMode::Symbols,
-            Breadcrumbs::Off => BreadcrumbsMode::Off,
         },
         picker_hints: config.picker_hints,
         icons: config.icons,
@@ -520,7 +442,6 @@ fn start_editor(
     workspace: Option<Workspace>,
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
-    editor.set_tab_width(TAB_WIDTH);
     let started = match (file, workspace) {
         (Some(path), _) => {
             editor.request(Request::Open {
@@ -567,7 +488,6 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
     match kind {
         PromptKind::Command
         | PromptKind::Search(_)
-        | PromptKind::SurroundTag(_)
         | PromptKind::DatabaseFile
         | PromptKind::Statement(_)
         | PromptKind::Answer
@@ -577,7 +497,6 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
-        | PromptKind::FileQuestion
         | PromptKind::Secret
         | PromptKind::FormSecret(_)
         | PromptKind::KeepPassword
@@ -591,12 +510,8 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
     }
 }
 
-/// Every OS window's title.
+/// The OS window's title.
 const TITLE: &str = "Querion";
-
-/// How long a new window waits for the compositor's activation token
-/// before it opens without one.
-const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// Wakes the event loop to take worker results.
 #[derive(Debug, Clone, Copy)]
@@ -607,8 +522,6 @@ struct Wake;
 enum Outcome {
     Fonts(Result<Box<TextSystem>, String>),
     Opened {
-        /// The window the open was asked in.
-        window: querion_editor::WindowId,
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
@@ -624,22 +537,14 @@ enum Outcome {
     },
     Restored(Restored),
     Found(FindDone),
-    Words(WordsDone),
     /// A directory's entries for path completion, for `seq`.
     PathListed {
         seq: u64,
         entries: Vec<querion_editor::DirEntry>,
     },
     Listed(Listed),
-    DirListed(DirListed),
     Ranked(RankDone),
-    Previewed(PreviewDone),
     Parsed(ParseDone),
-    /// The outline of a document's tree, for `Request::SyntaxSymbols`.
-    Symbols {
-        seq: u64,
-        symbols: Vec<querion_syntax::SyntaxSymbol>,
-    },
     Database(DatabaseDone),
     /// The path of `databases.toml`, or why it cannot be made.
     DatabasesMade(Result<PathBuf, String>),
@@ -663,17 +568,11 @@ enum Outcome {
         read: Result<querion_editor::Answer, String>,
     },
     SessionWritten(Result<(), String>),
-    Logo(querion_editor::WindowId, Result<Image, String>),
+    Logo(Result<Image, String>),
     /// The logo resized to a width and height in physical pixels.
-    LogoResized(querion_editor::WindowId, (u32, u32), Result<Image, String>),
+    LogoResized((u32, u32), Result<Image, String>),
     /// A later start handed over its files.
     Joined(crate::instance::Joined),
-    /// A batch's operations with directory targets resolved.
-    FileOpsResolved {
-        op: u64,
-        ops: Vec<querion_editor::FileOp>,
-    },
-    FileOps(FileOpDone),
     /// The config files read again; `asked` by a command.
     ConfigRead {
         asked: bool,
@@ -686,15 +585,8 @@ enum Outcome {
         result: Result<querion_config::Theme, Vec<String>>,
     },
     ConfigWatched(Changed<ConfigKey>),
-    /// The path a location reference shows, for `lines`.
-    Located {
-        path: Result<String, String>,
-        lines: Vec<RangeInclusive<usize>>,
-    },
     /// Work that shows started, went on or ended.
     Activity(ActivityEvent),
-    /// Whether the browser opener started; `Err` is the message to show.
-    LinkOpened(Result<(), String>),
     /// A document's text formatted for request `seq`, as the change to
     /// make, or why not.
     Formatted {
@@ -721,73 +613,16 @@ impl From<ClipboardEvent> for Outcome {
     }
 }
 
-/// The profile row a job's outcome is timed under; `None` for results
-/// that are not one job's answer (file watches, the clipboard's own
-/// events).
-fn job_kind(outcome: &Outcome) -> Option<JobKind> {
-    Some(match outcome {
-        Outcome::Fonts(_) => JobKind::Fonts,
-        Outcome::Opened { .. } => JobKind::Open,
-        Outcome::Saved(_) => JobKind::Save,
-        Outcome::Checked(_) => JobKind::Check,
-        Outcome::RecoveryWritten(_) => JobKind::RecoveryWrite,
-        Outcome::Scanned { .. } => JobKind::RecoveryScan,
-        Outcome::Restored(_) => JobKind::RecoveryRestore,
-        Outcome::SessionWritten(_) => JobKind::SessionWrite,
-        Outcome::Found(_) => JobKind::Find,
-        Outcome::Words(_) => JobKind::Words,
-        Outcome::Listed(_) => JobKind::ListFiles,
-        Outcome::DirListed(_) | Outcome::PathListed { .. } => JobKind::ListDir,
-        Outcome::Ranked(_) => JobKind::Rank,
-        Outcome::Previewed(_) => JobKind::Preview,
-        Outcome::Parsed(_) => JobKind::Parse,
-        Outcome::Symbols { .. } => JobKind::Symbols,
-        Outcome::FileOpsResolved { .. } | Outcome::FileOps(_) => JobKind::FileOps,
-        Outcome::Formatted { .. } => JobKind::Format,
-        Outcome::Logo(..) | Outcome::LogoResized(..) => JobKind::Logo,
-        Outcome::ConfigRead { .. } | Outcome::ThemeRead { .. } => JobKind::Config,
-        Outcome::Clipboard(_)
-        | Outcome::Database(_)
-        | Outcome::DatabasesMade(_)
-        | Outcome::DatabasesEdited { .. }
-        | Outcome::ConsoleMade(_)
-        | Outcome::ExportPath { .. }
-        | Outcome::EnvRead { .. }
-        | Outcome::ConfigWatched(_)
-        | Outcome::Located { .. }
-        | Outcome::LinkOpened(_)
-        | Outcome::Joined(_)
-        | Outcome::Activity(_)
-        | Outcome::SshHosts { .. } => {
-            return None;
-        }
-    })
-}
-
 #[derive(Debug)]
 struct App {
     started: Instant,
     forced: Option<PresentMode>,
     workers: Workers<Outcome>,
     text: Option<TextSystem>,
-    /// The device every window draws with, from the first window opened.
+    /// The device the window draws with.
     gpu: Option<Gpu>,
-    /// The OS window of the editor window `shown`, once open.
+    /// The OS window, once open.
     running: Option<Running>,
-    /// The editor window whose parts `running`, `compositor`, `pointer`,
-    /// `modifiers`, `ime` and `logo` are.
-    shown: querion_editor::WindowId,
-    /// The parts of the other windows.
-    parked: BTreeMap<querion_editor::WindowId, Parts>,
-    /// The window with the keyboard focus, or that had it last.
-    focused: querion_editor::WindowId,
-    /// Editor windows waiting for their OS window, each with the token
-    /// it takes the focus with.
-    unopened: Vec<(querion_editor::WindowId, Option<ActivationToken>)>,
-    /// Activation tokens asked for new windows, until their deadline.
-    window_tokens: Vec<(AsyncRequestSerial, querion_editor::WindowId, Instant)>,
-    /// How windows are drawn, for the compositor of a new one.
-    ui_options: Options,
     blink: Blink,
     editor: Editor,
     compositor: Compositor,
@@ -798,7 +633,6 @@ struct App {
     scroll_lines: u8,
     ime: ImeState,
     key_at: Option<Instant>,
-    profile: Profile,
     fatal: Option<String>,
     disk: Disk,
     log: Option<PathBuf>,
@@ -815,12 +649,7 @@ struct App {
     /// The file named on the command line is still being read.
     opening: bool,
     finder: Latest<FindJob>,
-    indexes: Indexes,
     ranker: Latest<RankJob>,
-    previewer: Latest<PreviewJob>,
-    /// The picker of the newest preview asked for, and its generation,
-    /// 0 once that picker is gone; a running parse for another one stops.
-    preview_stop: (Option<PickerId>, Arc<AtomicU64>),
     /// The running file listing's picker and its stop flag.
     listings: Listings,
     parses: Parses,
@@ -835,35 +664,16 @@ struct App {
     /// Answers the starts that join this Querion; dropped, its socket goes.
     #[allow(dead_code)]
     instance: Option<crate::instance::Listening>,
-    /// The token of each window a joining start asked for.
-    joined_tokens: BTreeMap<querion_editor::WindowId, String>,
     logo: Logo,
     config: ConfigState,
     loader: Loader,
     /// The files of a restored session, shown as one activity.
     restoring: Group,
-    followed: Followed,
+    /// Shows while input waits for a system paste.
+    pasting: Option<Guard>,
     saves: Saves,
     /// When the shown spinners move on.
     spin: Option<Instant>,
-}
-
-/// What shows while the editor waits for it, whatever jobs it takes: a
-/// paste and a batch of file operations.
-#[derive(Debug, Default)]
-struct Followed {
-    paste: Option<Guard>,
-    file_ops: Option<(u64, Guard)>,
-}
-
-impl Followed {
-    fn follow(slot: &mut Option<Guard>, on: bool, loader: &Loader, label: &str) {
-        if !on {
-            *slot = None;
-        } else if slot.is_none() {
-            *slot = Some(loader.start(label));
-        }
-    }
 }
 
 /// What waits for the saves running.
@@ -941,22 +751,10 @@ struct Running {
     scale: f32,
 }
 
-/// What a window that is not the shown one keeps.
-#[derive(Debug)]
-struct Parts {
-    running: Option<Running>,
-    compositor: Compositor,
-    pointer: Pointer,
-    modifiers: ModifiersState,
-    ime: ImeState,
-    logo: Logo,
-}
-
 impl App {
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         self.fatal.get_or_insert(message);
         self.running = None;
-        self.parked.clear();
         event_loop.exit();
     }
 
@@ -1006,169 +804,40 @@ impl App {
         })
     }
 
-    /// Opens the OS windows of the editor windows waiting for one; one
-    /// that cannot open closes its editor window, or fails the start when
-    /// it is the only one.
-    fn open_windows(&mut self, event_loop: &ActiveEventLoop) {
-        for (id, token) in std::mem::take(&mut self.unopened) {
-            if self.editor.window_number(id).is_none() {
-                continue;
+    /// Opens the OS window; the start fails when it cannot.
+    fn open_window(&mut self, event_loop: &ActiveEventLoop) {
+        let token = self.activation.take();
+        match self.open(event_loop, token) {
+            Ok(running) => {
+                running.window.request_redraw();
+                self.running = Some(running);
             }
-            let opened = self.open(event_loop, token);
-            match opened {
-                Ok(running) => {
-                    running.window.request_redraw();
-                    if id == self.shown {
-                        self.running = Some(running);
-                    } else {
-                        let mut compositor = new_compositor(self.compositor.theme().clone());
-                        compositor.set_options(self.ui_options);
-                        self.parked.insert(
-                            id,
-                            Parts {
-                                running: Some(running),
-                                compositor,
-                                pointer: Pointer::default(),
-                                modifiers: ModifiersState::empty(),
-                                ime: ImeState::default(),
-                                logo: Logo::default(),
-                            },
-                        );
-                    }
-                }
-                Err(message) if self.editor.windows().len() == 1 => {
-                    self.fail(event_loop, message);
-                    return;
-                }
-                Err(message) => {
-                    warn!("{message}");
-                    self.editor.close_window(id).ok();
-                    self.editor.set_message(message);
-                    self.requests();
-                }
-            }
+            Err(message) => self.fail(event_loop, message),
         }
     }
 
-    /// Opens a window for a start that joined, showing its first file
-    /// and the others as tabs.
-    fn joined(&mut self, joined: crate::instance::Joined) {
+    /// Opens a start's files that joined, the first focused and the
+    /// others as tabs, and raises the window.
+    fn joined(&mut self, joined: &crate::instance::Joined) {
         info!("another start joined with {} files", joined.files.len());
-        let window = self.editor.new_window();
-        if let Some(token) = joined.token {
-            self.joined_tokens.insert(window, token);
+        for (n, file) in joined.files.iter().enumerate() {
+            let place = if n == 0 { Place::Focused } else { Place::Tab };
+            self.editor.request(Request::Open {
+                path: file.clone(),
+                place,
+            });
         }
-        self.in_window(window, false, |app| {
-            for (n, file) in joined.files.iter().enumerate() {
-                let place = if n == 0 { Place::Focused } else { Place::Tab };
-                app.editor.request(Request::Open {
-                    path: file.clone(),
-                    place,
-                });
-            }
-            app.requests();
-        });
+        if let Some(running) = &self.running {
+            running.window.focus_window();
+        }
         self.requests();
     }
 
-    /// Asks the shown window for a token the new window takes the focus
-    /// with; without one it opens at once. A joining start's window takes
-    /// the token it gave.
-    fn ask_window_token(&mut self, window: querion_editor::WindowId) {
-        if let Some(token) = self.joined_tokens.remove(&window) {
-            self.unopened
-                .push((window, Some(ActivationToken::from_raw(token))));
-            return;
-        }
-        let asked = self.running.as_ref().map(|running| {
-            running
-                .window
-                .request_activation_token()
-                .inspect_err(|err| debug!("no activation token: {err}"))
-        });
-        match asked {
-            Some(Ok(serial)) => {
-                let deadline = Instant::now() + TOKEN_WAIT;
-                self.window_tokens.push((serial, window, deadline));
-            }
-            Some(Err(_)) | None => self.unopened.push((window, None)),
-        }
-    }
-
-    /// Drops the OS window of an editor window that closed.
-    fn close_window(&mut self, window: querion_editor::WindowId) {
-        self.unopened.retain(|(id, _)| *id != window);
-        self.parked.remove(&window);
-        self.sync_window();
-        self.redraw_soon();
-    }
-
-    /// Makes the inline parts those of the editor's active window.
-    fn sync_window(&mut self) {
-        let active = self.editor.active_window();
-        if active == self.shown {
-            return;
-        }
-        let parts = self.parked.remove(&active).unwrap_or_else(|| {
-            let mut compositor = new_compositor(self.compositor.theme().clone());
-            compositor.set_options(self.ui_options);
-            Parts {
-                running: None,
-                compositor,
-                pointer: Pointer::default(),
-                modifiers: ModifiersState::empty(),
-                ime: ImeState::default(),
-                logo: Logo::default(),
-            }
-        });
-        let left = Parts {
-            running: std::mem::replace(&mut self.running, parts.running),
-            compositor: std::mem::replace(&mut self.compositor, parts.compositor),
-            pointer: std::mem::replace(&mut self.pointer, parts.pointer),
-            modifiers: std::mem::replace(&mut self.modifiers, parts.modifiers),
-            ime: std::mem::replace(&mut self.ime, parts.ime),
-            logo: std::mem::replace(&mut self.logo, parts.logo),
-        };
-        if self.editor.window_number(self.shown).is_some() {
-            self.parked.insert(self.shown, left);
-        }
-        self.shown = active;
-    }
-
-    /// The editor window whose OS window has the id.
-    fn window_of(&self, id: WindowId) -> Option<querion_editor::WindowId> {
-        let is = |running: &Option<Running>| {
-            running
-                .as_ref()
-                .is_some_and(|running| running.window.id() == id)
-        };
-        if is(&self.running) {
-            return Some(self.shown);
-        }
-        self.parked
-            .iter()
-            .find(|(_, parts)| is(&parts.running))
-            .map(|(&window, _)| window)
-    }
-
-    /// Runs `f` in the window, `input` counting it as the one typed in,
-    /// then shows the focused window again.
-    fn in_window(&mut self, id: querion_editor::WindowId, input: bool, f: impl FnOnce(&mut Self)) {
-        let switched = if input {
-            self.editor.activate(id)
-        } else {
-            self.editor.show_window(id)
-        };
-        if switched.is_err() {
-            return;
-        }
-        self.sync_window();
-        f(self);
-        if self.editor.window_number(self.focused).is_none() {
-            self.focused = self.editor.active_window();
-        }
-        self.editor.show_window(self.focused).ok();
-        self.sync_window();
+    /// Whether the OS window has the id.
+    fn is_window(&self, id: WindowId) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.window.id() == id)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1189,11 +858,10 @@ impl App {
                 self.fail(event_loop, format!("cannot load fonts: {message}"));
             }
             Outcome::Opened {
-                window,
                 path,
                 place,
                 result,
-            } => self.opened(window, path, place, result),
+            } => self.opened(path, place, result),
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -1219,18 +887,10 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::Found(done) => self.found(done),
-            Outcome::Words(done) => self.words_indexed(done),
             Outcome::Listed(listed) => self.listed(listed),
-            Outcome::DirListed(listed) => self.dir_listed(listed),
-            Outcome::PathListed { seq, entries } => self.path_listed(seq, entries),
+            Outcome::PathListed { seq, entries } => self.path_listed(seq, &entries),
             Outcome::Ranked(done) => self.ranked(done),
-            Outcome::Previewed(done) => self.previewed(done),
             Outcome::Parsed(done) => self.parsed(done),
-            Outcome::Symbols { seq, symbols } => {
-                if self.editor.syntax_symbols_result(seq, symbols) {
-                    self.redraw_soon();
-                }
-            }
             Outcome::Database(done) => {
                 self.database
                     .finished(&mut self.editor, done, Instant::now());
@@ -1259,20 +919,18 @@ impl App {
                     self.redraw_soon();
                 }
             }
-            Outcome::Logo(window, result) => self.logo_decoded(window, result),
-            Outcome::LogoResized(window, size, result) => self.logo_resized(window, size, result),
-            Outcome::FileOpsResolved { op, ops } => {
-                self.editor.file_ops_resolved(op, ops);
-                self.requests();
+            Outcome::Logo(result) => {
+                self.logo.decoded(result);
                 self.redraw_soon();
             }
-            Outcome::FileOps(done) => self.file_ops_done(done),
+            Outcome::LogoResized(size, result) => {
+                self.logo.resized(size, result);
+                self.redraw_soon();
+            }
             Outcome::ConfigRead { asked, read } => self.config_read(asked, read),
             Outcome::ThemeRead { seq, name, result } => self.theme_read(seq, &name, result),
             Outcome::ConfigWatched(changed) => self.config_watched(changed),
-            Outcome::Located { path, lines } => self.located(path, &lines),
-            Outcome::LinkOpened(result) => self.link_opened(result),
-            Outcome::Joined(joined) => self.joined(joined),
+            Outcome::Joined(joined) => self.joined(&joined),
             Outcome::Activity(event) => event.apply(&mut self.editor),
             Outcome::SshHosts { seq, hosts } => self.editor.set_ssh_hosts(seq, hosts),
             Outcome::Formatted {
@@ -1291,45 +949,11 @@ impl App {
         }
     }
 
-    fn opened(
-        &mut self,
-        window: querion_editor::WindowId,
-        path: PathBuf,
-        place: Place,
-        result: io::Result<Loaded>,
-    ) {
-        let window = Some(window)
-            .filter(|&id| self.editor.window_number(id).is_some())
-            .unwrap_or(self.focused);
-        self.in_window(window, false, |app| {
-            app.disk.opened(&mut app.editor, path, place, result);
-            app.requests();
-        });
+    fn opened(&mut self, path: PathBuf, place: Place, result: io::Result<Loaded>) {
+        self.disk.opened(&mut self.editor, path, place, result);
+        self.requests();
         self.opening = false;
         self.release_offer();
-        self.redraw_soon();
-    }
-
-    fn logo_decoded(&mut self, window: querion_editor::WindowId, result: Result<Image, String>) {
-        if window == self.shown {
-            self.logo.decoded(result);
-        } else if let Some(parts) = self.parked.get_mut(&window) {
-            parts.logo.decoded(result);
-        }
-        self.redraw_soon();
-    }
-
-    fn logo_resized(
-        &mut self,
-        window: querion_editor::WindowId,
-        size: (u32, u32),
-        result: Result<Image, String>,
-    ) {
-        if window == self.shown {
-            self.logo.resized(size, result);
-        } else if let Some(parts) = self.parked.get_mut(&window) {
-            parts.logo.resized(size, result);
-        }
         self.redraw_soon();
     }
 
@@ -1345,32 +969,6 @@ impl App {
                 self.editor.set_selection_owned(target, false);
             }
             ClipboardEvent::Disconnected => self.editor.set_clipboard_available(false),
-        }
-    }
-
-    /// Outlines a document's tree on a worker.
-    fn start_outline(
-        &self,
-        seq: u64,
-        grammar: querion_syntax::Grammar,
-        tree: querion_syntax::Tree,
-        text: querion_core::Rope,
-    ) {
-        let started = self.workers.blocking(
-            move || Outcome::Symbols {
-                seq,
-                symbols: querion_syntax::symbols(grammar, &tree, &text),
-            },
-            move |message| {
-                warn!("cannot outline the document: {message}");
-                Outcome::Symbols {
-                    seq,
-                    symbols: Vec::new(),
-                }
-            },
-        );
-        if let Err(message) = started {
-            warn!("{message}");
         }
     }
 
@@ -1725,26 +1323,15 @@ impl App {
                 self.editor.set_measure(measure(text));
             }
             let ui_options = options(&config);
-            if ui_options != self.ui_options {
-                self.ui_options = ui_options;
-                for compositor in self.compositors_mut() {
-                    compositor.set_options(ui_options);
-                }
+            if ui_options != self.compositor.options() {
+                self.compositor.set_options(ui_options);
             }
         }
         if old.config.colors != config.colors || old.syntax != self.config.settings.syntax {
             let theme = theme(&config.colors, &self.config.settings.syntax);
-            for compositor in self.compositors_mut() {
-                compositor.set_theme(theme.clone());
-            }
+            self.compositor.set_theme(theme);
         }
         self.editor.set_theme_name(config.theme);
-    }
-
-    /// The compositor of every window, shown or not.
-    fn compositors_mut(&mut self) -> impl Iterator<Item = &mut Compositor> {
-        std::iter::once(&mut self.compositor)
-            .chain(self.parked.values_mut().map(|parts| &mut parts.compositor))
     }
 
     /// Reads the theme `name` on a worker for `:theme`.
@@ -1811,158 +1398,6 @@ impl App {
         self.redraw_soon();
     }
 
-    /// Looks up the directory targets of a batch on a worker.
-    fn located(&mut self, path: Result<String, String>, lines: &[RangeInclusive<usize>]) {
-        match path {
-            Ok(path) => self.editor.location_result(&path, lines),
-            Err(message) => self
-                .editor
-                .set_message(format!("cannot copy the location: {message}")),
-        }
-        self.requests();
-        self.redraw_soon();
-    }
-
-    /// Resolves the path a location reference shows on a worker, since it
-    /// looks for the repository on disk.
-    fn copy_location(&mut self, path: PathBuf, lines: Vec<RangeInclusive<usize>>) {
-        let working = self.editor.working_dir().to_path_buf();
-        let failed = lines.clone();
-        let started = self.workers.blocking(
-            move || Outcome::Located {
-                path: Ok(paths::location_path(&path, &working)),
-                lines,
-            },
-            move |message| Outcome::Located {
-                path: Err(message),
-                lines: failed,
-            },
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.editor
-                .set_message(format!("cannot copy the location: {message}"));
-        }
-    }
-
-    /// Starts the browser opener on a worker, since a spawn can block.
-    fn open_link(&mut self, url: String) {
-        let started = self.workers.blocking(
-            move || Outcome::LinkOpened(link::open(Path::new(link::OPENER), &url)),
-            |message| Outcome::LinkOpened(Err(format!("{} failed: {message}", link::OPENER))),
-        );
-        if let Err(message) = started {
-            self.link_opened(Err(format!("{} failed: {message}", link::OPENER)));
-        }
-    }
-
-    fn link_opened(&mut self, result: Result<(), String>) {
-        if let Err(message) = result {
-            warn!("{message}");
-            self.editor.set_message(message);
-            self.redraw_soon();
-        }
-    }
-
-    fn resolve_file_ops(&mut self, op: u64, ops: Vec<querion_editor::FileOp>) {
-        let unresolved = ops.clone();
-        let started = self.workers.blocking(
-            move || Outcome::FileOpsResolved {
-                op,
-                ops: file_op::resolve(ops),
-            },
-            move |_| Outcome::FileOpsResolved {
-                op,
-                ops: unresolved,
-            },
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            let failed = querion_editor::FileOpsOutcome {
-                failed: Some(querion_editor::FileOpFailure::new(message)),
-                ..querion_editor::FileOpsOutcome::default()
-            };
-            self.editor.file_ops_done(op, failed);
-        }
-    }
-
-    /// Carries out a batch on a worker, unless a save of a document under
-    /// one of its sources runs.
-    fn start_file_ops(&mut self, op: u64, ops: Vec<querion_editor::FileOp>) {
-        let docs: Vec<(querion_editor::DocumentId, PathBuf)> = self
-            .editor
-            .documents()
-            .filter_map(|(id, doc)| Some((id, doc.path()?.to_path_buf())))
-            .collect();
-        let saving = docs
-            .iter()
-            .find(|(id, path)| {
-                self.disk.saving(*id)
-                    && ops
-                        .iter()
-                        .filter_map(querion_editor::FileOp::source)
-                        .any(|source| path.starts_with(source))
-            })
-            .map(|(_, path)| path.clone());
-        let job = FileOpJob { op, ops, docs };
-        if let Some(path) = saving {
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            self.file_ops_done(job.failed(format!("{name} is being saved")));
-            return;
-        }
-        info!("file operations: {:?}", job.ops);
-        let failed = job.clone();
-        let refused = job.clone();
-        self.follow();
-        let says = self
-            .followed
-            .file_ops
-            .as_ref()
-            .map(|(_, shown)| shown.handle());
-        let started = self.workers.blocking(
-            move || {
-                Outcome::FileOps(job.run(|ops, done| {
-                    if let Some(says) = &says {
-                        says.progress(querion_editor::file_ops::progress(ops, done));
-                    }
-                }))
-            },
-            move |message| Outcome::FileOps(failed.failed(message)),
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.file_ops_done(refused.failed(message));
-        }
-    }
-
-    /// The documents follow a finished batch, with their stamps and
-    /// recovery files.
-    fn file_ops_done(&mut self, done: FileOpDone) {
-        if let Some(failure) = &done.outcome.failed {
-            warn!("file operation failed: {}", failure.message);
-        }
-        let followed = self.editor.file_ops_done(done.op, done.outcome.clone());
-        for (id, path, stamp) in done.stamps {
-            let there = self
-                .editor
-                .document(id)
-                .is_ok_and(|doc| doc.path() == Some(path.as_path()));
-            if there {
-                self.disk.set_stamp(id, Some(stamp));
-            }
-        }
-        for &id in &followed.removed {
-            self.disk.set_stamp(id, None);
-        }
-        self.recovery
-            .moved(followed.moved.iter().map(|(id, _)| *id));
-        self.recovery.sync(&self.editor, Instant::now(), false);
-        self.requests();
-        self.redraw_soon();
-    }
-
     /// Hands a tree to the editor and starts the waiting parse of the
     /// same document.
     fn parsed(&mut self, done: ParseDone) {
@@ -1998,23 +1433,21 @@ impl App {
         match self.logo.step(self.editor.dashboard().is_some(), wanted) {
             logo::Step::Nothing => {}
             logo::Step::Decode => {
-                let window = self.shown;
                 let started = self.workers.blocking(
-                    move || Outcome::Logo(window, logo::builtin()),
-                    move |message| Outcome::Logo(window, Err(message)),
+                    move || Outcome::Logo(logo::builtin()),
+                    move |message| Outcome::Logo(Err(message)),
                 );
                 if let Err(message) = started {
                     self.logo.decoded(Err(message));
                 }
             }
             logo::Step::Resize(source, size) => {
-                let window = self.shown;
                 let started = self.workers.blocking(
                     move || {
                         let image = querion_render::resize(&source, size.0, size.1);
-                        Outcome::LogoResized(window, size, Ok(image))
+                        Outcome::LogoResized(size, Ok(image))
                     },
-                    move |message| Outcome::LogoResized(window, size, Err(message)),
+                    move |message| Outcome::LogoResized(size, Err(message)),
                 );
                 if let Err(message) = started {
                     self.logo.resized(size, Err(message));
@@ -2133,49 +1566,6 @@ impl App {
         self.check_walk();
     }
 
-    /// Hands a directory's entries to the explorer.
-    fn dir_listed(&mut self, listed: DirListed) {
-        let taken = match listed {
-            DirListed::Chunk {
-                explorer,
-                generation,
-                entries,
-                done,
-            } => self
-                .editor
-                .explorer_listed(explorer, generation, entries, done),
-            DirListed::Failed {
-                explorer,
-                generation,
-                message,
-            } => self
-                .editor
-                .explorer_list_failed(explorer, generation, &message),
-        };
-        if taken {
-            self.requests();
-            self.redraw_soon();
-        }
-    }
-
-    /// Lists a directory for the explorer on a worker.
-    fn start_list_dir(&mut self, job: ListDir) {
-        let failed = job.clone();
-        let refused = job.clone();
-        let spawner = self.workers.spawner();
-        let started = self.workers.blocking(
-            move || {
-                let last = job.run(|chunk| spawner.deliver(Outcome::DirListed(chunk)));
-                Outcome::DirListed(last)
-            },
-            move |message| Outcome::DirListed(failed.failed(message)),
-        );
-        if let Err(message) = started {
-            warn!("{message}");
-            self.dir_listed(refused.failed(message));
-        }
-    }
-
     /// Reads a directory path completion lists on a worker; one that
     /// cannot start or fails answers with no entries.
     fn start_path_dir(&mut self, seq: u64, dir: PathBuf) {
@@ -2194,11 +1584,11 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.path_listed(seq, Vec::new());
+            self.path_listed(seq, &[]);
         }
     }
 
-    fn path_listed(&mut self, seq: u64, entries: Vec<querion_editor::DirEntry>) {
+    fn path_listed(&mut self, seq: u64, entries: &[querion_editor::DirEntry]) {
         if self.editor.path_dir_result(seq, entries) {
             self.redraw_soon();
         }
@@ -2218,85 +1608,7 @@ impl App {
         }
     }
 
-    /// Hands a closed file's preview to the picker and, after the job's
-    /// last answer, starts the waiting one.
-    fn previewed(&mut self, done: PreviewDone) {
-        let taken = match done.answer {
-            PreviewAnswer::File(file) => {
-                self.editor
-                    .preview_result(done.picker, done.generation, done.path, file)
-            }
-            PreviewAnswer::Colors(syntax) => {
-                self.editor
-                    .preview_colors(done.picker, done.generation, &done.path, syntax)
-            }
-        };
-        if taken {
-            self.redraw_soon();
-        }
-        if done.last
-            && let Some(next) = self.previewer.finished()
-        {
-            self.start_preview(next);
-        }
-    }
-
-    /// Asks for a preview, stopping the parse of an older one.
-    fn request_preview(&mut self, mut job: PreviewJob) {
-        job.names = self.editor.language_names().clone();
-        self.preview_stop.0 = Some(job.picker);
-        self.preview_stop.1.store(job.generation, Ordering::Relaxed);
-        if let Some(job) = self.previewer.request(job) {
-            self.start_preview(job);
-        }
-    }
-
-    /// Reads and parses a preview on a worker; one that cannot start lets
-    /// the waiting one try. A panic after the text was sent leaves it
-    /// plain.
-    fn start_preview(&mut self, job: PreviewJob) {
-        let mut next = Some(job);
-        while let Some(job) = next.take() {
-            let failed = job.clone();
-            let sent = Arc::new(AtomicBool::new(!job.reads()));
-            let was_sent = Arc::clone(&sent);
-            let stop = Arc::clone(&self.preview_stop.1);
-            let spawner = self.workers.spawner();
-            let started = self.workers.blocking(
-                move || {
-                    let generation = job.generation;
-                    let done = job.run(
-                        |text| {
-                            sent.store(true, Ordering::Relaxed);
-                            spawner.deliver(Outcome::Previewed(text));
-                        },
-                        || stop.load(Ordering::Relaxed) != generation,
-                    );
-                    Outcome::Previewed(done)
-                },
-                move |message| {
-                    let answer = if was_sent.load(Ordering::Relaxed) {
-                        PreviewAnswer::Colors(None)
-                    } else {
-                        PreviewAnswer::File(PreviewFile::Message(format!(
-                            "cannot read the file: {message}"
-                        )))
-                    };
-                    Outcome::Previewed(failed.answer(answer, true))
-                },
-            );
-            match started {
-                Ok(()) => return,
-                Err(message) => {
-                    warn!("{message}");
-                    next = self.previewer.finished();
-                }
-            }
-        }
-    }
-
-    /// Stops the file listing and the preview parse once the open picker
-    /// is no longer their own.
+    /// Stops the file listing once the open picker is no longer its own.
     fn check_walk(&mut self) {
         let listing = self.editor.listing_ids();
         self.listings.walk.retain(|picker, stop| {
@@ -2306,15 +1618,6 @@ impl App {
             }
             wanted
         });
-        let open = self.editor.overlay_ids();
-        if self
-            .preview_stop
-            .0
-            .is_some_and(|picker| !open.contains(&picker))
-        {
-            self.preview_stop.0 = None;
-            self.preview_stop.1.store(0, Ordering::Relaxed);
-        }
     }
 
     /// Lists the files under `root` on a worker, stopping the listing
@@ -2561,13 +1864,10 @@ impl App {
     /// Hands a system paste to the editor, which then runs the input held
     /// while it waited.
     fn pasted(&mut self, seq: u64, target: SelectionTarget, result: Result<String, PasteError>) {
-        if let Some((waited, deadline)) = self.paste_deadline
+        if let Some((waited, _)) = self.paste_deadline
             && waited == seq
         {
             self.paste_deadline = None;
-            if let Some(asked) = deadline.checked_sub(PASTE_TIMEOUT) {
-                self.profile.job(JobKind::Paste, asked.elapsed());
-            }
         }
         if result == Err(PasteError::Unavailable) {
             self.editor.set_clipboard_available(false);
@@ -2596,49 +1896,15 @@ impl App {
         self.after_input(now);
     }
 
-    /// Records a presented frame whose layout, `prepare` and draw started
-    /// at `stamps`.
-    fn presented(&mut self, [start, laid_out, prepared]: [Instant; 3]) {
-        let now = Instant::now();
-        let key_at = self.key_at.take();
-        if let Some(key_at) = key_at {
-            debug!(
-                "key to present {} µs",
-                now.duration_since(key_at).as_micros()
-            );
-        }
-        self.profile.frame(FrameSample {
-            key_wait: key_at.map(|at| start.saturating_duration_since(at)),
-            layout: laid_out.duration_since(start),
-            prepare: prepared.duration_since(laid_out),
-            draw: now.duration_since(prepared),
-            key_to_present: key_at.map(|at| now.duration_since(at)),
-        });
-        if !self.profile.first_frame_shown() {
-            let took = now.duration_since(self.started);
-            self.profile.first_frame(took);
-            debug!("startup to first frame {} µs", took.as_micros());
+    /// Logs how long the newest key took to show.
+    fn presented(&mut self) {
+        if let Some(key_at) = self.key_at.take() {
+            debug!("key to present {} µs", key_at.elapsed().as_micros());
         }
     }
 
-    /// Shows the timings since the last report in the status bar and the
-    /// whole table in the log, then starts over.
-    fn profile_report(&mut self) {
-        let build = if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        };
-        let report = self.profile.report(build);
-        info!("{}", report.table);
-        self.editor.set_message(report.status);
-        self.redraw_soon();
-    }
-
-    /// Asks every window for a frame: they show the same documents.
     fn redraw_soon(&self) {
-        let parked = self.parked.values().map(|parts| &parts.running);
-        for running in std::iter::once(&self.running).chain(parked).flatten() {
+        if let Some(running) = &self.running {
             running.window.request_redraw();
         }
     }
@@ -2646,7 +1912,6 @@ impl App {
     /// Carries out the requests the editor queued.
     #[allow(clippy::too_many_lines)]
     fn requests(&mut self) {
-        self.sync_window();
         for request in self.editor.take_requests() {
             match request {
                 Request::Open { path, place } => self.open_file(&path, place),
@@ -2659,10 +1924,7 @@ impl App {
                 Request::Quit { force } => {
                     self.quitting = Some(force || self.quitting.unwrap_or(false));
                 }
-                Request::NewWindow { window } => self.ask_window_token(window),
-                Request::CloseWindow { window } => self.close_window(window),
                 Request::SshHosts { seq } => self.read_ssh_hosts(seq),
-                Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
                     None => self.editor.set_message("no log file, logging to stderr"),
@@ -2682,14 +1944,10 @@ impl App {
                     Ok(()) => self.paste_deadline = Some((seq, Instant::now() + PASTE_TIMEOUT)),
                     Err(error) => self.pasted(seq, target, Err(error)),
                 },
-                Request::CopyLocation { path, lines } => self.copy_location(path, lines),
-                Request::OpenUrl { url } => self.open_link(url),
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::ReloadConfig => self.reload_config(true),
                 Request::SetTheme { name } => self.switch_theme(name),
                 Request::Recover { restore } => self.recover(restore),
-                Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
-                Request::FileOp { op, ops } => self.start_file_ops(op, ops),
                 Request::DatabaseExportPath { id, path, base } => {
                     self.check_export_path(id, path, base);
                 }
@@ -2729,16 +1987,10 @@ impl App {
                     ..
                 } => self.start_format(document, seq, text, source),
                 request @ (Request::FindAll { .. }
-                | Request::IndexWords { .. }
                 | Request::Parse { .. }
                 | Request::ListFiles { .. }
-                | Request::ListDir { .. }
                 | Request::ListPathDir { .. }
-                | Request::RankPicker { .. }
-                | Request::Preview { .. }
-                | Request::PreviewDir { .. }
-                | Request::PreviewColors { .. }
-                | Request::SyntaxSymbols { .. }) => self.job(request),
+                | Request::RankPicker { .. }) => self.job(request),
             }
         }
     }
@@ -2766,53 +2018,13 @@ impl App {
                     self.start_find(job);
                 }
             }
-            Request::IndexWords {
-                document,
-                version,
-                text,
-            } => {
-                let job = WordsJob {
-                    document,
-                    version,
-                    text,
-                };
-                if let Some(job) = self.indexes.request(job) {
-                    self.start_words(job);
-                }
-            }
             request @ Request::Parse { .. } => {
                 if let Some(job) = ParseJob::of(request).and_then(|job| self.parses.request(job)) {
                     self.start_parse(job);
                 }
             }
             Request::ListFiles { picker, root } => self.start_walk(picker, root),
-            Request::SyntaxSymbols {
-                seq,
-                grammar,
-                tree,
-                text,
-                ..
-            } => self.start_outline(seq, grammar, tree, text),
-            Request::ListDir {
-                explorer,
-                generation,
-                dir,
-                hidden,
-            } => {
-                self.start_list_dir(ListDir::new(explorer, generation, dir, hidden));
-            }
             Request::ListPathDir { seq, dir } => self.start_path_dir(seq, dir),
-            Request::PreviewDir {
-                picker,
-                generation,
-                path,
-                hidden,
-            } => self.request_preview(PreviewJob::new(
-                picker,
-                generation,
-                path,
-                PreviewWork::List { hidden },
-            )),
             Request::RankPicker {
                 picker,
                 generation,
@@ -2833,29 +2045,6 @@ impl App {
                     self.start_rank(job);
                 }
             }
-            Request::Preview {
-                picker,
-                generation,
-                path,
-                grammar,
-            } => self.request_preview(PreviewJob::new(
-                picker,
-                generation,
-                path,
-                PreviewWork::Read(grammar),
-            )),
-            Request::PreviewColors {
-                picker,
-                generation,
-                path,
-                grammar,
-                text,
-            } => self.request_preview(PreviewJob::new(
-                picker,
-                generation,
-                path,
-                PreviewWork::Colors(grammar, text),
-            )),
             _ => {}
         }
     }
@@ -2885,7 +2074,6 @@ impl App {
         }
         let failed = path.clone();
         let restored = path.clone();
-        let window = self.editor.active_window();
         let label = activity::opening(&path);
         let shown = if place == Place::Restored {
             (None, Some(self.restoring.part(label)))
@@ -2897,14 +2085,12 @@ impl App {
             move || {
                 let result = file_io::read(&path);
                 Outcome::Opened {
-                    window,
                     path,
                     place,
                     result,
                 }
             },
             move |message| Outcome::Opened {
-                window,
                 path: failed,
                 place,
                 result: Err(io::Error::other(message)),
@@ -2918,28 +2104,6 @@ impl App {
             } else {
                 self.editor.set_message(message);
             }
-        }
-    }
-
-    fn token_done(&mut self, serial: AsyncRequestSerial, token: ActivationToken) {
-        if let Some(at) = self
-            .window_tokens
-            .iter()
-            .position(|(asked, ..)| *asked == serial)
-        {
-            let (_, window, _) = self.window_tokens.remove(at);
-            self.unopened.push((window, Some(token)));
-        }
-    }
-
-    fn token_timed_out(&mut self, now: Instant) {
-        let (late, waiting) = std::mem::take(&mut self.window_tokens)
-            .into_iter()
-            .partition(|(.., deadline)| *deadline <= now);
-        self.window_tokens = waiting;
-        for (_, window, _) in late {
-            debug!("no activation token in time for window {window}");
-            self.unopened.push((window, None));
         }
     }
 
@@ -2968,19 +2132,12 @@ impl App {
         self.database.set_loader(self.loader.clone());
     }
 
-    /// Starts and ends what shows while the editor waits for it.
+    /// Starts and ends what shows while input waits for a paste.
     fn follow(&mut self) {
-        let Followed { paste, file_ops } = &mut self.followed;
-        Followed::follow(
-            paste,
-            self.paste_deadline.is_some(),
-            &self.loader,
-            "pasting",
-        );
-        let batch = self.editor.file_ops_label();
-        file_ops.take_if(|(op, _)| batch.as_ref().is_none_or(|(now, _)| now != op));
-        if file_ops.is_none() {
-            *file_ops = batch.map(|(op, label)| (op, self.loader.start(label)));
+        if self.paste_deadline.is_none() {
+            self.pasting = None;
+        } else if self.pasting.is_none() {
+            self.pasting = Some(self.loader.start("pasting"));
         }
     }
 
@@ -2996,16 +2153,7 @@ impl App {
             self.spin = None;
         } else if self.spin.is_none_or(|due| due <= now) {
             self.spin = Some(now + SPIN_STEP);
-            let focused = if self.shown == self.focused {
-                self.running.as_ref()
-            } else {
-                self.parked
-                    .get(&self.focused)
-                    .and_then(|parts| parts.running.as_ref())
-            };
-            if let Some(running) = focused {
-                running.window.request_redraw();
-            }
+            self.redraw_soon();
         }
     }
 
@@ -3039,21 +2187,13 @@ impl App {
         self.quit_write = self.saver.quit(&self.editor);
         self.quitting = None;
         self.running = None;
-        self.parked.clear();
         event_loop.exit();
     }
 
-    /// Closing one of several windows closes it alone. Closing the last
-    /// one asks as `:quit-all` does; closing it again while that question
-    /// is open or a quit waits for saves exits at once.
-    fn close_requested(&mut self, event_loop: &ActiveEventLoop, window: querion_editor::WindowId) {
-        if self.editor.windows().len() > 1 {
-            if let Err(error) = self.editor.close_window(window) {
-                warn!("close window: {error}");
-            }
-            self.requests();
-            return;
-        }
+    /// Closing the window asks as `:quit-all` does; closing it again
+    /// while that question is open or a quit waits for saves exits at
+    /// once.
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
         let asking = self.editor.prompt().is_some_and(|prompt| {
             matches!(
                 prompt.kind(),
@@ -3094,46 +2234,11 @@ impl App {
         }
     }
 
-    /// Indexes a document's words on a worker; one that cannot start
-    /// lets the next waiting one try.
-    fn start_words(&mut self, job: WordsJob) {
-        let mut next = Some(job);
-        while let Some(job) = next.take() {
-            let panicked = job.clone();
-            let started = self.workers.blocking(
-                move || Outcome::Words(job.run()),
-                move |message| Outcome::Words(panicked.done(Err(message))),
-            );
-            match started {
-                Ok(()) => return,
-                Err(message) => {
-                    warn!("{message}");
-                    next = self.indexes.finished();
-                }
-            }
-        }
-    }
-
-    /// Hands a document's words to the editor and starts the next index.
-    fn words_indexed(&mut self, done: WordsDone) {
-        match done.result {
-            Ok(set) => {
-                let freed = self.editor.words_result(done.document, done.version, set);
-                self.parses.free(freed);
-            }
-            Err(message) => debug!("word index: {message}"),
-        }
-        if let Some(next) = self.indexes.finished() {
-            self.start_words(next);
-        }
-    }
-
     /// Parses on a worker; one that cannot start lets the waiting one
     /// of the same document text try.
     fn start_parse(&mut self, job: ParseJob) {
         let mut next = Some(job);
-        while let Some(mut job) = next.take() {
-            job.names = self.editor.language_names().clone();
+        while let Some(job) = next.take() {
             let document = job.document;
             let panicked = job.clone();
             let started = self.workers.blocking(
@@ -3245,11 +2350,9 @@ impl App {
                 Hit::DockEdge { .. } => Shape::ColumnResize,
                 _ => Shape::Arrow,
             });
-            let mut changed = self.compositor.hover(hit);
-            if let Hit::Dashboard { row: Some(row) } = hit {
-                changed |= self.editor.hover_dashboard(row);
-            }
-            if changed {
+            if let Hit::Dashboard { row: Some(row) } = hit
+                && self.editor.hover_dashboard(row)
+            {
                 self.redraw_soon();
             }
             return;
@@ -3435,20 +2538,9 @@ impl App {
         if self.editor.picker().is_some() {
             let result = match hit {
                 Hit::Picker { row: Some(row) } => self.editor.click_picker(row, count, now),
-                Hit::Picker { row: None } | Hit::PickerPreview => Ok(false),
+                Hit::Picker { row: None } => Ok(false),
                 _ => {
                     self.editor.close_picker();
-                    Ok(true)
-                }
-            };
-            return self.report(result);
-        }
-        if self.editor.explorer().is_some() {
-            let result = match hit {
-                Hit::Explorer { row: Some(row) } => self.editor.click_explorer(row, count),
-                Hit::Explorer { row: None } | Hit::PickerPreview => Ok(false),
-                _ => {
-                    self.editor.close_explorer();
                     Ok(true)
                 }
             };
@@ -3485,7 +2577,6 @@ impl App {
                 (result, Some(Held::HThumb { view, grab }))
             }
             Hit::Status { view } => (self.editor.click_status(view), None),
-            Hit::Breadcrumb { view, part } => (self.editor.click_breadcrumb(view, part, now), None),
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
@@ -3495,8 +2586,6 @@ impl App {
             Hit::DockEdge { side } => (Ok(false), Some(Held::Edge { side })),
             Hit::Minibuffer
             | Hit::Picker { .. }
-            | Hit::Explorer { .. }
-            | Hit::PickerPreview
             | Hit::Popup
             | Hit::Dashboard { row: None }
             | Hit::None => (Ok(false), None),
@@ -3524,8 +2613,8 @@ impl App {
                 self.popup_wheel(delta, now);
                 return;
             }
-            hit @ (Hit::Picker { .. } | Hit::Explorer { .. } | Hit::PickerPreview) => {
-                self.picker_wheel(delta, hit == Hit::PickerPreview, now);
+            Hit::Picker { .. } => {
+                self.picker_wheel(delta, now);
                 return;
             }
             Hit::Panel { side, .. } | Hit::PanelTab { side, .. } => {
@@ -3539,8 +2628,7 @@ impl App {
         | Hit::Virtual { view, .. }
         | Hit::Scrollbar { view, .. }
         | Hit::HScrollbar { view, .. }
-        | Hit::Status { view }
-        | Hit::Breadcrumb { view, .. }) = self.hit()
+        | Hit::Status { view }) = self.hit()
         else {
             return;
         };
@@ -3579,9 +2667,9 @@ impl App {
         }
     }
 
-    /// The wheel over the picker scrolls its list, or over the preview
-    /// the preview, in steps of the focused view's wheel count.
-    fn picker_wheel(&mut self, delta: MouseScrollDelta, preview: bool, now: Instant) {
+    /// The wheel over the picker scrolls its list, in steps of the
+    /// focused view's wheel count.
+    fn picker_wheel(&mut self, delta: MouseScrollDelta, now: Instant) {
         let (Some(text), Some(running)) = (&self.text, &self.running) else {
             return;
         };
@@ -3592,12 +2680,7 @@ impl App {
             .pointer
             .wheel
             .lines(view, delta, self.scroll_lines, line_height, scale);
-        let scrolled = lines != 0
-            && if preview {
-                self.editor.scroll_picker_preview(lines)
-            } else {
-                self.editor.scroll_picker(lines)
-            };
+        let scrolled = lines != 0 && self.editor.scroll_picker(lines);
         if scrolled {
             self.after_input(now);
         }
@@ -3654,10 +2737,6 @@ impl App {
             .editor
             .prompt()
             .is_some_and(|prompt| ime_prompt(prompt.kind()));
-        let filtering = self
-            .editor
-            .explorer()
-            .is_some_and(|explorer| explorer.mode() == ExplorerMode::Filter);
         let panel_filtering = match self.editor.focused_on() {
             Focus::Panel(id) => self
                 .editor
@@ -3667,7 +2746,6 @@ impl App {
         };
         let allowed = self.editor.mode() == Mode::Insert
             || prompting
-            || filtering
             || panel_filtering
             || self.editor.picker().is_some();
         if allowed != self.ime.allowed {
@@ -3682,7 +2760,7 @@ impl App {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let start = Instant::now();
-        let cursor_visible = self.shown != self.focused || self.blink.visible();
+        let cursor_visible = self.blink.visible();
         let spinner = self.spinner(start);
         let Some(input) = self.frame_input(cursor_visible, spinner) else {
             return;
@@ -3711,9 +2789,8 @@ impl App {
                 warn!("{error}");
             }
         }
-        let mut asked = false;
-        if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, text, input) {
-            asked = self.editor.set_picker_room(rows, preview);
+        if let Some(rows) = self.compositor.picker_rows(&self.editor, text, input) {
+            self.editor.set_picker_room(rows);
         }
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, text, input) {
             self.editor.set_popup_size(columns, rows);
@@ -3737,11 +2814,9 @@ impl App {
             self.ime.area = caret;
         }
         let stats = self.compositor.stats();
-        let laid_out = Instant::now();
         let prepared = running
             .renderer
             .prepare(gpu, text, &scene, Viewport { size, scale });
-        let prepared_at = Instant::now();
         if stats.shaped > 0 {
             debug!(
                 "top line {}: shaped {} lines ({} cached, {} evicted), {} lines in the cache, {} glyphs",
@@ -3766,13 +2841,10 @@ impl App {
             warn!("{error}");
         }
         match drawn {
-            Ok(Drawn::Presented) => self.presented([start, laid_out, prepared_at]),
+            Ok(Drawn::Presented) => self.presented(),
             Ok(Drawn::Skipped) => {}
             Ok(Drawn::Retry) => window.request_redraw(),
             Err(error) => self.fail(event_loop, error.to_string()),
-        }
-        if asked {
-            self.requests();
         }
     }
 }
@@ -3782,23 +2854,11 @@ impl ApplicationHandler<Wake> for App {
         if self.running.is_some() || self.fatal.is_some() {
             return;
         }
-        self.sync_window();
-        let token = self.activation.take();
-        self.unopened.insert(0, (self.shown, token));
-        let others = self
-            .editor
-            .windows()
-            .into_iter()
-            .filter(|&id| id != self.shown);
-        self.unopened.extend(others.map(|id| (id, None)));
-        self.open_windows(event_loop);
+        self.open_window(event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, Wake: Wake) {
-        for (outcome, took) in self.workers.take_timed() {
-            if let (Some(kind), Some(took)) = (job_kind(&outcome), took) {
-                self.profile.job(kind, took);
-            }
+        for outcome in self.workers.take() {
             self.finished(event_loop, outcome);
         }
         self.requests();
@@ -3818,89 +2878,68 @@ impl ApplicationHandler<Wake> for App {
         window_id: WindowId,
         event: WindowEvent,
     ) {
-        let Some(window) = self.window_of(window_id) else {
+        if !self.is_window(window_id) {
             return;
-        };
+        }
         match event {
             WindowEvent::CloseRequested => {
                 info!("window close requested");
-                self.close_requested(event_loop, window);
+                self.close_requested(event_loop);
             }
-            WindowEvent::RedrawRequested => {
-                self.in_window(window, false, |app| app.redraw(event_loop));
-            }
-            WindowEvent::Resized(size) => self.in_window(window, false, |app| {
-                if let (Some(running), Some(gpu)) = (&mut app.running, &app.gpu) {
+            WindowEvent::RedrawRequested => self.redraw(event_loop),
+            WindowEvent::Resized(size) => {
+                if let (Some(running), Some(gpu)) = (&mut self.running, &self.gpu) {
                     running.surface.resize(gpu, (size.width, size.height));
                     running.window.request_redraw();
                 }
-            }),
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 debug!("scale factor {scale_factor}");
-                self.in_window(window, false, |app| {
-                    if let (Some(running), Some(gpu)) = (&mut app.running, &app.gpu) {
-                        #[allow(clippy::cast_possible_truncation)]
-                        let scale = scale_factor as f32;
-                        running.scale = scale;
-                        let size = running.window.inner_size();
-                        running.surface.resize(gpu, (size.width, size.height));
-                        running.window.request_redraw();
-                    }
-                });
+                if let (Some(running), Some(gpu)) = (&mut self.running, &self.gpu) {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let scale = scale_factor as f32;
+                    running.scale = scale;
+                    let size = running.window.inner_size();
+                    running.surface.resize(gpu, (size.width, size.height));
+                    running.window.request_redraw();
+                }
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.in_window(window, false, |app| app.modifiers = modifiers.state());
-            }
-            WindowEvent::CursorMoved { position, .. } => self.in_window(window, false, |app| {
-                if let Some(running) = &app.running {
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(running) = &self.running {
                     let at = mouse::logical(position, running.scale);
-                    app.pointer_moved(at, Instant::now());
+                    self.pointer_moved(at, Instant::now());
                 }
-            }),
-            WindowEvent::CursorLeft { .. } => self.in_window(window, false, |app| {
-                if app.pointer.held.is_none() {
-                    app.pointer.at = None;
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if self.pointer.held.is_none() {
+                    self.pointer.at = None;
                 }
-                if app.compositor.hover(Hit::None) {
-                    app.redraw_soon();
-                }
-            }),
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                let input = state == ElementState::Pressed;
-                self.in_window(window, input, |app| {
-                    app.pointer_button(button, state, Instant::now());
-                });
+                self.pointer_button(button, state, Instant::now());
             }
-            WindowEvent::MouseWheel { delta, .. } => self.in_window(window, false, |app| {
-                app.pointer_wheel(delta, Instant::now());
-            }),
+            WindowEvent::MouseWheel { delta, .. } => self.pointer_wheel(delta, Instant::now()),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.in_window(window, true, |app| {
-                    let now = Instant::now();
-                    app.key(&event, now);
-                    app.after_input(now);
-                });
-            }
-            WindowEvent::Ime(Ime::Commit(text)) => self.in_window(window, true, |app| {
                 let now = Instant::now();
-                if let Err(error) = app.editor.insert_text(&text, now) {
+                self.key(&event, now);
+                self.after_input(now);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                let now = Instant::now();
+                if let Err(error) = self.editor.insert_text(&text, now) {
                     warn!("input method: {error}");
-                    app.editor.set_message(error.to_string());
+                    self.editor.set_message(error.to_string());
                 }
-                app.after_input(now);
-            }),
-            WindowEvent::ActivationTokenDone { serial, token } => self.token_done(serial, token),
-            WindowEvent::Occluded(occluded) => debug!("window {window} occluded {occluded}"),
+                self.after_input(now);
+            }
+            WindowEvent::Occluded(occluded) => debug!("window occluded {occluded}"),
             WindowEvent::Focused(focused) => {
-                debug!("window {window} focused {focused}");
+                debug!("window focused {focused}");
                 if focused {
-                    self.focused = window;
-                    self.in_window(window, true, |app| {
-                        app.check_files();
-                        app.editor.refresh_explorer();
-                        app.requests();
-                        app.redraw_soon();
-                    });
+                    self.check_files();
+                    self.requests();
+                    self.redraw_soon();
                 }
             }
             _ => {}
@@ -3910,10 +2949,6 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        self.token_timed_out(now);
-        if self.running.is_some() || !self.parked.is_empty() {
-            self.open_windows(event_loop);
-        }
         self.paste_timed_out(now);
         self.autoscroll(now);
         if self.blink.on_time(now)
@@ -3941,10 +2976,6 @@ impl ApplicationHandler<Wake> for App {
             self.spin,
             self.editor.activity_deadline(now),
             self.pointer.autoscroll,
-            self.window_tokens
-                .iter()
-                .map(|(.., deadline)| *deadline)
-                .min(),
         ]
         .into_iter()
         .flatten()
@@ -3963,12 +2994,11 @@ mod tests {
 
     #[test]
     fn the_input_method_takes_text_prompts_only() {
-        use querion_editor::{SearchKind, TagAction};
+        use querion_editor::SearchKind;
 
         for kind in [
             PromptKind::Command,
             PromptKind::Search(SearchKind::Forward),
-            PromptKind::SurroundTag(TagAction::Add),
             PromptKind::Answer,
         ] {
             assert!(ime_prompt(&kind), "{kind:?}");
@@ -3976,7 +3006,6 @@ mod tests {
         for kind in [
             PromptKind::Quit { save: true },
             PromptKind::Recover,
-            PromptKind::FileQuestion,
             PromptKind::Secret,
             PromptKind::FormSecret(querion_editor::FormSecret::Url),
             PromptKind::KeepPassword,
@@ -4045,39 +3074,6 @@ mod tests {
     }
 
     #[test]
-    fn jump_labels_follow_the_config_on_start_and_reload() {
-        let mut editor = Editor::with_builtin_commands();
-        let mut config = Config::defaults();
-        apply_settings(&mut editor, &config);
-        assert_eq!(editor.jump_labels(), config.jump_labels.as_slice());
-        config.jump_labels = vec!['a', 'o', 'e'];
-        apply_settings(&mut editor, &config);
-        assert_eq!(editor.jump_labels(), ['a', 'o', 'e']);
-    }
-
-    #[test]
-    fn search_labels_follow_the_config_on_start_and_reload() {
-        let mut editor = Editor::with_builtin_commands();
-        let mut config = Config::defaults();
-        apply_settings(&mut editor, &config);
-        assert!(!editor.search_labels());
-        config.search_labels = true;
-        apply_settings(&mut editor, &config);
-        assert!(editor.search_labels());
-    }
-
-    #[test]
-    fn code_blocks_follow_the_config_on_start_and_reload() {
-        let mut editor = Editor::with_builtin_commands();
-        let mut config = Config::defaults();
-        apply_settings(&mut editor, &config);
-        assert!(editor.code_blocks_on());
-        config.code_blocks = false;
-        apply_settings(&mut editor, &config);
-        assert!(!editor.code_blocks_on());
-    }
-
-    #[test]
     fn inline_diagnostics_come_from_the_config_and_reload_keeps_the_toggle() {
         let mut editor = Editor::with_builtin_commands();
         let mut config = Config::defaults();
@@ -4112,34 +3108,6 @@ mod tests {
     }
 
     #[test]
-    fn breadcrumb_symbols_are_kept_unless_breadcrumbs_are_off() {
-        let mut editor = Editor::with_builtin_commands();
-        let mut config = Config::defaults();
-        assert!(!editor.breadcrumbs_on());
-        apply_settings(&mut editor, &config);
-        assert!(editor.breadcrumbs_on());
-        config.breadcrumbs = Breadcrumbs::Symbols;
-        apply_settings(&mut editor, &config);
-        assert!(editor.breadcrumbs_on());
-        config.breadcrumbs = Breadcrumbs::Off;
-        apply_settings(&mut editor, &config);
-        assert!(!editor.breadcrumbs_on());
-    }
-
-    #[test]
-    fn color_preview_comes_from_the_config_and_reload_keeps_the_toggle() {
-        let mut editor = Editor::with_builtin_commands();
-        let mut config = Config::defaults();
-        apply_settings(&mut editor, &config);
-        assert!(editor.color_preview());
-        config.color_preview = false;
-        editor.set_color_preview_shown(false);
-        apply_settings(&mut editor, &config);
-        assert!(!editor.color_preview());
-        assert!(!editor.color_preview_shown());
-    }
-
-    #[test]
     fn panel_settings_come_from_the_config() {
         assert_eq!(
             panel_settings(&Config::defaults()),
@@ -4150,10 +3118,7 @@ mod tests {
                 left_size: 20,
                 right_size: 50,
                 bottom_size: 8,
-                problems: PanelDock::Left,
-                locations: PanelDock::Right,
                 database: PanelDock::Bottom,
-                preview_panel_selection: false,
             },
             ..Config::defaults()
         };
@@ -4163,10 +3128,7 @@ mod tests {
                 left_size: 20,
                 right_size: 50,
                 bottom_size: 8,
-                problems: DockSide::Left,
-                locations: DockSide::Right,
                 database: DockSide::Bottom,
-                preview: false,
             }
         );
     }
@@ -4184,7 +3146,6 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Relative,
                 tab_bar: TabBarMode::Always,
-                breadcrumbs: BreadcrumbsMode::Full,
                 picker_hints: true,
                 icons: true,
             }
@@ -4192,7 +3153,6 @@ mod tests {
         let config = Config {
             line_numbers: LineNumbers::Off,
             tab_bar: TabBar::Never,
-            breadcrumbs: Breadcrumbs::Off,
             picker_hints: false,
             icons: false,
             ..Config::defaults()
@@ -4202,21 +3162,10 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Off,
                 tab_bar: TabBarMode::Never,
-                breadcrumbs: BreadcrumbsMode::Off,
                 picker_hints: false,
                 icons: false,
             }
         );
-        for (mode, shown) in [
-            (Breadcrumbs::File, BreadcrumbsMode::File),
-            (Breadcrumbs::Symbols, BreadcrumbsMode::Symbols),
-        ] {
-            let config = Config {
-                breadcrumbs: mode,
-                ..Config::defaults()
-            };
-            assert_eq!(options(&config).breadcrumbs, shown);
-        }
         assert_eq!(
             options(&Config {
                 tab_bar: TabBar::Multiple,
@@ -4281,55 +3230,17 @@ mod tests {
             hint: Color::rgba(13, 0, 0, 13),
             picker_background: Color::rgba(14, 0, 0, 14),
             picker_match: Color::rgba(15, 0, 0, 15),
-            tree_guide: Color::rgba(94, 0, 0, 94),
             gutter_background: Color::rgba(65, 0, 0, 65),
             line_number: Color::rgba(18, 0, 0, 18),
             line_number_current: Color::rgba(19, 0, 0, 19),
-            mark: Color::rgba(20, 0, 0, 20),
             scrollbar: Color::rgba(21, 0, 0, 21),
             scrollbar_focused: Color::rgba(22, 0, 0, 22),
             scrollbar_hit: Color::rgba(23, 0, 0, 23),
             popup_background: Color::rgba(24, 0, 0, 24),
-            markup_heading: Color::rgba(26, 0, 0, 26),
-            markup_code: Color::rgba(27, 0, 0, 27),
-            markup_link: Color::rgba(28, 0, 0, 28),
-            explorer_dir: Color::rgba(30, 0, 0, 30),
-            explorer_error: Color::rgba(31, 0, 0, 31),
             panel_background: Color::rgba(32, 0, 0, 32),
-            code_block_1: Color::rgba(56, 0, 0, 56),
-            code_block_2: Color::rgba(57, 0, 0, 57),
-            code_block_3: Color::rgba(58, 0, 0, 58),
-            code_block_4: Color::rgba(59, 0, 0, 59),
-            code_block_scope: Color::rgba(60, 0, 0, 60),
-            jump_label: Color::rgba(61, 0, 0, 61),
-            jump_label_background: Color::rgba(62, 0, 0, 62),
-            jump_label_preview: Color::rgba(63, 0, 0, 63),
-            jump_target: Color::rgba(64, 0, 0, 64),
-            inlay_foreground: Color::rgba(91, 0, 0, 91),
-            inlay_background: Color::rgba(92, 0, 0, 92),
             file_icon: Color::rgba(67, 0, 0, 67),
-            file_icon_rust: Color::rgba(68, 0, 0, 68),
-            file_icon_config: Color::rgba(69, 0, 0, 69),
-            file_icon_json: Color::rgba(70, 0, 0, 70),
-            file_icon_markdown: Color::rgba(71, 0, 0, 71),
-            file_icon_shell: Color::rgba(72, 0, 0, 72),
-            file_icon_python: Color::rgba(73, 0, 0, 73),
-            file_icon_javascript: Color::rgba(74, 0, 0, 74),
-            file_icon_typescript: Color::rgba(75, 0, 0, 75),
-            file_icon_vue: Color::rgba(76, 0, 0, 76),
-            file_icon_html: Color::rgba(77, 0, 0, 77),
-            file_icon_css: Color::rgba(78, 0, 0, 78),
-            file_icon_c: Color::rgba(79, 0, 0, 79),
-            file_icon_go: Color::rgba(80, 0, 0, 80),
-            file_icon_lua: Color::rgba(81, 0, 0, 81),
-            file_icon_php: Color::rgba(82, 0, 0, 82),
-            file_icon_git: Color::rgba(83, 0, 0, 83),
-            file_icon_docker: Color::rgba(84, 0, 0, 84),
-            file_icon_make: Color::rgba(85, 0, 0, 85),
-            file_icon_image: Color::rgba(86, 0, 0, 86),
-            file_icon_archive: Color::rgba(87, 0, 0, 87),
-            file_icon_lock: Color::rgba(88, 0, 0, 88),
-            file_icon_license: Color::rgba(89, 0, 0, 89),
+            file_icon_config: Color::rgba(68, 0, 0, 68),
+            file_icon_json: Color::rgba(69, 0, 0, 69),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -4352,29 +3263,14 @@ mod tests {
                 hint: Rgba::new(13, 0, 0, 13),
                 picker_background: Rgba::new(14, 0, 0, 14),
                 picker_match: Rgba::new(15, 0, 0, 15),
-                tree_guide: Rgba::new(94, 0, 0, 94),
                 gutter_background: Rgba::new(65, 0, 0, 65),
                 line_number: Rgba::new(18, 0, 0, 18),
                 line_number_current: Rgba::new(19, 0, 0, 19),
-                mark: Rgba::new(20, 0, 0, 20),
                 scrollbar: Rgba::new(21, 0, 0, 21),
                 scrollbar_focused: Rgba::new(22, 0, 0, 22),
                 scrollbar_hit: Rgba::new(23, 0, 0, 23),
                 popup_background: Rgba::new(24, 0, 0, 24),
-                markup_heading: Rgba::new(26, 0, 0, 26),
-                markup_code: Rgba::new(27, 0, 0, 27),
-                markup_link: Rgba::new(28, 0, 0, 28),
-                explorer_dir: Rgba::new(30, 0, 0, 30),
-                explorer_error: Rgba::new(31, 0, 0, 31),
                 panel_background: Rgba::new(32, 0, 0, 32),
-                code_blocks: [56, 57, 58, 59].map(|n| Rgba::new(n, 0, 0, n)),
-                code_block_scope: Rgba::new(60, 0, 0, 60),
-                jump_label: Rgba::new(61, 0, 0, 61),
-                jump_label_background: Rgba::new(62, 0, 0, 62),
-                jump_label_preview: Rgba::new(63, 0, 0, 63),
-                jump_target: Rgba::new(64, 0, 0, 64),
-                inlay_foreground: Rgba::new(91, 0, 0, 91),
-                inlay_background: Rgba::new(92, 0, 0, 92),
                 file_icons: std::array::from_fn(|n| {
                     let n = u8::try_from(n).map_or(0, |n| n + 67);
                     Rgba::new(n, 0, 0, n)
@@ -4382,32 +3278,6 @@ mod tests {
                 syntax: BTreeMap::new(),
             }
         );
-    }
-
-    #[test]
-    fn word_completion_follows_the_config() {
-        let mut config = Config::defaults();
-        assert!(completion_settings(&config).words);
-        let mut editor = Editor::with_builtin_commands();
-        config.word_completion = false;
-        apply_settings(&mut editor, &config);
-        assert!(!editor.popups().settings().words);
-        config.word_completion = true;
-        apply_settings(&mut editor, &config);
-        assert!(editor.popups().settings().words);
-    }
-
-    #[test]
-    fn path_completion_follows_the_config() {
-        let mut config = Config::defaults();
-        assert!(completion_settings(&config).paths);
-        let mut editor = Editor::with_builtin_commands();
-        config.path_completion = false;
-        apply_settings(&mut editor, &config);
-        assert!(!editor.popups().settings().paths);
-        config.path_completion = true;
-        apply_settings(&mut editor, &config);
-        assert!(editor.popups().settings().paths);
     }
 
     #[test]

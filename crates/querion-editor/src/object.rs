@@ -1,6 +1,6 @@
 //! Selections that follow the syntax tree (expand, shrink, function,
 //! type, argument, comment, key and value objects) and plain text
-//! objects (words, paragraphs, bracket, quote and tag pairs, and the
+//! objects (words, paragraphs, bracket and quote pairs, and the
 //! scans of `object_scan`) that work in any file.
 
 use std::ops;
@@ -17,9 +17,8 @@ use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class, PAIRS};
 use crate::object_scan;
-use crate::tag;
 
-pub(crate) const BUILTIN: [Command; 5] = [
+pub(crate) const BUILTIN: [Command; 4] = [
     Command {
         name: "expand_selection",
         doc: "Grow each selection to the syntax node around it.",
@@ -30,12 +29,6 @@ pub(crate) const BUILTIN: [Command; 5] = [
         name: "shrink_selection",
         doc: "Shrink each selection back to where expanding started, or to its first syntax node.",
         run: shrink_selection,
-        scope: Scope::Text,
-    },
-    Command {
-        name: "select_node_label",
-        doc: "Label every syntax node around the primary selection; a label selects its node.",
-        run: select_node_label,
         scope: Scope::Text,
     },
     Command {
@@ -143,45 +136,6 @@ fn shrink_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
-/// Labels the nodes the primary range takes on expanding one step at a
-/// time; the other ranges stay.
-fn select_node_label(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    if ctx.mode() == Mode::Insert {
-        return Ok(());
-    }
-    let mode = ctx.mode();
-    let history: Vec<Selection> = ctx
-        .view()
-        .expansions()
-        .map_or_default(<[Selection]>::to_vec);
-    let mut steps = vec![ctx.selection().clone()];
-    {
-        let syntax = tree_syntax(ctx)?;
-        let text = ctx.text().slice(..);
-        loop {
-            let current = &steps[steps.len() - 1];
-            let primary = current.primary_index();
-            let mut index = 0;
-            let next = current.transform(|range| {
-                let grown = if index == primary {
-                    querion_syntax::expand(syntax, bytes(text, range))
-                        .map_or(range, |grown| selected(text, grown, mode))
-                } else {
-                    range
-                };
-                index += 1;
-                grown
-            });
-            if next == *current {
-                break;
-            }
-            steps.push(next);
-        }
-    }
-    ctx.editor_mut().node_labels(steps, history);
-    Ok(())
-}
-
 /// What `m i` and `m a` select for the character typed after them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Object {
@@ -196,7 +150,6 @@ enum Object {
     Subword,
     Number,
     Url,
-    Tag,
 }
 
 impl Object {
@@ -229,7 +182,6 @@ impl Object {
             's' => Some(Self::Subword),
             'n' => Some(Self::Number),
             'u' => Some(Self::Url),
-            'x' => Some(Self::Tag),
             _ => None,
         }
     }
@@ -253,7 +205,6 @@ impl Object {
             Self::Subword => "subword",
             Self::Number => "number",
             Self::Url => "URL",
-            Self::Tag => "tag pair",
         }
     }
 }
@@ -332,7 +283,6 @@ fn plain(
         Object::Subword => object_scan::subword(text, range, around),
         Object::Number => object_scan::number(text, range, around),
         Object::Url => object_scan::url(text, range),
-        Object::Tag => element(text, range, around),
         Object::Syntax(_) => None,
     }
 }
@@ -362,19 +312,6 @@ fn any_quote(text: RopeSlice<'_>, range: Range, around: bool) -> Option<(usize, 
             })
         })
         .min_by_key(|&(from, to)| to - from)
-}
-
-/// The HTML or XML element around `range`: between its tags or with them.
-fn element(text: RopeSlice<'_>, range: Range, around: bool) -> Option<(usize, usize)> {
-    grown(text, range, |count| {
-        tag::enclosing(text, range, count).map(|element| {
-            if around {
-                (element.open.0, element.close.1)
-            } else {
-                (element.open.1, element.close.0)
-            }
-        })
-    })
 }
 
 const fn inside_or_around((open, close): (usize, usize), around: bool) -> (usize, usize) {
@@ -590,7 +527,7 @@ mod tests {
         assert_eq!(Object::of('>'), Some(Object::Pair('<', '>')));
         assert_eq!(Object::of('`'), Some(Object::Quote('`')));
         assert_eq!(Object::of('z'), None);
-        let names: Vec<_> = "ftacwWp([{<\"'`mkvqisnux"
+        let names: Vec<_> = "ftacwWp([{<\"'`mkvqisnu"
             .chars()
             .filter_map(Object::of)
             .map(Object::name)
@@ -619,8 +556,7 @@ mod tests {
                 "indentation block",
                 "subword",
                 "number",
-                "URL",
-                "tag pair"
+                "URL"
             ]
         );
     }
@@ -715,30 +651,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn elements_nest_and_grow() {
-        let text = "<div><p>a <br/> b</p></div>";
-        with(text, |t| {
-            let at = |s: &str| text.find(s).unwrap_or_default();
-            assert_eq!(
-                element(t, block(at("a")), false),
-                Some((at("a"), at("</p>")))
-            );
-            assert_eq!(
-                element(t, block(at("b")), true),
-                Some((at("<p>"), at("</div>")))
-            );
-            let inside_p = Range::new(at("a"), at("</p>"));
-            assert_eq!(element(t, inside_p, false), Some((at("<p>"), at("</div>"))));
-            let around_p = Range::new(at("<p>"), at("</div>"));
-            assert_eq!(element(t, around_p, true), Some((0, text.len())));
-            assert_eq!(element(t, Range::new(0, text.len()), true), None);
-        });
-        with("<a></a>", |t| {
-            assert_eq!(element(t, block(1), false), Some((3, 3)));
-        });
-    }
-
     const PIECES: [&str; 10] = [
         "fn fooBar() {\n",
         "    let x = -1.5e3_f64;\n",
@@ -775,7 +687,6 @@ mod tests {
                 Object::Subword,
                 Object::Number,
                 Object::Url,
-                Object::Tag,
             ] {
                 if let Some((start, end)) = plain(t, range, object, around, 4) {
                     proptest::prop_assert!(start <= end && end <= t.len_chars(), "{object:?}");

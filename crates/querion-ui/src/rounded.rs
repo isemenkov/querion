@@ -2,6 +2,9 @@ use querion_render::{Corner, CornerAt, Quad, Rect, Rgba};
 
 use crate::component::clipped;
 
+/// The radius of a box's corners in logical pixels.
+pub(crate) const CORNER: f32 = 8.0;
+
 /// Which corners of a [`RoundedBox`] are rounded.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

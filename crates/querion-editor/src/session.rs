@@ -1,7 +1,7 @@
 //! What Querion keeps across runs: the workspace (layout, views, jump
-//! lists, marks) and the history (prompt lines, registers, palette
-//! commands, picker queries, file visits). Plain types the binary
-//! writes as JSON; the editor builds them and takes them back.
+//! lists) and the history (prompt lines, registers, palette commands,
+//! picker queries). Plain types the binary writes as JSON; the editor
+//! builds them and takes them back.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
@@ -9,13 +9,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use querion_core::{Range, Rope, Selection};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::cursor;
 use crate::dock::DockSide;
 use crate::document::DocumentId;
 use crate::editor::Editor;
-use crate::frecency::{self, Visit};
 use crate::jump::{self, JumpList, Spot, Where};
 use crate::layout::{Axis, Layout, Shape};
 use crate::panel::{Panel, PanelId, PanelKind};
@@ -72,30 +71,29 @@ impl Versioned {
     }
 }
 
-/// The windows as they were left, and the marks.
+/// A key files of older versions hold and this one reads and drops.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Dropped;
+
+impl<'de> Deserialize<'de> for Dropped {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(deserializer).map(|_| Self)
+    }
+}
+
+/// The window as it was left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Workspace {
     pub version: u32,
-    /// In the order they were opened; at least one.
+    /// The window, written alone; files of older versions may hold more.
     pub windows: Vec<SavedWindow>,
-    /// The index of the window commands acted in.
+    /// The index of the window restored.
     #[serde(default)]
     pub active: usize,
-    pub marks: BTreeMap<char, SavedSpot>,
-}
-
-impl Workspace {
-    /// The same windows, the active one first and the others in the order
-    /// they follow it, for a restore into the window shown now.
-    #[must_use]
-    pub fn active_first(mut self) -> Self {
-        if self.active < self.windows.len() {
-            self.windows.rotate_left(self.active);
-            self.active = 0;
-        }
-        self
-    }
+    /// The marks of older versions.
+    #[serde(default, skip_serializing)]
+    pub marks: Dropped,
 }
 
 /// One window's views and docks as they were left.
@@ -222,8 +220,7 @@ impl SavedSelection {
     }
 }
 
-/// Typed lines, registers, palette commands, picker queries and file
-/// visits.
+/// Typed lines, registers, palette commands and picker queries.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct History {
@@ -239,13 +236,12 @@ pub struct History {
     /// Accepted picker queries per kind, oldest first.
     #[serde(default)]
     pub picker: BTreeMap<String, Vec<String>>,
-    /// Files looked at, absolute, for the file picker's order.
-    #[serde(default)]
-    pub frecency: Vec<Visit>,
+    /// The file visits of older versions.
+    #[serde(default, skip_serializing)]
+    pub frecency: Dropped,
 }
 
-/// This run's history and the registers set in it; its `frecency` holds
-/// this run's own visits.
+/// This run's history and the registers set in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunHistory {
     pub history: History,
@@ -258,9 +254,7 @@ impl RunHistory {
     /// followed by this run's, one of each line kept (the newest) and the
     /// oldest cut past the cap; the registers this run set as it has them,
     /// the others as the file has them; picker queries per kind as the
-    /// other lists. Merging the result again gives the same, but for the
-    /// visits: this run's counts are added to the file's, so they are
-    /// to be merged once (`frecency::unwritten`).
+    /// other lists. Merging the result again gives the same.
     #[must_use]
     pub fn merge(&self, file: Option<&History>) -> History {
         let empty = History::default();
@@ -291,7 +285,7 @@ impl RunHistory {
             registers,
             palette,
             picker: merge_lists(&file.picker, &run.picker),
-            frecency: frecency::merge(&file.frecency, &run.frecency),
+            frecency: Dropped,
         }
     }
 }
@@ -465,7 +459,7 @@ impl Editor {
                 registers,
                 palette: self.recent_commands.iter().cloned().collect(),
                 picker: self.picker_history(),
-                frecency: self.pickers.frecency.own(),
+                frecency: Dropped,
             },
             set_registers: self
                 .registers
@@ -494,41 +488,21 @@ impl Editor {
         }
         self.recent_commands = history.palette.into_iter().take(RECENT_COMMANDS).collect();
         self.seed_picker_history(history.picker);
-        self.pickers.frecency.seed(history.frecency);
     }
 
-    /// The workspace to keep: each window's layout with every view on a
+    /// The workspace to keep: the window's layout with every view on a
     /// document with a path, as if the others were closed; their
-    /// selections, top lines and jump lists; the docks; the marks. Spots
-    /// on documents without a path are left out. A view still waiting for
-    /// a restored file is kept as it was saved. A window without such a
-    /// view is left out; `None` when none is left.
+    /// selections, top lines and jump lists; the docks. Spots on
+    /// documents without a path are left out. A view still waiting for a
+    /// restored file is kept as it was saved. `None` when no view is
+    /// left.
     #[must_use]
     pub fn session(&self) -> Option<Workspace> {
-        let mut windows = Vec::new();
-        let mut active = 0;
-        for id in self.windows() {
-            let window = self.all_windows().find(|window| window.id == id)?;
-            if let Some(saved) = self.saved_window(window) {
-                if id == self.window.id {
-                    active = windows.len();
-                }
-                windows.push(saved);
-            }
-        }
-        if windows.is_empty() {
-            return None;
-        }
-        let marks = self
-            .marks
-            .iter()
-            .filter_map(|(name, spot)| Some((name, self.saved_spot(spot)?)))
-            .collect();
         Some(Workspace {
             version: SESSION_VERSION,
-            windows,
-            active,
-            marks,
+            windows: vec![self.saved_window(&self.window)?],
+            active: 0,
+            marks: Dropped,
         })
     }
 
@@ -664,86 +638,62 @@ impl Editor {
         }
     }
 
-    /// Rebuilds `workspace` in a fresh editor: each window's layout with
-    /// every view on the focused view's empty scratch document, the saved
-    /// view focused, jump lists and marks as spots in closed documents,
-    /// the saved window active; then one `Request::Open` with
+    /// Rebuilds `workspace` in a fresh editor: the layout of its active
+    /// window, the others dropped, with every view on the focused view's
+    /// empty scratch document, the saved view focused, jump lists as
+    /// spots in closed documents; then one `Request::Open` with
     /// `Place::Restored` per path. When every file fails to open, the last
-    /// view of a window shows the dashboard over an empty scratch. Nothing
-    /// changes for a workspace without views.
+    /// view shows the dashboard over an empty scratch. Nothing changes for
+    /// a workspace without views.
     pub fn restore_session(&mut self, workspace: Workspace) {
         let scratch = self.focused_view().document;
         let mut restoring = Restoring {
             scratch: Some(scratch),
             ..Restoring::default()
         };
-        let mut shapes = Vec::new();
-        let mut next_view = self.next_view;
-        for saved in workspace.windows {
-            let mut leaves = Vec::new();
-            let shape = shape_of(saved.layout, &mut |view| {
-                let id = ViewId(next_view);
-                next_view += 1;
-                leaves.push((id, view));
-                id
-            });
-            if let Some(layout) = Layout::from_shape(shape) {
-                shapes.push((
-                    layout,
-                    leaves,
-                    saved.focused,
-                    saved.docks,
-                    saved.focus_panel,
-                ));
-            }
-        }
-        if shapes.is_empty() {
+        let active = workspace
+            .active
+            .min(workspace.windows.len().saturating_sub(1));
+        let Some(saved) = workspace.windows.into_iter().nth(active) else {
             return;
-        }
+        };
+        let mut next_view = self.next_view;
+        let mut leaves = Vec::new();
+        let shape = shape_of(saved.layout, &mut |view| {
+            let id = ViewId(next_view);
+            next_view += 1;
+            leaves.push((id, view));
+            id
+        });
+        let Some(layout) = Layout::from_shape(shape) else {
+            return;
+        };
         self.next_view = next_view;
         self.views.clear();
         self.window.pending_jump = None;
-        let mut ids = Vec::new();
-        for (n, (layout, leaves, focused, docks, panel)) in shapes.into_iter().enumerate() {
-            for (id, saved) in leaves {
-                let entries = saved.jumps.into_iter().map(closed_spot).collect();
-                let view = View {
-                    jumps: JumpList::from_entries(entries, saved.jump_position),
-                    ..View::new(scratch)
-                };
-                self.views.insert(id, view);
-                restoring
-                    .waiting
-                    .entry(saved.path)
-                    .or_default()
-                    .push(Waiting {
-                        view: id,
-                        selection: saved.selection.selection(),
-                        top: saved.top,
-                    });
-            }
-            let order = layout.leaves();
-            let focus = order.get(focused).copied().unwrap_or(order[0]);
-            let window = if n == 0 {
-                self.window.id
-            } else {
-                self.add_window(focus)
+        for (id, saved) in leaves {
+            let entries = saved.jumps.into_iter().map(closed_spot).collect();
+            let view = View {
+                jumps: JumpList::from_entries(entries, saved.jump_position),
+                ..View::new(scratch)
             };
-            ids.push(window);
-            self.in_window(window, |editor| {
-                editor.window.focused = focus;
-                editor.window.layout = layout;
-                editor.stamp_focus();
-                editor.restore_docks(&docks, panel.as_ref());
-            });
+            self.views.insert(id, view);
+            restoring
+                .waiting
+                .entry(saved.path)
+                .or_default()
+                .push(Waiting {
+                    view: id,
+                    selection: saved.selection.selection(),
+                    top: saved.top,
+                });
         }
-        if let Some(&active) = ids.get(workspace.active) {
-            self.show_window(active).ok();
-            self.typing = active;
-        }
-        for (name, spot) in workspace.marks {
-            self.marks.set(name, closed_spot(spot)).ok();
-        }
+        let order = layout.leaves();
+        let focus = order.get(saved.focused).copied().unwrap_or(order[0]);
+        self.window.focused = focus;
+        self.window.layout = layout;
+        self.stamp_focus();
+        self.restore_docks(&saved.docks, saved.focus_panel.as_ref());
         for path in restoring.waiting.keys() {
             self.requests.push(Request::Open {
                 path: path.clone(),
@@ -957,13 +907,13 @@ mod tests {
                 right: SavedDock {
                     open: true,
                     size: Some(50),
-                    active: Some("problems".to_owned()),
-                    panels: vec!["problems".to_owned()],
+                    active: Some("database".to_owned()),
+                    panels: vec!["database".to_owned()],
                 },
                 bottom: SavedDock::default(),
             },
             focus_panel: Some(SavedPanel {
-                kind: "problems".to_owned(),
+                kind: "database".to_owned(),
             }),
         };
         Workspace {
@@ -978,7 +928,7 @@ mod tests {
                 },
             ],
             active: 1,
-            marks: BTreeMap::from([('a', spot)]),
+            marks: Dropped,
         }
     }
 
@@ -995,15 +945,28 @@ mod tests {
             registers: BTreeMap::from([('a', lines(&["x", "y\n"])), ('"', lines(&["z"]))]),
             palette: lines(&["split_vertical", ":write"]),
             picker: BTreeMap::from([("files".to_owned(), lines(&["main"]))]),
-            frecency: vec![Visit {
-                path: PathBuf::from("/w/a.rs"),
-                count: 2.5,
-                last: 7,
-            }],
+            frecency: Dropped,
         };
         let back: History =
             serde_json::from_str(&json(&history)).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(back, history);
+    }
+
+    #[test]
+    fn marks_and_visits_of_older_files_are_read_and_dropped() {
+        let workspace = sample_workspace();
+        let text = json(&workspace).replacen(
+            "\"version\":1,",
+            r#""version":1,"marks":{"a":{"path":"/p/b.rs","selection":{"ranges":[[0,0]],"primary":0},"line":0,"column":0}},"#,
+            1,
+        );
+        let back: Workspace = serde_json::from_str(&text).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(back, workspace);
+        assert!(!json(&workspace).contains("marks"));
+        let old = r#"{"version":1,"commands":[],"searches":[],"registers":{},"palette":[],"frecency":[{"path":"/w/a.rs","count":2.5,"last":7}]}"#;
+        let back: History = serde_json::from_str(old).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(back.frecency, Dropped);
+        assert!(!json(&back).contains("frecency"));
     }
 
     #[test]

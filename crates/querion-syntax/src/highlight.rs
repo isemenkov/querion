@@ -39,10 +39,9 @@ pub struct Span {
 }
 
 /// The highlights of `bytes` from the syntax's tree, sorted and not
-/// overlapping, cut to `bytes`. Where captures of one tree overlap the
+/// overlapping, cut to `bytes`. Where captures overlap the
 /// smaller node wins; for one range the later pattern of the query wins,
-/// as in `tree-sitter-highlight`. An injected layer paints over its host
-/// inside its ranges. Precedence goes by the whole nodes, so a byte's
+/// as in `tree-sitter-highlight`. Precedence goes by the whole nodes, so a byte's
 /// highlight does not depend on `bytes`. Empty without a tree.
 #[must_use]
 pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span> {
@@ -55,57 +54,40 @@ pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span
     }
     let mut painted: Vec<Option<Highlight>> = vec![None; bytes.len()];
     let mut captures: Vec<(Range<usize>, usize, u32)> = Vec::new();
+    let Ok(query) = tree.grammar().highlight_query() else {
+        return Vec::new();
+    };
     let mut cursor = QueryCursor::new();
-    for layer in tree.over(&bytes) {
-        let Ok(query) = layer.grammar.highlight_query() else {
-            continue;
-        };
-        let clips: Vec<Range<usize>> = layer
-            .clips(&bytes)
+    cursor.set_byte_range(bytes.clone());
+    let source = |node: Node<'_>| {
+        text.get_byte_slice(node.byte_range())
             .into_iter()
-            .filter(|clip| !clip.is_empty())
-            .collect();
-        let (Some(first), Some(last)) = (clips.first(), clips.last()) else {
-            continue;
-        };
-        captures.clear();
-        cursor.set_byte_range(first.start..last.end);
-        let source = |node: Node<'_>| {
-            text.get_byte_slice(node.byte_range())
-                .into_iter()
-                .flat_map(|slice| slice.chunks())
-                .map(str::as_bytes)
-        };
-        let mut matches = cursor.matches(query, layer.root, source);
-        while let Some(found) = matches.next() {
-            for capture in found.captures() {
-                let node = capture.node.byte_range();
-                if node.start < last.end && first.start < node.end {
-                    captures.push((node, found.pattern_index, capture.index));
-                }
+            .flat_map(|slice| slice.chunks())
+            .map(str::as_bytes)
+    };
+    let mut matches = cursor.matches(query, tree.root_node(), source);
+    while let Some(found) = matches.next() {
+        for capture in found.captures() {
+            let node = capture.node.byte_range();
+            if node.start < bytes.end && bytes.start < node.end {
+                captures.push((node, found.pattern_index, capture.index));
             }
         }
-        captures.sort_unstable_by(|a, b| {
-            (a.0.start.cmp(&b.0.start))
-                .then(b.0.end.cmp(&a.0.end))
-                .then(a.1.cmp(&b.1))
+    }
+    captures.sort_unstable_by(|a, b| {
+        (a.0.start.cmp(&b.0.start))
+            .then(b.0.end.cmp(&a.0.end))
+            .then(a.1.cmp(&b.1))
+    });
+    for (node, _, index) in &captures {
+        let highlight = Some(Highlight {
+            grammar: tree.grammar(),
+            index: *index,
         });
-        for (node, _, index) in &captures {
-            let highlight = Some(Highlight {
-                grammar: layer.grammar,
-                index: *index,
-            });
-            let from = clips.partition_point(|clip| clip.end <= node.start);
-            for clip in clips[from..]
-                .iter()
-                .take_while(|clip| clip.start < node.end)
-            {
-                let start = node.start.max(clip.start) - bytes.start;
-                let end = node.end.min(clip.end) - bytes.start;
-                if start < end {
-                    painted[start..end].fill(highlight);
-                }
-            }
+        let start = node.start.max(bytes.start) - bytes.start;
+        let end = node.end.min(bytes.end) - bytes.start;
+        if start < end {
+            painted[start..end].fill(highlight);
         }
     }
     spans(&painted, bytes.start)

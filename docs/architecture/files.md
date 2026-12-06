@@ -106,9 +106,12 @@ at once end as one owner and one window) it connects to
 owner gets one JSON line `{"version": 1, "files": [<absolute paths>],
 "token": <activation token or null>}` and answers `{"ok": true}` (or
 `{"ok": false, "error": …}`); this start then exits 0 and the owner
-opens a [linked window](editing-model.md#windows) showing the first
-file (the others as tabs) with the token, so it gets the focus. The
-`version` stays 1 until 1.0. Each way has a 500 ms timeout; a line
+opens the first file in its one window (the others as tabs) and asks
+for the focus (`Window::focus_window`). The token still travels in the
+line, but since change [006](../plans/changes/006-database-only-trim.md)
+removed the second window nothing uses it: winit takes an activation
+token only when it creates a window, so on Wayland the compositor may
+leave the running window unraised. The `version` stays 1 until 1.0. Each way has a 500 ms timeout; a line
 over 1 MiB, of another shape or version, or from another user (peer
 credentials) is refused and logged at `warn`. A refused connection or
 a missing socket means no owner: a stale file is removed, this start
@@ -261,71 +264,6 @@ save started on since:
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
 
-## File operations
-
-Change [074](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/074-file-operations.md). The explorer's
-keys and the `:explorer-move`, `:explorer-copy`, `:explorer-delete` and
-`:explorer-new`
-commands ([editing-model.md](editing-model.md#explorer)) build a batch
-of `querion_editor::FileOp`s: `Create { path, dir }`, `Rename`, `Copy`,
-`Move { from, to }`, `Trash { path }`, `Remove { path }`. One batch
-runs at a time (`another file operation is running`).
-
-- Its way: `Request::ResolveFileOps` (only for `:` commands: a target
-  that is an existing directory, other than the source, takes the
-  source's name inside it; looked up on a worker), then
-  `Request::FileOp`, carried
-  out by `file_op::FileOpJob` on a blocking job and answered with
-  `Editor::file_ops_done(op, FileOpsOutcome)`: the operations done in
-  order, special files a copy left out, and the error that stopped the
-  rest (`moved 2 of 3; cannot move target: permission denied`).
-- Never written over: files with `create_new`, directories with
-  `mkdir`, renames and moves with `renameat2(RENAME_NOREPLACE)`. A file
-  system without it (`EINVAL`, `ENOSYS`, `ENOTSUP`) moves a file with
-  `link` + `unlink` and refuses a directory; plain `rename` is never
-  used. Missing parents of a target are made. A directory into itself
-  or below itself is refused, a move into the directory it is in is
-  said as such.
-- Across file systems (`EXDEV`) a move copies, then removes the source
-  only once the whole copy is made. A copy that fails removes what it
-  made (only entries it created, never one that existed), and a source
-  holding sockets, devices or pipes stays where it is, since the copy
-  cannot carry them.
-- Copies: directories recursively, links as links (never followed,
-  dangling ones too), file permissions kept, data synced; sockets,
-  devices and pipes are left out and named (`skipped 1 special file:
-  sock`).
-- Refused while a save of a document under a source runs (`a.rs is
-  being saved`).
-- Open documents follow on the UI thread: a document at or below a
-  moved path takes its new path through `Editor::set_path` (language
-  looked up again), unsaved text
-  stays unsaved, jumps and marks follow (closed spots too); `Disk`
-  takes the new file's stamp, stat on the worker after the move
-  (renames change `ctime`); the recovery file is written again with the
-  new path; the session writes it next time. A trashed or deleted
-  document reads as [deleted on disk](#changes-on-disk): modified, its
-  stamp gone, the next save makes the file again.
-- The explorer lists its directory again and selects the result.
-
-## Trash
-
-`crates/querion/src/trash.rs` over the `trash` crate
-([workspace.md](workspace.md#dependencies)), one entry per call so a
-batch knows what was done. The crate picks the home trash
-(`$XDG_DATA_HOME/Trash`, else `~/.local/share/Trash`) or the mount's
-`$topdir/.Trash/$uid` / `.Trash-$uid`, writes the `.trashinfo`
-(percent-encoded `Path`, local-time `DeletionDate`) with `create_new`
-and moves the entry in under a free name (`a.rs`, `a.rs.2`, …). Before
-the call Querion refuses the root, a mount point (a directory on another
-device than its parent) and the trash itself, and treats a directory
-holding special files whose device differs from the home trash's as
-taken by no trash, since the crate's fallback would copy it across
-file systems. An error about a trash folder rather than the entry
-means no trash takes it: the question `cannot trash <name>: <reason>;
-delete it for good?  y / n` follows, and `y` sends `Remove` for that
-entry and goes on with the rest. Restoring from the trash is not done.
-
 ## Known limits
 
 - The stat-then-rename window: another writer between the check and
@@ -421,8 +359,8 @@ recovery` when there were any.
 
 **Quit.** `:quit`, `:quit!` and closing the window remove the
 session's dir after `Workers` are dropped; nothing is written after
-that. A quit with a save still running (second window close) writes
-what is unwritten and keeps the dir for the next start.
+that. A quit with a save still running (the window closed meanwhile)
+writes what is unwritten and keeps the dir for the next start.
 
 **Scan and offer.** At start and on `:recover` a blocking job lists
 the session dirs (dot names and this session skipped) whose `lock`
@@ -466,19 +404,20 @@ restore and history merge, pure).
 - **Workspace**, one for every run: `<state dir>/workspace.json`
   (change [005](../plans/changes/005-no-projects.md); before it, one
   file per project root under `sessions/`, which is left on disk and
-  never read, as is `projects.json`). Since change
-  [115]Since change
-  [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md) it holds `windows`, a
-  list in opening order of `{"layout", "focused", "docks",
-  "focus-panel"}`, `active` (the index of the window commands acted
-  in) and the marks once; a file of the shape before (`layout` at the
-  top) is not used, told once and replaced by the next write (still
-  `"version": 1`, which stays until 1.0). Per window it holds the layout tree
-  (`{"split": {"axis", "children"}}` / `{"view": …}`), the focused
-  view's index in leaf order, per view its path, selection (ranges as
-  `[anchor, head]` char offsets and the primary's index), top line and
-  jump list (entries and position), and the marks; every spot as path,
-  selection, line and grapheme column.
+  never read, as is `projects.json`). It holds `windows`, a list of
+  `{"layout", "focused", "docks", "focus-panel"}` with one entry
+  (several from Glyph's linked windows of change
+  [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md);
+  since change [006](../plans/changes/006-database-only-trim.md) the
+  one at `active` is restored), and `active`; a `marks` entry of an
+  older file is read and dropped. A file of the shape before 115
+  (`layout` at the top) is not used, told once and replaced by the
+  next write (still `"version": 1`, which stays until 1.0). The window
+  holds the layout tree (`{"split": {"axis", "children"}}` /
+  `{"view": …}`), the focused view's index in leaf order, per view its
+  path, selection (ranges as `[anchor, head]` char offsets and the
+  primary's index), top line and jump list (entries and position);
+  every spot as path, selection, line and grapheme column.
 - **History**, one for every run: `<state dir>/history.json`. The
   `:` and search histories (100 lines each), the registers `a`–`z`
   and `"` (one string per range; none over 64 KiB in all; `_`, `+`,
@@ -486,10 +425,9 @@ restore and history merge, pure).
   the palette, newest first. Since change
   [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md) also `picker`, the
   accepted queries of each picker kind (`{"files": […], "buffers": […]}`,
-  100 each, oldest first), and `frecency`, the files looked at
-  (`[{"path": …, "count": …, "last": …}]`, absolute paths as below,
-  the count a number, `last` Unix seconds, at most 2 000); both may be
-  missing, as in files written before. Registers land in the file as
+  100 each, oldest first), which may be missing, as in files written
+  before. A `frecency` list of Glyph's recent files is read and
+  dropped since change [006](../plans/changes/006-database-only-trim.md). Registers land in the file as
   typed, so a yanked password does too, as with Vim's `viminfo`.
 - **Consoles**, one per connection of `databases.toml`:
   `<state dir>/consoles/<name>.sql` (directory `0700`, file `0600`, as
@@ -508,7 +446,7 @@ restore and history merge, pure).
 **What is kept.** Views on documents without a path (scratches) are
 left out as if closed (`Layout::remove`, so their splits
 collapse); with no view left the workspace file is removed. Jump
-entries and marks on such documents go too. A view still waiting for a
+entries on such documents go too. A view still waiting for a
 restored file is kept as saved. Undo history and unsaved text are not
 kept; recovery keeps unsaved text.
 
@@ -516,8 +454,7 @@ kept; recovery keeps unsaved text.
 `.<name>.<pid>`, write, `sync_all`, rename, dir `sync_all`; the temp
 goes on failure. `Saver` starts one when idle, at recovery's deadline
 (4 s after the last input, at most 60 s under steady input), only when
-the snapshot differs from the last one written (closing a window drops
-it from the next write); no input, no deadline,
+the snapshot differs from the last one written; no input, no deadline,
 so an idle Querion never wakes for it. At quit (`Request::Quit`, the
 window close) `exit()` takes the snapshot and `run` writes it after the
 event loop is gone, ordered after any idle job by a shared sequence
@@ -534,13 +471,7 @@ this run's, then this run's, one of each line (the newest), the oldest
 cut past the cap; registers this run set take its value (or go when
 it emptied them or they grew past 64 KiB), the others keep the file's;
 picker queries per kind as the lists. Merging the result again gives
-the same, so idle writes repeat it safely. File visits are the
-exception (change 081): this run's counts are added to the file's, the
-newer `last` kept, then aged as the editor does (past a sum of 10 000
-each count times 0.9, those under 1 dropped) and cut to the 2 000 best
-scored at the newest time. So a count is added once, the writes share
-with the sequence number the visits already written, and each write
-adds only the counts since (`frecency::unwritten`).
+the same, so idle writes repeat it safely.
 
 **Restoring.** `main` reads the files after the config, before the
 window. The history always seeds the editor (`seed_history`), so `up`
@@ -550,9 +481,8 @@ only when Querion starts without a file and `restore-session` is on
 written, so `querion notes.txt` never replaces the saved layout. The
 workspace comes back whatever the working directory; its paths are
 absolute.
-`Editor::restore_session` opens every saved window and rebuilds each layout with every view on one
-empty scratch, the saved view focused, jump entries and marks as
-closed spots, then queues one `Request::Open { place: Place::Restored }`
+`Editor::restore_session` rebuilds the saved window's layout with every view on one
+empty scratch, the saved view focused, jump entries as closed spots, then queues one `Request::Open { place: Place::Restored }`
 per path. Until its file is there a view's status line names it and,
 after 300 ms, its pane says `opening <name>…`; the loader counts them
 as `opening 3/12 files` (change

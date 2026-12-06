@@ -1,5 +1,3 @@
-mod breadcrumbs;
-mod code_block;
 mod component;
 mod compositor;
 mod dashboard;
@@ -9,7 +7,6 @@ mod guides;
 mod gutter;
 mod hit;
 mod icons;
-mod inlay_map;
 mod lines;
 mod minibuffer;
 mod pane;
@@ -23,9 +20,7 @@ mod status_bar;
 mod tab_bar;
 mod theme;
 
-pub use component::{
-    BreadcrumbsMode, Component, Frame, LineNumbers, Options, Places, Size, TabBarMode, Viewport,
-};
+pub use component::{Component, Frame, LineNumbers, Options, Places, Size, TabBarMode, Viewport};
 pub use compositor::{Compositor, FrameInput};
 pub use dashboard::DashboardBox;
 pub use dock_pane::DockPane;

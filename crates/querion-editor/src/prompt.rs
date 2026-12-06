@@ -39,23 +39,6 @@ impl SearchKind {
             Self::Remove => "remove: ",
         }
     }
-
-    /// Whether it selects one match, `/` and `?`, rather than working on
-    /// every match.
-    #[must_use]
-    pub const fn picks_one(self) -> bool {
-        matches!(self, Self::Forward | Self::Backward)
-    }
-}
-
-/// What the tag prompt of a surround command does with the tag typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TagAction {
-    /// `m s t`: wraps every range in the tag.
-    Add,
-    /// `m r <find> t`: replaces the `count`-th pair of `find` around
-    /// every range with the tag.
-    Replace { find: char, count: usize },
 }
 
 /// What an open prompt asks for.
@@ -71,10 +54,6 @@ pub enum PromptKind {
     /// Whether to restore the documents a crashed session left: `y`
     /// restores, `n` discards, `esc` keeps them for later.
     Recover,
-    /// Whether to delete files: `y` deletes, any other key keeps them.
-    FileQuestion,
-    /// The tag of a surround command: its name and attributes.
-    SurroundTag(TagAction),
     /// The database file `database_open` opens.
     DatabaseFile,
     /// The statement `database_statement` runs in this connection; kept
@@ -134,7 +113,6 @@ impl PromptKind {
         match self {
             Self::Command
             | Self::Search(_)
-            | Self::SurroundTag(_)
             | Self::DatabaseFile
             | Self::Statement(_)
             | Self::Answer
@@ -146,7 +124,6 @@ impl PromptKind {
             | Self::ExportPath => true,
             Self::Quit { .. }
             | Self::Recover
-            | Self::FileQuestion
             | Self::KeepPassword
             | Self::ForgetPassword(_)
             | Self::KeepFormPassword
@@ -597,7 +574,7 @@ mod tests {
         assert!(PromptKind::Secret.takes_text());
         assert!(PromptKind::Search(SearchKind::Forward).takes_text());
         assert!(!PromptKind::Quit { save: true }.takes_text());
-        assert!(!PromptKind::FileQuestion.takes_text());
+        assert!(!PromptKind::Recover.takes_text());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::editor::{Editor, scroll_off};
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class};
-use crate::rows::{ROW_UNITS, Top, ViewRow, ViewRows};
+use crate::rows::{Top, ViewRow, ViewRows};
 use crate::view::ViewId;
 
 /// What a press and the drag after it select by.
@@ -268,7 +268,7 @@ pub(crate) fn band(layout: &ViewRows<'_>, top: Top, height: usize) -> (Top, Top)
     } else {
         layout.forward(top, off)
     };
-    let bottom = layout.forward_units(top, height * ROW_UNITS);
+    let bottom = layout.bottom(top, height);
     let high = if bottom == layout.last() {
         bottom
     } else {

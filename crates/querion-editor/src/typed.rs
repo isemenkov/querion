@@ -49,7 +49,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 28] = [
+const TYPED: [TypedCommand; 18] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -111,19 +111,9 @@ const TYPED: [TypedCommand; 28] = [
         run: hsplit,
     },
     TypedCommand {
-        name: "new-window",
-        aliases: &[],
-        doc: "Open another window showing the same documents.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: new_window,
-    },
-    TypedCommand {
         name: "quit",
         aliases: &["q"],
-        doc: "Close the view; on a window's last one close the window while others are open, else quit, asking first when documents are unsaved; ! quits without asking.",
+        doc: "Close the view; on the last one quit, asking first when documents are unsaved; ! quits without asking.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
@@ -143,7 +133,7 @@ const TYPED: [TypedCommand; 28] = [
     TypedCommand {
         name: "write-quit",
         aliases: &["wq"],
-        doc: "Save the document, then close the view, on a window's last one the window while others are open, else quit; ! saves over a changed file and quits whatever is unsaved.",
+        doc: "Save the document, then close the view, on the last one quit; ! saves over a changed file and quits whatever is unsaved.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
@@ -159,36 +149,6 @@ const TYPED: [TypedCommand; 28] = [
         delimited: false,
         completes: None,
         run: log,
-    },
-    TypedCommand {
-        name: "profile",
-        aliases: &[],
-        doc: "Show how long frames and background jobs took since the last report.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: profile,
-    },
-    TypedCommand {
-        name: "problems",
-        aliases: &[],
-        doc: "Show the problems of the open files.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: problems,
-    },
-    TypedCommand {
-        name: "locations",
-        aliases: &[],
-        doc: "Show the kept locations.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: locations,
     },
     TypedCommand {
         name: "recover",
@@ -269,66 +229,6 @@ const TYPED: [TypedCommand; 28] = [
         delimited: false,
         completes: None,
         run: buffer_close,
-    },
-    TypedCommand {
-        name: "copy-location",
-        aliases: &[],
-        doc: "Copy where each selection is as path:line or path:start-end, the path relative to the repository root.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: copy_location,
-    },
-    TypedCommand {
-        name: "picker-resume",
-        aliases: &[],
-        doc: "Open the last closed picker again with its query, selection and marks.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: picker_resume,
-    },
-    TypedCommand {
-        name: "explorer-move",
-        aliases: &[],
-        doc: "Move or rename the file; into a directory that exists keeping its name, missing parents made.",
-        args: ArgKind::Required("path"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: explorer_move,
-    },
-    TypedCommand {
-        name: "explorer-copy",
-        aliases: &[],
-        doc: "Copy the file as saved on disk; into a directory that exists keeping its name.",
-        args: ArgKind::Required("path"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: explorer_copy,
-    },
-    TypedCommand {
-        name: "explorer-delete",
-        aliases: &[],
-        doc: "Move the file to the trash after a question; the document stays open.",
-        args: ArgKind::None,
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: explorer_delete,
-    },
-    TypedCommand {
-        name: "explorer-new",
-        aliases: &[],
-        doc: "Create an empty file and open it, or a directory for a path ending in /.",
-        args: ArgKind::Required("path"),
-        bang: false,
-        delimited: false,
-        completes: None,
-        run: explorer_new,
     },
 ];
 
@@ -413,12 +313,6 @@ fn open(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn new_window(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().new_window();
-    Ok(())
-}
-
 fn vsplit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     split(ctx, line, Axis::Vertical)
 }
@@ -455,19 +349,9 @@ fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
-fn copy_location(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    crate::commands::copy_location(ctx)
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn picker_resume(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().resume_picker();
-    Ok(())
-}
-
 /// Closes the focused view while there are others; quits on the last.
 fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    if ctx.editor_mut().close_focused_or_window()? {
+    if ctx.editor_mut().close_focused_view()? {
         return Ok(());
     }
     quit_all(ctx, line)
@@ -485,7 +369,7 @@ fn quit_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 
 fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(None, line.bang)?;
-    if ctx.editor_mut().close_focused_or_window()? {
+    if ctx.editor_mut().close_focused_view()? {
         return Ok(());
     }
     ctx.editor_mut().quit_after_saves(line.bang);
@@ -496,20 +380,6 @@ fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> 
 fn log(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     ctx.request(Request::OpenLog);
     Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn profile(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.request(Request::ProfileReport);
-    Ok(())
-}
-
-fn problems(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    crate::panels::problems_panel(ctx)
-}
-
-fn locations(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    crate::panels::locations_panel(ctx)
 }
 
 #[allow(clippy::unnecessary_wraps)]
@@ -558,33 +428,6 @@ fn theme(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
         let message = format!("theme {}", editor.theme_name());
         editor.set_message(message);
     }
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn explorer_move(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    let typed = line.argument.unwrap_or_default();
-    ctx.editor_mut().move_focused_file(typed, false);
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn explorer_copy(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    let typed = line.argument.unwrap_or_default();
-    ctx.editor_mut().move_focused_file(typed, true);
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn explorer_delete(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().delete_focused_file();
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn explorer_new(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    let typed = line.argument.unwrap_or_default();
-    ctx.editor_mut().new_file(typed);
     Ok(())
 }
 
@@ -656,7 +499,6 @@ mod tests {
             ("wq", "write-quit"),
             ("write-quit", "write-quit"),
             ("log", "log"),
-            ("profile", "profile"),
             ("recover", "recover"),
             ("goto", "goto"),
             ("g", "goto"),
@@ -695,12 +537,8 @@ mod tests {
             Err(EditorError::UnknownCommand("log!".to_owned()))
         );
         assert_eq!(
-            check_line("profile!"),
-            Err(EditorError::UnknownCommand("profile!".to_owned()))
-        );
-        assert_eq!(
-            check_line("profile x"),
-            Err(EditorError::NoArgument("profile".to_owned()))
+            check_line("log x"),
+            Err(EditorError::NoArgument("log".to_owned()))
         );
     }
 }

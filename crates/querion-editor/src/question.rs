@@ -94,7 +94,7 @@ pub(crate) struct Questions {
 impl Editor {
     /// The ssh of a database's tunnel asks `prompt` in connect attempt
     /// `attempt`; `Request::DatabaseSshAnswer` answers, opened in the
-    /// minibuffer at once, or once the open prompt, picker or explorer
+    /// minibuffer at once, or once the open prompt or picker
     /// closes.
     pub fn database_ssh_ask(&mut self, attempt: u64, ask: u64, prompt: String) {
         self.ask(Question::of_ssh(
@@ -147,10 +147,7 @@ impl Editor {
     /// Opens the oldest waiting question when nothing else is open here
     /// and no window shows one; true when one opened.
     pub(crate) fn open_question(&mut self) -> bool {
-        if self.window.prompt.is_some()
-            || self.window.picker.is_some()
-            || self.window.explorer.is_some()
-        {
+        if self.window.prompt.is_some() || self.window.picker.is_some() {
             return false;
         }
         if let Some(asking) = &self.questions.asking {

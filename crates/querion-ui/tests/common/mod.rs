@@ -8,8 +8,8 @@ use querion_core::search::{self, Query};
 use querion_core::{Rope, Selection};
 use querion_editor::DockSide;
 use querion_editor::{
-    Block, BlockSource, Editor, FileText, HIT_CAP, Inlay, InlaySource, KeyPress, Keymap, Measure,
-    Mode, Place, Request, ViewId,
+    Block, BlockSource, Editor, FileText, HIT_CAP, KeyPress, Keymap, Measure, Mode, Place, Request,
+    ViewId,
 };
 use querion_render::{
     CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
@@ -19,17 +19,13 @@ use querion_ui::{
     TabBar, Theme, Viewport,
 };
 
-#[allow(dead_code)]
-pub(crate) mod png;
-
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
-/// The default options with text marks and no breadcrumbs, which the
-/// scenes were drawn with before icons and breadcrumbs.
+/// The default options with text marks, which the scenes were drawn
+/// with before icons.
 pub(crate) const TEXT_MARKS: Options = Options {
     line_numbers: querion_ui::LineNumbers::Absolute,
     tab_bar: querion_ui::TabBarMode::Multiple,
-    breadcrumbs: querion_ui::BreadcrumbsMode::Off,
     picker_hints: true,
     icons: false,
 };
@@ -137,10 +133,7 @@ impl Case {
         self.compositor.logo_size(&self.editor, &self.text, input)
     }
 
-    /// Code blocks off, which the scenes were drawn without before
-    /// them.
-    fn show(mut editor: Editor, size: (f32, f32), theme: Theme) -> Self {
-        editor.set_code_blocks(false);
+    fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
         let mut compositor = Compositor::new(theme);
         compositor.set_options(TEXT_MARKS);
         compositor.push(Box::new(TabBar::new()));
@@ -238,12 +231,6 @@ impl Case {
         self
     }
 
-    /// Tints code blocks, as the binary does by default.
-    pub(crate) fn code_blocks(mut self) -> Self {
-        self.editor.set_code_blocks(true);
-        self
-    }
-
     /// Adds the picker over the panes, as the binary does.
     pub(crate) fn with_picker(mut self) -> Self {
         self.compositor.push(Box::new(Picker::new()));
@@ -251,7 +238,7 @@ impl Case {
     }
 
     /// The view sizes and picker rows of this layout.
-    pub(crate) fn viewports(&mut self) -> (Vec<Viewport>, Option<(usize, Option<usize>)>) {
+    pub(crate) fn viewports(&mut self) -> (Vec<Viewport>, Option<usize>) {
         let input = FrameInput {
             size: self.size,
             cursor_visible: true,
@@ -285,15 +272,6 @@ impl Case {
         let view = self.editor.focused();
         assert_eq!(
             self.editor.set_blocks(view, BlockSource::Test, blocks),
-            Ok(())
-        );
-        self
-    }
-
-    pub(crate) fn inlays(mut self, inlays: Vec<Inlay>) -> Self {
-        let document = self.editor.focused_view().document();
-        assert_eq!(
-            self.editor.set_inlays(document, InlaySource::Test, inlays),
             Ok(())
         );
         self
@@ -427,42 +405,6 @@ impl Case {
         self
     }
 
-    /// Draws the breadcrumbs in `mode`, every document's trees parsed
-    /// and the focused one's symbols taken from its tree.
-    pub(crate) fn breadcrumbs(mut self, mode: querion_ui::BreadcrumbsMode) -> Self {
-        self = self.parsed();
-        self.editor
-            .set_breadcrumbs(mode != querion_ui::BreadcrumbsMode::Off);
-        self.symbols();
-        let options = Options {
-            breadcrumbs: mode,
-            ..self.compositor.options()
-        };
-        self.options(options)
-    }
-
-    /// Answers the queued tree symbols requests.
-    pub(crate) fn symbols(&mut self) {
-        for request in self.editor.take_requests() {
-            if let Request::SyntaxSymbols {
-                seq,
-                grammar,
-                tree,
-                text,
-                ..
-            } = request
-            {
-                let symbols = querion_syntax::symbols(grammar, &tree, &text);
-                assert!(self.editor.syntax_symbols_result(seq, symbols));
-            }
-        }
-    }
-
-    /// The pointer is over `hit`; true when that changes the frame.
-    pub(crate) fn hover(&self, hit: Hit) -> bool {
-        self.compositor.hover(hit)
-    }
-
     /// The primary cursor's rectangle after a frame, as the dump prints it.
     pub(crate) fn caret(&mut self) -> Option<String> {
         self.scene(true);
@@ -477,9 +419,8 @@ impl Case {
             spinner: 0,
             scale: self.scale,
         };
-        if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, &self.text, input)
-        {
-            self.editor.set_picker_room(rows, preview);
+        if let Some(rows) = self.compositor.picker_rows(&self.editor, &self.text, input) {
+            self.editor.set_picker_room(rows);
         }
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, &self.text, input) {
             self.editor.set_popup_size(columns, rows);

@@ -47,20 +47,20 @@ layer 3
   text 10..11 at 48.00 21.60 clip 40.00 17.60 262.00 140.80 #bcbec4ff
     0 "> goto_l"
   text 11..12 at 310.00 21.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
-    1 "6/224"
+    1 "5/196"
   text 12..16 at 48.00 41.60 clip 40.00 41.60 320.00 80.00 #bcbec4ff
     0 "goto_line                         G"
       0..6 #548af7ff
       34..35 #9da0a8ff
-    1 "goto_label                        g w"
-      0..6 #548af7ff
-      34..37 #9da0a8ff
-    2 "goto_line_end                     g l, end"
+    1 "goto_line_end                     g l, end"
       0..6 #548af7ff
       34..42 #9da0a8ff
-    3 "goto_last_line                    g e"
+    2 "goto_last_line                    g e"
       0..6 #548af7ff
       34..37 #9da0a8ff
+    3 "goto_line_start                   g h, home"
+      0..6 #548af7ff
+      34..43 #9da0a8ff
   text 16..17 at 48.00 121.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
-    0 "ret run  A-p preview"
+    0 "ret run"
   over 115.20 21.60 2.00 20.00 #5a5d63ff

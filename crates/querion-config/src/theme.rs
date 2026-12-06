@@ -6,7 +6,7 @@ use serde::de::{self, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
 
 use crate::color::Color;
-use crate::config::{Colors, UserColors, parse_toml};
+use crate::config::{Colors, RETIRED_COLORS, UserColors, parse_retiring};
 use crate::error::ConfigError;
 
 pub const DEFAULT_THEME: &str = "dark";
@@ -92,14 +92,15 @@ impl<'de> Deserialize<'de> for SyntaxStyle {
 }
 
 impl ThemeFile {
-    /// `file` only labels the error.
+    /// The theme with a warning for each `[ui]` key that is no longer
+    /// used; `file` only labels them.
     ///
     /// # Errors
     ///
     /// The first syntax error, unknown key or bad color, with its line
     /// and key.
-    pub fn parse(source: &str, file: &Path) -> Result<Self, ConfigError> {
-        parse_toml(source, file)
+    pub fn parse(source: &str, file: &Path) -> Result<(Self, Vec<ConfigError>), ConfigError> {
+        parse_retiring(source, file, &[("ui", RETIRED_COLORS)])
     }
 
     /// The names of the built-in themes.
@@ -114,6 +115,7 @@ impl ThemeFile {
             .iter()
             .find(|(builtin, _)| *builtin == name)
             .and_then(|(_, source)| Self::parse(source, Path::new(name)).ok())
+            .map(|(theme, _)| theme)
     }
 
     /// A missing `[ui]` key takes the built-in Dark color.
@@ -141,13 +143,38 @@ mod tests {
     const FILE: &str = "/c/querion/themes/x.toml";
 
     fn parse(source: &str) -> Result<ThemeFile, String> {
-        ThemeFile::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
+        ThemeFile::parse(source, Path::new(FILE))
+            .map(|(theme, warnings)| {
+                assert_eq!(warnings, [], "{source}");
+                theme
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn retired_ui_keys_warn_and_the_rest_applies() {
+        let source =
+            "[ui]\nmark = \"#ffffff\"\nbackground = \"#000000\"\nfile-icon-rust = \"#ffffff\"\n";
+        let (theme, warnings) =
+            ThemeFile::parse(source, Path::new(FILE)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(theme.ui.background, Some(Color::rgb(0, 0, 0)));
+        assert_eq!(
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                format!("{FILE}:2: ui.mark is no longer used, ignored"),
+                format!("{FILE}:4: ui.file-icon-rust is no longer used, ignored"),
+            ]
+        );
     }
 
     #[test]
     fn builtin_dark_ui_is_the_default_colors() {
         for (name, source) in BUILTIN {
-            assert!(ThemeFile::parse(source, Path::new(name)).is_ok(), "{name}");
+            assert_eq!(
+                ThemeFile::parse(source, Path::new(name)).map(|(_, warnings)| warnings),
+                Ok(Vec::new()),
+                "{name}"
+            );
         }
         let Some(dark) = ThemeFile::builtin(DEFAULT_THEME) else {
             panic!("no built-in {DEFAULT_THEME}");
@@ -220,55 +247,17 @@ mod tests {
                 ui.hint,
                 ui.picker_background,
                 ui.picker_match,
-                ui.tree_guide,
                 ui.gutter_background,
                 ui.line_number,
                 ui.line_number_current,
-                ui.mark,
                 ui.scrollbar,
                 ui.scrollbar_focused,
                 ui.scrollbar_hit,
                 ui.popup_background,
-                ui.markup_heading,
-                ui.markup_code,
-                ui.markup_link,
-                ui.explorer_dir,
-                ui.explorer_error,
                 ui.panel_background,
-                ui.code_block_1,
-                ui.code_block_2,
-                ui.code_block_3,
-                ui.code_block_4,
-                ui.code_block_scope,
-                ui.jump_label,
-                ui.jump_label_background,
-                ui.jump_label_preview,
-                ui.jump_target,
-                ui.inlay_foreground,
-                ui.inlay_background,
                 ui.file_icon,
-                ui.file_icon_rust,
                 ui.file_icon_config,
                 ui.file_icon_json,
-                ui.file_icon_markdown,
-                ui.file_icon_shell,
-                ui.file_icon_python,
-                ui.file_icon_javascript,
-                ui.file_icon_typescript,
-                ui.file_icon_vue,
-                ui.file_icon_html,
-                ui.file_icon_css,
-                ui.file_icon_c,
-                ui.file_icon_go,
-                ui.file_icon_lua,
-                ui.file_icon_php,
-                ui.file_icon_git,
-                ui.file_icon_docker,
-                ui.file_icon_make,
-                ui.file_icon_image,
-                ui.file_icon_archive,
-                ui.file_icon_lock,
-                ui.file_icon_license,
             ]
             .iter()
             .all(Option::is_some)
@@ -315,7 +304,7 @@ mod tests {
         assert_eq!(
             parse("[ui]\ncaret = \"#123456\"\n").map(|_| ()),
             Err(format!(
-                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`, `panel-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`"
+                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`"
             ))
         );
         assert_eq!(

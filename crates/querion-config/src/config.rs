@@ -4,10 +4,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use toml::de::{DeTable, DeValue};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color::Color;
-use crate::error::ConfigError;
+use crate::error::{ConfigError, Location, line_of};
 use crate::experimental::{EXPERIMENTS, Experiment, Experiments, UserExperiments};
 use crate::theme::DEFAULT_THEME;
 
@@ -105,42 +104,6 @@ impl TryFrom<String> for TabBar {
     }
 }
 
-/// What the header row over each pane's text shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
-#[serde(try_from = "String")]
-pub enum Breadcrumbs {
-    /// The directories, the file and the symbols around the cursor.
-    #[default]
-    Full,
-    /// The file and the symbols.
-    File,
-    /// The symbols alone.
-    Symbols,
-    /// No header row.
-    Off,
-}
-
-const BREADCRUMBS: [(&str, Breadcrumbs); 4] = [
-    ("full", Breadcrumbs::Full),
-    ("file", Breadcrumbs::File),
-    ("symbols", Breadcrumbs::Symbols),
-    ("off", Breadcrumbs::Off),
-];
-
-impl TryFrom<String> for Breadcrumbs {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        BREADCRUMBS
-            .iter()
-            .find(|(name, _)| *name == text)
-            .map(|(_, value)| *value)
-            .ok_or_else(|| {
-                format!("{text:?} is not a breadcrumbs mode, use full, file, symbols or off")
-            })
-    }
-}
-
 /// The dock a panel is placed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
@@ -231,11 +194,7 @@ pub struct Panels {
     pub right_size: u16,
     /// Rows.
     pub bottom_size: u16,
-    pub problems: PanelDock,
-    pub locations: PanelDock,
     pub database: PanelDock,
-    /// Whether moving the selection in a panel shows its place.
-    pub preview_panel_selection: bool,
 }
 
 impl Default for Panels {
@@ -244,10 +203,7 @@ impl Default for Panels {
             left_size: 32,
             right_size: 40,
             bottom_size: 12,
-            problems: PanelDock::Bottom,
-            locations: PanelDock::Bottom,
             database: PanelDock::Left,
-            preview_panel_selection: true,
         }
     }
 }
@@ -259,10 +215,7 @@ pub struct UserPanels {
     pub left_size: Option<SideDockSize>,
     pub right_size: Option<SideDockSize>,
     pub bottom_size: Option<BottomDockSize>,
-    pub problems: Option<PanelDock>,
-    pub locations: Option<PanelDock>,
     pub database: Option<PanelDock>,
-    pub preview_panel_selection: Option<bool>,
 }
 
 impl UserPanels {
@@ -274,12 +227,7 @@ impl UserPanels {
             bottom_size: self
                 .bottom_size
                 .map_or(below.bottom_size, BottomDockSize::get),
-            problems: self.problems.unwrap_or(below.problems),
-            locations: self.locations.unwrap_or(below.locations),
             database: self.database.unwrap_or(below.database),
-            preview_panel_selection: self
-                .preview_panel_selection
-                .unwrap_or(below.preview_panel_selection),
         }
     }
 }
@@ -450,50 +398,6 @@ impl TryFrom<i64> for ScrollLines {
     }
 }
 
-/// The characters label jumps use by default, in order of preference.
-pub const JUMP_LABELS_DEFAULT: &str = "sfnjklhodweimbuyvrgtaqpcxz";
-
-/// The characters label jumps use, in order of preference: at least two,
-/// each printable, a grapheme on its own and listed once.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct JumpLabels(Vec<char>);
-
-impl JumpLabels {
-    #[must_use]
-    pub fn get(&self) -> &[char] {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for JumpLabels {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, String> {
-        let mut labels: Vec<char> = Vec::new();
-        for c in value.chars() {
-            let shown = c.escape_debug();
-            if c.is_control() || c.is_whitespace() {
-                return Err(format!("`{shown}` is not a printable character"));
-            }
-            if format!("a{c}").graphemes(true).count() != 2 {
-                return Err(format!("`{shown}` is not a character on its own"));
-            }
-            if labels.contains(&c) {
-                return Err(format!("`{shown}` is listed twice"));
-            }
-            labels.push(c);
-        }
-        if labels.len() < 2 {
-            return Err(format!(
-                "needs at least two characters, got {}",
-                labels.len()
-            ));
-        }
-        Ok(Self(labels))
-    }
-}
-
 pub const TRIGGER_LEN_MIN: u8 = 1;
 pub const TRIGGER_LEN_MAX: u8 = 10;
 
@@ -580,15 +484,11 @@ pub struct Colors {
     pub picker_background: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
-    /// The lines of a picker's tree rows.
-    pub tree_guide: Color,
     /// Fills the gutter of every view.
     pub gutter_background: Color,
     pub line_number: Color,
     /// The primary cursor's line number in the focused view.
     pub line_number_current: Color,
-    /// Mark letters in the gutter.
-    pub mark: Color,
     /// The scrollbar thumb of a view without focus.
     pub scrollbar: Color,
     pub scrollbar_focused: Color,
@@ -596,60 +496,13 @@ pub struct Colors {
     pub scrollbar_hit: Color,
     /// The box of a popup.
     pub popup_background: Color,
-    /// Headings in hover text and documentation.
-    pub markup_heading: Color,
-    /// Code in hover text and documentation.
-    pub markup_code: Color,
-    /// Links in hover text and documentation.
-    pub markup_link: Color,
-    /// Directory names in the file explorer.
-    pub explorer_dir: Color,
-    /// A file explorer row whose typed name cannot be used.
-    pub explorer_error: Color,
     /// The rows of a panel in a dock.
     pub panel_background: Color,
-    /// The tints of code blocks by depth, going back and forth past the
-    /// fourth (1 2 3 4 3 2 1 …), and the rule beside the cursor's block.
-    pub code_block_1: Color,
-    pub code_block_2: Color,
-    pub code_block_3: Color,
-    pub code_block_4: Color,
-    pub code_block_scope: Color,
-    /// A label jump's label text, the cell under it, a label shown before
-    /// the second character, and the pairs it marks.
-    pub jump_label: Color,
-    pub jump_label_background: Color,
-    pub jump_label_preview: Color,
-    pub jump_target: Color,
-    /// Text shown inside lines that is not part of the file, and the box
-    /// under it.
-    pub inlay_foreground: Color,
-    pub inlay_background: Color,
-    /// File type icons in the explorer and the file pickers: any other
-    /// file, then one color per group of file types.
+    /// File type icons in the file pickers: any other file, then
+    /// config files such as TOML and SQL, then JSON.
     pub file_icon: Color,
-    pub file_icon_rust: Color,
     pub file_icon_config: Color,
     pub file_icon_json: Color,
-    pub file_icon_markdown: Color,
-    pub file_icon_shell: Color,
-    pub file_icon_python: Color,
-    pub file_icon_javascript: Color,
-    pub file_icon_typescript: Color,
-    pub file_icon_vue: Color,
-    pub file_icon_html: Color,
-    pub file_icon_css: Color,
-    pub file_icon_c: Color,
-    pub file_icon_go: Color,
-    pub file_icon_lua: Color,
-    pub file_icon_php: Color,
-    pub file_icon_git: Color,
-    pub file_icon_docker: Color,
-    pub file_icon_make: Color,
-    pub file_icon_image: Color,
-    pub file_icon_archive: Color,
-    pub file_icon_lock: Color,
-    pub file_icon_license: Color,
 }
 
 impl Default for Colors {
@@ -673,55 +526,17 @@ impl Default for Colors {
             hint: Color::rgb(0x86, 0x8a, 0x91),
             picker_background: Color::rgb(0x2b, 0x2d, 0x30),
             picker_match: Color::rgb(0x54, 0x8a, 0xf7),
-            tree_guide: Color::rgb(0x6f, 0x73, 0x7a),
             gutter_background: Color::rgb(0x1e, 0x1f, 0x22),
             line_number: Color::rgb(0x4b, 0x50, 0x59),
             line_number_current: Color::rgb(0xa1, 0xa3, 0xab),
-            mark: Color::rgb(0xb1, 0x89, 0xf5),
             scrollbar: Color::rgba(0xff, 0xff, 0xff, 0x26),
             scrollbar_focused: Color::rgba(0xff, 0xff, 0xff, 0x4d),
             scrollbar_hit: Color::rgb(0x72, 0xd6, 0xd6),
             popup_background: Color::rgb(0x2b, 0x2d, 0x30),
-            markup_heading: Color::rgb(0xcf, 0x8e, 0x6d),
-            markup_code: Color::rgb(0xd5, 0xb7, 0x78),
-            markup_link: Color::rgb(0x54, 0x8a, 0xf7),
-            explorer_dir: Color::rgb(0xdf, 0xe1, 0xe5),
-            explorer_error: Color::rgb(0xf7, 0x54, 0x64),
             panel_background: Color::rgb(0x2b, 0x2d, 0x30),
-            code_block_1: Color::rgba(0xa8, 0xad, 0xb8, 0x0a),
-            code_block_2: Color::rgba(0xa8, 0xad, 0xb8, 0x17),
-            code_block_3: Color::rgba(0xa8, 0xad, 0xb8, 0x26),
-            code_block_4: Color::rgba(0xa8, 0xad, 0xb8, 0x38),
-            code_block_scope: Color::rgb(0x86, 0x8a, 0x91),
-            jump_label: Color::rgb(0x1e, 0x1f, 0x22),
-            jump_label_background: Color::rgb(0xcf, 0x8e, 0x6d),
-            jump_label_preview: Color::rgb(0x86, 0x8a, 0x91),
-            jump_target: Color::rgba(0xcf, 0x8e, 0x6d, 0x33),
-            inlay_foreground: Color::rgb(0x7a, 0x7e, 0x85),
-            inlay_background: Color::rgba(0x21, 0x42, 0x83, 0x4d),
             file_icon: Color::rgb(0x9d, 0xa0, 0xa8),
-            file_icon_rust: Color::rgb(0xde, 0xa5, 0x84),
             file_icon_config: Color::rgb(0x8c, 0x9b, 0xb0),
             file_icon_json: Color::rgb(0xcb, 0xcb, 0x41),
-            file_icon_markdown: Color::rgb(0x51, 0x9a, 0xba),
-            file_icon_shell: Color::rgb(0x89, 0xe0, 0x51),
-            file_icon_python: Color::rgb(0xff, 0xbc, 0x03),
-            file_icon_javascript: Color::rgb(0xcb, 0xcb, 0x41),
-            file_icon_typescript: Color::rgb(0x51, 0x9a, 0xba),
-            file_icon_vue: Color::rgb(0x8d, 0xc1, 0x49),
-            file_icon_html: Color::rgb(0xe4, 0x4d, 0x26),
-            file_icon_css: Color::rgb(0x42, 0xa5, 0xf5),
-            file_icon_c: Color::rgb(0x59, 0x9e, 0xff),
-            file_icon_go: Color::rgb(0x00, 0xad, 0xd8),
-            file_icon_lua: Color::rgb(0x51, 0xa0, 0xcf),
-            file_icon_php: Color::rgb(0xa0, 0x74, 0xc4),
-            file_icon_git: Color::rgb(0xf1, 0x4c, 0x28),
-            file_icon_docker: Color::rgb(0x45, 0x8e, 0xe6),
-            file_icon_make: Color::rgb(0x6d, 0x80, 0x86),
-            file_icon_image: Color::rgb(0xa0, 0x74, 0xc4),
-            file_icon_archive: Color::rgb(0xec, 0xa5, 0x17),
-            file_icon_lock: Color::rgb(0xbb, 0xbb, 0xbb),
-            file_icon_license: Color::rgb(0xd0, 0xbf, 0x41),
         }
     }
 }
@@ -746,30 +561,16 @@ pub struct Config {
     /// Whether lines wider than a view show on several rows instead of
     /// scrolling sideways.
     pub soft_wrap: bool,
-    /// Whether document views tint each multi-line block by its depth.
-    pub code_blocks: bool,
-    /// Whether colors written in a file show a swatch before them.
-    pub color_preview: bool,
     /// Whether pointer buttons and the wheel do anything.
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
     pub scroll_lines: u8,
-    /// The characters label jumps use, in order of preference.
-    pub jump_labels: Vec<char>,
-    /// Whether `/` and `?` label the visible matches while typed.
-    pub search_labels: bool,
     /// Whether typing in insert mode asks for completions by itself.
     pub auto_completion: bool,
     /// Word chars before the cursor that start completion.
     pub completion_trigger_len: u8,
     /// Milliseconds without a key before completion asks.
     pub completion_delay: u16,
-    /// Whether the completion menu also offers words from the open
-    /// documents.
-    pub word_completion: bool,
-    /// Whether the completion menu offers a directory's entries after a
-    /// path such as `./`.
-    pub path_completion: bool,
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
@@ -781,9 +582,6 @@ pub struct Config {
     pub auto_format: bool,
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBar,
-    pub breadcrumbs: Breadcrumbs,
-    /// Whether pickers show the selected row's preview beside the list.
-    pub picker_preview: bool,
     /// Whether pickers show their keys in a row at the bottom.
     pub picker_hints: bool,
     /// Whether marks are Nerd Font icons rather than text.
@@ -808,24 +606,16 @@ impl Config {
             primary_selection: true,
             auto_pairs: true,
             soft_wrap: false,
-            code_blocks: true,
-            color_preview: true,
             mouse: true,
             scroll_lines: 3,
-            jump_labels: JUMP_LABELS_DEFAULT.chars().collect(),
-            search_labels: false,
             auto_completion: true,
             completion_trigger_len: 2,
             completion_delay: 250,
-            word_completion: true,
-            path_completion: true,
             restore_session: true,
             dashboard_on_last_close: true,
             auto_format: false,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
-            breadcrumbs: Breadcrumbs::Full,
-            picker_preview: true,
             picker_hints: true,
             icons: true,
             theme: DEFAULT_THEME.to_owned(),
@@ -855,24 +645,16 @@ pub struct UserConfig {
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
     pub soft_wrap: Option<bool>,
-    pub code_blocks: Option<bool>,
-    pub color_preview: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
-    pub jump_labels: Option<JumpLabels>,
-    pub search_labels: Option<bool>,
     pub auto_completion: Option<bool>,
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
-    pub word_completion: Option<bool>,
-    pub path_completion: Option<bool>,
     pub restore_session: Option<bool>,
     pub dashboard_on_last_close: Option<bool>,
     pub auto_format: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
-    pub breadcrumbs: Option<Breadcrumbs>,
-    pub picker_preview: Option<bool>,
     pub picker_hints: Option<bool>,
     pub icons: Option<bool>,
     pub theme: Option<String>,
@@ -905,55 +687,17 @@ pub struct UserColors {
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
     pub picker_match: Option<Color>,
-    pub tree_guide: Option<Color>,
     pub gutter_background: Option<Color>,
     pub line_number: Option<Color>,
     pub line_number_current: Option<Color>,
-    pub mark: Option<Color>,
     pub scrollbar: Option<Color>,
     pub scrollbar_focused: Option<Color>,
     pub scrollbar_hit: Option<Color>,
     pub popup_background: Option<Color>,
-    pub markup_heading: Option<Color>,
-    pub markup_code: Option<Color>,
-    pub markup_link: Option<Color>,
-    pub explorer_dir: Option<Color>,
-    pub explorer_error: Option<Color>,
     pub panel_background: Option<Color>,
-    pub code_block_1: Option<Color>,
-    pub code_block_2: Option<Color>,
-    pub code_block_3: Option<Color>,
-    pub code_block_4: Option<Color>,
-    pub code_block_scope: Option<Color>,
-    pub jump_label: Option<Color>,
-    pub jump_label_background: Option<Color>,
-    pub jump_label_preview: Option<Color>,
-    pub jump_target: Option<Color>,
-    pub inlay_foreground: Option<Color>,
-    pub inlay_background: Option<Color>,
     pub file_icon: Option<Color>,
-    pub file_icon_rust: Option<Color>,
     pub file_icon_config: Option<Color>,
     pub file_icon_json: Option<Color>,
-    pub file_icon_markdown: Option<Color>,
-    pub file_icon_shell: Option<Color>,
-    pub file_icon_python: Option<Color>,
-    pub file_icon_javascript: Option<Color>,
-    pub file_icon_typescript: Option<Color>,
-    pub file_icon_vue: Option<Color>,
-    pub file_icon_html: Option<Color>,
-    pub file_icon_css: Option<Color>,
-    pub file_icon_c: Option<Color>,
-    pub file_icon_go: Option<Color>,
-    pub file_icon_lua: Option<Color>,
-    pub file_icon_php: Option<Color>,
-    pub file_icon_git: Option<Color>,
-    pub file_icon_docker: Option<Color>,
-    pub file_icon_make: Option<Color>,
-    pub file_icon_image: Option<Color>,
-    pub file_icon_archive: Option<Color>,
-    pub file_icon_lock: Option<Color>,
-    pub file_icon_license: Option<Color>,
 }
 
 impl UserColors {
@@ -981,63 +725,19 @@ impl UserColors {
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
-            tree_guide: self.tree_guide.unwrap_or(below.tree_guide),
             gutter_background: self.gutter_background.unwrap_or(below.gutter_background),
             line_number: self.line_number.unwrap_or(below.line_number),
             line_number_current: self
                 .line_number_current
                 .unwrap_or(below.line_number_current),
-            mark: self.mark.unwrap_or(below.mark),
             scrollbar: self.scrollbar.unwrap_or(below.scrollbar),
             scrollbar_focused: self.scrollbar_focused.unwrap_or(below.scrollbar_focused),
             scrollbar_hit: self.scrollbar_hit.unwrap_or(below.scrollbar_hit),
             popup_background: self.popup_background.unwrap_or(below.popup_background),
-            markup_heading: self.markup_heading.unwrap_or(below.markup_heading),
-            markup_code: self.markup_code.unwrap_or(below.markup_code),
-            markup_link: self.markup_link.unwrap_or(below.markup_link),
-            explorer_dir: self.explorer_dir.unwrap_or(below.explorer_dir),
-            explorer_error: self.explorer_error.unwrap_or(below.explorer_error),
             panel_background: self.panel_background.unwrap_or(below.panel_background),
-            code_block_1: self.code_block_1.unwrap_or(below.code_block_1),
-            code_block_2: self.code_block_2.unwrap_or(below.code_block_2),
-            code_block_3: self.code_block_3.unwrap_or(below.code_block_3),
-            code_block_4: self.code_block_4.unwrap_or(below.code_block_4),
-            code_block_scope: self.code_block_scope.unwrap_or(below.code_block_scope),
-            jump_label: self.jump_label.unwrap_or(below.jump_label),
-            jump_label_background: self
-                .jump_label_background
-                .unwrap_or(below.jump_label_background),
-            jump_label_preview: self.jump_label_preview.unwrap_or(below.jump_label_preview),
-            jump_target: self.jump_target.unwrap_or(below.jump_target),
-            inlay_foreground: self.inlay_foreground.unwrap_or(below.inlay_foreground),
-            inlay_background: self.inlay_background.unwrap_or(below.inlay_background),
             file_icon: self.file_icon.unwrap_or(below.file_icon),
-            file_icon_rust: self.file_icon_rust.unwrap_or(below.file_icon_rust),
             file_icon_config: self.file_icon_config.unwrap_or(below.file_icon_config),
             file_icon_json: self.file_icon_json.unwrap_or(below.file_icon_json),
-            file_icon_markdown: self.file_icon_markdown.unwrap_or(below.file_icon_markdown),
-            file_icon_shell: self.file_icon_shell.unwrap_or(below.file_icon_shell),
-            file_icon_python: self.file_icon_python.unwrap_or(below.file_icon_python),
-            file_icon_javascript: self
-                .file_icon_javascript
-                .unwrap_or(below.file_icon_javascript),
-            file_icon_typescript: self
-                .file_icon_typescript
-                .unwrap_or(below.file_icon_typescript),
-            file_icon_vue: self.file_icon_vue.unwrap_or(below.file_icon_vue),
-            file_icon_html: self.file_icon_html.unwrap_or(below.file_icon_html),
-            file_icon_css: self.file_icon_css.unwrap_or(below.file_icon_css),
-            file_icon_c: self.file_icon_c.unwrap_or(below.file_icon_c),
-            file_icon_go: self.file_icon_go.unwrap_or(below.file_icon_go),
-            file_icon_lua: self.file_icon_lua.unwrap_or(below.file_icon_lua),
-            file_icon_php: self.file_icon_php.unwrap_or(below.file_icon_php),
-            file_icon_git: self.file_icon_git.unwrap_or(below.file_icon_git),
-            file_icon_docker: self.file_icon_docker.unwrap_or(below.file_icon_docker),
-            file_icon_make: self.file_icon_make.unwrap_or(below.file_icon_make),
-            file_icon_image: self.file_icon_image.unwrap_or(below.file_icon_image),
-            file_icon_archive: self.file_icon_archive.unwrap_or(below.file_icon_archive),
-            file_icon_lock: self.file_icon_lock.unwrap_or(below.file_icon_lock),
-            file_icon_license: self.file_icon_license.unwrap_or(below.file_icon_license),
         }
     }
 }
@@ -1059,11 +759,10 @@ impl UserConfig {
         file: &Path,
         known: &[Experiment],
     ) -> Result<(Self, Vec<ConfigError>), ConfigError> {
-        let user: Self = parse_toml(source, file)?;
-        let warnings = user
-            .experimental
-            .as_ref()
-            .map_or_default(|table| table.unknown(known, source, file));
+        let (user, mut warnings) = parse_retiring::<Self>(source, file, RETIRED)?;
+        if let Some(table) = &user.experimental {
+            warnings.extend(table.unknown(known, source, file));
+        }
         Ok((user, warnings))
     }
 
@@ -1081,17 +780,10 @@ impl UserConfig {
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
             soft_wrap: self.soft_wrap.unwrap_or(below.soft_wrap),
-            code_blocks: self.code_blocks.unwrap_or(below.code_blocks),
-            color_preview: self.color_preview.unwrap_or(below.color_preview),
             mouse: self.mouse.unwrap_or(below.mouse),
             scroll_lines: self
                 .scroll_lines
                 .map_or(below.scroll_lines, ScrollLines::get),
-            jump_labels: self
-                .jump_labels
-                .as_ref()
-                .map_or_else(|| below.jump_labels.clone(), |labels| labels.get().to_vec()),
-            search_labels: self.search_labels.unwrap_or(below.search_labels),
             auto_completion: self.auto_completion.unwrap_or(below.auto_completion),
             completion_trigger_len: self
                 .completion_trigger_len
@@ -1099,8 +791,6 @@ impl UserConfig {
             completion_delay: self
                 .completion_delay
                 .map_or(below.completion_delay, CompletionDelay::get),
-            word_completion: self.word_completion.unwrap_or(below.word_completion),
-            path_completion: self.path_completion.unwrap_or(below.path_completion),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
             dashboard_on_last_close: self
                 .dashboard_on_last_close
@@ -1108,8 +798,6 @@ impl UserConfig {
             auto_format: self.auto_format.unwrap_or(below.auto_format),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
-            breadcrumbs: self.breadcrumbs.unwrap_or(below.breadcrumbs),
-            picker_preview: self.picker_preview.unwrap_or(below.picker_preview),
             picker_hints: self.picker_hints.unwrap_or(below.picker_hints),
             icons: self.icons.unwrap_or(below.icons),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
@@ -1130,25 +818,152 @@ impl UserConfig {
     }
 }
 
+/// The colors keys that are no longer used: in `[colors]` of
+/// `config.toml` and `[ui]` of a theme.
+pub(crate) const RETIRED_COLORS: &[&str] = &[
+    "mark",
+    "tree-guide",
+    "markup-heading",
+    "markup-code",
+    "markup-link",
+    "explorer-dir",
+    "explorer-error",
+    "code-block-1",
+    "code-block-2",
+    "code-block-3",
+    "code-block-4",
+    "code-block-scope",
+    "jump-label",
+    "jump-label-background",
+    "jump-label-preview",
+    "jump-target",
+    "inlay-foreground",
+    "inlay-background",
+    "file-icon-rust",
+    "file-icon-markdown",
+    "file-icon-shell",
+    "file-icon-python",
+    "file-icon-javascript",
+    "file-icon-typescript",
+    "file-icon-vue",
+    "file-icon-html",
+    "file-icon-css",
+    "file-icon-c",
+    "file-icon-go",
+    "file-icon-lua",
+    "file-icon-php",
+    "file-icon-git",
+    "file-icon-docker",
+    "file-icon-make",
+    "file-icon-image",
+    "file-icon-archive",
+    "file-icon-lock",
+    "file-icon-license",
+];
+
+/// The `config.toml` keys that are no longer used, by the table they
+/// are in (empty for the top level).
+const RETIRED: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "code-blocks",
+            "color-preview",
+            "jump-labels",
+            "search-labels",
+            "word-completion",
+            "path-completion",
+            "breadcrumbs",
+            "picker-preview",
+        ],
+    ),
+    (
+        "panels",
+        &["problems", "locations", "preview-panel-selection"],
+    ),
+    ("colors", RETIRED_COLORS),
+];
+
 /// `source` deserialized; an error names its line and the dotted key it
 /// is under.
 pub(crate) fn parse_toml<T: DeserializeOwned>(source: &str, file: &Path) -> Result<T, ConfigError> {
+    parse_retiring(source, file, &[]).map(|(value, _)| value)
+}
+
+/// `source` deserialized without the keys of `retired`, by the table
+/// they are in, with a warning for each such key it has, in file order.
+pub(crate) fn parse_retiring<T: DeserializeOwned>(
+    source: &str,
+    file: &Path,
+    retired: &[(&str, &[&str])],
+) -> Result<(T, Vec<ConfigError>), ConfigError> {
     let file: Arc<Path> = Arc::from(file);
-    toml::from_str(source).map_err(|error| {
-        let mut config_error = ConfigError::from_toml(&file, source, &error);
-        if let Some(mut path) = error.span().and_then(|span| key_at(source, span.start)) {
-            let named = path
-                .last()
-                .is_some_and(|leaf| config_error.message.contains(&format!("`{leaf}`")));
-            if named {
-                path.pop();
-            }
-            if !path.is_empty() {
-                config_error.message = format!("{}: {}", path.join("."), config_error.message);
+    let parsed = DeTable::parse(source).and_then(|mut root| {
+        let mut found = Vec::new();
+        for (table, keys) in retired {
+            let inners: Vec<&mut DeTable<'_>> = if table.is_empty() {
+                vec![root.get_mut()]
+            } else {
+                match root.get_mut().get_mut(*table).map(toml::Spanned::get_mut) {
+                    Some(DeValue::Table(inner)) => vec![inner],
+                    Some(DeValue::Array(items)) => items
+                        .iter_mut()
+                        .filter_map(|item| match item.get_mut() {
+                            DeValue::Table(inner) => Some(inner),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            };
+            for key in inners.into_iter().flat_map(|inner| {
+                keys.iter()
+                    .filter_map(|key| inner.remove_entry(*key).map(|(key, _)| key))
+                    .collect::<Vec<_>>()
+            }) {
+                let name = key.get_ref();
+                let dotted = if table.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{table}.{name}")
+                };
+                found.push((line_of(source, key.span().start), dotted));
             }
         }
-        config_error
-    })
+        found.sort();
+        T::deserialize(toml::Deserializer::from(root)).map(|value| (value, found))
+    });
+    parsed
+        .map(|(value, found)| {
+            let warnings = found
+                .into_iter()
+                .map(|(line, key)| {
+                    let at = Location {
+                        file: Arc::clone(&file),
+                        line,
+                    };
+                    ConfigError::at(&at, format!("{key} is no longer used, ignored"))
+                })
+                .collect();
+            (value, warnings)
+        })
+        .map_err(|error| toml_error(&file, source, &error))
+}
+
+fn toml_error(file: &Arc<Path>, source: &str, error: &toml::de::Error) -> ConfigError {
+    let mut config_error = ConfigError::from_toml(file, source, error);
+    if let Some(mut path) = error.span().and_then(|span| key_at(source, span.start)) {
+        let named = path
+            .last()
+            .is_some_and(|leaf| config_error.message.contains(&format!("`{leaf}`")));
+        if named {
+            path.pop();
+        }
+        if !path.is_empty() {
+            config_error.message = format!("{}: {}", path.join("."), config_error.message);
+        }
+    }
+    config_error
 }
 
 fn key_at(source: &str, offset: usize) -> Option<Vec<String>> {
@@ -1191,8 +1006,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/querion/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `search-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `tree-guide`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`, `panel-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1397,11 +1212,9 @@ mod tests {
             colors.hint,
             colors.picker_background,
             colors.picker_match,
-            colors.tree_guide,
             colors.gutter_background,
             colors.line_number,
             colors.line_number_current,
-            colors.mark,
             colors.scrollbar,
             colors.scrollbar_focused,
             colors.scrollbar_hit,
@@ -1428,11 +1241,9 @@ mod tests {
                 "#868a91ff",
                 "#2b2d30ff",
                 "#548af7ff",
-                "#6f737aff",
                 "#1e1f22ff",
                 "#4b5059ff",
                 "#a1a3abff",
-                "#b189f5ff",
                 "#ffffff26",
                 "#ffffff4d",
                 "#72d6d6ff",
@@ -1478,11 +1289,9 @@ mod tests {
             "hint",
             "picker-background",
             "picker-match",
-            "tree-guide",
             "gutter-background",
             "line-number",
             "line-number-current",
-            "mark",
             "scrollbar",
             "scrollbar-focused",
             "scrollbar-hit",
@@ -1513,11 +1322,9 @@ mod tests {
                 colors.hint,
                 colors.picker_background,
                 colors.picker_match,
-                colors.tree_guide,
                 colors.gutter_background,
                 colors.line_number,
                 colors.line_number_current,
-                colors.mark,
                 colors.scrollbar,
                 colors.scrollbar_focused,
                 colors.scrollbar_hit,
@@ -1754,13 +1561,9 @@ mod tests {
             (panels.left_size, panels.right_size, panels.bottom_size),
             (32, 40, 12)
         );
-        assert_eq!(
-            (panels.problems, panels.locations, panels.database),
-            (PanelDock::Bottom, PanelDock::Bottom, PanelDock::Left)
-        );
-        assert!(panels.preview_panel_selection);
+        assert_eq!(panels.database, PanelDock::Left);
         let user = parse(
-            "[panels]\nleft-size = 12\nright-size = 200\nbottom-size = 3\nproblems = \"left\"\nlocations = \"right\"\ndatabase = \"bottom\"\npreview-panel-selection = false\n",
+            "[panels]\nleft-size = 12\nright-size = 200\nbottom-size = 3\ndatabase = \"bottom\"\n",
         );
         assert_eq!(
             user.map(|user| user.apply(&Config::defaults()).panels),
@@ -1768,16 +1571,13 @@ mod tests {
                 left_size: 12,
                 right_size: 200,
                 bottom_size: 3,
-                problems: PanelDock::Left,
-                locations: PanelDock::Right,
                 database: PanelDock::Bottom,
-                preview_panel_selection: false,
             })
         );
-        let user = parse("[panels]\nproblems = \"right\"\n");
+        let user = parse("[panels]\ndatabase = \"right\"\n");
         let panels = user.map(|user| user.apply(&Config::defaults()).panels);
         assert_eq!(
-            panels.map(|p| (p.problems, p.bottom_size)),
+            panels.map(|p| (p.database, p.bottom_size)),
             Ok((PanelDock::Right, 12))
         );
     }
@@ -1802,8 +1602,8 @@ mod tests {
                 "panels.bottom-size: must be between 3 and 100, got 101",
             ),
             (
-                "problems = \"top\"",
-                "panels.problems: \"top\" is not a dock, use left, right or bottom",
+                "database = \"top\"",
+                "panels.database: \"top\" is not a dock, use left, right or bottom",
             ),
         ] {
             assert_eq!(
@@ -1861,61 +1661,13 @@ mod tests {
     }
 
     #[test]
-    fn jump_labels_take_unique_printable_characters() {
-        assert_eq!(
-            Config::defaults().jump_labels,
-            "sfnjklhodweimbuyvrgtaqpcxz".chars().collect::<Vec<_>>()
-        );
-        let labels = parse("jump-labels = \"aoeuidhtns\"\n")
-            .map(|user| user.apply(&Config::defaults()).jump_labels);
-        assert_eq!(labels, Ok("aoeuidhtns".chars().collect()));
-        let labels = parse("jump-labels = \"\u{436}\u{4e2d}\"\n")
-            .map(|user| user.apply(&Config::defaults()).jump_labels);
-        assert_eq!(labels, Ok(vec!['\u{436}', '\u{4e2d}']));
-        for (value, error) in [
-            ("asdfa", "`a` is listed twice"),
-            ("", "needs at least two characters, got 0"),
-            ("a", "needs at least two characters, got 1"),
-            ("a b", "` ` is not a printable character"),
-            ("a\\tb", "`\\t` is not a printable character"),
-            ("ae\\u0301", "`\\u{301}` is not a character on its own"),
-        ] {
-            assert_eq!(
-                parse(&format!("jump-labels = \"{value}\"\n")),
-                Err(format!("{FILE}:1: jump-labels: {error}")),
-                "{value}"
-            );
-        }
-        assert_eq!(
-            parse("jump-labels = 3\n"),
-            Err(format!(
-                "{FILE}:1: jump-labels: invalid type: integer `3`, expected a string"
-            ))
-        );
-    }
-
-    #[test]
-    fn jump_colors_take_colors_overrides() {
-        let user = parse("[colors]\njump-label = \"#ffffff\"\njump-target = \"#10203040\"\n");
-        let colors = user.map(|user| user.apply(&Config::defaults()).colors);
-        assert_eq!(
-            colors,
-            Ok(Colors {
-                jump_label: Color::rgb(0xff, 0xff, 0xff),
-                jump_target: Color::rgba(0x10, 0x20, 0x30, 0x40),
-                ..Colors::default()
-            })
-        );
-    }
-
-    #[test]
     fn file_icon_colors_take_colors_overrides() {
-        let user = parse("[colors]\nfile-icon-rust = \"#102030\"\n");
+        let user = parse("[colors]\nfile-icon-json = \"#102030\"\n");
         let colors = user.map(|user| user.apply(&Config::defaults()).colors);
         assert_eq!(
             colors,
             Ok(Colors {
-                file_icon_rust: Color::rgb(0x10, 0x20, 0x30),
+                file_icon_json: Color::rgb(0x10, 0x20, 0x30),
                 ..Colors::default()
             })
         );
@@ -1951,16 +1703,6 @@ mod tests {
     fn completion_keys_have_their_ranges() {
         let defaults = Config::defaults();
         assert!(defaults.auto_completion);
-        assert!(defaults.word_completion);
-        assert_eq!(
-            parse("word-completion = false\n").map(|user| user.apply(&defaults).word_completion),
-            Ok(false)
-        );
-        assert!(defaults.path_completion);
-        assert_eq!(
-            parse("path-completion = false\n").map(|user| user.apply(&defaults).path_completion),
-            Ok(false)
-        );
         assert_eq!(
             (defaults.completion_trigger_len, defaults.completion_delay),
             (2, 250)
@@ -2008,16 +1750,13 @@ mod tests {
     }
 
     #[test]
-    fn picker_preview_and_hints_can_be_turned_off() {
+    fn picker_hints_can_be_turned_off() {
         let defaults = Config::defaults();
-        assert!(defaults.picker_preview && defaults.picker_hints);
-        let user = parse("picker-preview = false\npicker-hints = false\n");
+        assert!(defaults.picker_hints);
+        let user = parse("picker-hints = false\n");
         assert_eq!(
-            user.map(|user| {
-                let config = user.apply(&defaults);
-                (config.picker_preview, config.picker_hints)
-            }),
-            Ok((false, false))
+            user.map(|user| user.apply(&defaults).picker_hints),
+            Ok(false)
         );
         assert_eq!(
             parse("picker-hints = \"no\"\n"),
@@ -2119,24 +1858,6 @@ mod tests {
     }
 
     #[test]
-    fn every_breadcrumbs_value() {
-        assert_eq!(Config::defaults().breadcrumbs, Breadcrumbs::Full);
-        for (text, value) in BREADCRUMBS {
-            let user = parse(&format!("breadcrumbs = \"{text}\"\n"));
-            assert_eq!(
-                user.map(|user| user.apply(&Config::defaults()).breadcrumbs),
-                Ok(value)
-            );
-        }
-        assert_eq!(
-            parse("breadcrumbs = \"on\"\n"),
-            Err(format!(
-                "{FILE}:1: breadcrumbs: \"on\" is not a breadcrumbs mode, use full, file, symbols or off"
-            ))
-        );
-    }
-
-    #[test]
     fn auto_format_is_off_until_turned_on() {
         assert!(!Config::defaults().auto_format);
         let user = parse("auto-format = true\n");
@@ -2171,71 +1892,60 @@ mod tests {
     }
 
     #[test]
-    fn code_blocks_are_on_until_turned_off() {
-        assert!(Config::defaults().code_blocks);
-        for (text, on) in [("false", false), ("true", true)] {
-            let user = parse(&format!("code-blocks = {text}\n"));
-            assert_eq!(
-                user.map(|user| user.apply(&Config::defaults()).code_blocks),
-                Ok(on)
-            );
+    fn retired_keys_warn_and_the_rest_applies() {
+        use std::fmt::Write as _;
+
+        let mut source = String::from("font-size = 14\n");
+        for key in RETIRED[0].1 {
+            let _ = writeln!(source, "{key} = true");
+        }
+        source.push_str("[panels]\nproblems = \"left\"\nlocations = 3\npreview-panel-selection = false\ndatabase = \"right\"\n");
+        source.push_str("[colors]\ncursor = \"#102030\"\n");
+        for key in RETIRED_COLORS {
+            let _ = writeln!(source, "{key} = \"#ffffff\"");
+        }
+        let (user, warnings) =
+            UserConfig::parse(&source, Path::new(FILE)).unwrap_or_else(|e| panic!("{e}"));
+        let config = user.apply(&Config::defaults());
+        assert!((config.font_size - 14.0).abs() < f32::EPSILON);
+        assert_eq!(config.panels.database, PanelDock::Right);
+        assert_eq!(config.colors.cursor, Color::rgb(0x10, 0x20, 0x30));
+        let mut expected = Vec::new();
+        let mut line = 2;
+        for key in RETIRED[0].1 {
+            expected.push(format!("{FILE}:{line}: {key} is no longer used, ignored"));
+            line += 1;
+        }
+        line += 1;
+        for key in ["problems", "locations", "preview-panel-selection"] {
+            expected.push(format!(
+                "{FILE}:{line}: panels.{key} is no longer used, ignored"
+            ));
+            line += 1;
+        }
+        line += 3;
+        for key in RETIRED_COLORS {
+            expected.push(format!(
+                "{FILE}:{line}: colors.{key} is no longer used, ignored"
+            ));
+            line += 1;
         }
         assert_eq!(
-            parse("code-blocks = \"yes\"\n"),
-            Err(format!(
-                "{FILE}:1: code-blocks: invalid type: string \"yes\", expected a boolean"
-            ))
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            expected
         );
-    }
-
-    #[test]
-    fn search_labels_are_off_until_turned_on() {
-        assert!(!Config::defaults().search_labels);
-        for (text, on) in [("false", false), ("true", true)] {
-            let user = parse(&format!("search-labels = {text}\n"));
-            assert_eq!(
-                user.map(|user| user.apply(&Config::defaults()).search_labels),
-                Ok(on)
-            );
-        }
         assert_eq!(
-            parse("search-labels = \"yes\"\n"),
-            Err(format!(
-                "{FILE}:1: search-labels: invalid type: string \"yes\", expected a boolean"
-            ))
+            UserConfig::parse("colors.mark = \"#ffffff\"\n", Path::new(FILE))
+                .map(|(_, warnings)| warnings.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            Ok(vec![format!(
+                "{FILE}:1: colors.mark is no longer used, ignored"
+            )])
         );
-    }
-
-    #[test]
-    fn color_preview_is_on_until_turned_off() {
-        assert!(Config::defaults().color_preview);
-        for (text, on) in [("false", false), ("true", true)] {
-            let user = parse(&format!("color-preview = {text}\n"));
-            assert_eq!(
-                user.map(|user| user.apply(&Config::defaults()).color_preview),
-                Ok(on)
-            );
-        }
         assert_eq!(
-            parse("color-preview = 1\n"),
+            parse("breadcrumbs = 1\nfont-size = 1\n").map(|_| ()),
             Err(format!(
-                "{FILE}:1: color-preview: invalid type: integer `1`, expected a boolean"
+                "{FILE}:2: font-size: must be between 6 and 72, got 1"
             ))
-        );
-    }
-
-    #[test]
-    fn code_block_colors_take_colors_overrides() {
-        let user =
-            parse("[colors]\ncode-block-2 = \"#10203040\"\ncode-block-scope = \"#ffffff\"\n");
-        let colors = user.map(|user| user.apply(&Config::defaults()).colors);
-        assert_eq!(
-            colors,
-            Ok(Colors {
-                code_block_2: Color::rgba(0x10, 0x20, 0x30, 0x40),
-                code_block_scope: Color::rgb(0xff, 0xff, 0xff),
-                ..Colors::default()
-            })
         );
     }
 

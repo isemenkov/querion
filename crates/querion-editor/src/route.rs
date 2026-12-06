@@ -1,14 +1,12 @@
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use querion_core::{ChangeSet, Range};
-use querion_syntax::SyntaxSymbol;
 
+use crate::dir_entry::DirEntry;
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::explorer::DirEntry;
-use crate::picker::{PickerId, PreviewFile, Ranked};
+use crate::picker::{PickerId, Ranked};
 use crate::register::SelectionTarget;
 use crate::request::PasteError;
 use crate::window::{WindowId, WindowState};
@@ -18,10 +16,6 @@ impl Editor {
         self.all_windows()
             .find(|window| owns(window))
             .map(|window| window.id)
-    }
-
-    fn popup_window(&self, seq: u64) -> Option<WindowId> {
-        self.window_where(|window| window.popups.asked(seq))
     }
 
     fn ask_window(&self, seq: u64) -> WindowId {
@@ -40,22 +34,8 @@ impl Editor {
     }
 
     /// The answer to `Request::ListPathDir`; true when taken.
-    pub fn path_dir_result(&mut self, seq: u64, entries: Vec<DirEntry>) -> bool {
-        if self.database_dir_listed(seq, &entries) {
-            return true;
-        }
-        self.popup_window(seq)
-            .and_then(|id| self.in_window(id, |e| e.path_dir_result_here(seq, entries)))
-            .unwrap_or(false)
-    }
-
-    /// The answer to `Request::SyntaxSymbols` `seq`, for a document's
-    /// breadcrumbs or the outline that asked; true when taken.
-    pub fn syntax_symbols_result(&mut self, seq: u64, symbols: Vec<SyntaxSymbol>) -> bool {
-        if let Some(document) = self.breadcrumbs_asker(seq) {
-            return self.breadcrumbs_syntax_result(document, seq, symbols);
-        }
-        self.in_ask_window(seq, |e| e.syntax_symbols_result_here(seq, symbols))
+    pub fn path_dir_result(&mut self, seq: u64, entries: &[DirEntry]) -> bool {
+        self.database_dir_listed(seq, entries)
     }
 
     pub fn format_result(
@@ -128,52 +108,5 @@ impl Editor {
 
     pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
         self.in_picker_window(picker, |e| e.picker_ranked_here(picker, generation, ranked))
-    }
-
-    pub fn preview_result(
-        &mut self,
-        picker: PickerId,
-        generation: u64,
-        path: PathBuf,
-        file: PreviewFile,
-    ) -> bool {
-        self.in_picker_window(picker, |e| {
-            e.preview_result_here(picker, generation, path, file)
-        })
-    }
-
-    pub fn preview_colors(
-        &mut self,
-        picker: PickerId,
-        generation: u64,
-        path: &Path,
-        syntax: Option<crate::Syntax>,
-    ) -> bool {
-        self.in_picker_window(picker, |e| {
-            e.preview_colors_here(picker, generation, path, syntax)
-        })
-    }
-
-    pub fn explorer_listed(
-        &mut self,
-        explorer: PickerId,
-        generation: u64,
-        entries: Vec<DirEntry>,
-        done: bool,
-    ) -> bool {
-        self.in_picker_window(explorer, |e| {
-            e.explorer_listed_here(explorer, generation, entries, done)
-        })
-    }
-
-    pub fn explorer_list_failed(
-        &mut self,
-        explorer: PickerId,
-        generation: u64,
-        message: &str,
-    ) -> bool {
-        self.in_picker_window(explorer, |e| {
-            e.explorer_list_failed_here(explorer, generation, message)
-        })
     }
 }

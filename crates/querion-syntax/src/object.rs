@@ -52,22 +52,17 @@ const OPENING: [&str; 3] = ["{", "(", "["];
 const CLOSING: [&str; 3] = ["}", ")", "]"];
 
 /// The smallest named node whose range strictly contains `bytes`; a node
-/// equal to them gives way to its parent. Past an injected layer's root
-/// it goes on in the layer around it. `None` past the document's root or
-/// without a tree.
+/// equal to them gives way to its parent. `None` past the document's
+/// root or without a tree.
 #[must_use]
 pub fn expand(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    tree.at(&bytes)
-        .into_iter()
-        .find_map(|layer| expand_in(layer.root, &bytes))
-}
-
-fn expand_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
-    let mut node = root.named_descendant_for_byte_range(bytes.start, bytes.end)?;
+    let mut node = tree
+        .root_node()
+        .named_descendant_for_byte_range(bytes.start, bytes.end)?;
     loop {
         let range = node.byte_range();
-        if range.start <= bytes.start && range.end >= bytes.end && range != *bytes {
+        if range.start <= bytes.start && range.end >= bytes.end && range != bytes {
             return Some(range);
         }
         node = named_parent(node)?;
@@ -75,31 +70,14 @@ fn expand_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
 }
 
 /// The first named child inside `bytes` of the smallest named node
-/// covering them, going further down while that child is `bytes` itself;
-/// with no such child, in the first injected layer inside `bytes`.
+/// covering them, going further down while that child is `bytes` itself.
 /// `None` when there is none or without a tree.
 #[must_use]
 pub fn shrink(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    let at = tree.at(&bytes);
-    let depth = at.first().map_or(0, crate::parse::LayerRef::depth);
-    at.first()
-        .and_then(|layer| shrink_in(layer.root, &bytes))
-        .or_else(|| {
-            tree.inside(&bytes)
-                .filter(|layer| layer.depth() > depth)
-                .find_map(|layer| {
-                    shrink_in(layer.root, &bytes).or_else(|| {
-                        let range = layer.root.byte_range();
-                        let range = range.start.max(bytes.start)..range.end.min(bytes.end);
-                        (range != bytes && !range.is_empty()).then_some(range)
-                    })
-                })
-        })
-}
-
-fn shrink_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
-    let mut node = root.named_descendant_for_byte_range(bytes.start, bytes.end)?;
+    let mut node = tree
+        .root_node()
+        .named_descendant_for_byte_range(bytes.start, bytes.end)?;
     loop {
         let child = {
             let mut cursor = node.walk();
@@ -109,7 +87,7 @@ fn shrink_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
                     && child.start_byte() < child.end_byte()
             })?
         };
-        if child.byte_range() != *bytes {
+        if child.byte_range() != bytes {
             return Some(child.byte_range());
         }
         node = child;
@@ -136,8 +114,7 @@ fn named_parent(node: Node<'_>) -> Option<Node<'_>> {
 /// its line, are one comment. A key's around range runs up to its value
 /// and a value's adds the `,` or `;` after it, so for them the around
 /// range need not contain `bytes`; the match is chosen by the pair or
-/// assignment around both. The innermost layer holding `bytes` with a
-/// match gives it. `None` without a tree or a match.
+/// assignment around both. `None` without a tree or a match.
 #[must_use]
 pub fn text_object(
     syntax: &Syntax,
@@ -147,9 +124,14 @@ pub fn text_object(
     bytes: Range<usize>,
 ) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    tree.at(&bytes)
-        .into_iter()
-        .find_map(|layer| text_object_in(layer.grammar, layer.root, text, object, around, &bytes))
+    text_object_in(
+        tree.grammar(),
+        tree.root_node(),
+        text,
+        object,
+        around,
+        &bytes,
+    )
 }
 
 fn text_object_in(

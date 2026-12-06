@@ -15,7 +15,7 @@ use querion_editor::{
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 196] = [
+const NAMES: [&str; 178] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -150,7 +150,6 @@ const NAMES: [&str; 196] = [
     "remove_selections",
     "expand_selection",
     "shrink_selection",
-    "select_node_label",
     "select_textobject_inner",
     "select_textobject_around",
     "surround_add",
@@ -158,19 +157,14 @@ const NAMES: [&str; 196] = [
     "surround_replace",
     "file_picker",
     "buffer_picker",
-    "picker_resume",
-    "file_explorer_in_current_buffer_directory",
-    "file_explorer",
     "dashboard",
     "buffer_next",
     "buffer_previous",
     "buffer_close",
-    "copy_location",
     "vsplit",
     "hsplit",
     "wclose",
     "wonly",
-    "new_window",
     "rotate_view",
     "jump_view_left",
     "jump_view_down",
@@ -179,22 +173,11 @@ const NAMES: [&str; 196] = [
     "jump_backward",
     "jump_forward",
     "save_selection",
-    "set_mark",
-    "goto_mark",
-    "jump_picker",
-    "marks_picker",
-    "goto_label",
     "toggle_left_dock",
     "toggle_right_dock",
     "toggle_bottom_dock",
     "toggle_soft_wrap",
-    "toggle_code_blocks",
     "toggle_inline_diagnostics",
-    "toggle_color_preview",
-    "problems_panel",
-    "locations_panel",
-    "next_location",
-    "prev_location",
     "grow_dock",
     "shrink_dock",
     "panel_down",
@@ -211,12 +194,11 @@ const NAMES: [&str; 196] = [
     "panel_prev_tab",
     "panel_close",
     "panel_leave",
-    "symbol_picker",
 ];
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 80] = [
+const GLOBAL: [&str; 68] = [
     "database_open",
     "database_connect",
     "database_docker",
@@ -251,9 +233,6 @@ const GLOBAL: [&str; 80] = [
     "command_mode",
     "file_picker",
     "buffer_picker",
-    "picker_resume",
-    "file_explorer_in_current_buffer_directory",
-    "file_explorer",
     "dashboard",
     "buffer_next",
     "buffer_previous",
@@ -262,25 +241,16 @@ const GLOBAL: [&str; 80] = [
     "hsplit",
     "wclose",
     "wonly",
-    "new_window",
     "rotate_view",
     "jump_view_left",
     "jump_view_down",
     "jump_view_up",
     "jump_view_right",
-    "jump_picker",
-    "marks_picker",
     "toggle_left_dock",
     "toggle_right_dock",
     "toggle_bottom_dock",
     "toggle_soft_wrap",
-    "toggle_code_blocks",
     "toggle_inline_diagnostics",
-    "toggle_color_preview",
-    "problems_panel",
-    "locations_panel",
-    "next_location",
-    "prev_location",
     "grow_dock",
     "shrink_dock",
     "panel_down",
@@ -299,7 +269,7 @@ const GLOBAL: [&str; 80] = [
     "panel_leave",
 ];
 
-const PICKERS: [&str; 12] = [
+const PICKERS: [&str; 9] = [
     "database_connect",
     "database_console",
     "database_attach",
@@ -309,16 +279,7 @@ const PICKERS: [&str; 12] = [
     "file_picker",
     "buffer_picker",
     "command_palette",
-    "jump_picker",
-    "marks_picker",
-    "picker_resume",
 ];
-
-const MARKS: [&str; 2] = ["set_mark", "goto_mark"];
-
-const MARK_CHARS: [char; 4] = ['a', 'b', 'Z', '1'];
-
-const SPOT_PICKERS: [&str; 2] = ["jump_picker", "marks_picker"];
 
 const PICKER_KEYS: [&str; 25] = [
     "a",
@@ -913,19 +874,13 @@ enum Step {
     Run(&'static str, usize),
     Find(&'static str, usize, char),
     Object(&'static str, char),
-    /// A surround command given two characters; a tag prompt it opens
-    /// answered with `p` and `ret`, or cancelled.
-    Surround(&'static str, usize, char, char, bool),
+    /// A surround command given two characters.
+    Surround(&'static str, usize, char, char),
     Type(&'static str),
     /// A pattern prompt given a literal, then `ret`.
     Pattern(&'static str, String),
     /// A picker opened, given keys, then cancelled with `esc` or `C-c`.
     Picker(&'static str, Vec<&'static str>, bool),
-    /// A mark command given its letter.
-    Mark(&'static str, char),
-    /// A jump or mark picker opened, moved down, then its row taken, or
-    /// cancelled when empty.
-    Pick(&'static str, usize),
 }
 
 const PIECES: [&str; 22] = [
@@ -959,23 +914,19 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && name != "buffer_close" && name != "dashboard" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name) && !MARKS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && name != "buffer_close" && name != "dashboard" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
         1 => (prop::sample::select(OBJECTS.to_vec()), prop::sample::select(OBJECT_CHARS.to_vec()))
             .prop_map(|(name, c)| Step::Object(name, c)),
-        1 => (prop::sample::select(SURROUNDS.to_vec()), 1..3_usize, prop::sample::select(SURROUND_CHARS.to_vec()), prop::sample::select(SURROUND_CHARS.to_vec()), any::<bool>())
-            .prop_map(|(name, count, c, d, answer)| Step::Surround(name, count, c, d, answer)),
+        1 => (prop::sample::select(SURROUNDS.to_vec()), 1..3_usize, prop::sample::select(SURROUND_CHARS.to_vec()), prop::sample::select(SURROUND_CHARS.to_vec()))
+            .prop_map(|(name, count, c, d)| Step::Surround(name, count, c, d)),
         2 => piece().prop_map(Step::Type),
         1 => (prop::sample::select(PATTERN_PROMPTS.to_vec()), prop::collection::vec(piece(), 1..3))
             .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
         1 => (prop::sample::select(PICKERS.to_vec()), prop::collection::vec(prop::sample::select(PICKER_KEYS.to_vec()), 0..6), any::<bool>())
             .prop_map(|(name, keys, esc)| Step::Picker(name, keys, esc)),
-        1 => (prop::sample::select(MARKS.to_vec()), prop::sample::select(MARK_CHARS.to_vec()))
-            .prop_map(|(name, c)| Step::Mark(name, c)),
-        1 => (prop::sample::select(SPOT_PICKERS.to_vec()), 0..3_usize)
-            .prop_map(|(name, down)| Step::Pick(name, down)),
     ]
 }
 
@@ -1041,8 +992,8 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 result => result?,
             }
         }
-        Step::Surround(name, count, c, d, answer) => {
-            surround(editor, name, count, (c, d), answer, now)?;
+        Step::Surround(name, count, c, d) => {
+            surround(editor, name, count, (c, d), now)?;
         }
         Step::Find(name, count, c) => {
             let invocation = Invocation {
@@ -1059,30 +1010,6 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
         }
         Step::Pattern(name, ref pattern) => search(editor, name, pattern, now)?,
         Step::Picker(name, ref keys, esc) => cancelled_picker(editor, name, keys, esc, now)?,
-        Step::Mark(name, c) => {
-            let mut invocation = Invocation::new(now);
-            invocation.char = Some(c);
-            match editor.run(name, invocation) {
-                Err(EditorError::NotAMarkName(_) | EditorError::NoMark(_)) => {}
-                result => result?,
-            }
-        }
-        Step::Pick(name, down) => {
-            editor.close_prompt();
-            editor.run(name, Invocation::new(now))?;
-            if editor.picker().is_none() {
-                return Ok(());
-            }
-            for _ in 0..down {
-                editor.key(&press("down"), now)?;
-            }
-            let rows = editor.picker().map_or(0, querion_editor::Picker::len);
-            editor.key(&press("ret"), now)?;
-            if rows == 0 {
-                editor.key(&press("esc"), now)?;
-            }
-            prop_assert!(editor.picker().is_none());
-        }
     }
     Ok(())
 }
@@ -1122,9 +1049,7 @@ fn cancelled_picker(
     let mode = editor.mode();
     let before = (editor.focused(), editor.focused_view().selection().clone());
     editor.run(name, Invocation::new(now))?;
-    if name != "picker_resume" {
-        prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
-    }
+    prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
     if editor.picker().is_none() {
         return Ok(());
     }
@@ -1145,7 +1070,6 @@ fn surround(
     name: &str,
     count: usize,
     (c, d): (char, char),
-    answer: bool,
     now: Instant,
 ) -> Result<(), TestCaseError> {
     editor.close_prompt();
@@ -1162,19 +1086,7 @@ fn surround(
         result => result,
     };
     surround_error(editor.run(name, invocation))?;
-    let tag = editor
-        .prompt()
-        .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::SurroundTag(_)));
-    if tag {
-        if answer {
-            editor.key(&press("C-u"), now)?;
-            editor.key(&press("p"), now)?;
-            surround_error(editor.key(&press("ret"), now))?;
-        } else {
-            editor.key(&press("esc"), now)?;
-        }
-        prop_assert!(editor.prompt().is_none());
-    }
+    prop_assert!(editor.prompt().is_none());
     Ok(())
 }
 
@@ -1261,7 +1173,7 @@ fn check(editor: &Editor) -> Result<(), TestCaseError> {
 fn yank_from_select_mode_keeps_the_cursor_model() -> Result<(), TestCaseError> {
     let mut editor = start("", &[0])?;
     let steps = [
-        Step::Surround("surround_add", 1, '(', '(', false),
+        Step::Surround("surround_add", 1, '(', '('),
         Step::Run("open_below", 1),
         Step::Run("normal_mode", 1),
         Step::Run("select_mode", 1),

@@ -11,8 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use log::{debug, warn};
-use querion_editor::frecency::unwritten;
-use querion_editor::{Editor, History, RunHistory, Versioned, Visit, Workspace};
+use querion_editor::{Editor, History, RunHistory, Versioned, Workspace};
 use serde::de::DeserializeOwned;
 
 use crate::paths::{Paths, create_private_dir};
@@ -161,13 +160,10 @@ struct Snapshot {
 struct Written {
     /// The newest written sequence number.
     seq: u64,
-    /// This run's file visits as last written.
-    visits: Vec<Visit>,
 }
 
 /// One write of the files. Jobs share a lock holding what was written, so
-/// an older job that runs late writes nothing and a visit is added to the
-/// file once.
+/// an older job that runs late writes nothing.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionWrite {
     written: Arc<Mutex<Written>>,
@@ -190,12 +186,9 @@ impl SessionWrite {
             Some((_, Plan::Leave)) | None => {}
         }
         let on_disk = read::<History>(&self.history_file).ok().flatten();
-        let mut history = self.history.clone();
-        history.history.frecency = unwritten(&self.history.history.frecency, &written.visits);
-        let merged = history.merge(on_disk.as_ref());
+        let merged = self.history.merge(on_disk.as_ref());
         let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
         write_atomic(&self.history_file, &bytes)?;
-        written.visits.clone_from(&self.history.history.frecency);
         written.seq = self.seq;
         Ok(())
     }

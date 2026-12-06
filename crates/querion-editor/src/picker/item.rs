@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -6,7 +5,6 @@ use std::sync::Arc;
 use crate::document::DocumentId;
 use crate::file_icon::FileIcon;
 use crate::jump::Spot;
-use crate::rows::Guide;
 
 /// The gap drawn between two shown columns, and between the matched
 /// cells of a haystack.
@@ -24,41 +22,17 @@ pub enum CellStyle {
     Info,
     Hint,
     Mark,
-    /// A directory's name in the explorer.
-    Dir,
-    /// A symbol kind's icon, or its tag with icons off, in the syntax
-    /// color of the kind's capture; in the status text color when `dim`.
-    /// The text is the tag.
-    Kind {
-        kind: u32,
-        dim: bool,
-    },
-    /// A fold marker: open or folded, in the status text color. The text
-    /// is `▾` or `▸` and what follows.
-    Fold {
-        open: bool,
-    },
-    /// What a folded row shows after its name: `…` with what precedes.
-    Folded,
-    /// Struck through: a deprecated name.
-    Struck,
     /// A file or directory's type icon with icons on, in its color; with
     /// icons off the text, `▸` for a directory and nothing for a file.
     File(FileIcon),
-    /// A tree row's guides, drawn as lines over the text's two spaces
-    /// per part; fainter on a `context` row.
-    Guides {
-        context: bool,
-    },
 }
 
-/// One cell of a row; the query matches the `matched` cells. A `CellStyle::Guides` cell's `guides` are its parts in order.
+/// One cell of a row; the query matches the `matched` cells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Box<str>,
     pub style: CellStyle,
     pub matched: bool,
-    pub guides: Box<[Guide]>,
 }
 
 impl Cell {
@@ -68,28 +42,6 @@ impl Cell {
             text: text.into(),
             style,
             matched,
-            guides: Box::default(),
-        }
-    }
-
-    /// A tree row's `guides`, two spaces each, not matched.
-    #[must_use]
-    pub fn guides(guides: Vec<Guide>, context: bool) -> Self {
-        let text = "  ".repeat(guides.len());
-        Self {
-            guides: guides.into(),
-            ..Self::styled(text, CellStyle::Guides { context })
-        }
-    }
-
-    /// The text, guides drawn as box-drawing characters: how the cell
-    /// reads as plain text.
-    #[must_use]
-    pub fn sketch(&self) -> Cow<'_, str> {
-        if self.guides.is_empty() {
-            Cow::Borrowed(&self.text)
-        } else {
-            Cow::Owned(self.guides.iter().map(|guide| guide.sketch()).collect())
         }
     }
 
@@ -130,30 +82,16 @@ pub enum Cut {
     Right,
 }
 
-/// Where a cell shorter than its column sits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    Right,
-}
-
 /// One column of a kind's rows: at most `max` cells wide; the `fill`
-/// column takes the room the others leave. An `inline` column's cell is
-/// drawn just before the next column's cell, inside that column's width,
-/// with no gap: their texts are cut and padded as one, so a row's lead
-/// (a tree's guides) can differ in width from row to row. A query word
+/// column takes the room the others leave. A query word
 /// `%<name>:<text>` matches the cell of the column with that `name`.
-/// An `icon` column holds `CellStyle::File`
-/// cells: one cell wide with icons on, as wide as its texts with icons
-/// off; an inline one is drawn with a space after its icon and counts as
-/// `INLINE_ICON` cells.
+/// An `icon` column holds `CellStyle::File` cells: one cell wide with
+/// icons on, as wide as its texts with icons off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub max: Option<usize>,
     pub cut: Cut,
     pub fill: bool,
-    pub align: Align,
-    pub inline: bool,
     pub icon: bool,
     pub name: Option<&'static str>,
 }
@@ -166,18 +104,8 @@ impl Column {
             max: None,
             cut: Cut::Left,
             fill: false,
-            align: Align::Left,
-            inline: false,
             icon: false,
             name: None,
-        }
-    }
-
-    /// As `path`, cut at the right.
-    pub(crate) const fn shrink() -> Self {
-        Self {
-            cut: Cut::Right,
-            ..Self::path()
         }
     }
 
@@ -187,8 +115,6 @@ impl Column {
             max: Some(max),
             cut: Cut::Right,
             fill: false,
-            align: Align::Left,
-            inline: false,
             icon: false,
             name: None,
         }
@@ -199,8 +125,6 @@ impl Column {
             max: None,
             cut,
             fill: true,
-            align: Align::Left,
-            inline: false,
             icon: false,
             name: None,
         }
@@ -211,22 +135,6 @@ impl Column {
         Self {
             icon: true,
             ..Self::up_to(1)
-        }
-    }
-
-    /// Drawn before the next column's cell, in its width.
-    pub(crate) const fn inline() -> Self {
-        Self {
-            inline: true,
-            ..Self::up_to(0)
-        }
-    }
-
-    /// Its cells right aligned.
-    pub(crate) const fn right(self) -> Self {
-        Self {
-            align: Align::Right,
-            ..self
         }
     }
 
@@ -248,9 +156,7 @@ impl Column {
 #[must_use]
 pub fn layout(columns: &[Column], widths: &[usize], room: usize, icons: bool) -> Vec<usize> {
     let width = |n: usize| {
-        if columns[n].inline {
-            0
-        } else if icons && columns[n].icon {
+        if icons && columns[n].icon {
             1
         } else {
             widths.get(n).copied().unwrap_or(0)
@@ -293,11 +199,6 @@ pub enum Target {
     Command(CommandEntry),
     /// A jump list entry or a place in a document.
     Spot(Spot),
-    /// The mark `name`.
-    Mark {
-        name: char,
-        spot: Spot,
-    },
     /// A password in the keyring.
     Password(querion_db_protocol::KeyringItem),
     /// A connection of `databases.toml`, by name.
@@ -310,11 +211,6 @@ pub enum Target {
     Container(Box<crate::database::docker::Picked>),
     /// A field of the connection form.
     FormField(crate::database::ConnectionField),
-    /// Symbol `symbol` of the open outline, and where its name is.
-    Symbol {
-        symbol: usize,
-        spot: Spot,
-    },
     /// A file picker prefix, to type.
     Prefix(super::Prefix),
 }
@@ -342,12 +238,10 @@ pub enum Run {
 }
 
 /// One row to choose: its cells in the kind's columns and what it opens.
-/// `bonus` is added to the matcher's score.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub cells: Box<[Cell]>,
     pub target: Target,
-    pub bonus: u32,
 }
 
 impl Item {
@@ -356,7 +250,6 @@ impl Item {
         Self {
             cells: cells.into(),
             target,
-            bonus: 0,
         }
     }
 
@@ -373,30 +266,14 @@ impl Item {
     }
 }
 
-/// The cells an inline icon and the space after it take with icons on.
-pub(crate) const INLINE_ICON: usize = 2;
-
-/// The widest cell of each column, cut to its `max`; the cells of the
-/// inline columns before a column count as part of its cell, and an
-/// inline column's own width stays 0.
+/// The widest cell of each column, cut to its `max`.
 pub(crate) fn widen(widths: &mut Vec<usize>, columns: &[Column], items: &[Item]) {
     if widths.len() < columns.len() {
         widths.resize(columns.len(), 0);
     }
     for item in items {
-        let mut lead = 0;
         for (n, column) in columns.iter().enumerate() {
-            let cell = item.cells.get(n).map_or(0, Cell::chars);
-            if column.inline {
-                lead += if column.icon {
-                    cell.max(INLINE_ICON)
-                } else {
-                    cell
-                };
-                continue;
-            }
-            let chars = lead + cell;
-            lead = 0;
+            let chars = item.cells.get(n).map_or(0, Cell::chars);
             let chars = column.max.map_or(chars, |max| chars.min(max));
             widths[n] = widths[n].max(chars);
         }
@@ -547,28 +424,6 @@ mod tests {
         let spots = [Column::path(), Column::fill(Cut::Right)];
         assert_eq!(layout(&spots, &[12, 40], 30, false), [12, 16]);
         assert_eq!(layout(&spots, &[40, 40], 30, false), [30, 0]);
-    }
-
-    #[test]
-    fn inline_cells_count_in_the_next_column() {
-        let columns = [
-            Column::inline(),
-            Column::inline(),
-            Column::shrink(),
-            Column::up_to(7).right(),
-        ];
-        let mut widths = Vec::new();
-        widen(
-            &mut widths,
-            &columns,
-            &[
-                item(&["│ ├╴", "▾ ", "name", "12"]),
-                item(&["", "  ", "longer", "3"]),
-            ],
-        );
-        assert_eq!(widths, [0, 0, 10, 2]);
-        assert_eq!(layout(&columns, &widths, 30, false), [0, 0, 10, 2]);
-        assert_eq!(layout(&columns, &widths, 8, false), [0, 0, 4, 2]);
     }
 
     #[test]

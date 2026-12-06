@@ -1,104 +1,65 @@
-//! The Problems panel's rebuild over many diagnostics and a 4K frame with the
-//! docks open, both on the UI thread.
+//! A 4K frame with the database panel's dock open, on the UI thread.
 
 #![allow(clippy::expect_used)]
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use divan::{Bencher, black_box};
+use querion_config::Databases;
 use querion_core::Rope;
-use querion_editor::{
-    Diagnostic, DockSide, DocumentId, Editor, FileText, PanelSettings, Place, Severity,
-};
+use querion_editor::{DockSide, Editor, FileText, Invocation, PanelSettings, Place};
 use querion_render::{TextSettings, TextSystem};
 use querion_ui::{Compositor, DockPane, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
 
 const FAMILY: &str = "JetBrains Mono";
 
+const CONNECTIONS: usize = 200;
+
 fn main() {
     divan::main();
 }
 
-fn text() -> String {
-    (0..400).fold(String::new(), |mut text, n| {
-        let _ = writeln!(text, "    let value_{n} = compute(input_{n}, {n});");
-        text
-    })
-}
-
-/// `files` open documents with `per_file` diagnostics each.
-fn editor(files: usize, per_file: usize) -> (Editor, Vec<DocumentId>) {
+/// A document open and `CONNECTIONS` connections in the database panel.
+fn editor() -> Editor {
     let mut editor = Editor::with_builtin_commands();
     editor.set_working_dir(PathBuf::from("/p"));
-    let text = text();
-    let mut documents = Vec::new();
-    for n in 0..files {
-        let id = editor.open_file(
-            PathBuf::from(format!("/p/src/module_{n}.rs")),
-            FileText::new(Rope::from_str(&text)),
-            Place::Focused,
-        );
-        let items = diagnostics(per_file, n);
-        editor.set_diagnostics(id, items).expect("diagnostics");
-        documents.push(id);
-    }
-    editor.settle_panels();
-    (editor, documents)
-}
-
-fn diagnostics(count: usize, seed: usize) -> Vec<Diagnostic> {
-    let severities = [
-        Severity::Error,
-        Severity::Warning,
-        Severity::Info,
-        Severity::Hint,
-    ];
-    (0..count)
-        .map(|n| {
-            let start = (n * 97 + seed * 13) % 15_000;
-            Diagnostic {
-                start,
-                end: start + 5,
-                severity: severities[(n + seed) % severities.len()],
-                message: format!("cannot find value `input_{n}` in this scope"),
-                source: Some("rustc".to_owned()),
-                code: Some("E0425".to_owned()),
-                server: 0,
-            }
-        })
-        .collect()
-}
-
-/// One publish over 10 000 diagnostics in 200 files: the
-/// diagnostics of one file replaced, then the panel rebuilt.
-#[divan::bench]
-fn problems_rebuild_10k(bencher: Bencher) {
-    let (mut editor, documents) = editor(200, 50);
-    let items = diagnostics(50, 7);
-    bencher.bench_local(|| {
-        editor
-            .set_diagnostics(documents[0], black_box(items.clone()))
-            .expect("diagnostics");
-        editor.settle_panels();
+    let text = (0..400).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "select value_{n} from items where id = {n};");
+        text
     });
+    editor.open_file(
+        PathBuf::from("/p/query.sql"),
+        FileText::new(Rope::from_str(&text)),
+        Place::Focused,
+    );
+    let config = (0..CONNECTIONS).fold(String::new(), |mut config, n| {
+        let _ = writeln!(
+            config,
+            "[connections.db_{n}]\nengine = \"sqlite\"\npath = \"/p/db_{n}.sqlite\""
+        );
+        config
+    });
+    let databases = Databases::parse(&config, Path::new("/c")).expect("databases");
+    editor.set_databases(databases);
+    editor.settle_panels();
+    editor
 }
 
-/// A 4K frame of one view, then with the Problems panel in the left
-/// dock and the Locations panel in the bottom one, both open.
+/// A 4K frame of one view, then with the database panel open in the
+/// left dock.
 #[divan::bench(args = [false, true])]
 fn frame_4k_docks(bencher: Bencher, docks: bool) {
-    let (mut editor, _) = editor(20, 50);
+    let mut editor = editor();
     editor.set_panel_settings(PanelSettings {
-        problems: DockSide::Left,
-        locations: DockSide::Bottom,
+        database: DockSide::Left,
         ..PanelSettings::default()
     });
     if docks {
-        editor.run_typed("problems", std::time::Instant::now()).ok();
         editor
-            .run_typed("locations", std::time::Instant::now())
-            .ok();
+            .run("toggle_left_dock", Invocation::new(Instant::now()))
+            .expect("dock opened");
     }
     let mut text = TextSystem::bundled_only(TextSettings {
         family: FAMILY.to_owned(),

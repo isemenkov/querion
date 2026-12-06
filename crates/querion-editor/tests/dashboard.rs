@@ -68,7 +68,6 @@ fn rows_are_the_menu_with_its_keys() {
         labels(&editor),
         [
             row('f', "Find file", "space f"),
-            row('e', "File explorer", "space e"),
             row('p', "Command palette", "space ?"),
             row('n', "New file", ""),
             row('q', "Quit", ":qa"),
@@ -81,7 +80,7 @@ fn rows_are_the_menu_with_its_keys() {
     );
     assert_eq!(
         dashboard.rows()[1].action,
-        DashboardAction::Run(Run::Registered("file_explorer"))
+        DashboardAction::Run(Run::Registered("command_palette"))
     );
 }
 
@@ -92,37 +91,14 @@ fn an_unbound_command_shows_no_keys_and_a_rebound_one_its_new_keys() {
     editor.show_dashboard();
     let rows = labels(&editor);
     assert_eq!(rows[0], row('f', "Find file", ""));
-    assert_eq!(rows[2], row('p', "Command palette", "F"));
-}
-
-#[test]
-fn the_explorer_row_shows_its_binding() {
-    let mut editor = editor_with("[normal]\n\"space e\" = \"\"\nA-e = \"file_explorer\"\n");
-    editor.show_dashboard();
-    assert_eq!(labels(&editor)[1], row('e', "File explorer", "A-e"));
-}
-
-#[test]
-fn e_opens_the_explorer_on_the_working_directory_over_the_dashboard() {
-    let mut editor = shown();
-    keys(&mut editor, "e");
-    assert!(editor.explorer().is_some());
-    assert!(editor.dashboard().is_some());
-    let dirs: Vec<PathBuf> = taken(&mut editor)
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::ListDir { dir, .. } => Some(dir),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(dirs, [PathBuf::from(ROOT)]);
+    assert_eq!(rows[1], row('p', "Command palette", "F"));
 }
 
 #[test]
 fn moves_wrap_and_leave_the_text_alone() {
     let mut editor = shown();
     keys(&mut editor, "k");
-    assert_eq!(selected(&editor), Some(4));
+    assert_eq!(selected(&editor), Some(3));
     keys(&mut editor, "j j tab");
     assert_eq!(selected(&editor), Some(2));
     keys(&mut editor, "S-tab up");
@@ -355,14 +331,14 @@ fn q_quits_over_splits() {
 #[test]
 fn hover_selects_and_a_click_runs() {
     let mut editor = shown();
-    assert!(editor.hover_dashboard(3));
-    assert!(!editor.hover_dashboard(3));
+    assert!(editor.hover_dashboard(2));
+    assert!(!editor.hover_dashboard(2));
     assert!(!editor.hover_dashboard(40));
-    assert_eq!(selected(&editor), Some(3));
+    assert_eq!(selected(&editor), Some(2));
     assert_eq!(editor.click_dashboard(40, Instant::now()), Ok(false));
-    assert_eq!(editor.click_dashboard(4, Instant::now()), Ok(true));
-    assert_eq!(taken(&mut editor), [Request::Quit { force: false }]);
     assert_eq!(editor.click_dashboard(3, Instant::now()), Ok(true));
+    assert_eq!(taken(&mut editor), [Request::Quit { force: false }]);
+    assert_eq!(editor.click_dashboard(2, Instant::now()), Ok(true));
     assert!(editor.dashboard().is_none());
     assert_eq!(editor.click_dashboard(0, Instant::now()), Ok(false));
 }
@@ -405,7 +381,7 @@ fn workspace(paths: &[&str]) -> Workspace {
             focus_panel: None,
         }],
         active: 0,
-        marks: std::collections::BTreeMap::new(),
+        marks: querion_editor::Dropped,
     }
 }
 

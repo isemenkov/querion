@@ -30,5 +30,5 @@ layer 0
     2 "● c.rs"
       0..3 #548af7ff
   text 15..16 at 48.00 121.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
-    0 "ret open  C-v/C-s split  tab mark  …"
+    0 "ret open  C-v/C-s split  tab mark"
   over 64.80 21.60 2.00 20.00 #5a5d63ff

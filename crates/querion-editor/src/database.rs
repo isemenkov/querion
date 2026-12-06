@@ -21,10 +21,10 @@ use crate::command::{Command, Context, Scope};
 use crate::cursor::cursor_position;
 use crate::database_console::{ConsoleState, RollbackThen};
 use crate::database_grid::{GRID_AHEAD, Grid, thousands};
+use crate::dir_entry::{DirEntry, EntryKind};
 use crate::document::{DocumentId, ReadOnly};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::explorer::{DirEntry, EntryKind};
 use crate::input::KeyPress;
 use crate::mode::Mode;
 use crate::picker::{self, ActionId, CellStyle, ConnectionPick, Item, PickerKind, Target};
@@ -249,7 +249,7 @@ pub(crate) struct Run {
     state: State,
     /// Pages to read without being asked again.
     pages: usize,
-    /// The statement, for the grid's breadcrumbs.
+    /// The statement, for an export of its rows.
     sql: String,
     /// Pages are read on to the end, the views at the last row following.
     to_end: bool,
@@ -915,7 +915,7 @@ impl Editor {
         if self.open_picker(kind, rows, false).is_some()
             && let Some(picker) = &mut self.window.picker
         {
-            picker.restore(Some(Target::FormField(field)), Vec::new());
+            picker.select_target(&Target::FormField(field));
         }
     }
 
@@ -1861,7 +1861,7 @@ impl Editor {
         }
         let columns = run.columns.take().unwrap_or_default();
         let offered = rows.len();
-        let (grid, text, capped) = Grid::new(columns, rows, &run.sql);
+        let (grid, text, capped) = Grid::new(columns, rows);
         let capped = capped && (more || grid.len() < offered);
         let name = format!("result: {}", run.name);
         let document = self.open_document(Rope::from(text.as_str()), None);
@@ -1968,12 +1968,6 @@ impl Editor {
             v.sticky = None;
         }
         self.scroll_to_cursor(view);
-    }
-
-    /// The name of the connection the result `document` was read from.
-    pub(crate) fn result_session(&self, document: DocumentId) -> Option<String> {
-        let id = self.database.run_of(document)?;
-        Some(self.database.runs.get(&id)?.name.clone())
     }
 
     /// The row count the status line shows for the grid `document`:

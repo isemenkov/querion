@@ -3,7 +3,6 @@
 
 use querion_core::{Direction, Range, RopeSlice};
 
-use crate::code_block::{closes, indent_width};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
 use crate::motion;
@@ -354,6 +353,46 @@ pub(crate) fn url(text: RopeSlice<'_>, range: Range) -> Option<(usize, usize)> {
     None
 }
 
+/// The width in cells of the spaces and tabs `line` starts with, a tab
+/// reaching the next multiple of `tab_width`; `None` for a line of
+/// whitespace alone.
+fn indent_width(text: RopeSlice<'_>, line: usize, tab_width: usize) -> Option<usize> {
+    if line >= text.len_lines() {
+        return None;
+    }
+    let tab_width = tab_width.max(1);
+    let mut width = 0;
+    for c in text.line(line).chars() {
+        match c {
+            ' ' => width += 1,
+            '\t' => width = (width / tab_width + 1) * tab_width,
+            '\n' | '\r' => return None,
+            _ => return Some(width),
+        }
+    }
+    None
+}
+
+/// Whether `line` starts, after its indentation, with a closing bracket
+/// or the word `end`.
+fn closes(text: RopeSlice<'_>, line: usize) -> bool {
+    let mut chars = text
+        .line(line)
+        .chars()
+        .skip_while(|&c| matches!(c, ' ' | '\t'));
+    match chars.next() {
+        Some('}' | ')' | ']') => true,
+        Some('e') => {
+            chars.next() == Some('n')
+                && chars.next() == Some('d')
+                && chars
+                    .next()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ops;
@@ -523,5 +562,24 @@ mod tests {
         assert_eq!(link("x ^:// y"), "x :// y");
         assert_eq!(link("http://a ^b"), "http://a b");
         assert_eq!(link("a http://b c ^http://d"), "a http://b c [http://d]");
+    }
+
+    #[test]
+    fn indent_widths_reach_the_next_tab_stop_and_ignore_blank_lines() {
+        let text = Rope::from_str("\tx\n  \ty\n    z\n \n");
+        let widths = |tab| {
+            (0..5)
+                .map(|line| indent_width(text.slice(..), line, tab))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(widths(4), [Some(4), Some(4), Some(4), None, None]);
+        assert_eq!(widths(8), [Some(8), Some(8), Some(4), None, None]);
+    }
+
+    #[test]
+    fn closing_lines_start_with_a_bracket_or_the_word_end() {
+        let text = Rope::from_str("  }\n)\nend\nending()\n  end;\nx\n");
+        let closing: Vec<bool> = (0..6).map(|line| closes(text.slice(..), line)).collect();
+        assert_eq!(closing, [true, true, true, false, true, false]);
     }
 }

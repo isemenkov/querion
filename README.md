@@ -92,7 +92,7 @@ Every key: [docs/keymap.md](docs/keymap.md).
   return actions to the editor instead of changing its state.
 - **Syntax.** One Tree-sitter parser per language, re-parsed
   incrementally from each transaction. Queries give highlights, text
-  objects, expand/shrink selection, indentation and injections.
+  objects, expand/shrink selection and indentation.
 - **LSP.** A sans-io client: a state machine that takes bytes and
   returns messages and events. The binary spawns language servers and
   restarts them with backoff when they crash.
@@ -218,8 +218,7 @@ make help           # all targets
 ```
 
 Tests: property tests for the text core, a scripted fake server for
-the LSP client, offscreen rendering on a software adapter compared
-against stored images, benchmarks for typing latency and large files,
+the LSP client, scene snapshots of the drawn frames, benchmarks for typing latency and large files,
 and mutation testing of the pure crates. See
 [docs/architecture/testing.md](docs/architecture/testing.md).
 

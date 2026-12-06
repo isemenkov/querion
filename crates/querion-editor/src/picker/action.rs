@@ -12,11 +12,6 @@ pub enum ActionId {
     Split(Axis),
     CloseBuffer,
     SaveBuffer,
-    RemoveJump,
-    DeleteMark,
-    /// Keep the marked rows, else every matched row, in the Locations
-    /// panel.
-    SendToList,
     /// Open the form of a new connection.
     AddConnection,
     /// Open the form of the row's connection.
@@ -67,7 +62,6 @@ const C_V: Key = key(KeyCode::Char('v'), Modifiers::CTRL);
 const C_S: Key = key(KeyCode::Char('s'), Modifiers::CTRL);
 const A_D: Key = key(KeyCode::Char('d'), Modifiers::ALT);
 const A_W: Key = key(KeyCode::Char('w'), Modifiers::ALT);
-const C_Q: Key = key(KeyCode::Char('q'), Modifiers::CTRL);
 const A_S: Key = key(KeyCode::Char('s'), Modifiers::ALT);
 const A_U: Key = key(KeyCode::Char('u'), Modifiers::ALT);
 const A_N: Key = key(KeyCode::Char('n'), Modifiers::ALT);
@@ -98,11 +92,6 @@ const SPLITS_MANY: [Action; 2] = [
     action(C_S, "split", ActionId::Split(Axis::Horizontal), Marks::Many),
 ];
 
-const SPLITS_ONE: [Action; 2] = [
-    action(C_V, "split", ActionId::Split(Axis::Vertical), Marks::One),
-    action(C_S, "split", ActionId::Split(Axis::Horizontal), Marks::One),
-];
-
 const FILES: [Action; 3] = [
     action(RET, "open", ActionId::Accept, Marks::Many),
     SPLITS_MANY[0],
@@ -118,30 +107,6 @@ const BUFFERS: [Action; 5] = [
 ];
 
 const COMMANDS: [Action; 1] = [action(RET, "run", ActionId::Accept, Marks::One)];
-
-const SEND: Action = action(C_Q, "list", ActionId::SendToList, Marks::Many);
-
-const JUMPS: [Action; 5] = [
-    action(RET, "go to", ActionId::Accept, Marks::One),
-    SPLITS_ONE[0],
-    SPLITS_ONE[1],
-    SEND,
-    staying(A_D, "remove", ActionId::RemoveJump, Marks::Many),
-];
-
-const MARKS: [Action; 5] = [
-    action(RET, "go to", ActionId::Accept, Marks::One),
-    SPLITS_ONE[0],
-    SPLITS_ONE[1],
-    SEND,
-    staying(A_D, "delete", ActionId::DeleteMark, Marks::Many),
-];
-
-const SYMBOLS: [Action; 3] = [
-    action(RET, "go to", ActionId::Accept, Marks::One),
-    SPLITS_ONE[0],
-    SPLITS_ONE[1],
-];
 
 const LINE: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
@@ -186,9 +151,6 @@ impl PickerKind {
             Self::Files { .. } => &FILES,
             Self::Buffers => &BUFFERS,
             Self::Commands { .. } => &COMMANDS,
-            Self::Jumps => &JUMPS,
-            Self::Marks => &MARKS,
-            Self::Symbols { .. } => &SYMBOLS,
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
             Self::Passwords => &PASSWORDS,
@@ -217,23 +179,9 @@ impl PickerKind {
             .any(|action| action.marks == Marks::Many)
     }
 
-    /// Whether the selected row has a preview.
-    #[must_use]
-    pub const fn previews(&self) -> bool {
-        !matches!(
-            self,
-            Self::Prefixes
-                | Self::Passwords
-                | Self::Containers { .. }
-                | Self::Connections { .. }
-                | Self::ConnectionForm { .. }
-        )
-    }
-
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
-    /// marked, the fold keys of the outline, `A-p preview` last when rows
-    /// have previews.
+    /// marked.
     #[must_use]
     pub fn hints(&self) -> String {
         let mut parts: Vec<(String, &str)> = Vec::new();
@@ -255,13 +203,6 @@ impl PickerKind {
         if !marked {
             parts.push(("tab".to_owned(), "mark"));
         }
-        if let Self::Symbols { .. } = self {
-            parts.push(("A-h/A-l".to_owned(), "fold"));
-            parts.push(("A-H/A-L".to_owned(), "all"));
-        }
-        if self.previews() {
-            parts.push(("A-p".to_owned(), "preview"));
-        }
         parts
             .iter()
             .map(|(keys, label)| format!("{keys} {label}"))
@@ -278,7 +219,7 @@ mod tests {
     use super::*;
     use crate::document::DocumentId;
 
-    fn kinds() -> [PickerKind; 13] {
+    fn kinds() -> [PickerKind; 10] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -287,11 +228,6 @@ mod tests {
             PickerKind::Commands {
                 count: None,
                 register: None,
-            },
-            PickerKind::Jumps,
-            PickerKind::Marks,
-            PickerKind::Symbols {
-                document: DocumentId(1),
             },
             PickerKind::Line {
                 document: DocumentId(1),
@@ -314,17 +250,12 @@ mod tests {
     }
 
     /// Keys the picker itself handles before or beside the actions.
-    const RESERVED: [&str; 30] = [
+    const RESERVED: [&str; 25] = [
         "esc",
         "C-c",
         "tab",
         "S-tab",
         "A-a",
-        "A-p",
-        "S-up",
-        "S-down",
-        "S-pageup",
-        "S-pagedown",
         "C-up",
         "C-down",
         "down",
@@ -361,46 +292,15 @@ mod tests {
                 assert!(!reserved.contains(key), "{kind:?}: {key}");
             }
         }
-        for fold in ["A-h", "A-l", "A-H", "A-L"] {
-            let fold = Key::parse(fold).unwrap_or_else(|err| panic!("{fold}: {err}"));
-            assert!(!reserved.contains(&fold), "{fold}");
-            let symbols = PickerKind::Symbols {
-                document: DocumentId(1),
-            };
-            assert!(symbols.action(fold).is_none(), "{fold}");
-        }
     }
 
     #[test]
-    fn only_place_kinds_send_to_the_list() {
-        let sending: Vec<bool> = kinds()
-            .iter()
-            .map(|kind| kind.action(C_Q).is_some())
-            .collect();
-        assert_eq!(
-            sending,
-            [
-                false, false, false, true, true, false, false, false, false, false, false, false,
-                false
-            ]
-        );
-    }
-
-    #[test]
-    fn marks_and_previews_per_kind() {
+    fn marks_per_kind() {
         let marking: Vec<bool> = kinds().iter().map(PickerKind::marks).collect();
         assert_eq!(
             marking,
             [
-                true, true, false, true, true, false, false, false, false, false, false, false,
-                false
-            ]
-        );
-        let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
-        assert_eq!(
-            previews,
-            [
-                true, true, true, true, true, true, true, false, false, false, false, false, false
+                true, true, false, false, false, false, false, false, false, false
             ]
         );
     }
@@ -411,13 +311,10 @@ mod tests {
         assert_eq!(
             hints,
             [
-                "ret open  C-v/C-s split  tab mark  A-p preview",
-                "ret show  C-v/C-s split  tab mark  A-d close  A-w save  A-p preview",
-                "ret run  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
-                "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
-                "ret go to  A-p preview",
+                "ret open  C-v/C-s split  tab mark",
+                "ret show  C-v/C-s split  tab mark  A-d close  A-w save",
+                "ret run",
+                "ret go to",
                 "ret type",
                 "ret forget",
                 "ret connect  A-n add  A-e edit  A-d remove",

@@ -1,6 +1,5 @@
-//! Completion items from a directory's entries, a database's schema and
-//! the words of the open documents: ranking against the typed word,
-//! snippet text made plain, and the edits accepting one makes.
+//! Completion items from a database's schema: ranking against the typed
+//! word and the edits accepting one makes.
 
 use std::cmp::Reverse;
 
@@ -9,30 +8,13 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 use querion_core::{Edit, RopeSlice};
 
 use crate::motion::{Class, class_of};
-use crate::path_complete;
-use crate::popup::Doc;
-
-/// Where a menu item comes from; the menu shows them in this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub enum Source {
-    /// An entry of the directory a path before the cursor names.
-    Path,
-    /// A name of the schema of the database a document is bound to.
-    Database,
-    #[default]
-    Words,
-}
-
-/// The `CompletionItemKind` of text, which word items show.
-pub const TEXT_KIND: u32 = 1;
 
 /// One item of a completion answer, its ranges in chars of the text the
 /// request was made on.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompletionItem {
-    pub source: Source,
-    /// Its rank among its source's items before the score: a
-    /// database's columns before its functions and keywords.
+    /// Its rank among the items before the score: a database's columns
+    /// before its functions and keywords.
     pub tier: u8,
     pub label: String,
     /// The `CompletionItemKind` number.
@@ -43,12 +25,13 @@ pub struct CompletionItem {
     pub label_description: Option<String>,
     /// The item's `detail`, such as its type.
     pub detail: Option<String>,
-    pub documentation: Option<Doc>,
+    pub documentation: Option<String>,
     pub preselect: bool,
     pub filter_text: Option<String>,
     pub insert_text: Option<String>,
-    /// The text is snippet syntax.
-    pub snippet: bool,
+    /// Where accepting leaves the cursor, in chars of the text it
+    /// inserts; at its end when `None`.
+    pub cursor: Option<usize>,
 }
 
 impl CompletionItem {
@@ -83,18 +66,6 @@ impl CompletionItem {
 
     fn filter(&self) -> &str {
         self.filter_text.as_deref().unwrap_or(&self.label)
-    }
-
-    /// A word item: `word` with `detail`, the document it is from.
-    #[must_use]
-    pub fn word(word: String, detail: Option<String>) -> Self {
-        Self {
-            source: Source::Words,
-            label: word,
-            kind: Some(TEXT_KIND),
-            detail,
-            ..Self::default()
-        }
     }
 
     /// The text accepting inserts.
@@ -138,11 +109,11 @@ pub const fn kind_tag(kind: u32) -> &'static str {
 }
 
 /// What an item ranks by, in order, with its index last.
-type Ranked = (Source, u8, bool, bool, Reverse<u32>, usize);
+type Ranked = (u8, bool, Reverse<u32>, usize);
 
-/// The items matching `query` as indices, best first: by source, then
-/// tier, folders before files among path items, then by score, then in
-/// their order; with an empty query the preselected first.
+/// The items matching `query` as indices, best first: by tier, then by
+/// score, then in their order; with an empty query the preselected
+/// first.
 #[must_use]
 pub fn rank(items: &[CompletionItem], query: &str) -> Vec<usize> {
     let mut matcher = Matcher::new(Config::DEFAULT);
@@ -163,18 +134,11 @@ pub fn rank(items: &[CompletionItem], query: &str) -> Vec<usize> {
             } else {
                 pattern.score(haystack(item.filter(), &mut buf), &mut matcher)?
             };
-            Some((
-                item.source,
-                item.tier,
-                item.source == Source::Path && !path_complete::is_folder(item),
-                !(empty && item.preselect),
-                Reverse(score),
-                n,
-            ))
+            Some((item.tier, !(empty && item.preselect), Reverse(score), n))
         })
         .collect();
     scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, _, _, n)| n).collect()
+    scored.into_iter().map(|(_, _, _, n)| n).collect()
 }
 
 /// The chars of `label` the query matches, sorted.
@@ -251,14 +215,6 @@ pub fn is_word(text: RopeSlice<'_>, from: usize, to: usize) -> bool {
             .slice(from..to)
             .chars()
             .all(|c| class_of(c) == Class::Word)
-}
-
-/// Snippet syntax as plain text: tabstops dropped, placeholders and
-/// variables replaced by their default, the first of a choice kept; with
-/// the char offset of `$0` in it, if there is one.
-#[must_use]
-pub fn plain_snippet(snippet: &str) -> (String, Option<usize>) {
-    crate::snippet::plain(snippet)
 }
 
 /// The edits accepting `text` makes: `start..cursor` of the primary
@@ -338,49 +294,14 @@ mod tests {
     }
 
     #[test]
-    fn database_items_come_before_words_which_keep_their_order() {
-        let database = |label: &str| CompletionItem {
-            source: Source::Database,
+    fn lower_tiers_come_first_whatever_the_score() {
+        let tiered = |label: &str, tier| CompletionItem {
+            tier,
             ..item(label)
         };
-        let items = vec![
-            CompletionItem::word("iterate".to_owned(), None),
-            CompletionItem::word("item".to_owned(), Some("b.md".to_owned())),
-            database("zitem"),
-            database("item_mut"),
-        ];
-        assert_eq!(
-            labels(&items, "it"),
-            ["item_mut", "zitem", "iterate", "item"]
-        );
-        assert_eq!(labels(&items, ""), ["zitem", "item_mut", "iterate", "item"]);
-        assert_eq!(items[1].kind_tag(), "tx");
-        assert_eq!(items[1].shown_detail().as_deref(), Some("b.md"));
-        assert_eq!(items[1].new_text(), "item");
-    }
-
-    #[test]
-    fn path_items_lead_with_folders_first_then_by_score() {
-        let path = |label: &str, kind| CompletionItem {
-            source: Source::Path,
-            kind: Some(kind),
-            ..item(label)
-        };
-        let items = vec![
-            item("main_server"),
-            path("main.rs", path_complete::FILE_KIND),
-            path("amain_dir/", path_complete::FOLDER_KIND),
-            path("main/", path_complete::FOLDER_KIND),
-            path("amain.rs", path_complete::FILE_KIND),
-        ];
-        assert_eq!(
-            labels(&items, ""),
-            ["amain_dir/", "main/", "main.rs", "amain.rs", "main_server"]
-        );
-        assert_eq!(
-            labels(&items, "main"),
-            ["main/", "amain_dir/", "main.rs", "amain.rs", "main_server"]
-        );
+        let items = vec![tiered("item", 1), tiered("zitem", 0), tiered("item_mut", 0)];
+        assert_eq!(labels(&items, "it"), ["item_mut", "zitem", "item"]);
+        assert_eq!(labels(&items, ""), ["zitem", "item_mut", "item"]);
     }
 
     #[test]
@@ -453,46 +374,6 @@ mod tests {
         assert!(!is_word(text, 1, 9));
         assert!(is_word(text, 4, 4));
         assert!(!is_word(text, 5, 4));
-    }
-
-    #[test]
-    fn snippets_become_plain_text() {
-        assert_eq!(plain_snippet("foo($1)$0"), ("foo()".to_owned(), Some(5)));
-        assert_eq!(plain_snippet("foo($0)"), ("foo()".to_owned(), Some(4)));
-        assert_eq!(
-            plain_snippet("let ${1:x} = ${2:y};"),
-            ("let x = y;".to_owned(), None)
-        );
-        assert_eq!(
-            plain_snippet("${1:outer ${2:inner}} end${0}"),
-            ("outer inner end".to_owned(), Some(15))
-        );
-        assert_eq!(
-            plain_snippet(r"cost \$5 \} \\"),
-            (r"cost $5 } \".to_owned(), None)
-        );
-        assert_eq!(plain_snippet("${1|one,two|}"), ("one".to_owned(), None));
-        assert_eq!(
-            plain_snippet("$TM_FILENAME ${VAR:def}"),
-            (" def".to_owned(), None)
-        );
-        assert_eq!(plain_snippet("a $ b ${"), ("a $ b ${".to_owned(), None));
-        assert_eq!(
-            plain_snippet("loop {\n    $0\n}"),
-            ("loop {\n    \n}".to_owned(), Some(11))
-        );
-    }
-
-    #[test]
-    fn snippet_edge_cases() {
-        assert_eq!(plain_snippet("a$1b"), ("ab".to_owned(), None));
-        assert_eq!(plain_snippet("a$0b$0c"), ("abc".to_owned(), Some(1)));
-        assert_eq!(plain_snippet(r"${1|a\,b,c|}"), ("a,b".to_owned(), None));
-        assert_eq!(plain_snippet("${1/a/b/}x"), ("x".to_owned(), None));
-        assert_eq!(
-            plain_snippet("${TM_FILENAME/a/b/}x"),
-            ("x".to_owned(), None)
-        );
     }
 
     #[test]

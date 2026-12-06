@@ -270,17 +270,6 @@ impl Disk {
         (open && next.version > version).then(|| self.start(next))
     }
 
-    /// Whether a save of the document runs.
-    pub(crate) fn saving(&self, document: DocumentId) -> bool {
-        self.running.contains_key(&document)
-    }
-
-    /// The stamp of the document's file after a file operation moved or
-    /// deleted it.
-    pub(crate) fn set_stamp(&mut self, document: DocumentId, stamp: Option<Stamp>) {
-        self.stamps.insert(document, stamp);
-    }
-
     /// Whether a save runs.
     pub(crate) fn busy(&self) -> bool {
         !self.running.is_empty()
@@ -727,7 +716,7 @@ mod tests {
                 focus_panel: None,
             }],
             active: 0,
-            marks: std::collections::BTreeMap::new(),
+            marks: querion_editor::Dropped,
         });
         let mut disk = Disk::default();
         disk.opened(

@@ -60,10 +60,8 @@ research, "Custom-Drawing UI Component Architecture".
   [124](../plans/glyph/124-horizontal-scroll.md)). `frame` is
   `shape` then `render`, for callers that do not follow. In the same
   way `Compositor::picker_rows` gives the rows the picker box has room
-  for and the preview pane's rows when the box is wide enough for one,
-  passed to `Editor::set_picker_room` (changes 037,
-  [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)); when that asks
-  for a preview the binary carries out the requests after the frame.
+  for, passed to `Editor::set_picker_room` (changes 037,
+  [081](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/081-picker-foundation.md)).
 - Input: keyboard goes to the focused component (normally the editor
   pane); pointer events are hit-tested top layer first against the
   last drawn frame ([hit testing](#hit-testing), change
@@ -136,25 +134,6 @@ text: line and virtual rows, selections, search hits, diagnostics,
 cursors and the input method's
 caret area; current-line, virtual-row and side backgrounds stay full
 width and the gutter does not move. Text stays clipped to its area.
-Since change [126](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/126-label-jump.md) a pane draws the
-marks of a [label jump](editing-model.md#label-jump) from
-`Editor::jump_marks(view)`: each pair as `jump-target` quads under the
-text (over the selections), and each label on the cell after its pair
-(over the third grapheme, or the empty cell after the line end), so the
-typed pair stays readable. A mark gives the chars it puts on the
-target background (none for most [node labels](editing-model.md#node-labels))
-and the char its label covers: the one after a pair, a node's first or
-the one after a node (change [129](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/129-syntax-node-labels.md)).
-The grapheme it covers keeps its place in
-the shaped row but is drawn clear (a transparent color span, the row's
-syntax spans cut around it), so its width stays and nothing moves; a
-wide grapheme or a tab is covered at its full width. A live label is a
-`jump-label-background` quad pushed after the selections and cursors'
-row quads and the label character in `jump-label`; a preview label has
-no quad and is drawn in `jump-label-preview`. Each label character is a
-line of its own that `lines` pushes after the pane's rows, drawn as a
-one-line `TextRun` after the text's run, cut to the text area and
-shifted by `left` like the rest.
 Since change 039 a pane has a `focused` flag; an unfocused pane draws
 text, highlights, hits, diagnostics and selections, but no current
 line, and every cursor as a block in `secondary-cursor` that does not
@@ -171,8 +150,7 @@ cell. Since change
 [170](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/170-dashed-diagnostic-underline.md) the line is
 one dash per cell column of the text grid (from the row's x zero, not
 the range start), three quarters of a cell wide with an eighth free on
-each side like the code block rule, cut to the range where an inlay
-puts its edge off the grid (`Rows::underline`).
+each side (`Rows::underline`).
 Their signs are the gutter's ([gutter](#gutter)).
 
 Inline diagnostics (change [136](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/136-inline-diagnostics.md)):
@@ -182,7 +160,7 @@ a line's text, on its last drawn row, `EditorPane` draws
 `Editor::end_of_line_diagnostics`: the severity's icon (`●` with
 `icons = false`), a space, the message's first line and ` (+N)` for N
 more, two cells after the text in the severity color at 70 % alpha.
-Each is one more line in `Lines` after the labels, shaped and cached as
+Each is one more line in `Lines` after the rows, shaped and cached as
 the others, with one `…` line before them; the pane cuts a text wider
 than the room to the text area's right edge at a caret and draws the
 `…` there, and leaves it out with fewer than 8 cells of room. It
@@ -254,11 +232,11 @@ above. The two read as one box (`join_corners`): outer corners are
 rounded; of the touching ones, a corner the other box covers is square
 and an exposed one (the taller box's past the shorter's end) rounded.
 Hit testing stays on the box rects, transparent corners included.
-Markup roles map to colors: headings `markup-heading`, code
-`markup-code`, links `markup-link`, emphasis `mark`, dimmed text
-`status-inactive-foreground`, severities their colors, fence
-highlights the syntax table
-(`foreground` for a name it lacks). Cells are chars, as in the picker.
+Markup roles map to colors (`popup::role_color`): dimmed text
+`status-inactive-foreground`, severities their colors, code
+highlights the syntax table (`foreground` for a name it lacks); the
+Markdown roles and their `markup-*` colors left in change
+[006](../plans/changes/006-database-only-trim.md). Cells are chars, as in the picker.
 
 ### Panes
 
@@ -275,17 +253,13 @@ rows; one narrower than the gutter is all gutter. A 1 px quad in `separator` fil
 each vertical gap over the panes' full height, status lines included;
 stacked panes have no gap, the status line between them separates
 them. With one view the quads and text runs are those of the single
-pane and status bar before, in one layer. Since change
-[140](../plans/glyph/140-breadcrumbs.md) the top row of each area
-(line height plus 4 px) holds the view's [breadcrumbs](#breadcrumbs)
-unless `breadcrumbs = "off"`, the gutter and text below it; an area
-without room for that row, one text row and the status line has no
-breadcrumbs, the status line keeping its place. Under the breadcrumbs,
-a view on a result grid has the grid's [header](#result-grid) row when
-there is room for it too. The status line is the area's bottom row
-whatever is above the text (change
-[184](../plans/glyph/184-result-grid.md): with breadcrumbs it was
-drawn a row too high, over the last text row). The picker overlay is
+pane and status bar before, in one layer. A view on a result grid has
+the grid's [header](#result-grid) row at the top of its area when
+there is room for it, the gutter and text below it; the status line is
+the area's bottom row whatever is above the text (change
+[184](../plans/glyph/184-result-grid.md)). Glyph's breadcrumbs row
+over each pane (change [140](../plans/glyph/140-breadcrumbs.md)) left
+in change [006](../plans/changes/006-database-only-trim.md). The picker overlay is
 centered over the whole fill area, status lines included. Each pane
 shapes its own visible lines.
 
@@ -302,7 +276,7 @@ alpha; its `marks` get quads under their text in their role's
 color; its `guides` (change
 [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md), the inline
 diagnostics' connectors) are drawn over their spaces as described
-under [tree guides](#tree-guides), in their role's color, cut to the
+under [guides](#guides), in their role's color, cut to the
 pane. Selections, search hits, diagnostics, the current line and
 cursors draw only on line rows. Without blocks every quad and run is
 the one before.
@@ -339,153 +313,14 @@ from one rope walk instead of the rope's tree, and a wrapped line's
 breaks are looked up once. `EditorPane` and `Gutter` used as
 components on their own build their own.
 
-Since change [132](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/132-code-blocks.md) a document
-view draws its code blocks (`Editor::code_blocks`,
-[editing-model.md](editing-model.md#editor-state)) as quads
-after the current line and before the search hits, selections and
-diagnostics, so those stay over the tints
-(module `code_block`). Since change
-[167](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/167-code-block-opaque-fill.md) the row
-backgrounds and their marks, the current line and the tints go in the
-pane layer's `base` over the theme's background, which the renderer
-draws as opaque composited pieces; the cursor block's rule and
-everything after it stay in `under`. The dashboard, pickers, previews
-and panels draw none.
-
-- A block spans its lines' rows, the virtual rows above every line but
-  its first and every row of a wrapped line included. Since change
-  [146](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/146-code-block-style.md) its left edge is one
-  cell before its first line's indent (scrolled sideways with the
-  text), at least half a cell right of the block around it and never
-  left of the text area; its right edge is one cell in from the text
-  area's right edge per depth (depth 1 one cell in, depth 2 two), so
-  boxes are as wide as the pane whatever the code. Change
-  [142](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/142-code-block-width.md) ended them past the
-  widest row to save fill; measured on presented frames that saving
-  is gone (see [render.md](render.md)).
-- Each row is cut into disjoint spans, one color each, so a pixel is
-  filled once whatever the depth; rows with the same spans that no
-  corner crosses merge into one quad per span. Colors cycle through
-  `code-block-1` to `code-block-4` by depth. A block whose last line
-  is the first line of a block no deeper (`} else {`) is drawn down to
-  the line above; the shared row is the later block's (change
-  [153](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/153-sibling-block-gaps.md)).
-- Corners are rounded by 8 logical px (change
-  [152](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/152-code-block-corners.md)), at most half a
-  line (a box is at least a row high) and at most `d / (1 − 1/√2)`,
-  `d` the least step between a box and the one around it (half a
-  cell, one gap unit): a corner square that far in lies inside its
-  parent's arc. Each run of slices a block is drawn in gets its corner
-  squares (radius × radius) once: top ones where the run starts below
-  the first slice or the block starts on the first row, bottom ones
-  where it ends above the last slice or the drawn rows end with the
-  document (`Screen::end`). A square may cross several slices (gap
-  units and the row); a slice it crosses is split into bands at the
-  squares' tops and bottoms, and in each band each span is cut by the
-  squares of its own block into corner pieces (`Quad::corner`,
-  [render.md](render.md)) that name the whole square, so the arc runs
-  on across pieces, with the box's color inside and the box around it
-  (or nothing) outside. A deeper box's span inside a parent's square
-  stays plain. Pieces crossing the text area's edge are clipped like
-  any quad. No bottom corners on the last drawn row while the document
-  goes on (the block's end gap lies below), no left corners when the
-  view is scrolled sideways past the block's indent, and none on a box
-  narrower than two radii.
-- Since change
-  [147](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/147-code-block-vertical-padding.md) the rows
-  of a view with code blocks leave gaps a quarter line high where
-  blocks start and end ([editing-model.md](editing-model.md#editor-state)).
-  `Screen` keeps each drawn row's top (`ys`, prefix sums of rows and
-  gaps from the top padding), the gap above it split into units of
-  blocks ending, of the separator between siblings and of blocks
-  starting (`gaps`, none above the first row) and
-  the row above the first (`above`); it draws rows while their top
-  lies in the area. Every row-to-pixel site goes through it: text runs
-  split at each gap, gutter numbers and dashes, the current line,
-  cursors, selections, search hits, diagnostics, virtual row
-  backgrounds, labels, the caret (popups and the IME area), and hit
-  tests (`Drawn::row`: a gap hits the row below it). Highlights cover their rows, not
-  the gaps. The scrollbar still counts rows.
-- The tints are cut into slices: each gap unit, then each row. A gap
-  unit shows the blocks covering the rows on both sides; of the
-  blocks ending above it (top units) or starting below it (bottom
-  units), the outermost as many as the units reach, so an outer box
-  shows past an inner one on a shared boundary. The separator unit
-  between siblings (change
-  [153](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/153-sibling-block-gaps.md)) shows only the
-  blocks covering both sides: the parent's tint, or the background
-  between top-level blocks, so siblings read as two boxes on their
-  parent and round their corners at it. A box's corners round
-  where it enters or leaves the slices, across as many slices as the
-  radius reaches. The code blocks asked for start at the
-  line above the first row, so blocks ending there take their units.
-- In the focused view a dashed rule 2 px wide in `code-block-scope`
-  ends one pixel left of the cursor block's left edge, so it never
-  covers text (change [169](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/169-code-block-rule-outside.md);
-  was one pixel inside): a nested block's rule lies on its parent's
-  tint, and a block whose edge is the text area's (indent 0, or cut off
-  scrolled sideways) has it in the gutter's last cell, the gap before
-  the text, which the rule's clip takes in. One dash
-  per drawn row, three quarters of a line high and an eighth of a line
-  down (change [153](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/153-sibling-block-gaps.md); was
-  half a line, a quarter down), so the dashes stay put while
-  scrolling. Its rows are the block's drawn rows, so the `if` block's
-  rule stops above `} else {`.
-- The UI test harness turns blocks off so earlier scenes stay as
-  drawn; `Case::code_blocks()` turns them on.
-
-The 4K bench frame (`querion-bench` `frames`, CPU only, medians,
-2026-11-15): `code_blocks_4k` 580 µs off, 617 µs on;
-`code_blocks_key_4k`, a key in a 100 000-line nested file, 692 µs
-off, 801 µs on (the editor's block lookup on a cache miss 41 µs, of
-it the tree walk 25 µs).
-With gaps (change 147, 2026-11-18, runs alternated with the tree
-before 146): `code_blocks_4k` on 707–739 µs against 666–805 µs
-before, within noise; `code_blocks_key_4k` on 1.05–1.24 ms against
-0.85 ms before. A key changes the text, so the block edges are looked
-up again and the scroll and screen walks read a gap per row.
-
-Since change [138](../plans/glyph/138-inline-virtual-text.md) a
-pane draws the document's inlays
-([editing-model.md](editing-model.md#editor-state)) inside its line
-rows. `Screen::new` takes the drawn lines' inlays from
-`Editor::inlays` and gives each line row an `InlayMap` (`querion-ui`
-`inlay_map`) of those it shows: at a wrapped row's edge an inlay
-shows on the row of the char it sticks to, past the content end on
-the last row. The
-row's shaped line is its text with each inlay's text put in before
-its char (`insert_inlays`: syntax colors move with their chars, a span
-an inlay falls inside goes on after it, a text inlay takes its role's
-color, a swatch's two spaces draw clear), so horizontal scroll and the
-widest row count them. The map turns a row's char offsets into shaped
-ones: `Row::x` is a char's left edge after the inlays before it,
-`x_end` the right edge of the char before, before the inlays there,
-and `x_caret` where typing goes (after `Before` inlays, before `After`
-ones). So a selection, search hit or underline across
-an inlay is one quad under it, one ending at an inlay stops before
-it, the block on the char after an inlay starts after it and never
-covers one, and the insert bar at an inlay's char goes by its
-affinity; diagnostics after a line go after its inlays. A text inlay
-draws on a `RoundBox` in `inlay-background` 2 px inside its row,
-radius 3; a swatch is a square of 70 % of its no-break space's width
-centred in it, its color made opaque on a 1 px `separator` border so
-`#0000` and colors close to the background show. Shaping across an
-inlay is split: `->` with an inlay between is no ligature. The 4K
-scroll frame (`virtual_rows`, medians, 2026-11-23, run after master's
-build): 454 µs without inlays against 549 µs before, 561 µs with
-blocks against 559 µs, within noise; 881 µs with four inlays on every
-line (`scroll_frame_4k_inlays`); a 10 000-char line with 1 000
-swatches set anew and shaped each frame 295 µs
-(`long_line_swatches_frame_4k`).
-
-Color swatches (change [139](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/139-color-preview.md))
-are the first inlays a feature gives: a swatch before each color in
-the text ([editing-model.md](editing-model.md#editor-state)). Finding them for
-a 200-row view of a 100 000-line CSS file with two colors on every
-line (`virtual_rows`, medians, 2026-11-23): 88 µs after a wheel notch
-(`color_swatches_notch`, only the lines it brings in are scanned), 111
-µs after a typed char (`color_swatches_edit`, only the lines it
-touches scanned again), the take of requests included.
+Row backgrounds (virtual rows' and the current line) go in the
+layer's opaque `base` (change
+[167](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/167-code-block-opaque-fill.md)), search hits
+and selections in `under`. Glyph's code-block tints, their gaps and
+rule (changes 132–169), and inline virtual text with color swatches
+(changes [138](../plans/glyph/138-inline-virtual-text.md), 139) left
+in change [006](../plans/changes/006-database-only-trim.md): a row's
+shaped line is its text alone.
 
 ### Gutter
 
@@ -494,8 +329,8 @@ touches scanned again), the take of requests included.
 `Panes` left of each text area, as tall as it, filled with
 `gutter-background` in every pane, focused or not (change
 [145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)). From the left: 8 px,
-the sign cell (one cell, always there, so a first diagnostic or mark
-does not move the text), one cell of gap, the number column, one cell
+the sign cell (one cell, always there, so a first diagnostic does not
+move the text), one cell of gap, the number column, one cell
 of gap: width `8 + cell × (number cells + 3)`. Glyph's 4 px diff
 column of git changes left in change
 [002](../plans/changes/002-database-client-trim.md). The
@@ -515,10 +350,7 @@ the gutter's fill. The sign
 cell: the most severe diagnostic starting on the line draws its
 severity's icon (`cod-error`, `cod-warning`, `cod-info`,
 `cod-lightbulb`; change 075) or with `icons = false` `●`, in its
-severity color (`gutter::signs`), else a mark whose primary cursor
-is on the line (`Editor::marks_on(document, lines)`, `a`–`z` before
-`A`–`Z`, the first wins) draws its letter in `mark`. A mark of a
-closed document has no sign until the document opens again. With
+severity color (`gutter::signs`). With
 `line-numbers = "off"` the number column and its gap go: 8 px, the
 sign cell, one cell (`8 + cell × 2`).
 Virtual rows (change 064) have no number and no sign; a run of
@@ -585,8 +417,7 @@ of padding on each side of the label, a 1 px `separator` between
 tabs, the row on `status-background`. The focused view's document is
 on `background` with a 2 px `line-number-current` bar on its bottom
 edge; documents a view shows are in `status-foreground`, the rest in
-`status-inactive-foreground`, as is a panel's preview document (change
-080) until it turns ordinary. Since change 080 the bar spans the
+`status-inactive-foreground`. Since change 080 the bar spans the
 middle column between the side docks. Tabs wider than the row start at the
 first one that keeps the focused view's tab fully in view, with a
 `…` cell at an edge where tabs are hidden (`tab_bar::window`). Showing
@@ -603,10 +434,10 @@ Change [184](../plans/glyph/184-result-grid.md)
 [result grid](database.md#result-grid) document. A row's `NULL` cells
 are drawn in `status-inactive-foreground` (the text `NULL` draws as
 any text), through the pane's usual text path, so selections, search
-hits and jump labels work as on any line. The separators are not dimmed:
+hits work as on any line. The separators are not dimmed:
 a color span each cost a 4K frame about 0.5 ms more.
-`GridHeader` is a row of its own (line height plus 4 px) under the
-breadcrumbs, on `background` with a 1 px `separator` line under it,
+`GridHeader` is a row of its own (line height plus 4 px) at the top
+of the pane, on `background` with a 1 px `separator` line under it,
 kept while the rows scroll down and empty when there are none: each
 column's name, after `Icon::Key` (`cod-key` U+EB11, `*` with `icons =
 false`) on a key column, cut to its width, drawn at the x where its
@@ -617,46 +448,7 @@ primary cursor's column is in `foreground`, the others, and every name
 of a view without focus, in `status-inactive-foreground`. The gutter
 numbers the rows from 1 whatever `line-numbers` says, none while there
 are no rows; the status line shows the rows read before the cursor
-position. The breadcrumbs show the connection and the statement's
-first line, a crumb without an icon (`NOT_A_SYMBOL`) a click on which
-opens nothing.
-
-### Breadcrumbs
-
-Change [140](../plans/glyph/140-breadcrumbs.md)
-(`querion-ui/src/breadcrumbs.rs`, `Header`), the top row of every pane
-of `Panes`, on `background`, 8 px padding at the left, as barbecue.nvim,
-VS Code and Zed. `Editor::breadcrumbs(view)` gives what it shows
-(`Breadcrumbs { dirs, file, icon, modified, read_only, symbols }`,
-[editing-model.md](editing-model.md#breadcrumbs)): the directories down
-to the file (from the working directory, else `~`, else `/`), each a part in
-`status-inactive-foreground`; the file's type icon in its
-`file-icon-*` color (none with `icons = false` or without a path) and
-its name in `foreground` with ` ` and the modified and read-only marks
-as the status bar (`[scratch]`, a generated document's name);
-then the symbols holding the view's primary cursor, outermost first,
-each its kind icon (`Icon::Symbol`, the kind's `[syntax]` color through
-`symbols::kind_capture`, the two-letter tag with `icons = false`) and
-its name in `foreground`. Between every two parts `Icon::Crumb`
-(`cod-chevron_right` U+EAB6, `›`) in `status-inactive-foreground` with
-a cell each side. `breadcrumbs = "file"` leaves out the directories,
-`"symbols"` the file too; the row stays when it is empty, so the text
-does not move when the cursor leaves every symbol. A view without
-focus draws the whole row, icons included, in
-`status-inactive-foreground`.
-
-`lines` pushes the separator, `…`, each directory, the file's icon,
-name and marks, and each symbol's icon and name as lines of their own;
-`render` fits them from their shaped widths (`breadcrumbs::fit`, pure
-over `Widths`): outer directories go first, outermost first, behind one
-`…` part; then outer symbols, the innermost kept, behind one `…`; then
-the file name is cut at its left after `…` (the marks stay), down to
-`…` alone; then the innermost name is cut at its right before `…`.
-A cut falls where a grapheme starts (`cut_start` / `cut_end` over the
-line's `Carets`) and is drawn by clipping the shaped line, so it costs
-no shaping. `render` keeps each part's x span; the part under the
-pointer (`Component::hover`, kept in `Panes`) is drawn in `foreground`
-on a `current-line` quad.
+position.
 
 `Minibuffer` (since change 022): one row under the panes, line
 height plus 4 px, on the window background. While a prompt is open it
@@ -667,20 +459,13 @@ the next key; otherwise the diagnostic under the primary cursor (change
 at the right edge. `caret` returns the bar while a prompt is open and
 `EditorPane::caret` returns `None` then, so the input method's popup
 follows the prompt. In a window shorter than two rows the minibuffer
-row takes the space and the status bar gets none. Since change
-[115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md), with two or more linked
-windows ([editing-model.md](editing-model.md#windows)) its right end
-shows `Icon::Windows`, a space and `N/M` (this window's number in
-opening order and the count; `[N/M]` with `icons = false`) in
-`status-inactive-foreground`; the line, caret and scroll are cut before
-it (`Minibuffer::indicator`). With one window nothing is shown.
+row takes the space and the status bar gets none.
 
 ### Loader
 
 Change [192](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/192-activity-loader.md). At the right end
-of the minibuffer, left of the linked windows' indicator, in every
-window and over everything, since nothing covers that row and no key
-clears it: a spinner, the label of the oldest running activity, its
+of the minibuffer, over everything, since nothing covers that row and
+no key clears it: a spinner, the label of the oldest running activity, its
 seconds from 3 s on and `+N` for the others (`◌ opening main.rs  4s
 +1`), the label in `status-foreground`, the rest in
 `status-inactive-foreground`. It shows once an activity ran 300 ms
@@ -697,13 +482,11 @@ caret are cut before it. What runs is in
 The spinner (`spinner.rs`) is a ring of 8 dots drawn as quads, the head
 bright and the tail fading, the same with `icons = false`.
 `FrameInput::spinner` is its step, from the binary's clock. While one
-shows, the focused window draws a frame every 100 ms, the others when
-the text changed; a frame costs what one without it costs
+shows, the window draws a frame every 100 ms; a frame costs what one without it costs
 ([render.md](render.md#profiling), `loader_4k`).
 
 Views that stay empty say so after 300 ms (`Editor::tick_activities`):
-a picker or explorer without rows `loading…`, a preview without text
-`loading…`, a pane waiting for a restored file `opening <name>…`
+a picker without rows `loading…`, a pane waiting for a restored file `opening <name>…`
 dimmed. Its status line names the file at once.
 
 ### Picker
@@ -712,11 +495,11 @@ dimmed. Its status line names the file at once.
 the stack, an `Overlay`. While `Editor::picker()` is open: a box
 centered in the fill area, 80 % of its width and 80 % of its height
 (change [158](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/158-picker-box-style.md)): a rounded
-box (8 px radius, as code blocks) in `border` with one inset
+box (8 px radius) in `border` with one inset
 by 1 px (7 px radius) in `picker-background` over it, both drawn
 through the shared `RoundedBox` as quads with `Corner`s whose transparent outside lets what lies under
-the picker show past the arcs. Row highlights (selection, the
-preview's current line and hits) are clipped to the inset box, so
+the picker show past the arcs. Row highlights (the
+selection) are clipped to the inset box, so
 they never cover the border. The top row has `> ` and the
 query with a 2 px bar caret, and on the right `<matched>/<total>` in
 the status text color, a spinner after it once files are listed or the
@@ -749,51 +532,15 @@ In a kind with marks every row starts with two cells, `●` in
 <matched>/<total>` while rows are marked. The hint row (`picker-hints`,
 on by default, `Options::picker_hints`) lies under the rows across the
 box, the selected row's `Picker::hints()` (the kind's
-`PickerKind::hints()`, `ret open  C-v/C-s split  tab mark  A-p
-preview`) in the status text color, cut at the right with
-`…`; it takes one row when the box has more than one. When
-`Editor::picker_shows_preview()` and the box has at least 80 cells, the
-list takes the left 45 % of them (rows and selection color end there),
-a separator column with a 1 px line in `separator` follows, and the
-preview pane takes the rest under the input row: its title in the
-status text color, then for a text each line's number (right-aligned,
-at least three cells, the row's line in `line-number-current`, others
-in `line-number`), a space and the line cut to the pane's cells, in
-syntax colors (`PreviewBody::highlights`, long lines left plain as in
-panes); the row's line on `current-line`, its range on `search-hit`
-(from the shaped line's carets); a plain text's lines cut with `…`; a
-message in the status text color; while a closed file is read nothing
-under the title, from 300 ms on `loading…`.
+`PickerKind::hints()`, `ret open  C-v/C-s split  tab mark`) in the
+status text color, cut at the right with
+`…`; it takes one row when the box has more than one. The list takes
+the box's width; Glyph's preview pane beside it left in change
+[006](../plans/changes/006-database-only-trim.md).
 `caret` returns the bar while a picker is open and `EditorPane::caret`
 returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
 `querion-editor` ([editing-model.md](editing-model.md#pickers)).
-
-Since change [079](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/079-symbol-picker.md) a column can
-be `inline`: its cell is drawn just before the next column's cell with
-no gap, and the two are cut and padded as one inside the next column's
-width, so a tree's guides indent each row by its own depth. A column
-can be right-aligned (padded before its text). `CellStyle::Kind { kind,
-dim }` draws the symbol kind's icon (`Icon::Symbol`) with icons on,
-else its two-letter tag, in the theme's `[syntax]` color of the kind's
-capture (`symbols::kind_capture`, the foreground without one), or the
-status text color when `dim`; `Fold { open }` draws `cod-chevron_down`
-U+EAB4 / `cod-chevron_right` U+EAB6 (`▾` / `▸` with icons off) and
-`Folded` `cod-ellipsis` U+EA7C (`…`), both in the status text color;
-`Struck` chars get a 1 px line in the text color at 55 % of the row's
-height across them (from the shaped line's carets), drawn over the
-text. `CellStyle::Guides { context }` holds a tree row's guide parts
-(`Cell::guides`), two spaces each in the text, drawn as lines (see
-[tree guides](#tree-guides)) in `tree-guide`, at 50 % alpha on a
-context row. The symbol outline's rows are guides, fold marker, icon
-and name inline, then the folded
-mark, the detail (status text color, fill, cut at the right) and the
-one-based line (status text color, right-aligned); a context row's
-icon and name are dim. Its count reads `[no kind <tag> · ]<matched>/
-<total>`. The outline is drawn in the
-centered box with its preview pane, as every picker (change
-[110](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/110-outline-centered-picker.md); 079 docked it
-at the right without a preview).
 
 Since change [082](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/082-picker-grep-and-prefixes.md)
 the input row starts with the picker's title when it has one
@@ -809,37 +556,12 @@ count.
 
 Since change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md) the rows
 whose cells name a file start with an icon column (`Column::icon()`,
-one `CellStyle::File(FileIcon)` cell, not matched): Files, Buffers,
-Jumps and Marks (after the letter). With `icons =
+one `CellStyle::File(FileIcon)` cell, not matched): Files and
+Buffers. With `icons =
 true` the column is one cell wide (`picker::layout(…, icons)`) and
 `cell_text` draws the file type's icon ([icons](#icons)) in its
 `file-icon-*` color; with `icons = false` the cell's text is empty, so
-the column takes no room and no gap and the rows read as before. 
-
-The same component draws the explorer (change
-[073](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/073-file-explorer.md),
-[editing-model.md](editing-model.md#explorer)) while no picker is open,
-with the picker's box, rows (`row_text` over `EXPLORER_COLUMNS`),
-preview, hint row and geometry. The top row is the path bar: the
-directory with `~` for home split by ` › `, earlier segments in the
-status text color and the last in the text color (the renderer has no
-bold), cut from the left with `…`; on the right `deep · ` in the deep
-search, then `<matched>/<total>` and `…` while listing or ranking.
-Under it the filter row `/ <query>` while a filter is typed or kept,
-with the caret while typed. In place of the rows: the key list after
-`?` (keys in `picker-match`), `empty` or `cannot read <dir>: <error>`
-in the status text color. The hint row is `EXPLORER_HINTS`.
-
-A row's cells (change
-[113](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/113-explorer-git-status.md)): the entry's icon
-cell (change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md),
-`CellStyle::File`): with `icons = true` `cod-folder` in `explorer-dir`
-for a directory and the file type's icon in its `file-icon-*` color
-for a file, in the deep search's rows too; with `icons = false` `▸`
-for a directory in `explorer-dir` and nothing for a file. Then the
-name, a symlink's target, `●` or `●+`, the error and warning counts.
-A column whose cells are all empty takes no room. Glyph's git state
-column left in change [002](../plans/changes/002-database-client-trim.md).
+the column takes no room and no gap and the rows read as before.
 
 ### Dashboard
 
@@ -898,62 +620,34 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
 | Database panel (change 187): connection, schema, folder, table, view, routine, column, index, key, trigger | `cod-database` U+EACE, `cod-symbol_namespace` U+EA8B, `cod-folder` U+EA83, `cod-table` U+EBB7, `cod-eye` U+EA70, `cod-symbol_method` U+EA8C, `cod-symbol_field` U+EB5F, `cod-list_ordered` U+EB05, `cod-key` U+EB11, `cod-symbol_event` U+EA86 | nothing |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
-| Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
-| Outline fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
-| Breadcrumbs separator (change 140, `Icon::Crumb`) | `cod-chevron_right` U+EAB6 | `›` |
-| Minibuffer, linked windows (change 115, `Icon::Windows`) | `cod-multiple_windows` U+EB23 before `N/M` | `[N/M]` |
-| Explorer and file picker rows (change 160, `Icon::File(FileIcon)`): directory, file of a known type, any other file | `cod-folder` U+EA83 in `explorer-dir`; the type's Seti-UI icon (`dev-rust` U+E7A8 for `Cargo.toml` and `Cargo.lock`) in its `file-icon-*` color; `cod-file` U+EA7B in `file-icon` | `▸`; nothing; nothing |
+| File picker rows (change 160, `Icon::File(FileIcon)`): directory, file of a known type, any other file | `cod-folder` U+EA83 in the text color; the type's Seti-UI icon in its `file-icon-*` color; `cod-file` U+EA7B in `file-icon` | `▸`; nothing; nothing |
 
 `FileIcon::for_name(name, is_dir)` in `querion-editor`
 (`file_icon.rs`) picks a file's type: a directory is `Folder`; a file
-goes by its last path part's exact name (`Cargo.toml`, `Cargo.lock`,
-`go.mod`, `go.sum`, `.git`, `.gitignore`, `.gitattributes`,
-`.gitmodules`, `Dockerfile`, `Containerfile`, `.dockerignore`,
-`compose.yaml`/`.yml`, `docker-compose.yaml`/`.yml`, `Makefile`,
-`makefile`, `GNUmakefile`, `.env`, `.editorconfig`), then a `LICENSE`,
-`LICENCE`, `COPYING` or `README` prefix, then its last extension in
-any case (a dotfile's name after the dot counts as one), else `File`.
-It runs per row (the file picker can list tens of thousands) without allocating.
+goes by its last path part's exact name (`.env`, `.editorconfig`), then
+its last extension in any case, else `File`. It runs per row (the file
+picker can list tens of thousands) without allocating.
 `FileIcon::color()` gives the color group (`FileColor`, one
-`file-icon-*` key each; none for the folder).
+`file-icon-*` key each; none for the folder). Glyph's icons of other
+languages and tools (Rust, Markdown, shell, Python, web, C, Go, Lua,
+PHP, git, Docker, make, images, archives, locks, licenses) left in
+change [006](../plans/changes/006-database-only-trim.md).
 
 | Files | Seti-UI icon | Color key |
 |---|---|---|
-| `.rs`; `Cargo.toml`, `Cargo.lock` | `seti-rust` U+E68B; `dev-rust` U+E7A8 | `file-icon-rust` |
-| `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig` | `seti-config` U+E615 | `file-icon-config` |
-| `.yaml`, `.yml` | `seti-yml` U+E6A8 | `file-icon-config` |
+| `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `seti-config` U+E615 | `file-icon-config` |
 | `.json`, `.jsonc`, `.json5` | `seti-json` U+E60B | `file-icon-json` |
-| `.md`, `.markdown`; `README*` | `seti-markdown` U+E609; `seti-info` U+E66A | `file-icon-markdown` |
-| `.sh`, `.bash`, `.zsh`, `.fish` | `seti-shell` U+E691 | `file-icon-shell` |
-| `.py` | `seti-python` U+E606 | `file-icon-python` |
-| `.js`, `.mjs`, `.cjs` | `seti-javascript` U+E60C | `file-icon-javascript` |
-| `.ts`, `.mts`, `.cts`; `.tsx`, `.jsx` | `seti-typescript` U+E628; `seti-react` U+E625 | `file-icon-typescript` |
-| `.vue` | `seti-vue` U+E6A0 | `file-icon-vue` |
-| `.html`, `.htm` | `seti-html` U+E60E | `file-icon-html` |
-| `.css`; `.scss`, `.sass` | `seti-css` U+E614; `seti-sass` U+E603 | `file-icon-css` |
-| `.c`, `.h`; `.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh` | `seti-c` U+E649; `seti-cpp` U+E646 | `file-icon-c` |
-| `.go`, `go.mod`, `go.sum` | `seti-go` U+E627 | `file-icon-go` |
-| `.lua` | `seti-lua` U+E620 | `file-icon-lua` |
-| `.php` | `seti-php` U+E608 | `file-icon-php` |
 | `.sql`, `.psql`, `.mysql`, `.pgsql`, `.ddl`, `.dml` | `seti-db` U+E64D | `file-icon-config` |
-| `.git`, `.gitignore`, `.gitattributes`, `.gitmodules` | `seti-git` U+E65D | `file-icon-git` |
-| `Dockerfile`, `Containerfile`, `.dockerignore`, `*.dockerfile`, compose files | `seti-docker` U+E650 | `file-icon-docker` |
-| `Makefile`, `makefile`, `GNUmakefile`, `*.mk` | `seti-makefile` U+E673 | `file-icon-make` |
-| `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`; `.svg` | `seti-image` U+E60D; `seti-svg` U+E698 | `file-icon-image` |
-| `.zip`, `.tar`, `.gz`, `.xz`, `.zst`, `.7z`, `.bz2`, `.tgz` | `seti-zip` U+E6AA | `file-icon-archive` |
-| `.lock` other than `Cargo.lock` | `seti-lock` U+E672 | `file-icon-lock` |
-| `LICENSE*`, `LICENCE*`, `COPYING*` | `seti-license` U+E60A | `file-icon-license` |
-| anything else (`.txt`, `.log`, …) | `cod-file` U+EA7B | `file-icon` |
+| anything else (`.txt`, `.csv`, `.log`, …) | `cod-file` U+EA7B | `file-icon` |
 
 Every icon takes one cell (the text system scales the icon face to the
 cell width), so the gutter's sign cell and the char-counted widths of
-menus and tabs hold. Mark letters in the gutter, the picker's marked
-`●` and typographic marks (`…`, `•`, `│`, `─`) stay text.
+menus and tabs hold. The picker's marked `●` and typographic marks (`…`, `•`, `│`, `─`) stay text.
 
-### Tree guides
+### Guides
 
-Change [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md). The picker
-trees' guides and the inline diagnostics' connectors are lines, not
+Change [202](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/202-drawn-tree-guides.md). The inline
+diagnostics' connectors are lines, not
 box-drawing text: the editor gives each row its parts
 (`querion_editor::Guide`: `Through`, `Past`, `Middle`, `Last`) over
 spaces of its text, and `guides::Pen` draws a part from the shaped
@@ -963,7 +657,7 @@ pixel edges (`Frame::scale`); `Through` takes the full row height so
 the lines of rows above and below join, `Middle` adds a line from its
 middle to a pixel short of the second cell's end, `Last` turns from
 the top into that line with a 4 px quarter circle (a `Shape::Curve`),
-`Past` draws nothing. Straight lines are cut to the list or the pane
+`Past` draws nothing. Straight lines are cut to the pane
 and a corner outside them left out, so a row scrolled half out never
 draws over its neighbours.
 
@@ -979,14 +673,11 @@ nothing answers. `text` must still hold that frame's shaped lines
 `Carets` from it (`Carets::offset`, [render.md](render.md#text)), so
 it costs no shaping and lands on the pixels shown.
 
-- `Picker`: while a picker is open, over its box `Hit::PickerPreview`
-  on the preview pane, else `Hit::Picker { row }` with the list row
-  under the point among those shown (`None` off the rows), which take
-  the pointer from what is under it; elsewhere it lets the panes
-  answer (the binary closes the picker on a click there, change 081).
-  While the explorer is open the same, with `Hit::Explorer { row }`
-  (`None` on the path bar, the filter row and the key list, change
-  073).
+- `Picker`: while a picker is open, over its box `Hit::Picker { row }`
+  with the list row under the point among those shown (`None` off the
+  rows), which take the pointer from what is under it; elsewhere it
+  lets the panes answer (the binary closes the picker on a click
+  there, change 081).
 - `Popup`: `Hit::Popup` over any box it drew (change 050).
 - `DashboardBox` (change 053): while the dashboard shows, the whole
   panes' area is `Hit::Dashboard { row }`, `row` the index into
@@ -1003,15 +694,7 @@ it costs no shaping and lands on the pixels shown.
   the 4 px top padding counted to the first row, x plus the view's
   current `left`), the gutter
   (`Hit::Gutter { view, line }`), the status line (`Hit::Status`); a
-  separator or empty space is `Hit::None`. Before them the
-  breadcrumbs row (change 140): `Hit::Breadcrumb { view, part }` over
-  a part's span, `part` a `BreadcrumbPart::{Dir(n), File, Symbol(n)}`,
-  a `…` standing for the innermost part it hides; between parts
-  `Hit::None`. The binary calls `Editor::click_breadcrumb`, scrolls
-  the view on a wheel over the row as over its status line, and
-  passes every pointer move's hit to `Compositor::hover` (and
-  `Hit::None` when the pointer leaves the window), drawing again when
-  the hovered part changed. A virtual row (change 064)
+  separator or empty space is `Hit::None`. A virtual row (change 064)
   in the text or the gutter is `Hit::Virtual { view, line, index }`;
   a click there puts the cursor at the start of `line` (the text's
   end after the last line), and a drag over it counts as that point.
@@ -1019,12 +702,9 @@ it costs no shaping and lands on the pixels shown.
   right of a row that is not its line's last, it hits the row's last
   grapheme, and the gutter beside any row of a line hits that line.
   A pane whose view changed document, version, `Top`, blocks
-  generation, inlays generation or wrapping since it was drawn answers
-  `Hit::None`, so a press between an edit and the next frame is
-  dropped, not mapped through old rows. Over an inlay (change
-  [138](../plans/glyph/138-inline-virtual-text.md)) the row's
-  `InlayMap` maps the shaped offset back to the inlay's char, on
-  either half of it; a line without inlays maps as before.
+  generation or wrapping since it was drawn answers `Hit::None`, so a
+  press between an edit and the next frame is dropped, not mapped
+  through old rows.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.
 - `DockPane` (change 080), asked before the panes: `Hit::DockEdge {
   side }` over a 6 px band centred on the border line towards the
@@ -1049,13 +729,13 @@ over a 4K frame of two panes costs about 6 µs (`querion-bench`
 
 | Component | Shows |
 |---|---|
-| `Panes` | Every view of the layout tree, each its breadcrumbs (since change 140) over a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
+| `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
-| `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046); drawn by `Panes` |
+| `Gutter` | Sign cell (diagnostics) and line numbers left of a view's text (change 046); drawn by `Panes` |
 | Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049); horizontal bar for long lines (change 124) |
 | `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused. The window title is `Querion` (change [005](../plans/changes/005-no-projects.md)). A database result shows its session on the right (change 182, [database.md](database.md#commands)): `<name> RO`, `connecting to <name>…`, or `<name> disconnected` in `diagnostic-error` |
 | `Minibuffer` | Prompt line with input, or the message |
-| `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
+| `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038), go to line and the database's pickers |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 | `DashboardBox` | The start dashboard over the panes: logo, version, menu; hover selects, click runs (changes 053, 054) |
@@ -1076,29 +756,25 @@ foreground of unfocused views and the split separator (change 039),
 the four diagnostic
 severities (`Theme::severity`, change 034), the gutter's fill
 (`gutter_background`, change 145), line numbers, the current
-line's number, mark signs, the scrollbar thumb unfocused and focused
-and its search hit ticks (change 046), the popup box and border, the
-markup heading, code and link colors (change 050), the explorer's
-directories (change 073), the panel rows' background
-(`panel-background`, change 080), the code block tints by depth and the cursor block's rule
-(`code_blocks`, `code_block_scope`, change 132), the label jump's
-label text, cell, preview and pairs (`jump_label`,
-`jump_label_background`, `jump_label_preview`, `jump_target`, change
-126), the file type icons by color group (`file_icons`, indexed by
+line's number, the scrollbar thumb unfocused and focused and its
+search hit ticks (change 046), the popup box and border (change 050),
+the panel rows' background (`panel-background`, change 080), the file
+type icons by color group (`file_icons`, indexed by
 `FileColor`, `Theme::file_icon`, change
 [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)), and
 `syntax`, highlight
 names to `SyntaxStyle { color, bold, italic }` (change
-[149](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/149-theme-font-styles.md); the
-`markup.*` names since change [123](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/123-markdown.md),
-[config.md](config.md#themes)).
+[149](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/149-theme-font-styles.md),
+[config.md](config.md#themes)). The colors of features removed in
+change [006](../plans/changes/006-database-only-trim.md) (marks,
+Markdown, explorer, code blocks, label jumps, inlays, tree guides)
+left with them.
 `Theme::syntax_style(name)` takes the entry of the longest dotted
 prefix the table has (`function.method`, else `function`), whole;
 `None` draws plain. `Theme::syntax_span(name, bytes, text)` makes the
-`ColorSpan` panes, picker previews and popup code draw: the style's
+`ColorSpan` panes and popup code draw: the style's
 color, or `text` (the foreground) when it has none, and its face
-(`Face::new(bold, italic)`). Marker lines and symbol kinds take only
-the color. The binary converts
+(`Face::new(bold, italic)`). The binary converts
 `querion_config::Colors` and the theme's syntax table into a
 `querion_ui::Theme`; `querion-ui` does not depend on `querion-config`, so
 `Theme::default()` repeats the built-in `dark` UI values (change

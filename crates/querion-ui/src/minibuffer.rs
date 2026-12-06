@@ -19,9 +19,8 @@ const GAP: &str = "  ";
 /// primary cursor. A line wider than the row scrolls left to keep the
 /// caret in view. A secret prompt draws a lock before its label and,
 /// as a terminal does, nothing of what is typed: the caret stays after
-/// the label. With linked windows the right end shows the windows icon
-/// and this window's number of the count. Left of it, while background
-/// work the user waits for runs, the loader: a spinner, what runs, its
+/// the label. At the right end, while background work the user waits
+/// for runs, the loader: a spinner, what runs, its
 /// seconds and the number of others, in at most half the row, or with a
 /// prompt open the spinner and the seconds alone. The line is cut before
 /// what is at the right end.
@@ -60,20 +59,6 @@ impl Minibuffer {
                 None,
             ),
         }
-    }
-
-    /// With two or more windows: the windows icon, or brackets with
-    /// `icons` off, around this window's number and the count.
-    #[must_use]
-    pub fn indicator(editor: &Editor, icons: bool) -> Option<String> {
-        let (number, count) = editor.window_number(editor.active_window())?;
-        (count > 1).then(|| {
-            if icons {
-                format!("{} {number}/{count}", Icon::Windows.show(true))
-            } else {
-                format!("[{number}/{count}]")
-            }
-        })
     }
 
     /// Whether the text line is drawn: there is text or a caret.
@@ -134,19 +119,10 @@ impl Minibuffer {
     /// shaped lines.
     fn right(editor: &Editor, area: Rect, frame: &Frame<'_>, shaped: &Shaped<'_>) -> Right {
         let icons = frame.options.icons;
-        let mut at = usize::from(Self::has_text(editor, icons));
+        let at = usize::from(Self::has_text(editor, icons));
         let mut edge = area.x + area.width - PADDING.0;
         let mut right = Right::default();
-        if Self::indicator(editor, icons).is_some() {
-            edge -= shaped.get(at).map_or(0.0, |line| line.width());
-            right.indicator = Some((at, edge.max(area.x)));
-            right.end = Some(edge);
-            at += 1;
-        }
         if let Some((text, _)) = Self::loader(editor, area, frame) {
-            if right.indicator.is_some() {
-                edge -= 2.0 * frame.cell_width;
-            }
             if !text.is_empty() {
                 edge -= shaped.get(at).map_or(0.0, |line| line.width());
                 right.loader = Some((at, edge));
@@ -195,7 +171,6 @@ impl Minibuffer {
 /// and its x.
 #[derive(Debug, Default, Clone, Copy)]
 struct Right {
-    indicator: Option<(usize, f32)>,
     loader: Option<(usize, f32)>,
     spinner: Option<f32>,
     /// The left end of it all, when there is any.
@@ -243,9 +218,6 @@ impl Component for Minibuffer {
         if !text.is_empty() || caret.is_some() {
             lines.push(0, &text);
         }
-        if let Some(indicator) = Self::indicator(editor, frame.options.icons) {
-            lines.push(1, &indicator);
-        }
         if let Some((text, tail)) = Self::loader(editor, area, frame)
             && !text.is_empty()
         {
@@ -288,14 +260,6 @@ impl Component for Minibuffer {
             }
         }
         let right = Self::right(editor, area, frame, shaped);
-        if let Some((at, x)) = right.indicator.filter(|&(at, _)| at < shaped.len()) {
-            layer.text.push(TextRun {
-                lines: first + at..first + at + 1,
-                origin: (x, area.y + PADDING.1),
-                clip: area,
-                color: frame.theme.status_inactive_foreground,
-            });
-        }
         let color = frame.theme.status_foreground;
         if let Some((at, x)) = right.loader.filter(|&(at, _)| at < shaped.len()) {
             layer.text.push(TextRun {

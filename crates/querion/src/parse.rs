@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use querion_core::Rope;
-use querion_editor::{DocumentId, Grammar, LanguageNames, Request, Tree};
+use querion_editor::{DocumentId, Grammar, Request, Tree};
 
 use crate::workers::Dropper;
 
@@ -17,9 +17,6 @@ pub(crate) struct ParseJob {
     pub(crate) grammar: Grammar,
     pub(crate) text: Rope,
     pub(crate) old: Option<Tree>,
-    /// What the languages injected into the text are called; the app
-    /// sets them when the job starts.
-    pub(crate) names: LanguageNames,
 }
 
 /// A parse's tree, or why there is none.
@@ -49,16 +46,14 @@ impl ParseJob {
                 grammar,
                 text,
                 old,
-                names: LanguageNames::default(),
             }),
             _ => None,
         }
     }
 
     pub(crate) fn run(self) -> ParseDone {
-        let tree =
-            querion_syntax::parse_with(self.grammar, &self.text, self.old.as_ref(), &self.names)
-                .ok_or_else(|| format!("the {} parser gave up", self.grammar));
+        let tree = querion_syntax::parse(self.grammar, &self.text, self.old.as_ref())
+            .ok_or_else(|| format!("the {} parser gave up", self.grammar));
         let changed = match (&self.old, &tree) {
             (Some(old), Ok(new)) => Some(querion_syntax::changed_bytes(old, new)),
             _ => None,
@@ -131,7 +126,6 @@ mod tests {
             grammar: Grammar::Json,
             text: Rope::from_str("{\"a\": 1}"),
             old: None,
-            names: LanguageNames::default(),
         }
     }
 

@@ -3,19 +3,14 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use querion_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
-use querion_syntax::{Grammar, Syntax, Tree, input_edits};
+use querion_syntax::{Grammar, Syntax, input_edits};
 
-use crate::breadcrumbs::SymbolCache;
-use crate::code_block::Edges;
-use crate::colors::ColorState;
 use crate::diagnostic::{self, Diagnostic};
 use crate::indent::IndentUnit;
-use crate::inlays::Inlays;
 use crate::line_spans::LineSpans;
-use crate::words::WordState;
 
 /// Documents larger than this many bytes get no whole-file features
-/// (highlighting, symbols).
+/// (highlighting, search).
 pub const WHOLE_FILE_LIMIT: usize = 256 * 1024 * 1024;
 
 const SCRATCH: &str = "[scratch]";
@@ -132,8 +127,6 @@ pub struct Document {
     pub(crate) syntax: Option<Syntax>,
     /// The highlights per line, for the text and the tree.
     pub(crate) line_spans: RefCell<LineSpans>,
-    /// Where the code blocks start and end, for the text and the tree.
-    pub(crate) block_edges: RefCell<Edges>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
     /// Sorted by start.
@@ -145,15 +138,9 @@ pub struct Document {
     /// The selection and top line of the view that showed the document
     /// last, kept through edits since, for the next view to show it.
     pub(crate) left: Option<(Selection, usize)>,
-    /// The words the completion menu offers from the document.
-    pub(crate) words: WordState,
     /// The name of a document Querion made, such as a cell's value; it is
     /// kept out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
-    pub(crate) inlays: Inlays,
-    pub(crate) colors: ColorState,
-    /// The symbols the breadcrumbs show, moved with every edit.
-    pub(crate) symbols: SymbolCache,
     /// The statements of a console's runs, moved with every edit.
     pub(crate) sql_marks: crate::database_console::SqlMarks,
 }
@@ -176,17 +163,12 @@ impl Document {
             shown: 0,
             syntax: None,
             line_spans: RefCell::default(),
-            block_edges: RefCell::default(),
             parse_asked: None,
             diagnostics: Vec::new(),
             diagnostics_stamp: 0,
             language: None,
             left: None,
-            words: WordState::default(),
             generated: None,
-            inlays: Inlays::default(),
-            colors: ColorState::default(),
-            symbols: SymbolCache::default(),
             sql_marks: crate::database_console::SqlMarks::default(),
             rope,
             path,
@@ -321,46 +303,28 @@ impl Document {
         self.language.as_deref()
     }
 
-    /// The text before an edit, for `edited`; `None` without syntax and
-    /// kept block edges.
+    /// The text before an edit, for `edited`; `None` without syntax.
     pub(crate) fn before_edit(&self) -> Option<Rope> {
-        (self.syntax.is_some() || self.block_edges.borrow().holds()).then(|| self.rope.clone())
+        self.syntax.is_some().then(|| self.rope.clone())
     }
 
     /// After `changes` turned `before` into the text, before the version
-    /// is raised: moves the tree, the highlights, the block edges, the
-    /// diagnostics, the inlays and the symbols.
+    /// is raised: moves the tree, the highlights and the diagnostics.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         if self.sql_marks.edited(changes) {
             let database = crate::database_console::DATABASE_DIAGNOSTICS;
             self.diagnostics.retain(|item| item.server != database);
         }
-        self.symbols.edited(changes);
-        self.inlays.edited(changes);
-        self.colors
-            .edited(changes, before.as_ref(), &self.rope, self.version);
         let Some(before) = before else {
             return;
         };
-        let tree = self
-            .syntax
-            .as_ref()
-            .and_then(|syntax| syntax.tree().map(Tree::id));
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&input_edits(changes, &before, syntax.tree()));
             self.line_spans
                 .get_mut()
                 .edited(changes, &before, &self.rope);
         }
-        self.block_edges.get_mut().edited(
-            &before,
-            &self.rope,
-            changes,
-            self.syntax.as_ref(),
-            self.version,
-            tree,
-        );
     }
 
     /// Whether the text differs from the revision last opened, saved or

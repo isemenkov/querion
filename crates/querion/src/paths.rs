@@ -147,21 +147,6 @@ pub(crate) fn export_target(
     }
 }
 
-/// `file` as a location reference shows it: relative to its repository's
-/// root, the nearest ancestor holding `.git`, else to `working` when
-/// under it, else whole; not UTF-8 lossy, as the text goes to other
-/// programs.
-pub(crate) fn location_path(file: &Path, working: &Path) -> String {
-    let repository = file
-        .parent()
-        .and_then(|dir| dir.ancestors().find(|dir| dir.join(".git").exists()));
-    let shown = repository
-        .or_else(|| (!working.as_os_str().is_empty()).then_some(working))
-        .and_then(|root| file.strip_prefix(root).ok())
-        .unwrap_or(file);
-    shown.to_string_lossy().into_owned()
-}
-
 pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
@@ -367,36 +352,6 @@ mod tests {
             paths.history_file(),
             PathBuf::from("/s/querion/history.json")
         );
-    }
-
-    #[test]
-    fn a_location_is_relative_to_the_repository_then_the_working_directory() {
-        use std::os::unix::ffi::OsStrExt as _;
-
-        let dir = crate::test_dir::TestDir::new("location");
-        let make = |path: &Path| fs::create_dir_all(path).unwrap_or_else(|err| panic!("{err}"));
-        let repo = dir.path().join("repo");
-        make(&repo.join(".git"));
-        make(&repo.join("src"));
-        let plain = dir.path().join("plain");
-        make(&plain.join("sub"));
-        assert_eq!(
-            location_path(&repo.join("src/main.rs"), &plain),
-            "src/main.rs"
-        );
-        assert_eq!(
-            location_path(&repo.join("src/main.rs"), &repo.join("src")),
-            "src/main.rs"
-        );
-        assert_eq!(location_path(&plain.join("sub/a.txt"), &plain), "sub/a.txt");
-        let outside = dir.path().join("other/b.txt");
-        assert_eq!(location_path(&outside, &plain), outside.to_string_lossy());
-        assert_eq!(
-            location_path(&plain.join("a.txt"), Path::new("")),
-            plain.join("a.txt").to_string_lossy()
-        );
-        let odd = plain.join(OsStr::from_bytes(b"x\xffy.txt"));
-        assert_eq!(location_path(&odd, &plain), "x\u{fffd}y.txt");
     }
 
     #[test]

@@ -1,6 +1,5 @@
 use std::error::Error;
 use std::fmt;
-use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use querion_core::{Revision, Rope};
@@ -8,14 +7,12 @@ use querion_db_protocol::{Access, AskId, Export, KeyringItem, RunId, SessionId, 
 use querion_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
-use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::layout::Axis;
 use crate::picker::{Items, Narrow, PickerId, PickerKind};
 use crate::question::Answer;
 use crate::register::{ClipText, SelectionTarget};
 use crate::view::ViewId;
-use crate::window::WindowId;
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,17 +43,7 @@ pub enum Request {
     Quit {
         force: bool,
     },
-    /// Open an OS window for the editor window just made.
-    NewWindow {
-        window: WindowId,
-    },
-    /// Close the OS window of an editor window that is gone.
-    CloseWindow {
-        window: WindowId,
-    },
     OpenLog,
-    /// Report the session's frame and job timings, then start over.
-    ProfileReport,
     /// Read the `Host` names of the ssh client config; the answer goes
     /// to `Editor::set_ssh_hosts` with `seq`.
     SshHosts {
@@ -72,17 +59,6 @@ pub enum Request {
     Paste {
         target: SelectionTarget,
         seq: u64,
-    },
-    /// Find how to show `path`: relative to its repository's root, else
-    /// to the working directory when under it, else absolute; the answer
-    /// goes to `Editor::location_result` with `lines`, 1-based.
-    CopyLocation {
-        path: PathBuf,
-        lines: Vec<RangeInclusive<usize>>,
-    },
-    /// Open the `http` or `https` link `url` in the browser.
-    OpenUrl {
-        url: String,
     },
     /// Look for documents crashed sessions left and offer them.
     ScanRecovery,
@@ -107,16 +83,9 @@ pub enum Request {
         pattern: String,
         text: Rope,
     },
-    /// The words of `text`, the document's text at `version`; the answer
-    /// goes to `Editor::words_result`.
-    IndexWords {
-        document: DocumentId,
-        version: u64,
-        text: Rope,
-    },
-    /// The entries of `dir`, which a path before the cursor names, at
-    /// most `PATH_ENTRIES`; the answer goes to `Editor::path_dir_result`
-    /// with `seq`, empty when the directory cannot be read.
+    /// The entries of `dir`, for the database file prompt's completion;
+    /// the answer goes to `Editor::path_dir_result` with `seq`, empty
+    /// when the directory cannot be read.
     ListPathDir {
         seq: u64,
         dir: PathBuf,
@@ -261,16 +230,6 @@ pub enum Request {
         id: u64,
         path: PathBuf,
     },
-    /// The outline of `text` from `tree`, the document's tree as it is,
-    /// edited to the text when not parsed again yet; the answer goes to
-    /// `Editor::syntax_symbols_result` with `seq`.
-    SyntaxSymbols {
-        document: DocumentId,
-        seq: u64,
-        grammar: Grammar,
-        tree: Tree,
-        text: Rope,
-    },
     /// `text`, the document's text at `version`, formatted by `source`;
     /// the answer, a change from `text`, goes to `Editor::format_result`.
     Format {
@@ -297,58 +256,6 @@ pub enum Request {
         kind: PickerKind,
         items: Items,
         narrow: Option<Narrow>,
-    },
-    /// The entries of `dir` for the explorer `explorer`, sorted with
-    /// `explorer::sort_entries`, hidden and ignored ones left out unless
-    /// `hidden`; the answers go to `Editor::explorer_listed` and
-    /// `Editor::explorer_list_failed` with `explorer` and `generation`.
-    ListDir {
-        explorer: PickerId,
-        generation: u64,
-        dir: PathBuf,
-        hidden: bool,
-    },
-    /// The entries of the directory `path` for the explorer's preview,
-    /// one name per line; the answer goes to `Editor::preview_result` as
-    /// `PreviewFile::Listing`.
-    PreviewDir {
-        picker: PickerId,
-        generation: u64,
-        path: PathBuf,
-        hidden: bool,
-    },
-    /// The operations of batch `op` with each target that is a directory
-    /// taken as the place in it under the source's name; the answer goes
-    /// to `Editor::file_ops_resolved`.
-    ResolveFileOps {
-        op: u64,
-        ops: Vec<FileOp>,
-    },
-    /// Carry out batch `op` in order, stopping at the first error, never
-    /// writing over an entry; the outcome goes to `Editor::file_ops_done`.
-    FileOp {
-        op: u64,
-        ops: Vec<FileOp>,
-    },
-    /// The closed file at `path` for the preview of `picker`'s selected
-    /// row; the text goes to `Editor::preview_result` with `picker` and
-    /// `generation` and, when `wants_colors` says so, its parse with
-    /// `grammar` then to `Editor::preview_colors`.
-    Preview {
-        picker: PickerId,
-        generation: u64,
-        path: PathBuf,
-        grammar: Option<Grammar>,
-    },
-    /// The parse with `grammar` of `text`, the kept preview of `path`
-    /// whose earlier parse was stopped; the answer goes to
-    /// `Editor::preview_colors` with `picker` and `generation`.
-    PreviewColors {
-        picker: PickerId,
-        generation: u64,
-        path: PathBuf,
-        grammar: Grammar,
-        text: Rope,
     },
 }
 

@@ -16,11 +16,10 @@ use querion_db_protocol::{
 };
 use querion_sql::{Context, Dialect, Output, Place, Relation, Source as Read, context, quote_name};
 
-use crate::completion::{CompletionItem, Source, haystack};
+use crate::completion::{CompletionItem, haystack};
 use crate::database::dialect_of;
 use crate::document::DocumentId;
 use crate::editor::Editor;
-use crate::popup::Doc;
 use crate::request::Request;
 
 /// Items of the database a menu holds at most.
@@ -81,16 +80,12 @@ pub struct Pool {
     shared: Vec<Arc<[CompletionItem]>>,
 }
 
-fn doc(comment: Option<&String>) -> Option<Doc> {
-    comment.filter(|text| !text.is_empty()).map(|text| Doc {
-        markdown: false,
-        text: text.clone(),
-    })
+fn doc(comment: Option<&String>) -> Option<String> {
+    comment.filter(|text| !text.is_empty()).cloned()
 }
 
 fn item(label: String, kind: u32, tier: u8) -> CompletionItem {
     CompletionItem {
-        source: Source::Database,
         label,
         kind: Some(kind),
         tier,
@@ -194,11 +189,9 @@ impl Catalogs {
                 found.label_description =
                     Some(function.result.clone()).filter(|result| !result.is_empty());
                 found.documentation = doc(function.comment.as_ref());
-                found.insert_text = Some(format!(
-                    "{}($0)",
-                    quote_name(&function.name, self.dialect, false)
-                ));
-                found.snippet = true;
+                let name = quote_name(&function.name, self.dialect, false);
+                found.cursor = Some(name.chars().count() + 1);
+                found.insert_text = Some(format!("{name}()"));
                 found
             })
             .collect();

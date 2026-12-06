@@ -1,6 +1,5 @@
 ---
 source: crates/querion-ui/tests/scene.rs
-assertion_line: 824
 expression: case.snapshot(true)
 ---
 view top 0
@@ -55,5 +54,5 @@ layer 3
     18 "  f18.rs"
     19 "  f19.rs"
   text 16..17 at 48.00 121.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
-    0 "ret open  C-v/C-s split  tab mark  …"
+    0 "ret open  C-v/C-s split  tab mark"
   over 64.80 21.60 2.00 20.00 #5a5d63ff

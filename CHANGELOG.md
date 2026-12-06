@@ -4,6 +4,59 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-06 (untagged)
+
+### Removed
+
+- **Breaking:** The file explorer and file operations:
+  `file_explorer` (`space e`), `file_explorer_in_current_buffer_directory`
+  (`space E`), the dashboard's `e` row and `:explorer-move`,
+  `:explorer-copy`, `:explorer-delete`, `:explorer-new`. Moving to the
+  trash leaves with them.
+- **Breaking:** The second window: `new_window` (`C-w n`, `C-w C-n`)
+  and `:new-window`. A second start opens its files in the one window.
+- **Breaking:** Symbols, the outline and breadcrumbs: `symbol_picker`
+  (`space s`) and the breadcrumbs row over each pane.
+- **Breaking:** Label jumps: `goto_label` (`g w`), `select_node_label`
+  (`m n`) and search labels.
+- **Breaking:** Color swatches and inline hints, `toggle_color_preview`
+  (`space t c`); code-block tinting, `toggle_code_blocks` (`space t b`).
+- **Breaking:** Completion of buffer words and of paths typed in a
+  document; prompts keep their path completion.
+- **Breaking:** The Problems and Locations panels: `problems_panel`
+  (`space d`), `locations_panel` (`space l`), `next_location` (`] l`),
+  `prev_location` (`[ l`), `copy_location` (`space Y`), `:problems`,
+  `:locations` and `:copy-location`. Statement errors stay inline.
+- **Breaking:** Marks and pickers of places: `set_mark` (`M`),
+  `goto_mark` (`'`), `marks_picker` (`space '`), `jump_picker`
+  (`space j`), `picker_resume` (`space .`) and `:picker-resume`.
+  `jump_backward` and `jump_forward` stay.
+- **Breaking:** Picker previews (`A-p`) and the recent-files order of
+  the file picker, which now ranks by the match alone.
+- **Breaking:** `:profile`; `make profile` and the benches stay.
+- **Breaking:** Snippets, Markdown and links in popups, HTML and XML
+  tag text objects, and injected languages in the grammars.
+- **Breaking:** File icons of languages other than SQL, JSON and
+  config files; other files show the plain file icon.
+- **Breaking:** `config.toml` keys `code-blocks`, `color-preview`,
+  `jump-labels`, `search-labels`, `word-completion`,
+  `path-completion`, `breadcrumbs`, `picker-preview` and
+  `[panels] problems`, `locations`, `preview-panel-selection`.
+- **Breaking:** Theme colors `mark`, `tree-guide`, `markup-heading`,
+  `markup-code`, `markup-link`, `explorer-dir`, `explorer-error`,
+  `code-block-1` to `code-block-4`, `code-block-scope`, `jump-label`,
+  `jump-label-background`, `jump-label-preview`, `jump-target`,
+  `inlay-foreground`, `inlay-background` and the `file-icon-*` colors
+  other than `file-icon`, `file-icon-config`, `file-icon-json`; the
+  `markup.*` syntax names of the `dark` theme.
+- **Breaking:** `languages.toml` key `color-formats`.
+- The `trash` and `pulldown-cmark` dependencies.
+
+### Changed
+
+- A config, theme, `languages.toml` or keymap still naming a removed
+  key or command loads with a warning per entry; the rest applies.
+
 ## [0.3.1] - 2026-12-06 (untagged)
 
 ### Security

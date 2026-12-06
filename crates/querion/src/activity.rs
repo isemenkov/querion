@@ -301,20 +301,11 @@ pub(crate) fn shown(request: &Request) -> Shown {
         Request::DatabaseEnv { .. } => label("reading .env"),
         Request::DatabaseExportPath { .. } => label("checking the export path"),
         Request::Format { document, .. } => Shown::Formatting(*document),
-        Request::Paste { .. } | Request::ResolveFileOps { .. } | Request::FileOp { .. } => {
-            Shown::Followed
-        }
-        Request::ListFiles { .. }
-        | Request::SyntaxSymbols { .. }
-        | Request::ListDir { .. }
-        | Request::Preview { .. }
-        | Request::PreviewDir { .. } => Shown::Rows,
+        Request::Paste { .. } => Shown::Followed,
+        Request::ListFiles { .. } => Shown::Rows,
         Request::Recover { restore: false }
         | Request::Quit { .. }
-        | Request::NewWindow { .. }
-        | Request::CloseWindow { .. }
         | Request::OpenLog
-        | Request::ProfileReport
         | Request::SshHosts { .. }
         | Request::DatabaseConfig
         | Request::DatabaseEdit { .. }
@@ -328,17 +319,13 @@ pub(crate) fn shown(request: &Request) -> Shown {
         | Request::DatabaseSshAnswer { .. }
         | Request::DatabaseKeep { .. }
         | Request::SetSelection { .. }
-        | Request::CopyLocation { .. }
-        | Request::OpenUrl { .. }
         | Request::ScanRecovery
         | Request::ReloadConfig
         | Request::SetTheme { .. }
         | Request::FindAll { .. }
-        | Request::IndexWords { .. }
         | Request::ListPathDir { .. }
         | Request::Parse { .. }
-        | Request::RankPicker { .. }
-        | Request::PreviewColors { .. } => Shown::Nothing,
+        | Request::RankPicker { .. } => Shown::Nothing,
     }
 }
 
@@ -347,7 +334,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use querion_editor::{FileOp, PickerId, Place};
+    use querion_editor::{PickerId, Place};
 
     use super::*;
     use crate::workers::{Spawner, Workers};
@@ -569,11 +556,6 @@ pub(crate) mod tests {
             .map_or_else(|| panic!("no picker"), querion_editor::Picker::id)
     }
 
-    fn document() -> DocumentId {
-        let editor = Editor::new();
-        editor.focused_view().document()
-    }
-
     #[test]
     fn files_and_restores_are_named() {
         let label = |request: &Request| match shown(request) {
@@ -590,37 +572,20 @@ pub(crate) mod tests {
 
     #[test]
     fn listings_and_followed_work_show_elsewhere() {
-        for request in [
-            Request::ResolveFileOps {
-                op: 1,
-                ops: Vec::<FileOp>::new(),
-            },
-            Request::FileOp {
-                op: 1,
-                ops: Vec::new(),
-            },
-        ] {
-            assert_eq!(shown(&request), Shown::Followed, "{request:?}");
-        }
-        for request in [
-            Request::ListFiles {
-                picker: picker(),
-                root: PathBuf::new(),
-            },
-            Request::ListDir {
-                explorer: picker(),
-                generation: 1,
-                dir: PathBuf::new(),
-                hidden: false,
-            },
-        ] {
-            assert_eq!(shown(&request), Shown::Rows, "{request:?}");
-        }
+        let paste = Request::Paste {
+            target: querion_editor::SelectionTarget::Clipboard,
+            seq: 1,
+        };
+        assert_eq!(shown(&paste), Shown::Followed);
+        let list = Request::ListFiles {
+            picker: picker(),
+            root: PathBuf::new(),
+        };
+        assert_eq!(shown(&list), Shown::Rows);
     }
 
     #[test]
     fn background_work_shows_nothing() {
-        let doc = document();
         for request in [
             Request::Quit { force: false },
             Request::ScanRecovery,
@@ -630,11 +595,6 @@ pub(crate) mod tests {
             Request::ListPathDir {
                 seq: 1,
                 dir: PathBuf::new(),
-            },
-            Request::IndexWords {
-                document: doc,
-                version: 1,
-                text: querion_core::Rope::new(),
             },
             Request::OpenLog,
         ] {

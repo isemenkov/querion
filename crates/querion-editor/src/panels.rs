@@ -1,5 +1,5 @@
 //! The editor's docks and panels: focus moving between views and panels,
-//! the panel keys and commands, the preview of a selected place.
+//! the panel keys and commands.
 
 use std::time::Instant;
 
@@ -8,12 +8,9 @@ use crate::dock::{DEFAULT_BOTTOM, DEFAULT_LEFT, DEFAULT_RIGHT, DockSide};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::input::{Action, KeyPress, has_command_modifier, printable};
-use crate::jump::{Spot, Where};
 use crate::layout::Direction;
-use crate::locations::Location;
 use crate::mode::Mode;
 use crate::panel::{FilterKey, Panel, PanelId, PanelKind};
-use crate::picker::Target;
 use crate::view::ViewId;
 
 /// What has the keys: a view or a panel.
@@ -29,11 +26,7 @@ pub struct PanelSettings {
     pub left_size: u16,
     pub right_size: u16,
     pub bottom_size: u16,
-    pub problems: DockSide,
-    pub locations: DockSide,
     pub database: DockSide,
-    /// Whether moving the selection in a panel shows its place.
-    pub preview: bool,
 }
 
 impl Default for PanelSettings {
@@ -42,16 +35,13 @@ impl Default for PanelSettings {
             left_size: DEFAULT_LEFT,
             right_size: DEFAULT_RIGHT,
             bottom_size: DEFAULT_BOTTOM,
-            problems: DockSide::Bottom,
-            locations: DockSide::Bottom,
             database: DockSide::Left,
-            preview: true,
         }
     }
 }
 
 impl PanelSettings {
-    pub(crate) const fn size(&self, side: DockSide) -> u16 {
+    pub(crate) const fn size(self, side: DockSide) -> u16 {
         match side {
             DockSide::Left => self.left_size,
             DockSide::Right => self.right_size,
@@ -59,10 +49,8 @@ impl PanelSettings {
         }
     }
 
-    const fn side(&self, kind: PanelKind) -> DockSide {
+    const fn side(self, kind: PanelKind) -> DockSide {
         match kind {
-            PanelKind::Problems => self.problems,
-            PanelKind::Locations => self.locations,
             PanelKind::Database => self.database,
         }
     }
@@ -81,7 +69,7 @@ const fn command(
     }
 }
 
-pub(crate) const BUILTIN: [Command; 23] = [
+pub(crate) const BUILTIN: [Command; 19] = [
     command(
         "toggle_left_dock",
         "Show or hide the left dock.",
@@ -96,26 +84,6 @@ pub(crate) const BUILTIN: [Command; 23] = [
         "toggle_bottom_dock",
         "Show or hide the bottom dock.",
         toggle_bottom_dock,
-    ),
-    command(
-        "problems_panel",
-        "Show the problems of the open files.",
-        problems_panel,
-    ),
-    command(
-        "locations_panel",
-        "Show the kept locations.",
-        locations_panel,
-    ),
-    command(
-        "next_location",
-        "Go to the next kept location, wrapping.",
-        next_location,
-    ),
-    command(
-        "prev_location",
-        "Go to the previous kept location, wrapping.",
-        prev_location,
     ),
     command(
         "grow_dock",
@@ -141,15 +109,15 @@ pub(crate) const BUILTIN: [Command; 23] = [
         "Select the panel row a page up.",
         panel_page_up,
     ),
-    command("panel_expand", "Expand the selected group.", panel_expand),
+    command("panel_expand", "Expand the selected row.", panel_expand),
     command(
         "panel_collapse",
-        "Collapse the selected group, or the selected item's.",
+        "Collapse the selected row, or the selected row's parent.",
         panel_collapse,
     ),
     command(
         "panel_open",
-        "Go to the selected place, or expand or collapse the selected group.",
+        "Expand or collapse the selected row.",
         panel_open,
     ),
     command("panel_filter", "Filter the panel's rows.", panel_filter),
@@ -200,13 +168,6 @@ impl Editor {
         self.panel_of(kind).map(Panel::id)
     }
 
-    /// The document a panel's preview opened, shown with a dimmed tab
-    /// until it is edited or opened for real.
-    #[must_use]
-    pub const fn preview_document(&self) -> Option<crate::DocumentId> {
-        self.window.preview_document
-    }
-
     #[must_use]
     pub const fn panel_settings(&self) -> &PanelSettings {
         &self.panel_settings
@@ -224,7 +185,7 @@ impl Editor {
             }
         }
         self.panel_settings = settings;
-        self.in_every_window(Self::place_panels);
+        self.place_panels();
     }
 
     /// Puts each panel in the dock its kind is set to.
@@ -278,28 +239,6 @@ impl Editor {
     /// Rebuilds the panels whose sources changed since the last call.
     pub fn settle_panels(&mut self) {
         self.build_tree();
-        if self.window.problems_built != self.diagnostics_serial
-            && let Some(id) = self.panel_id(PanelKind::Problems)
-        {
-            self.window.problems_built = self.diagnostics_serial;
-            let groups = self.problem_groups();
-            if let Some(panel) = self.window.panels.get_mut(&id) {
-                panel.list.set_groups(groups);
-            }
-        }
-        if self.window.locations_built != self.locations.serial
-            && let Some(id) = self.panel_id(PanelKind::Locations)
-        {
-            self.window.locations_built = self.locations.serial;
-            let groups = self
-                .location_groups()
-                .into_iter()
-                .map(std::sync::Arc::new)
-                .collect();
-            if let Some(panel) = self.window.panels.get_mut(&id) {
-                panel.list.set_groups(groups);
-            }
-        }
     }
 
     /// Gives a panel the keys. The view keeps its place and draws
@@ -326,7 +265,6 @@ impl Editor {
     pub(crate) fn leave_panel(&mut self) {
         if self.window.panel_focus.take().is_some() {
             self.window.pending.clear();
-            self.window.preview_origin = None;
             self.settle_view(self.window.focused);
         }
     }
@@ -449,7 +387,6 @@ impl Editor {
             return Ok(());
         };
         if panel.list.is_filtering() {
-            let before = panel.list.selected_index();
             if !has_command_modifier(press.key)
                 && let Some(text) = printable(press.text.as_deref())
             {
@@ -458,9 +395,6 @@ impl Editor {
                 && let Some(fallback) = press.fallback
             {
                 panel.list.filter_key(fallback);
-            }
-            if self.focused_panel_mut().map(|p| p.list.selected_index()) != Some(before) {
-                self.preview_selection();
             }
             return Ok(());
         }
@@ -491,82 +425,19 @@ impl Editor {
         }
     }
 
-    /// Runs `change` on the focused panel's list; a new selection shows
-    /// its place.
+    /// Runs `change` on the focused panel's list.
     fn panel_move(&mut self, change: impl FnOnce(&mut crate::panel::PanelList)) {
-        let Some(panel) = self.focused_panel_mut() else {
-            return;
-        };
-        let before = (panel.list.selected(), panel.list.selected_index());
-        change(&mut panel.list);
-        let after = (panel.list.selected(), panel.list.selected_index());
-        if after != before {
-            self.preview_selection();
+        if let Some(panel) = self.focused_panel_mut() {
+            change(&mut panel.list);
         }
     }
 
-    /// Shows the selected place in the last view, focus kept in the
-    /// panel and no jump pushed.
-    fn preview_selection(&mut self) {
-        if !self.panel_settings.preview {
-            return;
-        }
-        let Some(spot) = self
-            .focused_panel_mut()
-            .and_then(|panel| panel.list.selected_spot().cloned())
-        else {
-            return;
-        };
-        if self.window.preview_origin.is_none() {
-            self.window.preview_origin = Some(self.focused_spot());
-        }
-        if let Where::Closed { path, .. } = &spot.at
-            && self.document_at(path).is_none()
+    fn panel_open_selected(&mut self) {
+        if let Some(panel) = self.focused_panel_mut()
+            && panel.list.selected_is_branch()
         {
-            self.window.preview_path = Some(path.clone());
-        }
-        self.window.previewing = true;
-        let result = self.go_to_spot(spot);
-        self.window.previewing = false;
-        if let Err(err) = result {
-            self.set_message(err.to_string());
-        }
-    }
-
-    /// Goes to the place for real: a jump from where the view was before
-    /// the preview, the document made ordinary, the view focused.
-    pub(crate) fn open_spot_from_panel(&mut self, spot: Spot) -> Result<(), EditorError> {
-        let origin = self.window.preview_origin.take();
-        self.window.preview_path = None;
-        match origin {
-            Some(origin) => self.push_spot(self.window.focused, origin),
-            None => self.push_jump(self.window.focused),
-        }
-        self.leave_panel();
-        self.go_to_spot(spot)?;
-        if self.window.preview_document == Some(self.focused_view().document()) {
-            self.window.preview_document = None;
-        }
-        Ok(())
-    }
-
-    fn panel_open_selected(&mut self) -> Result<(), EditorError> {
-        let Some(panel) = self.focused_panel_mut() else {
-            return Ok(());
-        };
-        if panel.list.selected_is_group() {
             panel.list.toggle();
-            return Ok(());
         }
-        let kind = panel.kind;
-        let index = panel.list.selected_index();
-        let Some(spot) = panel.list.selected_spot().cloned() else {
-            return Ok(());
-        };
-        if kind == PanelKind::Locations {
-            self.locations.current = index;
-        }
-        self.open_spot_from_panel(spot)
     }
 
     fn panel_tab(&mut self, forward: bool) {
@@ -592,62 +463,6 @@ impl Editor {
         };
         self.window.docks.get_mut(side).open = false;
         self.leave_panel();
-    }
-
-    /// Replaces the Locations list with `targets` from a picker titled
-    /// `title` and shows the panel with the first row selected, focus
-    /// staying in the view.
-    pub(crate) fn send_to_locations(&mut self, title: &str, targets: Vec<(Target, String)>) {
-        let places: Vec<Location> = targets
-            .into_iter()
-            .filter_map(|(target, text)| match target {
-                Target::Spot(spot) | Target::Mark { spot, .. } => Some(Location { spot, text }),
-                _ => None,
-            })
-            .collect();
-        self.set_locations(places);
-        self.settle_panels();
-        let Some(id) = self.panel_id(PanelKind::Locations) else {
-            return;
-        };
-        let Some(side) = self.window.docks.side_of(id) else {
-            return;
-        };
-        if let Some(panel) = self.window.panels.get_mut(&id) {
-            panel.title = capitalized(title);
-            panel.list.select_index(0);
-        }
-        let dock = self.window.docks.get_mut(side);
-        dock.open = true;
-        dock.active = Some(id);
-    }
-
-    /// Selects and goes to the next or previous kept place, wrapping.
-    pub(crate) fn step_location(&mut self, forward: bool, count: usize) -> Result<(), EditorError> {
-        let len = self.locations.places.len();
-        if len == 0 {
-            self.set_message("no locations");
-            return Ok(());
-        }
-        let step = count.max(1) % len;
-        let next = match self.locations.current {
-            None if forward => (step + len - 1) % len,
-            None => (len - step) % len,
-            Some(at) if forward => (at + step) % len,
-            Some(at) => (at + len - step) % len,
-        };
-        self.locations.current = Some(next);
-        self.settle_panels();
-        if let Some(id) = self.panel_id(PanelKind::Locations)
-            && let Some(panel) = self.window.panels.get_mut(&id)
-        {
-            panel.list.select_index(next);
-        }
-        let spot = self.locations.places[next].spot.clone();
-        self.push_jump(self.window.focused);
-        self.go_to_spot(spot)?;
-        self.set_message(format!("location {} of {len}", next + 1));
-        Ok(())
     }
 
     /// A click on row `row` of the dock's shown rows: selects it and
@@ -677,7 +492,7 @@ impl Editor {
         }
         self.panel_move(|list| list.select(n));
         if count >= 2 {
-            self.panel_open_selected()?;
+            self.panel_open_selected();
         }
         self.settle_tree();
         Ok(true)
@@ -704,13 +519,6 @@ impl Editor {
     }
 }
 
-fn capitalized(title: &str) -> String {
-    let mut chars = title.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
 #[allow(clippy::unnecessary_wraps)]
 fn toggle_left_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().toggle_dock(DockSide::Left);
@@ -727,28 +535,6 @@ fn toggle_right_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 fn toggle_bottom_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().toggle_dock(DockSide::Bottom);
     Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn problems_panel(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().open_panel(PanelKind::Problems);
-    Ok(())
-}
-
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn locations_panel(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().open_panel(PanelKind::Locations);
-    Ok(())
-}
-
-fn next_location(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let count = ctx.count();
-    ctx.editor_mut().step_location(true, count)
-}
-
-fn prev_location(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let count = ctx.count();
-    ctx.editor_mut().step_location(false, count)
 }
 
 #[allow(clippy::unnecessary_wraps)]
@@ -816,8 +602,10 @@ fn panel_collapse(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn panel_open(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().panel_open_selected()
+    ctx.editor_mut().panel_open_selected();
+    Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]

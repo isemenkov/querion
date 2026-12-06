@@ -117,7 +117,7 @@ impl Keymap {
         user: &KeymapFile,
         registry: &Registry,
     ) -> Result<(Self, Vec<ConfigError>), Vec<ConfigError>> {
-        let (user, mut warnings) = without_gone_experiments(user, registry);
+        let (user, mut warnings) = without_gone_commands(user, registry);
         let merged = defaults.merge(&user);
         let default_normal = defaults.modes.iter().find(|m| m.mode == "normal");
         let mut keymap = Self::default();
@@ -380,18 +380,39 @@ fn check(
         .ok_or_else(|| ConfigError::at(&binding.at, format!("no command named {name}")))
 }
 
+/// Commands a user keymap may still bind from before they were removed.
+const RETIRED: [&str; 18] = [
+    "copy_location",
+    "file_explorer",
+    "file_explorer_in_current_buffer_directory",
+    "goto_label",
+    "goto_mark",
+    "jump_picker",
+    "locations_panel",
+    "marks_picker",
+    "new_window",
+    "next_location",
+    "picker_resume",
+    "prev_location",
+    "problems_panel",
+    "select_node_label",
+    "set_mark",
+    "symbol_picker",
+    "toggle_code_blocks",
+    "toggle_color_preview",
+];
+
 /// `user` without its bindings to unregistered `exp_` commands, such as
-/// those of a removed experiment, with a warning for each.
-fn without_gone_experiments(
-    user: &KeymapFile,
-    registry: &Registry,
-) -> (KeymapFile, Vec<ConfigError>) {
+/// those of a removed experiment, or to retired commands, with a
+/// warning for each.
+fn without_gone_commands(user: &KeymapFile, registry: &Registry) -> (KeymapFile, Vec<ConfigError>) {
     let mut kept = user.clone();
     let mut warnings = Vec::new();
     for table in &mut kept.modes {
         table.bindings.retain(|binding| {
             let gone = binding.command.as_deref().filter(|name| {
-                name.starts_with(EXPERIMENTAL_PREFIX) && registry.get(name).is_none()
+                (name.starts_with(EXPERIMENTAL_PREFIX) || RETIRED.contains(name))
+                    && registry.get(name).is_none()
             });
             if let Some(name) = gone {
                 warnings.push(ConfigError::at(

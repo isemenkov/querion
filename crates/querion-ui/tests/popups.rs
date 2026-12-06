@@ -4,8 +4,7 @@ mod common;
 use common::Case;
 use insta::assert_snapshot;
 use querion_core::Selection;
-use querion_editor::completion::Source;
-use querion_editor::{CompletionItem, Diagnostic, Doc, Mode, Severity};
+use querion_editor::{CompletionItem, Diagnostic, Mode, Severity};
 use querion_render::{CornerAt, Quad, Rect, Rgba};
 use querion_ui::{Hit, Theme};
 
@@ -123,7 +122,6 @@ fn menu(mut case: Case, items: Vec<CompletionItem>) -> Case {
 /// A name from a database's schema, the items that show a detail box.
 fn item(label: &str, kind: u32, detail: Option<&str>) -> CompletionItem {
     CompletionItem {
-        source: Source::Database,
         label: label.to_owned(),
         kind: Some(kind),
         detail: detail.map(str::to_owned),
@@ -250,10 +248,7 @@ fn completion_rows_with_matched_chars_and_cut_details() {
 #[test]
 fn the_doc_box_goes_right_then_left_then_nowhere() {
     let documented = |label: &str| CompletionItem {
-        documentation: Some(Doc {
-            markdown: false,
-            text: "Some documentation of this item.".to_owned(),
-        }),
+        documentation: Some("Some documentation of this item.".to_owned()),
         ..item(label, 3, None)
     };
     let mut left = at(opened("ab\n", (600.0, 300.0)), 0);
@@ -300,10 +295,7 @@ fn a_hover_box_rounds_all_four_corners() {
 #[test]
 fn a_menu_and_its_documentation_join_with_square_corners() {
     let documented = CompletionItem {
-        documentation: Some(Doc {
-            markdown: false,
-            text: "Some documentation of this item.".to_owned(),
-        }),
+        documentation: Some("Some documentation of this item.".to_owned()),
         ..item("abc", 3, None)
     };
     let mut case = menu(at(opened("ab\n", (600.0, 300.0)), 0), vec![documented]);
@@ -388,23 +380,4 @@ fn completion_kinds_show_as_icons_in_one_cell() {
         ],
     );
     assert_snapshot!(case.layer(LAYER));
-}
-
-#[test]
-fn hover_sits_below_the_cursor_on_a_view_with_gaps() {
-    let nested = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
-    let case = opened(nested, (500.0, 400.0)).code_blocks().parsed();
-    let case = at(case, 80);
-    let mut case = hover(case, "fn h()");
-    let cursor = caret(&mut case);
-    assert!(
-        (cursor.y - (4.0 + 5.0 * 20.0 + 25.0)).abs() < 0.01,
-        "{cursor:?} below the gaps"
-    );
-    let boxes = borders(&mut case);
-    assert_eq!(boxes.len(), 1);
-    assert!(
-        (boxes[0].y - (cursor.y + cursor.height)).abs() < 0.01,
-        "{boxes:?} {cursor:?}"
-    );
 }
