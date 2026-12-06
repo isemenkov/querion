@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-06 (untagged)
+
+### Security
+
+- `pin-project-lite` moves from the yanked 0.2.17 to 0.2.19.
+
 ## [0.3.0] - 2026-12-05 (untagged)
 
 ### Removed

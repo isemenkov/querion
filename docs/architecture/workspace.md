@@ -219,4 +219,4 @@ against their newest tags (`ci/pins.sh`).
 `make deps-check`: `cargo deny check advisories`, `cargo tree
 --duplicates` and `ci/pins.sh`.
 
-Last checked: 2026-11-29
+Last checked: 2026-12-06

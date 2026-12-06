@@ -25,6 +25,7 @@ Each phase becomes one or more change requests with a plan.
 | [003](plans/changes/003-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (Glyph's change 190, carried over in progress) | planned | next patch (untagged) |
 | [004](plans/changes/004-remote-servers.md) | Databases on an ssh host: Unix sockets through the tunnel, and the connection form finds the servers on its ssh host (`A-f`) | planned | next patch (untagged) |
 | [005](plans/changes/005-no-projects.md) | No projects: every connection shown everywhere, one Querion per user with one saved workspace, files from the working directory; recent projects, switching and binding leave | implemented, CI pending | 0.3.0 (untagged) |
+| [008](plans/changes/008-yanked-pin-project-lite.md) | Replace yanked `pin-project-lite` 0.2.17 with 0.2.19 so `cargo deny` passes again (before 006) | implemented, CI pending | 0.3.1 (untagged) |
 
 ## From Glyph
 
