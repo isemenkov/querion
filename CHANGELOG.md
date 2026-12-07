@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-07 (untagged)
+
+### Added
+
+- `make coverage`: the line coverage of the tests per crate and per
+  file, with an HTML report.
+
+### Fixed
+
+- Two database helper tests that failed against MySQL 8.4: a generated
+  column MySQL refuses in the export test, and a test user missing the
+  privilege MySQL needs to show a routine's body. The MySQL 8.4 tests
+  now run in CI.
+- When an ssh tunnel's connect attempt ended while its question was
+  shown, the next waiting question (another attempt's, or a database
+  password) stayed hidden until a key was pressed; it now opens at
+  once.
+
 ## [0.4.1] - 2026-12-07 (untagged)
 
 ### Changed

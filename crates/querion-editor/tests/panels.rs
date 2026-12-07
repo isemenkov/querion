@@ -323,3 +323,38 @@ fn clicks_select_focus_and_open() {
     assert_eq!(editor.click_panel(DockSide::Bottom, 9, 1), Ok(true));
     assert_eq!(selected(&editor), 0);
 }
+
+#[test]
+fn a_click_on_a_tab_shows_and_focuses_its_panel() {
+    let (mut editor, _) = editor();
+    let id = editor
+        .panel_of(PanelKind::Database)
+        .map_or_else(|| panic!("no panel"), querion_editor::Panel::id);
+    assert!(!panel_focused(&editor));
+    assert!(editor.click_panel_tab(id));
+    assert!(panel_focused(&editor));
+    assert!(editor.docks().get(DockSide::Bottom).is_open());
+}
+
+#[test]
+fn the_wheel_scrolls_a_dock_s_list_and_keeps_the_selection_inside() {
+    let connections = (0..30).fold(String::new(), |text, n| {
+        text + &format!("[connections.c{n:02}]\nengine = \"sqlite\"\npath = \"/d/{n}.db\"\n")
+    });
+    let (mut editor, _) = editor();
+    let databases = querion_config::Databases::parse(&connections, Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_databases(databases);
+    keys(&mut editor, "space -");
+    editor.set_dock_size(DockSide::Bottom, 5, 40);
+    assert_eq!(selected(&editor), 0);
+    assert!(!editor.scroll_panel(DockSide::Right, 1), "no panel there");
+    assert!(!editor.scroll_panel(DockSide::Bottom, -1), "at the top");
+    assert!(editor.scroll_panel(DockSide::Bottom, 10));
+    assert_eq!(selected(&editor), 11, "a row of margin below the top");
+    assert!(editor.scroll_panel(DockSide::Bottom, 100));
+    assert_eq!(selected(&editor), 26);
+    assert!(!editor.scroll_panel(DockSide::Bottom, 1), "at the bottom");
+    assert!(editor.scroll_panel(DockSide::Bottom, -100));
+    assert_eq!(selected(&editor), 3, "a row of margin above the bottom");
+}

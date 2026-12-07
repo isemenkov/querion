@@ -1,0 +1,7 @@
+{"type":"llvm.coverage.json.export","version":"2.0.1","data":[{"files":[
+{"filename":"/workspace/crates/querion-core/src/a.rs","summary":{"lines":{"count":10,"covered":7}}},
+{"filename":"/workspace/crates/querion-core/src/b.rs","summary":{"lines":{"count":5,"covered":5}}},
+{"filename":"/workspace/crates/querion-sql/src/lib.rs","summary":{"lines":{"count":3,"covered":1}}},
+{"filename":"/workspace/crates/querion-empty/src/lib.rs","summary":{"lines":{"count":0,"covered":0}}},
+{"filename":"/workspace/build.rs","summary":{"lines":{"count":4,"covered":0}}}
+],"totals":{"lines":{"count":22,"covered":13}}}]}

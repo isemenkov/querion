@@ -470,3 +470,48 @@ fn the_primary_cursor_s_statement_decides() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(labels(&editor), ["id", "name", "email"]);
 }
+
+#[test]
+fn a_schema_name_offers_its_tables_read_when_first_asked() {
+    let sql = "select * from audit.";
+    let (mut editor, document) = loaded(sql);
+    menu_at(&mut editor, sql.len());
+    let asked = reads(&editor.take_requests());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, read)| read.clone())
+            .collect::<Vec<_>>(),
+        [SchemaRead::Catalog {
+            schema: Some("audit".to_owned()),
+            table: None,
+        }]
+    );
+    let recent = CatalogTable {
+        view: true,
+        ..table("recent", &[("id", "integer")], &[])
+    };
+    editor.database_message(FromHelper::Catalog {
+        run: asked[0].0,
+        catalog: Catalog {
+            tables: vec![table("entries", &[("id", "integer")], &[]), recent],
+            truncated: false,
+        },
+    });
+    assert_eq!(labels(&editor), ["entries", "recent"]);
+    let menu = editor.popups().menu().unwrap_or_else(|| panic!("no menu"));
+    let details = (0..menu.len())
+        .map(|n| menu.item(n).and_then(|item| item.detail.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(details, [None, Some("view".to_owned())]);
+    key(&mut editor, "tab");
+    assert_eq!(
+        editor
+            .document(document)
+            .ok()
+            .map(|doc| doc.text().to_string())
+            .as_deref(),
+        Some("select * from audit.entries"),
+        "the table without its schema"
+    );
+}

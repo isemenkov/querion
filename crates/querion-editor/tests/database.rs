@@ -2443,3 +2443,29 @@ fn nothing_to_export_says_what_to_focus() {
         Some("focus a result grid, or select a table in the Database panel")
     );
 }
+
+#[test]
+fn the_end_of_a_tunnel_attempt_drops_its_questions_and_opens_the_next() {
+    let mut editor = editor();
+    editor.database_ssh_ask(1, 10, "Password for 'a': ".to_owned());
+    editor.database_ssh_ask(1, 11, "Passphrase: ".to_owned());
+    editor.database_ssh_ask(2, 20, "Password for 'b': ".to_owned());
+    assert_eq!(
+        editor.prompt().map(querion_editor::Prompt::label),
+        Some("Password for 'a': ")
+    );
+    editor.database_ssh_questions_end(1);
+    assert_eq!(
+        editor.prompt().map(querion_editor::Prompt::label),
+        Some("Password for 'b': ")
+    );
+    key(&mut editor, "esc");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseSshAnswer {
+            ask: 20,
+            answer: None,
+        }]
+    );
+    assert_eq!(editor.prompt(), None);
+}

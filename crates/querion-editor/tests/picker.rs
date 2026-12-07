@@ -985,3 +985,66 @@ fn field_filters_match_one_column() {
         Some("unknown column %foo, columns: path")
     );
 }
+
+#[test]
+fn a_click_selects_its_row_and_a_double_click_opens_it() {
+    let mut editor = editor();
+    listed(&mut editor, &["a.rs", "b.rs", "c.rs"], true);
+    editor.set_picker_room(10);
+    assert_eq!(editor.click_picker(1, 1, Instant::now()), Ok(true));
+    assert_eq!(selected(&editor).as_deref(), Some("b.rs"));
+    assert!(editor.picker().is_some());
+    assert_eq!(taken(&mut editor), []);
+    assert_eq!(editor.click_picker(3, 1, Instant::now()), Ok(false));
+    assert_eq!(
+        selected(&editor).as_deref(),
+        Some("b.rs"),
+        "past the last row"
+    );
+    assert_eq!(editor.click_picker(2, 2, Instant::now()), Ok(true));
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        taken(&mut editor),
+        [Request::Open {
+            path: PathBuf::from("/w/c.rs"),
+            place: Place::Focused,
+        }]
+    );
+    assert_eq!(editor.click_picker(0, 1, Instant::now()), Ok(false));
+}
+
+#[test]
+fn a_click_counts_from_the_first_row_shown() {
+    let mut editor = editor();
+    let labels = (0..20).map(|n| format!("{n:02}")).collect::<Vec<_>>();
+    listed(
+        &mut editor,
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        true,
+    );
+    editor.set_picker_room(5);
+    assert!(editor.scroll_picker(10));
+    assert_eq!(editor.click_picker(1, 1, Instant::now()), Ok(true));
+    assert_eq!(selected(&editor).as_deref(), Some("11"));
+}
+
+#[test]
+fn the_wheel_scrolls_the_list_and_keeps_the_selection_shown() {
+    let mut editor = editor();
+    assert!(!editor.scroll_picker(1), "no picker");
+    let labels = (0..20).map(|n| format!("{n:02}")).collect::<Vec<_>>();
+    listed(
+        &mut editor,
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        true,
+    );
+    editor.set_picker_room(5);
+    assert!(!editor.scroll_picker(-1), "at the top");
+    assert!(editor.scroll_picker(3));
+    assert_eq!(selected(&editor).as_deref(), Some("03"));
+    assert!(editor.scroll_picker(100));
+    assert_eq!(selected(&editor).as_deref(), Some("15"));
+    assert!(!editor.scroll_picker(1), "at the bottom");
+    assert!(editor.scroll_picker(-100));
+    assert_eq!(selected(&editor).as_deref(), Some("04"));
+}

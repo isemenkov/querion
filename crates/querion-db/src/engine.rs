@@ -147,9 +147,11 @@ fn account(server: &Server, engine: Engine) -> Account {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, channel};
 
-    use querion_db_protocol::{FromHelper, SessionId, Target, ToHelper, decode};
+    use querion_db_protocol::{Format, FromHelper, SessionId, Target, ToHelper, decode};
 
     use super::*;
     use crate::secret::keyring::{Desktop, Keyring};
@@ -159,12 +161,14 @@ mod tests {
     const LIMIT: Duration = Duration::from_secs(20);
 
     /// A session that tells each call as a notice; a server named
-    /// `refuses` does not open, `take` hands back a commit change and
-    /// `close` ends the session.
+    /// `refuses` does not open, `take` hands back a commit change,
+    /// `close` ends the session, `idle` and `lost <reason>` are the next
+    /// event after the mailbox's, and a read of system schemas closes.
     struct Fake<'a> {
         mailbox: &'a Mailbox,
         name: String,
         live: bool,
+        script: VecDeque<Event>,
     }
 
     impl Fake<'_> {
@@ -181,6 +185,7 @@ mod tests {
                 mailbox: start.mailbox,
                 name: start.account.name,
                 live: true,
+                script: VecDeque::new(),
             }
         }
 
@@ -194,7 +199,9 @@ mod tests {
         }
 
         fn next_event(&mut self) -> Event {
-            self.mailbox.next().map_or(Event::Closed, Event::Mail)
+            self.script
+                .pop_front()
+                .unwrap_or_else(|| self.mailbox.next().map_or(Event::Closed, Event::Mail))
         }
 
         fn execute(&mut self, _: RunId, sql: &Sql) -> After {
@@ -202,17 +209,26 @@ mod tests {
             match sql.0.as_str() {
                 "take" => After::Take(Mail::Commit(Commit::Manual)),
                 "close" => After::Close,
-                _ => After::Next,
+                "idle" => {
+                    self.script.push_back(Event::Idle);
+                    After::Next
+                }
+                other => {
+                    if let Some(reason) = other.strip_prefix("lost ") {
+                        self.script.push_back(Event::Lost(reason.to_owned()));
+                    }
+                    After::Next
+                }
             }
         }
 
-        fn schema(&mut self, _: RunId, _: &SchemaRead) -> bool {
+        fn schema(&mut self, _: RunId, read: &SchemaRead) -> bool {
             self.tell("schema");
-            true
+            !matches!(read, SchemaRead::Schemas { system: true })
         }
 
-        fn export(&mut self, _: RunId, _: &Export) -> After {
-            self.tell("export");
+        fn export(&mut self, _: RunId, export: &Export) -> After {
+            self.tell(format!("export {}", export.sql.0));
             After::Next
         }
 
@@ -295,6 +311,17 @@ mod tests {
         });
     }
 
+    fn schema(
+        sessions: &mut Sessions<impl Fn(&Target, Access, &Mailbox) + Clone + Send + 'static>,
+        system: bool,
+    ) {
+        sessions.take(ToHelper::Schema {
+            session: SESSION,
+            run: RunId(1),
+            read: SchemaRead::Schemas { system },
+        });
+    }
+
     #[test]
     fn mail_is_served_in_order_until_the_session_closes() {
         let mut frames = None;
@@ -348,5 +375,71 @@ mod tests {
             !matches!(served, Some(FromHelper::Notice { .. })),
             "{served:?}"
         );
+    }
+
+    #[test]
+    fn an_idle_wait_leaves_the_session_serving() {
+        let mut frames = None;
+        let mut sessions = sessions(&mut frames);
+        let frames = frames.unwrap_or_else(|| panic!("no frames"));
+        open(&mut sessions, "fake");
+        assert!(matches!(got(&frames), FromHelper::Opened { .. }));
+        execute(&mut sessions, "idle");
+        assert_eq!(notice(&frames), "execute idle");
+        execute(&mut sessions, "select 2");
+        assert_eq!(notice(&frames), "execute select 2");
+        sessions.take(ToHelper::Lose {
+            session: SESSION,
+            reason: "tunnel".to_owned(),
+        });
+        assert_eq!(notice(&frames), "lose tunnel");
+        sessions.take(ToHelper::CloseSession { session: SESSION });
+        assert_eq!(notice(&frames), "close");
+    }
+
+    #[test]
+    fn a_connection_lost_while_waiting_loses_the_session_once() {
+        let mut frames = None;
+        let mut sessions = sessions(&mut frames);
+        let frames = frames.unwrap_or_else(|| panic!("no frames"));
+        open(&mut sessions, "fake");
+        assert!(matches!(got(&frames), FromHelper::Opened { .. }));
+        execute(&mut sessions, "lost reset by peer");
+        assert_eq!(notice(&frames), "execute lost reset by peer");
+        assert_eq!(notice(&frames), "lose reset by peer");
+        sessions.take(ToHelper::Lose {
+            session: SESSION,
+            reason: "tunnel".to_owned(),
+        });
+        execute(&mut sessions, "select 3");
+        assert_eq!(notice(&frames), "execute select 3");
+        sessions.take(ToHelper::CloseSession { session: SESSION });
+        assert_eq!(notice(&frames), "close");
+    }
+
+    #[test]
+    fn schema_reads_and_exports_are_served_and_a_read_can_end_the_session() {
+        let mut frames = None;
+        let mut sessions = sessions(&mut frames);
+        let frames = frames.unwrap_or_else(|| panic!("no frames"));
+        open(&mut sessions, "fake");
+        assert!(matches!(got(&frames), FromHelper::Opened { .. }));
+        schema(&mut sessions, false);
+        assert_eq!(notice(&frames), "schema");
+        sessions.take(ToHelper::Export {
+            session: SESSION,
+            run: RunId(1),
+            export: Export {
+                sql: Sql("select 4".to_owned()),
+                format: Format::Csv,
+                path: PathBuf::from("/nowhere/rows.csv"),
+                replace: false,
+                table: None,
+            },
+        });
+        assert_eq!(notice(&frames), "export select 4");
+        schema(&mut sessions, true);
+        assert_eq!(notice(&frames), "schema");
+        assert_eq!(notice(&frames), "close");
     }
 }

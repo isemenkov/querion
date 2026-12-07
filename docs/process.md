@@ -54,8 +54,10 @@ local.
 `make test-mysql` runs the database helper's tests against MySQL 8.4
 (change [183](plans/glyph/183-database-mysql.md)), in a `mysql`
 service under its own profile, started and removed for them; `make ci`
-has MariaDB alone, in the dev image. Run it when the helper's MySQL
-code changes.
+has MariaDB alone, in the dev image. The `CI` workflow runs them in a
+step after `Check` (change
+[009](plans/changes/009-test-fixes-and-coverage.md)); run them locally
+when the helper's MySQL code changes.
 `make test-docker` runs the Docker tests (change
 [195](plans/glyph/195-database-docker.md)) against a `docker:dind`
 daemon under the `test-docker` profile: the official PostgreSQL, MySQL

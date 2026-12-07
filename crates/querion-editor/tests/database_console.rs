@@ -623,6 +623,38 @@ fn a_lost_session_says_its_transaction_was_rolled_back() {
 }
 
 #[test]
+fn a_server_notice_is_said_and_logged_on_one_line() {
+    let (mut editor, _) = shop("select 1;\n");
+    editor.database_message(FromHelper::Notice {
+        session: SESSION,
+        text: "table \"t\" does not exist,\nskipping".to_owned(),
+    });
+    let said = "shop: table \"t\" does not exist, skipping";
+    assert_eq!(editor.message(), Some(said));
+    let log = editor
+        .documents()
+        .find(|(_, doc)| doc.name() == "database messages")
+        .map(|(_, doc)| doc.text().to_string());
+    assert_eq!(log, Some(format!("{said}\n")));
+}
+
+#[test]
+fn a_notice_of_a_closed_session_is_dropped() {
+    let (mut editor, _) = shop("select 1;\n");
+    let before = editor.message().map(str::to_owned);
+    editor.database_message(FromHelper::Notice {
+        session: SessionId(99),
+        text: "late".to_owned(),
+    });
+    assert_eq!(editor.message().map(str::to_owned), before);
+    assert!(
+        editor
+            .documents()
+            .all(|(_, doc)| doc.name() != "database messages")
+    );
+}
+
+#[test]
 fn two_consoles_of_one_connection_have_a_session_each() {
     let (mut editor, first) = shop("select 1;\n");
     let scratch = editor.open_document(Rope::from_str("select 2;\n"), None);

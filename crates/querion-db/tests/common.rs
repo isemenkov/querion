@@ -483,7 +483,14 @@ impl Helper {
 }
 
 impl Drop for Helper {
+    // The helper exits at the end of its stdin; a kill would lose its
+    // coverage profile, which is written on exit.
     fn drop(&mut self) {
+        drop(self.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         self.child.kill().ok();
         self.child.wait().ok();
     }

@@ -206,7 +206,11 @@ dependency:
   inherits it); `inferno` 0.12.8 (collapsed stacks, flamegraphs,
   differential flamegraphs) and `rustfilt` 0.2.1 (demangles Rust's
   legacy and v0 symbols in `perf script` output) through
-  `cargo binstall`, pinned like `cargo-nextest`.
+  `cargo binstall`, pinned like `cargo-nextest`; `cargo-llvm-cov`
+  0.9.4 with the `llvm-tools` component for `make coverage` (change
+  [009](../plans/changes/009-test-fixes-and-coverage.md): measured
+  lines over guesses, and it drives nextest and merges every test
+  binary; see [testing.md](testing.md#coverage)).
 - `ci/hetzner.sh`: the official Hetzner `hcloud` CLI (`HCLOUD_VERSION`,
   checksum checked) and the GitHub Actions runner (`RUNNER_VERSION`),
   so no third-party action sees the Hetzner or runner token.

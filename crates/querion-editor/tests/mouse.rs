@@ -566,3 +566,22 @@ fn new_blocks_do_not_follow_a_view_scrolled_sideways() {
     );
     assert_eq!(left(&editor), 300.0);
 }
+
+#[test]
+fn a_drag_held_past_an_edge_extends_by_lines_to_the_column() {
+    let mut editor = setup(Mode::Insert, "#[|]#aa\nbb\ncc\ndd\nee");
+    let view = editor.focused();
+    click(&mut editor, 10, Unit::Grapheme, ClickKind::Replace);
+    assert_eq!(editor.drag_lines(view, -2, 1), Ok(true));
+    assert_eq!(state(&editor), "aa\nb#[|b\ncc\nd]#d\nee");
+    assert_eq!(editor.drag_lines(view, 10, 5), Ok(true));
+    assert_eq!(
+        state(&editor),
+        "aa\nbb\ncc\nd#[d\nee|]#",
+        "the last line's end"
+    );
+    assert_eq!(editor.drag_lines(view, -10, 0), Ok(true));
+    assert_eq!(state(&editor), "#[|aa\nbb\ncc\nd]#d\nee");
+    editor.release();
+    assert_eq!(editor.drag_lines(view, 1, 0), Ok(false), "released");
+}

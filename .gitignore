@@ -6,5 +6,6 @@ rustc-ice-*.txt
 **/mutants.out*/
 /mutants.diff
 /profile
+/coverage
 .idea/workspace.xml
 .idea/amazonq.xml

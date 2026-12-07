@@ -419,7 +419,7 @@ fn mysql_sql_runs_back(my: &Mysql) {
     my.admin(&format!(
         "CREATE TABLE {db}.t (id int PRIMARY KEY AUTO_INCREMENT, d decimal(30,10), f double, \
          s varchar(100), b blob, bits bit(8), j json, at datetime(6), \
-         g int AS (id * 2) VIRTUAL) ENGINE = InnoDB"
+         g int AS (char_length(s)) VIRTUAL) ENGINE = InnoDB"
     ));
     my.admin(&format!(
         "INSERT INTO {db}.t (d, f, s, b, bits, j, at) VALUES \

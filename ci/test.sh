@@ -314,6 +314,20 @@ hetzner: CI on abc123 did not finish within 0 minutes" \
 
 ) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
 
+(
+    # shellcheck source=docker/coverage.sh
+    source "$top/docker/coverage.sh"
+    set +e
+
+    check "coverage per crate and total" "querion-core 12/15 80%
+querion-empty 0/0 100%
+querion-sql 1/3 33.3%
+total 13/18 72.2%" "$(crate_lines <"$fixtures/llvm-cov.json")"
+    check "coverage of no files" "total 0/0 100%" \
+        "$(crate_lines <<<'{"data":[{"files":[]}]}')"
+
+) || { echo "FAIL: a block stopped early"; echo fail >>"$results"; }
+
 passed=$(grep -c pass "$results")
 failed=$(grep -c fail "$results")
 echo "ci/test.sh: $passed passed, $failed failed"

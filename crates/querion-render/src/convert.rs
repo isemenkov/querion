@@ -168,3 +168,89 @@ pub fn f16_bits(value: f32) -> u16 {
     let up = rest > halfway || (rest == halfway && half & 1 == 1);
     sign | (half + u32::from(up)) as u16
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_are_exact_below_2_pow_24_in_f32_and_2_pow_53_in_f64() {
+        let below = (1 << 24) - 1;
+        assert_eq!(f32_from_usize(below), 16_777_215.0);
+        assert_eq!(f32_from_u32(below as u32), 16_777_215.0);
+        assert_eq!(f32_from_u64(below as u64), 16_777_215.0);
+        assert_eq!(f32_from_usize((1 << 24) + 1), 16_777_216.0);
+        assert_eq!(f64_from_usize((1 << 53) - 1), 9_007_199_254_740_991.0);
+        assert_eq!(f64_from_usize((1 << 53) + 1), 9_007_199_254_740_992.0);
+    }
+
+    #[test]
+    fn signed_positions_keep_their_sign() {
+        assert_eq!(f32_from_i32(-1_234), -1_234.0);
+        assert_eq!(f32_from_isize(-7), -7.0);
+        assert_eq!(f32_from_i64(-(1 << 20)), -1_048_576.0);
+        assert_eq!(f32_from_i32(i32::MIN), -2_147_483_648.0);
+    }
+
+    #[test]
+    fn f64_to_f32_rounds_to_nearest_and_overflows_to_infinity() {
+        assert_eq!(f32_from_f64(0.1), 0.1_f32);
+        assert_eq!(f32_from_f64(-2.5), -2.5);
+        assert_eq!(f32_from_f64(1e300), f32::INFINITY);
+        assert_eq!(f32_from_f64_weight(-1e300), f32::NEG_INFINITY);
+        assert!(f32_from_f64(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn unsigned_cuts_toward_zero_and_saturate() {
+        assert_eq!(usize_from_f32(2.99), 2);
+        assert_eq!(usize_from_f32(-0.5), 0);
+        assert_eq!(usize_from_f32(-1e9), 0);
+        assert_eq!(usize_from_f32(f32::NAN), 0);
+        assert_eq!(usize_from_f32(f32::INFINITY), usize::MAX);
+        assert_eq!(usize_from_f64(1e3 - 0.001), 999);
+        assert_eq!(usize_from_f64(-3.0), 0);
+        assert_eq!(usize_from_f64(f64::NAN), 0);
+        assert_eq!(usize_from_f64(1e300), usize::MAX);
+        assert_eq!(u32_from_f32(640.7), 640);
+        assert_eq!(u32_from_f32(-640.7), 0);
+        assert_eq!(u32_from_f32(f32::NAN), 0);
+        assert_eq!(u32_from_f32(1e10), u32::MAX);
+        assert_eq!(u32_from_f64(480.9), 480);
+        assert_eq!(u32_from_f64(-1.0), 0);
+        assert_eq!(u32_from_f64(f64::NAN), 0);
+        assert_eq!(u32_from_f64(1e10), u32::MAX);
+        assert_eq!(u16_from_f32(65_535.9), u16::MAX);
+        assert_eq!(u16_from_f32(70_000.0), u16::MAX);
+        assert_eq!(u16_from_f32(12.5), 12);
+        assert_eq!(u16_from_f32(-12.5), 0);
+        assert_eq!(u16_from_f32(f32::NAN), 0);
+    }
+
+    #[test]
+    fn signed_cuts_toward_zero_and_saturate() {
+        assert_eq!(i32_from_f32(-2.99), -2);
+        assert_eq!(i32_from_f32(2.99), 2);
+        assert_eq!(i32_from_f32(f32::NAN), 0);
+        assert_eq!(i32_from_f32(1e10), i32::MAX);
+        assert_eq!(i32_from_f32(-1e10), i32::MIN);
+        assert_eq!(i64_from_f32(-7.5), -7);
+        assert_eq!(i64_from_f32(f32::NAN), 0);
+        assert_eq!(i64_from_f32(f32::INFINITY), i64::MAX);
+        assert_eq!(i64_from_f32(f32::NEG_INFINITY), i64::MIN);
+        assert_eq!(isize_from_f32(-3.9), -3);
+        assert_eq!(isize_from_f32(f32::NAN), 0);
+        assert_eq!(isize_from_f32(-1e30), isize::MIN);
+    }
+
+    #[test]
+    fn color_channels_clamp_to_0_and_255() {
+        assert_eq!(u8_from_f32(127.9), 127);
+        assert_eq!(u8_from_f32(255.0), 255);
+        assert_eq!(u8_from_f32(255.9), 255);
+        assert_eq!(u8_from_f32(300.0), 255);
+        assert_eq!(u8_from_f32(-0.1), 0);
+        assert_eq!(u8_from_f32(-300.0), 0);
+        assert_eq!(u8_from_f32(f32::NAN), 0);
+    }
+}

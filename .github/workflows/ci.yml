@@ -62,6 +62,16 @@ jobs:
       - run: mkdir -p "$CI_CACHE/registry" "$CI_CACHE/git" "$CI_CACHE/target"
       - name: Check
         run: docker compose run --rm -T dev docker/ci.sh --check
+      - name: MySQL 8.4 tests
+        run: |
+          docker compose --profile mysql up -d --wait mysql
+          status=0
+          docker compose run --rm -T dev env QUERION_TEST_MYSQL=mysql:3306 \
+            QUERION_TEST_MYSQL_PASSWORD=querion-test \
+            cargo nextest run --locked -p querion-db --profile ci --run-ignored only \
+            -E 'test(/mysql84::/)' || status=$?
+          docker compose --profile mysql rm -sf mysql
+          exit "$status"
       - name: Drop the incremental cache
         if: github.event_name == 'push'
         run: |

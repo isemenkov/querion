@@ -15,7 +15,7 @@ LICENSEDIR ?= $(PREFIX)/share/licenses/querion
 ICON_SIZES := 16 24 32 48 64 128 256 512
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci test-mysql test-docker test-health bench bench-profile bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-mysql test-docker test-health coverage bench bench-profile bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -52,6 +52,9 @@ test-docker: ## The Docker tests against a docker:dind daemon, started and remov
 
 test-health: ## Time the checks, run the tests RUNS (10) times under load, report flaky and slow tests
 	$(DEV) docker/test-health.sh $(or $(RUNS),10)
+
+coverage: ## Line coverage of the tests: coverage/summary.txt per crate and file, coverage/html; ARGS="..." to cargo llvm-cov nextest
+	$(DEV) docker/coverage.sh $(ARGS)
 
 bench: ## Large-file benchmarks of the text core: ARGS="..."
 	$(DEV) cargo bench -p querion-bench $(ARGS)

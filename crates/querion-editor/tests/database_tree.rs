@@ -5,7 +5,8 @@ use querion_config::Key;
 use querion_config::keymap::{self, KeymapFile};
 use querion_core::Rope;
 use querion_db_protocol::{
-    EntryKind, Error, FromHelper, Objects, Of, RunId, SchemaEntry, SchemaRead, SessionId,
+    Definable, EntryKind, Error, FromHelper, KeyKind, Objects, Of, Part, Reference, RunId,
+    SchemaEntry, SchemaRead, SessionId,
 };
 use querion_editor::{Editor, FileText, Invocation, KeyPress, Keymap, PanelKind, Place, Request};
 
@@ -400,4 +401,153 @@ fn run_statement(editor: &mut Editor, sql: &str) {
         elapsed_us: 1,
     });
     run(editor, "database_tree");
+}
+
+/// `shop`'s `public` tables listed, `users` and `orders`, with `users`
+/// selected.
+fn tables() -> Editor {
+    let (mut editor, _, run) = expanded();
+    answer(
+        &mut editor,
+        run,
+        vec![entry("public", EntryKind::Schema)],
+        0,
+    );
+    key(&mut editor, "j");
+    key(&mut editor, "l");
+    key(&mut editor, "j");
+    key(&mut editor, "l");
+    let asked = reads(&editor.take_requests());
+    answer(
+        &mut editor,
+        asked[0].1,
+        vec![table("users"), table("orders")],
+        0,
+    );
+    key(&mut editor, "j");
+    editor
+}
+
+#[test]
+fn a_foreign_key_row_names_the_table_it_points_to() {
+    let mut editor = tables();
+    key(&mut editor, "j");
+    key(&mut editor, "l");
+    for _ in 0..3 {
+        key(&mut editor, "j");
+    }
+    key(&mut editor, "l");
+    let asked = reads(&editor.take_requests());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, _, read)| read.clone())
+            .collect::<Vec<_>>(),
+        [SchemaRead::Parts {
+            schema: Some("public".to_owned()),
+            table: "orders".to_owned(),
+            part: Part::Keys,
+        }]
+    );
+    let key_entry = |name: &str, schema: Option<&str>| {
+        entry(
+            name,
+            EntryKind::Key {
+                key: KeyKind::Foreign,
+                columns: "user_id".to_owned(),
+                references: Some(Reference {
+                    schema: schema.map(str::to_owned),
+                    table: "users".to_owned(),
+                    columns: "id".to_owned(),
+                }),
+            },
+        )
+    };
+    answer(
+        &mut editor,
+        asked[0].1,
+        vec![key_entry("near", None), key_entry("far", Some("auth"))],
+        0,
+    );
+    let details = editor
+        .panel_of(PanelKind::Database)
+        .map_or_default(|panel| {
+            panel
+                .list()
+                .rows()
+                .into_iter()
+                .filter(|row| row.label == "near" || row.label == "far")
+                .map(|row| row.detail)
+                .collect::<Vec<_>>()
+        });
+    assert_eq!(
+        details,
+        [
+            "foreign key (user_id) → users (id)",
+            "foreign key (user_id) → auth.users (id)"
+        ]
+    );
+}
+
+#[test]
+fn a_definition_opens_as_read_only_sql() {
+    let mut editor = tables();
+    run(&mut editor, "database_tree_ddl");
+    let asked = reads(&editor.take_requests());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, _, read)| read.clone())
+            .collect::<Vec<_>>(),
+        [SchemaRead::Definition {
+            schema: Some("public".to_owned()),
+            object: Definable::Table("users".to_owned()),
+        }]
+    );
+    let sql = "CREATE TABLE users (id integer);";
+    editor.database_message(FromHelper::Definition {
+        run: asked[0].1,
+        sql: sql.to_owned(),
+    });
+    let doc = editor.focused_document();
+    assert_eq!(doc.name(), "definition: shop: users");
+    assert_eq!(doc.text().to_string(), sql);
+    assert_eq!(doc.read_only(), Some(querion_editor::ReadOnly::Generated));
+    assert_eq!(doc.language(), Some("sql"));
+}
+
+#[test]
+fn showing_the_system_schemas_reads_the_shown_schemas_and_objects_again() {
+    let mut editor = tables();
+    run(&mut editor, "database_tree_system");
+    assert_eq!(editor.message(), Some("system schemas shown"));
+    let asked = reads(&editor.take_requests());
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(_, _, read)| read.clone())
+            .collect::<Vec<_>>(),
+        [SchemaRead::Schemas { system: true }]
+    );
+    answer(
+        &mut editor,
+        asked[0].1,
+        vec![
+            entry("pg_catalog", EntryKind::Schema),
+            entry("public", EntryKind::Schema),
+        ],
+        0,
+    );
+    assert_eq!(
+        reads(&editor.take_requests())
+            .into_iter()
+            .map(|(_, _, read)| read)
+            .collect::<Vec<_>>(),
+        [SchemaRead::Objects {
+            schema: Some("public".to_owned()),
+            objects: Objects::Tables,
+            system: true,
+        }],
+        "the open tables folder, once its schema is listed again"
+    );
 }

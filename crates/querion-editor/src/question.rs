@@ -109,6 +109,7 @@ impl Editor {
         self.drop_questions(
             |asker| matches!(asker, Asker::DatabaseSsh { attempt: of, .. } if of == attempt),
         );
+        self.open_offer();
     }
 
     /// The database helper asks for the password of `session`; the answer

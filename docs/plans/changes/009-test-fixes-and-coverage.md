@@ -141,10 +141,71 @@ The MySQL 8.4 step in `ci.yml`; `make test-mysql` stays for local runs.
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `tests/server.rs` changed | Unchanged; the new F5 test uses a `session_as` helper in `tests/mysql.rs` | The test user is made there; nothing in the server setup needed to move |
+| Phase B before Phase C | F6 and F7 tests were written before the first coverage run, so "before" includes them | Order of work; Phase B's list was still read before any other test was written |
+| Coverage of the helper as measured | The test `Helper` closes stdin on drop and waits up to 2 s before the kill | A killed helper writes no profile: the first run showed `introspect/postgres.rs` at 0 % with every PostgreSQL test passing. With the fix `querion-db` reads 88.5 % instead of 55.2 % |
+| Every test runs under `make coverage` | The million-row memory tests are left out | Instrumented, the MariaDB one passed nextest's 300 s limit; the other export tests run the same lines |
+| No behaviour change | `database_ssh_questions_end` opens the next waiting question | The test Phase B called for showed a question of another tunnel attempt, or a database password, hidden until a key press after an attempt ended; the maintainer chose the fix here ("make the best") |
 
 ## Status
 
-Planned.
+Implemented 2026-12-07 as 0.4.2 (untagged); `CI` pending on the commit.
+
+- Phase A: `make test-mysql` 23 of 23, the new
+  `a_routine_body_not_shown_is_an_error` among them.
+- Phase B, first run, per crate (lines): `querion-core` 99.4 %,
+  `querion-editor` 94.0 %, `querion-config` 97.7 %,
+  `querion-db-protocol` 91.4 %, `querion-remote` 98.6 %, `querion-sql`
+  98.7 %, `querion-syntax` 95.8 %, `querion-db` 55.2 % (88.5 % once
+  the helper's profile was kept, see Deviations), `querion-render`
+  95.0 %, `querion-ui` 95.2 %, `querion` 71.1 %; total 86.6 %.
+- Phase B's list in the pure crates (functions with no line run, after
+  the helper fix), with what was done:
+
+  | Function | Test |
+  |---|---|
+  | `Editor::session_notice` (server notices) | `database_console::a_server_notice_is_said_and_logged_on_one_line`, `a_notice_of_a_closed_session_is_dropped` |
+  | `Catalogs::schema_tables` (`schema.` completion) | `schema_completion::a_schema_name_offers_its_tables_read_when_first_asked` |
+  | `tree::reference_text` (foreign key rows) | `database_tree::a_foreign_key_row_names_the_table_it_points_to` |
+  | `Editor::show_definition` | `database_tree::a_definition_opens_as_read_only_sql` |
+  | `toggle_tree_system`'s re-read, `Level::has_system`, `SchemaCache::remove` | `database_tree::showing_the_system_schemas_reads_the_shown_schemas_and_objects_again` |
+  | `Editor::click_picker`, `scroll_picker` | `picker::a_click_selects_its_row_and_a_double_click_opens_it`, `a_click_counts_from_the_first_row_shown`, `the_wheel_scrolls_the_list_and_keeps_the_selection_shown` |
+  | `Editor::click_panel_tab`, `scroll_panel` | `panels::a_click_on_a_tab_shows_and_focuses_its_panel`, `the_wheel_scrolls_a_dock_s_list_and_keeps_the_selection_inside` |
+  | `Editor::drag_lines` | `mouse::a_drag_held_past_an_edge_extends_by_lines_to_the_column` |
+  | `Editor::scroll_popup` | `popups::the_wheel_scrolls_the_hover_else_the_menu_within_their_rows` |
+  | `Editor::database_ssh_questions_end` | `database::the_end_of_a_tunnel_attempt_drops_its_questions_and_opens_the_next` (found the bug fixed here) |
+  | `schema::limited`, `schema::catalog` | None needed: run by the helper's tests once its profile was kept |
+
+  Not tested, by kind: `const fn`s evaluated at compile time, so never
+  counted (`picker::action::{key, action, staying, connections}`,
+  `tree::command`, `panels::command`); accessors read only by the
+  `querion` or `querion-render` crates (`Way::address`, `Editor::{activities, languages, theme_names, working_dir,
+  panel_settings, listing_ids}`, `Popups::settings`,
+  `PanelList::height`, `Picker::height`, `PickerKind::source`,
+  `View::text_width`, `Hits::version`, `Guide::sketch`,
+  `Catalogs::dialect`, `Pool::is_empty`); derived or trait glue
+  (`Display` of ids, `Debug`/`Clone`/`PartialEq` of `Markup`,
+  `Measure`, `WrapCache`, `Counter::flush`); `prompt_shown`, which
+  needs a second window, gone since change 006. About 140 closures with
+  no line run are error and fallback arms inside tested functions, not
+  functions of their own.
+- Every new test was checked by breaking its behaviour once by hand:
+  each failed (the dock wheel test only after an upward scroll was
+  added to it).
+- Phase C, final run, per crate: `querion-editor` 94.6 %,
+  `querion-db` 88.6 %, `querion-db-protocol` 97.0 %, the others as in
+  Phase B; total 90.2 %. In that run two MariaDB and PostgreSQL TLS
+  tests timed out waiting 20 s for a message while `make lint` ran
+  alongside; alone, instrumented, they pass (the MariaDB ones in about
+  55 s each). Recorded in `testing.md`.
+- `cargo nextest run` of `querion-db`, `querion-editor`,
+  `querion-render`, `querion-db-protocol`: all pass but
+  `export::mariadb::a_million_rows_of_one_snapshot_in_flat_memory`,
+  which passed the 300 s limit on a 4-core host with a load average of
+  17 from other projects; alone it passes (212 s). It timed out the
+  same way in the first coverage run, before any change here.
+- `make lint` passes; `ci/test.sh` 81 of 81. The full check, MySQL 8.4
+  step included, is left to `CI`.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

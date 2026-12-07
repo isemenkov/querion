@@ -347,3 +347,41 @@ fn a_click_closes_every_popup() {
     editor.close_popups();
     assert!(!editor.popups().is_open());
 }
+
+#[test]
+fn the_wheel_scrolls_the_hover_else_the_menu_within_their_rows() {
+    let now = Instant::now();
+    let (mut editor, doc) = served("abc\n", 0);
+    assert!(!editor.scroll_popup(1), "no popup");
+    let notes = (1..=10)
+        .map(|n| diagnostic(0, 3, Severity::Info, &format!("line {n}")))
+        .collect();
+    editor
+        .set_diagnostics(doc, notes)
+        .unwrap_or_else(|err| panic!("{err}"));
+    keys(&mut editor, "space k", now);
+    let hover = |editor: &Editor| {
+        editor
+            .popups()
+            .hover()
+            .map(querion_editor::HoverPopup::scroll)
+    };
+    assert!(!editor.scroll_popup(-1), "at the top");
+    assert!(editor.scroll_popup(2));
+    assert_eq!(hover(&editor), Some(2));
+    assert!(editor.scroll_popup(100));
+    assert_eq!(hover(&editor), Some(13), "the last rows fill the box");
+    assert!(!editor.scroll_popup(1));
+    let (mut editor, _) = served("\n", 0);
+    keys(&mut editor, "i", now);
+    let items = (0..20).map(|n| item(&format!("w{n:02}"))).collect();
+    menu_of(&mut editor, items);
+    let menu = |editor: &Editor| editor.popups().menu().map(querion_editor::Menu::scroll);
+    assert!(editor.scroll_popup(3));
+    assert_eq!(menu(&editor), Some(3));
+    assert!(editor.scroll_popup(100));
+    assert_eq!(menu(&editor), Some(14), "20 items, 6 rows");
+    assert!(!editor.scroll_popup(1));
+    assert!(editor.scroll_popup(-100));
+    assert_eq!(menu(&editor), Some(0));
+}

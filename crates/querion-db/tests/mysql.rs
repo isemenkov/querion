@@ -44,12 +44,17 @@ fn opened(helper: &mut Helper, server: Server) -> String {
     }
 }
 
-/// A helper and a session open as `root` with the test's database.
+/// A helper and a session open as a user of the test's own with the
+/// test's database.
 pub(crate) fn session(my: &Mysql) -> (TestDir, Helper) {
+    session_as(my, &my.user("querion", PASSWORD, ""))
+}
+
+/// A helper and a session open as `user`, whose password is `PASSWORD`.
+fn session_as(my: &Mysql, user: &str) -> (TestDir, Helper) {
     let home = TestDir::new();
     let mut helper = helper_in(home.path());
-    let user = my.user("querion", PASSWORD, "");
-    let mut server = my.server(&user);
+    let mut server = my.server(user);
     if !my.is_mariadb() {
         server.tls = Some(TlsMode::Require);
     }
@@ -611,7 +616,11 @@ fn the_schema_lists_objects_and_parts(my: &Mysql) {
 
 fn definitions_run_back(my: &Mysql) {
     schema_fixture(my);
-    let (_home, mut helper) = session(my);
+    let user = my.user("querion", PASSWORD, "");
+    if !my.is_mariadb() {
+        my.admin(&format!("GRANT SHOW_ROUTINE ON *.* TO '{user}'@'%'"));
+    }
+    let (_home, mut helper) = session_as(my, &user);
     let objects = [
         Definable::Table("parent".to_owned()),
         Definable::Table(ODD.to_owned()),
@@ -671,6 +680,32 @@ fn definitions_run_back(my: &Mysql) {
         my.admin(&format!("USE {db}; {body}"));
     }
     assert_eq!(read(&mut helper), before);
+}
+
+/// MySQL shows a routine's body only to its definer or a user with
+/// `SHOW_ROUTINE`; to others `SHOW CREATE` gives `NULL`.
+fn a_routine_body_not_shown_is_an_error(my: &Mysql) {
+    schema_fixture(my);
+    let (_home, mut helper) = session(my);
+    let definition = |helper: &mut Helper, object: Definable| {
+        helper.definition(SchemaRead::Definition {
+            schema: Some(my.database.clone()),
+            object,
+        })
+    };
+    assert_eq!(
+        definition(
+            &mut helper,
+            Definable::Routine {
+                name: "twice".to_owned(),
+                id: "FUNCTION".to_owned(),
+            }
+        ),
+        Err("the server did not show the definition; it may not be allowed".to_owned())
+    );
+    let table = definition(&mut helper, Definable::Table("parent".to_owned()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(table.starts_with("CREATE TABLE `parent`"), "{table}");
 }
 
 fn completion_reads_every_table_with_its_columns_and_keys(my: &Mysql) {
@@ -1070,6 +1105,12 @@ mod mysql84 {
     #[ignore = "needs the MySQL of make test-mysql"]
     fn definitions_run_back() {
         super::definitions_run_back(&Mysql::remote());
+    }
+
+    #[test]
+    #[ignore = "needs the MySQL of make test-mysql"]
+    fn a_routine_body_not_shown_is_an_error() {
+        super::a_routine_body_not_shown_is_an_error(&Mysql::remote());
     }
 
     #[test]
