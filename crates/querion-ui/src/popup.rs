@@ -5,7 +5,7 @@ use querion_core::RopeSlice;
 use querion_core::grapheme::snap_to_grapheme_prev;
 use querion_editor::completion::matched_all;
 use querion_editor::{Editor, MarkupRow, Menu, Role};
-use querion_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
+use querion_render::{ColorSpan, CornerAt, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Places, Size, clipped, is_empty};
 use crate::hit::{Hit, contains};
@@ -13,6 +13,7 @@ use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::rounded::{CORNER, Corners, RoundedBox, inset};
 use crate::theme::Theme;
+use querion_render::convert;
 
 const PADDING: f32 = 4.0;
 const BORDER: f32 = 1.0;
@@ -53,18 +54,19 @@ impl Popup {
     }
 
     /// The columns and rows a popup may take in `area`.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn room(area: Rect, frame: &Frame<'_>) -> (usize, usize) {
         let inset = 2.0 * (PADDING + BORDER);
         let columns = if frame.cell_width > 0.0 {
-            ((area.width - inset) / frame.cell_width).floor().max(0.0) as usize
+            convert::usize_from_f32(((area.width - inset) / frame.cell_width).floor().max(0.0))
         } else {
             0
         };
         let rows = if frame.line_height > 0.0 {
-            ((frame.size.1 * HEIGHT_SHARE - inset) / frame.line_height)
-                .floor()
-                .max(0.0) as usize
+            convert::usize_from_f32(
+                ((frame.size.1 * HEIGHT_SHARE - inset) / frame.line_height)
+                    .floor()
+                    .max(0.0),
+            )
         } else {
             0
         };
@@ -73,12 +75,11 @@ impl Popup {
 }
 
 /// The box for `cells` by `rows` of text.
-#[allow(clippy::cast_precision_loss)]
 fn box_size(cells: usize, rows: usize, frame: &Frame<'_>) -> (f32, f32) {
     let inset = 2.0 * (PADDING + BORDER);
     (
-        cells as f32 * frame.cell_width + inset,
-        rows as f32 * frame.line_height + inset,
+        convert::f32_from_usize(cells) * frame.cell_width + inset,
+        convert::f32_from_usize(rows) * frame.line_height + inset,
     )
 }
 
@@ -141,29 +142,21 @@ fn join_corners(menu: Rect, doc: Rect) -> (Corners, Corners) {
     let doc_low = exposed(doc_bottom, menu_bottom);
     if doc.x + SLACK >= menu.x + menu.width {
         (
-            Corners {
-                top_right: menu_top,
-                bottom_right: menu_low,
-                ..Corners::ALL
-            },
-            Corners {
-                top_left: doc_top,
-                bottom_left: doc_low,
-                ..Corners::ALL
-            },
+            Corners::ALL
+                .with(CornerAt::TopRight, menu_top)
+                .with(CornerAt::BottomRight, menu_low),
+            Corners::ALL
+                .with(CornerAt::TopLeft, doc_top)
+                .with(CornerAt::BottomLeft, doc_low),
         )
     } else {
         (
-            Corners {
-                top_left: menu_top,
-                bottom_left: menu_low,
-                ..Corners::ALL
-            },
-            Corners {
-                top_right: doc_top,
-                bottom_right: doc_low,
-                ..Corners::ALL
-            },
+            Corners::ALL
+                .with(CornerAt::TopLeft, menu_top)
+                .with(CornerAt::BottomLeft, menu_low),
+            Corners::ALL
+                .with(CornerAt::TopRight, doc_top)
+                .with(CornerAt::BottomRight, doc_low),
         )
     }
 }
@@ -411,10 +404,9 @@ impl Component for Popup {
                 inner.height - 2.0 * PADDING,
             );
             if let Some(n) = selected {
-                #[allow(clippy::cast_precision_loss)]
                 let row = Rect::new(
                     inner.x,
-                    text.y + n as f32 * frame.line_height,
+                    text.y + convert::f32_from_usize(n) * frame.line_height,
                     inner.width,
                     frame.line_height,
                 );
@@ -516,12 +508,11 @@ mod tests {
     }
 
     fn corners([top_left, top_right, bottom_left, bottom_right]: [bool; 4]) -> Corners {
-        Corners {
-            top_left,
-            top_right,
-            bottom_left,
-            bottom_right,
-        }
+        Corners::ALL
+            .with(CornerAt::TopLeft, top_left)
+            .with(CornerAt::TopRight, top_right)
+            .with(CornerAt::BottomLeft, bottom_left)
+            .with(CornerAt::BottomRight, bottom_right)
     }
 
     #[test]

@@ -24,6 +24,7 @@ use querion_core::{ChangeSet, Edit, Range, Rope, Selection};
 use querion_editor::{
     Axis, DockSide, Editor, HIT_CAP, Invocation, KeyPress, Keymap, Mode, Request, ViewId,
 };
+use querion_render::convert;
 use querion_render::{
     Base, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, Shape,
     TextRun, TextSettings, TextSystem, Viewport,
@@ -43,12 +44,12 @@ use wgpu::{
 };
 
 const SOURCES: [&str; 6] = [
-    include_str!("../../querion-core/src/text.rs"),
-    include_str!("../../querion-core/src/position.rs"),
-    include_str!("../../querion-core/src/history.rs"),
-    include_str!("../../querion-editor/src/commands.rs"),
-    include_str!("../../querion-editor/src/editor.rs"),
-    include_str!("../../querion-render/src/text.rs"),
+    include_str!("../fixtures/core_text.rs.txt"),
+    include_str!("../fixtures/core_position.rs.txt"),
+    include_str!("../fixtures/core_history.rs.txt"),
+    include_str!("../fixtures/editor_commands.rs.txt"),
+    include_str!("../fixtures/editor_editor.rs.txt"),
+    include_str!("../fixtures/render_text.rs.txt"),
 ];
 const DOCUMENT_LINES: usize = 100_000;
 const FAMILY: &str = "JetBrains Mono";
@@ -293,7 +294,6 @@ fn rect_bits(rect: Rect) -> [u32; 4] {
 }
 
 /// Every quad and text line of `scene`, sorted by hash.
-#[allow(clippy::cast_precision_loss)]
 fn items(scene: &Scene, text: &TextSystem, line_height: f32, out: &mut Vec<Item>) {
     out.clear();
     for (n, layer) in scene.layers.iter().enumerate() {
@@ -313,7 +313,7 @@ fn items(scene: &Scene, text: &TextSystem, line_height: f32, out: &mut Vec<Item>
         }
         for run in &layer.text {
             for (k, index) in run.lines.clone().enumerate() {
-                let y = run.origin.1 + k as f32 * line_height;
+                let y = run.origin.1 + convert::f32_from_usize(k) * line_height;
                 let line = text.visible_line(index).map_or("", |line| line.text());
                 let mut hasher = DefaultHasher::new();
                 (n, 1u8, line, run.origin.0.to_bits(), y.to_bits()).hash(&mut hasher);
@@ -378,11 +378,6 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
 /// What `scene` draws inside `damage`: the background as the first quad,
 /// the quads and images that reach into it and the text lines whose band reaches
 /// within one line of it, so glyphs overhanging a band are drawn too.
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
     let reaches = |quad: &&Quad| intersection(quad.rect, damage).is_some();
     let top = damage.y - line_height;
@@ -401,7 +396,7 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
                 .text
                 .iter()
                 .filter_map(|run| {
-                    let y = |k: usize| run.origin.1 + k as f32 * line_height;
+                    let y = |k: usize| run.origin.1 + convert::f32_from_usize(k) * line_height;
                     let count = run.lines.len();
                     let first = (0..count).find(|&k| y(k) + line_height > top)?;
                     let end = (first..count).find(|&k| y(k) >= bottom).unwrap_or(count);
@@ -438,9 +433,8 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
 }
 
 /// `damage` in whole pixels of a `size` target at scale 1, rounded out.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn scissor(damage: Rect, (width, height): (u32, u32)) -> Option<[u32; 4]> {
-    let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+    let clamp = |v: f32, max: u32| convert::u32_from_f32(v.max(0.0)).min(max);
     let left = clamp(damage.x.floor(), width);
     let top = clamp(damage.y.floor(), height);
     let right = clamp((damage.x + damage.width).ceil(), width);
@@ -525,7 +519,6 @@ impl Parts {
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn report(&mut self, name: &str) -> Duration {
         let mut line = format!("{name}:");
         let mut total = Duration::ZERO;
@@ -538,7 +531,7 @@ impl Parts {
         }
         let _ = write!(line, " sum {} µs", total.as_micros());
         if self.damaged > 0.0 {
-            let share = 100.0 * self.damaged / self.rows.len().max(1) as f64;
+            let share = 100.0 * self.damaged / convert::f64_from_usize(self.rows.len().max(1));
             let _ = write!(line, ", damaged {share:.1} % of the target");
         }
         eprintln!("{line} ({} iterations)", self.rows.len());
@@ -683,10 +676,12 @@ impl Typing {
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn frame(&mut self) -> Scene {
         let input = FrameInput {
-            size: (self.size.0 as f32, self.size.1 as f32),
+            size: (
+                convert::f32_from_u32(self.size.0),
+                convert::f32_from_u32(self.size.1),
+            ),
             cursor_visible: self.cursor_visible,
             spinner: 0,
             scale: 1.0,
@@ -851,7 +846,6 @@ impl Typing {
     }
 
     /// One damage frame; also the share of the target it redrew.
-    #[allow(clippy::cast_precision_loss)]
     fn step_damaged(&mut self) -> ([Duration; 5], f64) {
         let start = Instant::now();
         self.key();
@@ -1016,7 +1010,6 @@ fn diff_4k(bencher: Bencher, case: &str) {
 /// each pane's text, gutter, scrollbar and status line and the tab bar,
 /// per iteration.
 #[divan::bench]
-#[allow(clippy::cast_precision_loss)]
 fn hit_4k(bencher: Bencher) {
     let mut text = TextSystem::bundled_only(TextSettings {
         family: FAMILY.to_owned(),
@@ -1028,7 +1021,7 @@ fn hit_4k(bencher: Bencher) {
     let (mut editor, mut compositor) = editor_and_compositor();
     editor.split_view(Axis::Vertical).expect("a split");
     let input = FrameInput {
-        size: (UHD.0 as f32, UHD.1 as f32),
+        size: (convert::f32_from_u32(UHD.0), convert::f32_from_u32(UHD.1)),
         cursor_visible: true,
         spinner: 0,
         scale: 1.0,
@@ -1158,10 +1151,9 @@ impl Session {
         session
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn frame(&mut self) -> Scene {
         let input = FrameInput {
-            size: (UHD.0 as f32, UHD.1 as f32),
+            size: (convert::f32_from_u32(UHD.0), convert::f32_from_u32(UHD.1)),
             cursor_visible: true,
             spinner: 0,
             scale: 1.0,
@@ -1972,13 +1964,15 @@ fn prepare_write_buffer(bencher: Bencher, bytes: usize) {
 }
 
 /// `runs` split into one run per line, each drawn where it was.
-#[allow(clippy::cast_precision_loss)]
 fn per_line(runs: &[TextRun], line_height: f32) -> Vec<TextRun> {
     runs.iter()
         .flat_map(|run| {
             run.lines.clone().enumerate().map(move |(k, line)| TextRun {
                 lines: line..line + 1,
-                origin: (run.origin.0, run.origin.1 + k as f32 * line_height),
+                origin: (
+                    run.origin.0,
+                    run.origin.1 + convert::f32_from_usize(k) * line_height,
+                ),
                 ..run.clone()
             })
         })

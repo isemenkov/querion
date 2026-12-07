@@ -5,7 +5,7 @@ use querion_core::{
     Assoc, ChangeError, ChangeSet, Direction, Edit, Range, Rope, RopeSlice, Selection, Transaction,
 };
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor;
 use crate::diagnostic;
 use crate::document::{LineEnding, fits_whole_file};
@@ -19,7 +19,6 @@ use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
 use crate::mouse::Wanted;
-use crate::object;
 use crate::pairs;
 use crate::popup;
 use crate::prompt::{Prompt, PromptKind};
@@ -27,7 +26,8 @@ use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register}
 use crate::rows::{Top, ViewRows};
 use crate::search;
 use crate::select;
-use crate::surround;
+use crate::text_objects::object;
+use crate::text_objects::surround;
 
 /// Where a paste goes relative to each range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,301 +44,301 @@ const BUILTIN: [Command; 50] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
-        run: move_char_left,
+        run: Handler::Fallible(move_char_left),
         scope: Scope::Text,
     },
     Command {
         name: "move_char_right",
         doc: "Move each cursor one grapheme right within its line.",
-        run: move_char_right,
+        run: Handler::Fallible(move_char_right),
         scope: Scope::Text,
     },
     Command {
         name: "move_line_down",
         doc: "Move each cursor one line down.",
-        run: move_line_down,
+        run: Handler::Fallible(move_line_down),
         scope: Scope::Text,
     },
     Command {
         name: "move_line_up",
         doc: "Move each cursor one line up.",
-        run: move_line_up,
+        run: Handler::Fallible(move_line_up),
         scope: Scope::Text,
     },
     Command {
         name: "goto_line_start",
         doc: "Move each cursor to the start of its line.",
-        run: goto_line_start,
+        run: Handler::Fallible(goto_line_start),
         scope: Scope::Text,
     },
     Command {
         name: "goto_line_end",
         doc: "Move each cursor to the end of its line's content.",
-        run: goto_line_end,
+        run: Handler::Fallible(goto_line_end),
         scope: Scope::Text,
     },
     Command {
         name: "insert_mode",
         doc: "Insert before each selection.",
-        run: insert_mode,
+        run: Handler::Fallible(insert_mode),
         scope: Scope::Text,
     },
     Command {
         name: "append_mode",
         doc: "Insert after each selection.",
-        run: append_mode,
+        run: Handler::Fallible(append_mode),
         scope: Scope::Text,
     },
     Command {
         name: "open_below",
         doc: "Open an indented line below each cursor and insert there.",
-        run: open_below,
+        run: Handler::Fallible(open_below),
         scope: Scope::Text,
     },
     Command {
         name: "normal_mode",
         doc: "Return to normal mode.",
-        run: normal_mode,
+        run: Handler::Fallible(normal_mode),
         scope: Scope::Text,
     },
     Command {
         name: "select_mode",
         doc: "Enter select mode, where motions extend each selection.",
-        run: select_mode,
+        run: Handler::Fallible(select_mode),
         scope: Scope::Text,
     },
     Command {
         name: "delete_selection",
         doc: "Delete each selection.",
-        run: delete_selection,
+        run: Handler::Fallible(delete_selection),
         scope: Scope::Text,
     },
     Command {
         name: "delete_selection_noyank",
         doc: "Delete each selection without yanking it.",
-        run: delete_selection_noyank,
+        run: Handler::Fallible(delete_selection_noyank),
         scope: Scope::Text,
     },
     Command {
         name: "change_selection",
         doc: "Delete each selection and insert in its place.",
-        run: change_selection,
+        run: Handler::Fallible(change_selection),
         scope: Scope::Text,
     },
     Command {
         name: "change_selection_noyank",
         doc: "Delete each selection without yanking it and insert in its place.",
-        run: change_selection_noyank,
+        run: Handler::Fallible(change_selection_noyank),
         scope: Scope::Text,
     },
     Command {
         name: "extend_line_below",
         doc: "Select each cursor's whole line; again, extend by a line. Normal mode only.",
-        run: extend_line_below,
+        run: Handler::Fallible(extend_line_below),
         scope: Scope::Text,
     },
     Command {
         name: "select_all",
         doc: "Select the whole text. Normal mode only.",
-        run: select_all,
+        run: Handler::Fallible(select_all),
         scope: Scope::Text,
     },
     Command {
         name: "yank",
         doc: "Copy each selection into the register.",
-        run: yank,
+        run: Handler::Fallible(yank),
         scope: Scope::Text,
     },
     Command {
         name: "paste_after",
         doc: "Paste the register after each selection.",
-        run: paste_after,
+        run: Handler::Fallible(paste_after),
         scope: Scope::Text,
     },
     Command {
         name: "paste_before",
         doc: "Paste the register before each selection.",
-        run: paste_before,
+        run: Handler::Fallible(paste_before),
         scope: Scope::Text,
     },
     Command {
         name: "yank_to_clipboard",
         doc: "Copy each selection to the system clipboard.",
-        run: yank_to_clipboard,
+        run: Handler::Fallible(yank_to_clipboard),
         scope: Scope::Text,
     },
     Command {
         name: "replace_with_yanked",
         doc: "Replace each selection with the register.",
-        run: replace_with_yanked,
+        run: Handler::Fallible(replace_with_yanked),
         scope: Scope::Text,
     },
     Command {
         name: "paste_clipboard_after",
         doc: "Paste the system clipboard after each selection.",
-        run: paste_clipboard_after,
+        run: Handler::Fallible(paste_clipboard_after),
         scope: Scope::Text,
     },
     Command {
         name: "paste_clipboard_before",
         doc: "Paste the system clipboard before each selection.",
-        run: paste_clipboard_before,
+        run: Handler::Fallible(paste_clipboard_before),
         scope: Scope::Text,
     },
     Command {
         name: INSERT_REGISTER_COMMAND,
         doc: "Insert the register at each cursor.",
-        run: insert_register,
+        run: Handler::Fallible(insert_register),
         scope: Scope::Text,
     },
     Command {
         name: "delete_char_backward",
         doc: "Delete the grapheme before each cursor.",
-        run: delete_char_backward,
+        run: Handler::Fallible(delete_char_backward),
         scope: Scope::Text,
     },
     Command {
         name: "delete_char_forward",
         doc: "Delete the grapheme after each cursor.",
-        run: delete_char_forward,
+        run: Handler::Fallible(delete_char_forward),
         scope: Scope::Text,
     },
     Command {
         name: "insert_newline",
         doc: "Insert a line break at each cursor and indent the new line.",
-        run: insert_newline,
+        run: Handler::Fallible(insert_newline),
         scope: Scope::Text,
     },
     Command {
         name: "insert_tab",
         doc: "Insert one indentation step at each cursor: a tab, or spaces to the next indent stop.",
-        run: indent::insert_tab,
+        run: Handler::Fallible(indent::insert_tab),
         scope: Scope::Text,
     },
     Command {
         name: "undo",
         doc: "Undo the last change.",
-        run: undo,
+        run: Handler::Fallible(undo),
         scope: Scope::Text,
     },
     Command {
         name: "redo",
         doc: "Redo the last undone change.",
-        run: redo,
+        run: Handler::Fallible(redo),
         scope: Scope::Text,
     },
     Command {
         name: "write",
         doc: "Save the document to its file.",
-        run: write,
+        run: Handler::Fallible(write),
         scope: Scope::Global,
     },
     Command {
         name: "command_mode",
         doc: "Read a command in the minibuffer.",
-        run: command_mode,
+        run: Handler::Plain(command_mode),
         scope: Scope::Global,
     },
     Command {
         name: "file_picker",
         doc: "Pick a file under the working directory to open.",
-        run: file_picker,
+        run: Handler::Plain(file_picker),
         scope: Scope::Global,
     },
     Command {
         name: "buffer_picker",
         doc: "Pick an open document to show.",
-        run: buffer_picker,
+        run: Handler::Plain(buffer_picker),
         scope: Scope::Global,
     },
     Command {
         name: "dashboard",
         doc: "Show the start dashboard over the panes.",
-        run: dashboard,
+        run: Handler::Plain(dashboard),
         scope: Scope::Global,
     },
     Command {
         name: "buffer_next",
         doc: "Show the next tab's document, or count tabs on.",
-        run: buffer_next,
+        run: Handler::Plain(buffer_next),
         scope: Scope::Global,
     },
     Command {
         name: "buffer_previous",
         doc: "Show the previous tab's document, or count tabs back.",
-        run: buffer_previous,
+        run: Handler::Plain(buffer_previous),
         scope: Scope::Global,
     },
     Command {
         name: "buffer_close",
         doc: "Close the document; its views show another one.",
-        run: buffer_close,
+        run: Handler::Fallible(buffer_close),
         scope: Scope::Text,
     },
     Command {
         name: "command_palette",
         doc: "Open the command palette.",
-        run: command_palette,
+        run: Handler::Plain(command_palette),
         scope: Scope::Global,
     },
     Command {
         name: "vsplit",
         doc: "Split the view, the new one to the right.",
-        run: vsplit,
+        run: Handler::Fallible(vsplit),
         scope: Scope::Global,
     },
     Command {
         name: "hsplit",
         doc: "Split the view, the new one below.",
-        run: hsplit,
+        run: Handler::Fallible(hsplit),
         scope: Scope::Global,
     },
     Command {
         name: "wclose",
         doc: "Close the view; the last one stays.",
-        run: wclose,
+        run: Handler::Fallible(wclose),
         scope: Scope::Global,
     },
     Command {
         name: "wonly",
         doc: "Close every other view.",
-        run: wonly,
+        run: Handler::Plain(wonly),
         scope: Scope::Global,
     },
     Command {
         name: "rotate_view",
         doc: "Focus the next view.",
-        run: rotate_view,
+        run: Handler::Plain(rotate_view),
         scope: Scope::Global,
     },
     Command {
         name: "jump_view_left",
         doc: "Focus the view to the left.",
-        run: jump_view_left,
+        run: Handler::Plain(jump_view_left),
         scope: Scope::Global,
     },
     Command {
         name: "jump_view_down",
         doc: "Focus the view below.",
-        run: jump_view_down,
+        run: Handler::Plain(jump_view_down),
         scope: Scope::Global,
     },
     Command {
         name: "jump_view_up",
         doc: "Focus the view above.",
-        run: jump_view_up,
+        run: Handler::Plain(jump_view_up),
         scope: Scope::Global,
     },
     Command {
         name: "jump_view_right",
         doc: "Focus the view to the right.",
-        run: jump_view_right,
+        run: Handler::Plain(jump_view_right),
         scope: Scope::Global,
     },
     Command {
         name: "toggle_soft_wrap",
         doc: "Wrap lines wider than the view, or stop wrapping them.",
-        run: toggle_soft_wrap,
+        run: Handler::Plain(toggle_soft_wrap),
         scope: Scope::Global,
     },
 ];
@@ -358,11 +358,11 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(popup::BUILTIN)
         .chain(format::BUILTIN)
         .chain(crate::panels::BUILTIN)
-        .chain(crate::database_tree::BUILTIN)
+        .chain(crate::database::tree::BUILTIN)
         .chain(crate::database::BUILTIN)
-        .chain(crate::database_console::BUILTIN)
-        .chain(crate::database_export::BUILTIN)
-        .chain(crate::database_grid::BUILTIN)
+        .chain(crate::database::console::BUILTIN)
+        .chain(crate::database::export::BUILTIN)
+        .chain(crate::database::grid::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per
@@ -532,13 +532,11 @@ fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), Ed
     Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn toggle_soft_wrap(ctx: &mut Context<'_>) {
     let editor = ctx.editor_mut();
     let on = !editor.soft_wrap();
     editor.set_soft_wrap(on);
     editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
-    Ok(())
 }
 
 /// The selection a vertical motion leaves over wrapped rows: each cursor
@@ -1244,54 +1242,40 @@ fn write(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.save(None, false)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn command_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn command_mode(ctx: &mut Context<'_>) {
     ctx.editor_mut()
         .open_prompt(Prompt::new(PromptKind::Command, ":"));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn file_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn file_picker(ctx: &mut Context<'_>) {
     ctx.editor_mut().file_picker();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn buffer_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn buffer_picker(ctx: &mut Context<'_>) {
     ctx.editor_mut().buffer_picker();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn dashboard(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn dashboard(ctx: &mut Context<'_>) {
     ctx.editor_mut().show_dashboard();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn buffer_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn buffer_next(ctx: &mut Context<'_>) {
     let count = ctx.count();
     ctx.editor_mut().step_tab(count, true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn buffer_previous(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn buffer_previous(ctx: &mut Context<'_>) {
     let count = ctx.count();
     ctx.editor_mut().step_tab(count, false);
-    Ok(())
 }
 
 fn buffer_close(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().close_buffer(false)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn command_palette(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn command_palette(ctx: &mut Context<'_>) {
     let (count, register) = (ctx.count_given(), ctx.register());
     ctx.editor_mut().command_palette(count, register);
-    Ok(())
 }
 
 fn vsplit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -1307,38 +1291,32 @@ fn wclose(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().close_view(view)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn wonly(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn wonly(ctx: &mut Context<'_>) {
     ctx.editor_mut().close_other_views();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn rotate_view(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn rotate_view(ctx: &mut Context<'_>) {
     ctx.editor_mut().focus_next();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn jump_view(ctx: &mut Context<'_>, direction: ViewDirection) -> Result<(), EditorError> {
+fn jump_view(ctx: &mut Context<'_>, direction: ViewDirection) {
     ctx.editor_mut().focus_direction(direction);
-    Ok(())
 }
 
-fn jump_view_left(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    jump_view(ctx, ViewDirection::Left)
+fn jump_view_left(ctx: &mut Context<'_>) {
+    jump_view(ctx, ViewDirection::Left);
 }
 
-fn jump_view_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    jump_view(ctx, ViewDirection::Down)
+fn jump_view_down(ctx: &mut Context<'_>) {
+    jump_view(ctx, ViewDirection::Down);
 }
 
-fn jump_view_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    jump_view(ctx, ViewDirection::Up)
+fn jump_view_up(ctx: &mut Context<'_>) {
+    jump_view(ctx, ViewDirection::Up);
 }
 
-fn jump_view_right(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    jump_view(ctx, ViewDirection::Right)
+fn jump_view_right(ctx: &mut Context<'_>) {
+    jump_view(ctx, ViewDirection::Right);
 }
 
 fn edit_cursors(

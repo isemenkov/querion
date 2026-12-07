@@ -16,7 +16,7 @@ use querion_sql::{
     Danger, Dialect, danger, mysql_commits, statement_at, statements, statements_in,
 };
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor::cursor_position;
 use crate::database::{RunKind, Session, access_of, counted, dialect_of, error_text, one_line};
 use crate::diagnostic::{Diagnostic, Severity};
@@ -32,49 +32,49 @@ pub(crate) const BUILTIN: [Command; 8] = [
     Command {
         name: "database_console",
         doc: "Pick a connection and open its console, connected.",
-        run: database_console,
+        run: Handler::Plain(database_console),
         scope: Scope::Global,
     },
     Command {
         name: "database_attach",
         doc: "Pick a connection for the focused document's statements to run in.",
-        run: database_attach,
+        run: Handler::Plain(database_attach),
         scope: Scope::Global,
     },
     Command {
         name: "database_run",
         doc: "Run the selected statements, else the statement under the cursor.",
-        run: database_run,
+        run: Handler::Plain(database_run),
         scope: Scope::Global,
     },
     Command {
         name: "database_run_all",
         doc: "Run every statement of the document, stopping at the first error.",
-        run: database_run_all,
+        run: Handler::Plain(database_run_all),
         scope: Scope::Global,
     },
     Command {
         name: "database_pin",
         doc: "Keep the focused result when the console runs again, or no longer.",
-        run: database_pin,
+        run: Handler::Plain(database_pin),
         scope: Scope::Global,
     },
     Command {
         name: "database_commit",
         doc: "Commit the open transaction of the focused console's database.",
-        run: database_commit,
+        run: Handler::Plain(database_commit),
         scope: Scope::Global,
     },
     Command {
         name: "database_rollback",
         doc: "Roll back the open transaction of the focused console's database.",
-        run: database_rollback,
+        run: Handler::Plain(database_rollback),
         scope: Scope::Global,
     },
     Command {
         name: "database_commit_mode",
         doc: "Switch the focused console's database between manual and auto commit.",
-        run: database_commit_mode,
+        run: Handler::Plain(database_commit_mode),
         scope: Scope::Global,
     },
 ];
@@ -370,8 +370,8 @@ impl Editor {
             return true;
         }
         let Some(name) = self
-            .documents
-            .get(&document)
+            .store
+            .document(document)
             .and_then(|doc| doc.path())
             .and_then(|path| self.console_name(path))
         else {
@@ -458,7 +458,7 @@ impl Editor {
             self.set_message(format!("databases.toml has no connection {name}"));
             return;
         };
-        if !self.documents.contains_key(&document) {
+        if !self.store.has_document(document) {
             return;
         }
         if let Some(old) = self
@@ -547,7 +547,7 @@ impl Editor {
         else {
             return Vec::new();
         };
-        let Some(doc) = self.documents.get(&document) else {
+        let Some(doc) = self.store.document(document) else {
             return Vec::new();
         };
         let rope = &doc.rope;
@@ -559,7 +559,7 @@ impl Editor {
                     .into_iter()
                     .map(|statement| statement.range),
             );
-        } else if let Some(view) = self.views.get(&view) {
+        } else if let Some(view) = self.store.view(view) {
             let slice = rope.slice(..);
             let mut selected: Vec<_> = view.selection.ranges().to_vec();
             selected.sort_by_key(querion_core::Range::from);
@@ -582,7 +582,7 @@ impl Editor {
                 (text[range].to_owned(), start, end)
             })
             .collect();
-        let Some(doc) = self.documents.get_mut(&document) else {
+        let Some(doc) = self.store.document_mut(document) else {
             return Vec::new();
         };
         pieces
@@ -666,7 +666,7 @@ impl Editor {
         let RunIn::Console(document) = run_in else {
             return;
         };
-        if let Some(doc) = self.documents.get_mut(&document) {
+        if let Some(doc) = self.store.document_mut(document) {
             for mark in pieces.iter().filter_map(|piece| piece.mark) {
                 doc.sql_marks.remove(mark);
             }
@@ -739,7 +739,7 @@ impl Editor {
         };
         run.continued = true;
         if let Some(mark) = run.mark
-            && let Some(doc) = self.documents.get_mut(&document)
+            && let Some(doc) = self.store.document_mut(document)
         {
             doc.sql_marks.remove(mark);
         }
@@ -773,7 +773,7 @@ impl Editor {
             self.log_database(&text);
             self.mark_console_error(document, mark, error);
         } else if let Some(mark) = mark
-            && let Some(doc) = self.documents.get_mut(&document)
+            && let Some(doc) = self.store.document_mut(document)
         {
             doc.sql_marks.remove(mark);
         }
@@ -786,7 +786,7 @@ impl Editor {
         let Some(mark) = mark else {
             return;
         };
-        let Some(doc) = self.documents.get_mut(&document) else {
+        let Some(doc) = self.store.document_mut(document) else {
             return;
         };
         let Some((start, end)) = doc.sql_marks.untouched(mark) else {
@@ -832,7 +832,7 @@ impl Editor {
         if let Some(binding) = self.database.console.bindings.get_mut(&document) {
             binding.error = Some(mark);
         }
-        self.set_server_diagnostics(document, DATABASE_DIAGNOSTICS, vec![diagnostic])
+        self.set_source_diagnostics(document, DATABASE_DIAGNOSTICS, vec![diagnostic])
             .ok();
     }
 
@@ -847,11 +847,11 @@ impl Editor {
         else {
             return;
         };
-        if let Some(doc) = self.documents.get_mut(&document) {
+        if let Some(doc) = self.store.document_mut(document) {
             doc.sql_marks.remove(mark);
             doc.sql_marks.error_touched = false;
         }
-        self.set_server_diagnostics(document, DATABASE_DIAGNOSTICS, Vec::new())
+        self.set_source_diagnostics(document, DATABASE_DIAGNOSTICS, Vec::new())
             .ok();
     }
 
@@ -865,8 +865,8 @@ impl Editor {
             .filter(|(document, binding)| {
                 binding.error.is_some()
                     && self
-                        .documents
-                        .get(document)
+                        .store
+                        .document(**document)
                         .is_some_and(|doc| doc.sql_marks.error_touched)
             })
             .map(|(&document, _)| document)
@@ -904,8 +904,8 @@ impl Editor {
                         .chain(leaves.iter().copied())
                         .find(|view| {
                             editor
-                                .views
-                                .get(view)
+                                .store
+                                .view(*view)
                                 .is_some_and(|view| view.document == console)
                         })?;
                     editor.split_below(from, grid)
@@ -922,7 +922,7 @@ impl Editor {
             binding.results = shown;
         }
         for old in old {
-            if !self.database.console.pinned.contains(&old) && self.documents.contains_key(&old) {
+            if !self.database.console.pinned.contains(&old) && self.store.has_document(old) {
                 self.close_buffer_of(old, true).ok();
             }
         }
@@ -1142,7 +1142,7 @@ impl Editor {
                 .bindings
                 .get(&document)
                 .and_then(|binding| binding.results)
-                .and_then(|view| self.views.get(&view))
+                .and_then(|view| self.store.view(view))
                 .map(|view| view.document)
                 .filter(|grid| self.database.grids.contains_key(grid))
         };
@@ -1165,17 +1165,17 @@ impl Editor {
             .database
             .console
             .log
-            .filter(|log| self.documents.contains_key(log));
+            .filter(|&log| self.store.has_document(log));
         let log = log.unwrap_or_else(|| {
             let document = self.open_document(Rope::new(), None);
-            if let Some(doc) = self.documents.get_mut(&document) {
+            if let Some(doc) = self.store.document_mut(document) {
                 doc.read_only = Some(ReadOnly::Generated);
                 doc.generated = Some(LOG_NAME.to_owned());
             }
             self.database.console.log = Some(document);
             document
         });
-        let Some(doc) = self.documents.get_mut(&log) else {
+        let Some(doc) = self.store.document_mut(log) else {
             return;
         };
         doc.append_generated(&format!("{}\n", one_line(line)));
@@ -1188,54 +1188,38 @@ impl Editor {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_console(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_console(ctx: &mut Context<'_>) {
     ctx.editor_mut().connections_picker(Picking::Console);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_attach(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_attach(ctx: &mut Context<'_>) {
     let document = ctx.view().document();
     ctx.editor_mut()
         .connections_picker(Picking::Attach(document));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_run(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_run(ctx: &mut Context<'_>) {
     ctx.editor_mut().run_console(false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_run_all(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_run_all(ctx: &mut Context<'_>) {
     ctx.editor_mut().run_console(true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_pin(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_pin(ctx: &mut Context<'_>) {
     ctx.editor_mut().pin_result();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_commit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_commit(ctx: &mut Context<'_>) {
     ctx.editor_mut().end_transaction(true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_rollback(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_rollback(ctx: &mut Context<'_>) {
     ctx.editor_mut().end_transaction(false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_commit_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_commit_mode(ctx: &mut Context<'_>) {
     ctx.editor_mut().switch_commit_mode();
-    Ok(())
 }
 
 #[cfg(test)]

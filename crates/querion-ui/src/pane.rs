@@ -3,9 +3,10 @@ use std::ops;
 use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::line_table::{LineSpan, LineTable};
 use querion_core::{Range, RopeSlice};
+use querion_editor::database_grid::Grid;
 use querion_editor::{
-    Document, Editor, EndOfLine, Focus, FollowX, Mode, Role, RowMap, Top, View, ViewId, ViewRow,
-    ViewRows, VirtualRow, cursor_position,
+    Document, Editor, EndOfLine, Focus, FollowX, Mode, Role, RowMap, Span, Top, View, ViewId,
+    ViewRow, ViewRows, VirtualRow, cursor_position,
 };
 use querion_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, Shape, TextRun};
 
@@ -13,6 +14,7 @@ use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push
 use crate::guides::{Cells, Pen};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
+use querion_render::convert;
 
 /// Above the first line; the gutter left of the text keeps it off the
 /// pane's edge.
@@ -62,12 +64,11 @@ impl EditorPane {
 
     /// Whole cells that fit `area`.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn columns(area: Rect, cell_width: f32) -> usize {
         if cell_width <= 0.0 {
             return 0;
         }
-        (area.width / cell_width).max(0.0).floor() as usize
+        convert::usize_from_f32((area.width / cell_width).max(0.0).floor())
     }
 
     pub(crate) fn viewport(self, area: Rect, frame: &Frame<'_>) -> Viewport {
@@ -108,12 +109,11 @@ impl EditorPane {
     }
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn rows_in(area: Rect, line_height: f32, round: fn(f32) -> f32) -> usize {
     if line_height <= 0.0 {
         return 0;
     }
-    round(((area.height - TOP_PADDING) / line_height).max(0.0)) as usize
+    convert::usize_from_f32(round(((area.height - TOP_PADDING) / line_height).max(0.0)))
 }
 
 #[cfg(test)]
@@ -162,7 +162,6 @@ impl Screen {
         Some(Self::from_layout(&layout, top, area, line_height))
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn from_layout(layout: &ViewRows<'_>, top: Top, area: Rect, line_height: f32) -> Self {
         let origin = area.y + TOP_PADDING;
         let bottom = area.y + area.height;
@@ -206,15 +205,17 @@ impl Screen {
 
     /// The top of drawn row `n`, which may lie outside the drawn rows:
     /// rows above them and below them one line height apart.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
     pub(crate) fn y(&self, n: isize) -> f32 {
-        let len = self.ys.len() as isize;
+        let len = isize::try_from(self.ys.len()).unwrap_or(isize::MAX);
         match usize::try_from(n) {
             Ok(at) if n < len => self.ys[at],
             _ if n < 0 || len == 0 => {
-                self.ys.first().copied().unwrap_or(self.origin) + n as f32 * self.line_height
+                self.ys.first().copied().unwrap_or(self.origin)
+                    + convert::f32_from_isize(n) * self.line_height
             }
-            _ => self.ys[self.ys.len() - 1] + (n - len + 1) as f32 * self.line_height,
+            _ => {
+                self.ys[self.ys.len() - 1] + convert::f32_from_isize(n - len + 1) * self.line_height
+            }
         }
     }
 
@@ -288,9 +289,8 @@ pub(crate) fn row_background(role: Role, frame: &Frame<'_>) -> Option<Rgba> {
 }
 
 /// The y of the `n`th line drawn in `area`.
-#[allow(clippy::cast_precision_loss)]
 pub(crate) fn line_y(area: Rect, line_height: f32, n: usize) -> f32 {
-    area.y + TOP_PADDING + n as f32 * line_height
+    area.y + TOP_PADDING + convert::f32_from_usize(n) * line_height
 }
 
 impl Component for EditorPane {
@@ -370,7 +370,6 @@ impl EditorPane {
     }
 
     /// Pushes the text lines of `screen`, the view's rows.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn lines_in(
         self,
         editor: &Editor,
@@ -417,28 +416,13 @@ impl EditorPane {
             while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
                 next += 1;
             }
-            let grid_colors = grid.map(|grid| {
-                crate::grid::colors(grid, line, content, frame)
-                    .into_iter()
-                    .filter_map(move |span| {
-                        let bytes =
-                            span.bytes.start.max(b0) - b0..span.bytes.end.min(b1).max(b0) - b0;
-                        (!bytes.is_empty()).then_some(ColorSpan { bytes, ..span })
-                    })
-            });
-            let colors = spans[next..]
-                .iter()
-                .take_while(|span| span.bytes.start < to)
-                .filter_map(|span| {
-                    let bytes = span.bytes.start.max(from) - from..span.bytes.end.min(to) - from;
-                    if bytes.is_empty() {
-                        return None;
-                    }
-                    frame
-                        .theme
-                        .syntax_span(span.highlight.name(), bytes, frame.theme.foreground)
-                })
-                .chain(grid_colors.into_iter().flatten());
+            let colors = syntax_colors(&spans[next..], from..to, frame).chain(grid_colors(
+                grid,
+                line,
+                content,
+                b0..b1,
+                frame,
+            ));
             push_row(lines, line, span, content, b0..b1, colors);
         }
         let after = end_of_lines(editor, self.view, screen);
@@ -566,15 +550,17 @@ impl EditorPane {
 
 /// The pieces of an underline over `lo..hi`: the whole span solid, or
 /// dashes on the grid of `cell`-wide columns from x zero.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn strokes(stroke: Stroke, lo: f32, hi: f32, cell: f32) -> Vec<(f32, f32)> {
     if stroke == Stroke::Solid || cell <= 0.0 {
         return vec![(lo, hi)];
     }
-    let (first, end) = ((lo / cell).floor() as i64, (hi / cell).ceil() as i64);
+    let (first, end) = (
+        convert::i64_from_f32((lo / cell).floor()),
+        convert::i64_from_f32((hi / cell).ceil()),
+    );
     (first..end)
         .filter_map(|k| {
-            let left = k as f32 * cell;
+            let left = convert::f32_from_i64(k) * cell;
             let a = (left + cell / 8.0).max(lo);
             let b = (left + cell * 7.0 / 8.0).min(hi);
             (b > a).then_some((a, b))
@@ -604,10 +590,57 @@ fn end_of_line_text(shown: &EndOfLine<'_>, icons: bool) -> String {
 }
 
 /// `color` at 70 % of its alpha.
-#[allow(clippy::cast_possible_truncation)]
-const fn faded(color: Rgba) -> Rgba {
+fn faded(color: Rgba) -> Rgba {
     let Rgba([r, g, b, a]) = color;
-    Rgba([r, g, b, (a as u16 * 7 / 10) as u8])
+    Rgba([
+        r,
+        g,
+        b,
+        u8::try_from(u16::from(a) * 7 / 10).unwrap_or(u8::MAX),
+    ])
+}
+
+/// The syntax colors of the line text at `bytes` in the document,
+/// starting at the first span that may reach it.
+fn syntax_colors<'a>(
+    spans: &'a [Span],
+    bytes: ops::Range<usize>,
+    frame: &'a Frame<'_>,
+) -> impl Iterator<Item = ColorSpan> + 'a {
+    let ops::Range {
+        start: from,
+        end: to,
+    } = bytes;
+    spans
+        .iter()
+        .take_while(move |span| span.bytes.start < to)
+        .filter_map(move |span| {
+            let bytes = span.bytes.start.max(from) - from..span.bytes.end.min(to) - from;
+            if bytes.is_empty() {
+                return None;
+            }
+            frame
+                .theme
+                .syntax_span(span.highlight.name(), bytes, frame.theme.foreground)
+        })
+}
+
+/// The grid's colors of row `line`, cut to `bytes` of its content.
+fn grid_colors(
+    grid: Option<&Grid>,
+    line: usize,
+    content: RopeSlice<'_>,
+    bytes: ops::Range<usize>,
+    frame: &Frame<'_>,
+) -> impl Iterator<Item = ColorSpan> {
+    let ops::Range { start: b0, end: b1 } = bytes;
+    grid.map(|grid| crate::grid::colors(grid, line, content, frame))
+        .into_iter()
+        .flatten()
+        .filter_map(move |span| {
+            let bytes = span.bytes.start.max(b0) - b0..span.bytes.end.min(b1).max(b0) - b0;
+            (!bytes.is_empty()).then_some(ColorSpan { bytes, ..span })
+        })
 }
 
 fn push_row(
@@ -1028,7 +1061,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::cast_precision_loss)]
     fn dashes_sit_on_the_cell_grid_and_are_cut_to_the_range() {
         assert_eq!(strokes(Stroke::Solid, 3.0, 17.0, 8.0), [(3.0, 17.0)]);
         assert_eq!(
@@ -1045,7 +1077,7 @@ mod tests {
         let dashes = strokes(Stroke::Dashed, 0.0, 100.0 * cell, cell);
         assert_eq!(dashes.len(), 100);
         for (k, &(a, b)) in dashes.iter().enumerate() {
-            let left = k as f32 * cell;
+            let left = convert::f32_from_usize(k) * cell;
             assert!((a - left - cell / 8.0).abs() < 1e-3, "{k}: {a}");
             assert!((b - a - cell * 0.75).abs() < 1e-3, "{k}: {b}");
         }

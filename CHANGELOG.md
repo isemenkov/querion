@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-07 (untagged)
+
+### Changed
+
+- Internal restructuring for readability, with no change in behaviour:
+  the editor's and the application's state split into smaller parts and
+  files, the database UI in one module, one session loop shared by the
+  PostgreSQL and MySQL drivers, and numeric conversions in one place.
+
 ## [0.4.0] - 2026-12-06 (untagged)
 
 ### Removed

@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use cosmic_text::LayoutGlyph;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::convert;
+
 #[derive(Clone, Copy, Debug)]
 struct GlyphBox {
     start: usize,
@@ -27,8 +29,8 @@ impl Cluster {
     }
 
     fn x_of(&self, k: usize) -> f32 {
-        #[allow(clippy::cast_precision_loss)]
-        let step = self.width() * k as f32 / (self.bounds.len() - 1) as f32;
+        let step = self.width() * convert::f32_from_usize(k)
+            / convert::f32_from_usize(self.bounds.len() - 1);
         if self.rtl {
             self.right - step
         } else {
@@ -166,10 +168,8 @@ impl Carets {
         } else {
             x - cluster.left
         };
-        #[allow(clippy::cast_precision_loss)]
-        let slot = into / cluster.width() * slots as f32;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let k = (slot + 0.5).floor().max(0.0) as usize;
+        let slot = into / cluster.width() * convert::f32_from_usize(slots);
+        let k = convert::usize_from_f32((slot + 0.5).floor());
         cluster.bounds[k.min(slots)]
     }
 

@@ -9,11 +9,10 @@ use std::path::{Path, PathBuf};
 use querion_config::Connection;
 use querion_db_protocol::{Access, Export, Format, FromHelper, Of, RunId, SessionId, Sql, Table};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
+use crate::database::grid::{size, thousands};
 use crate::database::{Link, NewSession, Purpose, dialect_of, elapsed, error_text, one_line};
-use crate::database_grid::{size, thousands};
 use crate::editor::Editor;
-use crate::error::EditorError;
 use crate::picker::{self, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::Request;
@@ -23,7 +22,7 @@ pub(crate) const BUILTIN: [Command; 1] = [Command {
     name: "database_export",
     doc: "Write the rows of the focused grid's statement, or of the table selected in the \
           Database panel, to a file as CSV, TSV, JSON or SQL.",
-    run: database_export,
+    run: Handler::Plain(database_export),
     scope: Scope::Global,
 }];
 
@@ -144,7 +143,7 @@ impl Editor {
             let table = Table { schema, name };
             let sql = format!(
                 "SELECT * FROM {}",
-                crate::database_tree::qualified(table.schema.as_deref(), &table.name, dialect)
+                crate::database::tree::qualified(table.schema.as_deref(), &table.name, dialect)
             );
             return Ok(Source {
                 opening: Opening::Connection(Box::new(found.clone())),
@@ -523,10 +522,8 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_export(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_export(ctx: &mut Context<'_>) {
     ctx.editor_mut().export_command();
-    Ok(())
 }
 
 #[cfg(test)]

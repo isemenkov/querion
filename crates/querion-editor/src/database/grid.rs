@@ -10,7 +10,7 @@ use querion_core::{Rope, RopeSlice, Selection};
 use querion_db_protocol::{BYTES_LIMIT, Cell, Class, Column, TEXT_LIMIT};
 use unicode_width::UnicodeWidthChar;
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor::cursor_position;
 use crate::document::DocumentId;
 use crate::editor::Editor;
@@ -51,85 +51,85 @@ pub(crate) const BUILTIN: [Command; 14] = [
     Command {
         name: "database_cell_next",
         doc: "Select the next cell of the result, on to the next row.",
-        run: database_cell_next,
+        run: Handler::Fallible(database_cell_next),
         scope: Scope::Text,
     },
     Command {
         name: "database_cell_prev",
         doc: "Select the previous cell of the result, back to the row before.",
-        run: database_cell_prev,
+        run: Handler::Fallible(database_cell_prev),
         scope: Scope::Text,
     },
     Command {
         name: "database_cell_down",
         doc: "Select the cell below in the result.",
-        run: database_cell_down,
+        run: Handler::Fallible(database_cell_down),
         scope: Scope::Text,
     },
     Command {
         name: "database_cell_up",
         doc: "Select the cell above in the result.",
-        run: database_cell_up,
+        run: Handler::Fallible(database_cell_up),
         scope: Scope::Text,
     },
     Command {
         name: "database_row_select",
         doc: "Select the rows of the result the selections are on.",
-        run: database_row_select,
+        run: Handler::Fallible(database_row_select),
         scope: Scope::Text,
     },
     Command {
         name: "database_column_select",
         doc: "Select the cursor's column in every read row of the result.",
-        run: database_column_select,
+        run: Handler::Fallible(database_column_select),
         scope: Scope::Text,
     },
     Command {
         name: "database_copy_tsv",
         doc: "Copy the cells the selections touch as tab-separated values.",
-        run: database_copy_tsv,
+        run: Handler::Plain(database_copy_tsv),
         scope: Scope::Text,
     },
     Command {
         name: "database_copy_csv",
         doc: "Copy the cells the selections touch as comma-separated values.",
-        run: database_copy_csv,
+        run: Handler::Plain(database_copy_csv),
         scope: Scope::Text,
     },
     Command {
         name: "database_copy_tsv_with_header",
         doc: "Copy the cells the selections touch as tab-separated values, the column names first.",
-        run: database_copy_tsv_with_header,
+        run: Handler::Plain(database_copy_tsv_with_header),
         scope: Scope::Text,
     },
     Command {
         name: "database_copy_csv_with_header",
         doc: "Copy the cells the selections touch as comma-separated values, the column names first.",
-        run: database_copy_csv_with_header,
+        run: Handler::Plain(database_copy_csv_with_header),
         scope: Scope::Text,
     },
     Command {
         name: "database_show_cell",
         doc: "Show the whole value of the cell under the cursor.",
-        run: database_show_cell,
+        run: Handler::Plain(database_show_cell),
         scope: Scope::Text,
     },
     Command {
         name: "database_column_fit",
         doc: "Fit the cursor's column to its read values.",
-        run: database_column_fit,
+        run: Handler::Plain(database_column_fit),
         scope: Scope::Text,
     },
     Command {
         name: "database_column_widen",
         doc: "Widen the cursor's column by 4 cells, times the count.",
-        run: database_column_widen,
+        run: Handler::Plain(database_column_widen),
         scope: Scope::Text,
     },
     Command {
         name: "database_column_narrow",
         doc: "Narrow the cursor's column by 4 cells, times the count.",
-        run: database_column_narrow,
+        run: Handler::Plain(database_column_narrow),
         scope: Scope::Text,
     },
 ];
@@ -813,15 +813,15 @@ impl Editor {
     /// The grid the view shows.
     #[must_use]
     pub fn grid_of_view(&self, view: ViewId) -> Option<&Grid> {
-        self.database_grid(self.views.get(&view)?.document)
+        self.database_grid(self.store.view(view)?.document)
     }
 
     /// The column of the view's primary cursor in the grid it shows.
     #[must_use]
     pub fn grid_column(&self, view: ViewId) -> Option<usize> {
-        let v = self.views.get(&view)?;
+        let v = self.store.view(view)?;
         let grid = self.database.grids.get(&v.document)?;
-        let text = self.documents.get(&v.document)?.rope.slice(..);
+        let text = self.store.document(v.document)?.rope.slice(..);
         if grid.is_empty() {
             return (!grid.columns().is_empty()).then_some(0);
         }
@@ -835,7 +835,7 @@ impl Editor {
         Some((
             document,
             grid,
-            self.documents.get(&document)?.rope.slice(..),
+            self.store.document(document)?.rope.slice(..),
         ))
     }
 
@@ -1043,7 +1043,7 @@ impl Editor {
         let Some(width) = width(grid, column) else {
             return;
         };
-        let Some(doc) = self.documents.get(&document) else {
+        let Some(doc) = self.store.document(document) else {
             return;
         };
         let old = doc.rope.slice(..);
@@ -1056,7 +1056,7 @@ impl Editor {
             Some((row, column, at.saturating_sub(span.start), at >= span.end))
         };
         let mut kept: Vec<KeptView> = Vec::new();
-        for (&id, view) in &self.views {
+        for (id, view) in self.store.views() {
             if view.document == document {
                 let ranges = view
                     .selection
@@ -1100,13 +1100,13 @@ impl Editor {
                 selections.push((view, selection));
             }
         }
-        if let Some(doc) = self.documents.get_mut(&document) {
+        if let Some(doc) = self.store.document_mut(document) {
             doc.replace_generated(rope);
             doc.left = None;
         }
         self.clear_hits();
         for (view, selection) in selections {
-            if let Some(v) = self.views.get_mut(&view) {
+            if let Some(v) = self.store.view_mut(view) {
                 v.selection = selection;
                 v.sticky = None;
                 v.expansions = None;
@@ -1208,56 +1208,40 @@ fn database_column_select(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().select_column()
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_copy_tsv(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_copy_tsv(ctx: &mut Context<'_>) {
     ctx.editor_mut().copy_cells(CopyFormat::Tsv, false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_copy_csv(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_copy_csv(ctx: &mut Context<'_>) {
     ctx.editor_mut().copy_cells(CopyFormat::Csv, false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_copy_tsv_with_header(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_copy_tsv_with_header(ctx: &mut Context<'_>) {
     ctx.editor_mut().copy_cells(CopyFormat::Tsv, true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_copy_csv_with_header(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_copy_csv_with_header(ctx: &mut Context<'_>) {
     ctx.editor_mut().copy_cells(CopyFormat::Csv, true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_show_cell(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_show_cell(ctx: &mut Context<'_>) {
     ctx.editor_mut().show_cell();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_column_fit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_column_fit(ctx: &mut Context<'_>) {
     ctx.editor_mut().change_width(Grid::fit_width);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_column_widen(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_column_widen(ctx: &mut Context<'_>) {
     let by = ctx.count().saturating_mul(WIDTH_STEP);
     ctx.editor_mut()
         .change_width(|grid, column| Some(grid.widths()[column].saturating_add(by)));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_column_narrow(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_column_narrow(ctx: &mut Context<'_>) {
     let by = ctx.count().saturating_mul(WIDTH_STEP);
     ctx.editor_mut()
         .change_width(|grid, column| Some(grid.widths()[column].saturating_sub(by)));
-    Ok(())
 }
 
 #[cfg(test)]

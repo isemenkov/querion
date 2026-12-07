@@ -863,11 +863,11 @@ fn the_schema_lists_schemas_objects_and_parts() {
     let EntryKind::Column(a) = &columns[0].1 else {
         panic!("{columns:?}");
     };
-    assert!(a.primary && a.not_null && !a.foreign);
+    assert!(a.constraints.primary && a.constraints.not_null && !a.constraints.foreign);
     let EntryKind::Column(parent) = &columns[4].1 else {
         panic!("{columns:?}");
     };
-    assert!(parent.foreign && !parent.primary);
+    assert!(parent.constraints.foreign && !parent.constraints.primary);
     assert_eq!(
         helper.names(parts_of("public", INJECTION, Part::Columns)),
         ["y"]

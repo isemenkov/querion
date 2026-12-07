@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use querion_render::{
     Base, ColorSpan, Corner, CornerAt, Face, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad,
     Rect, RenderError, Renderer, Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings,
-    TextSystem, Viewport,
+    TextSystem, Viewport, convert,
 };
 use wgpu::TextureFormat;
 
@@ -44,11 +44,10 @@ fn quad(x: f32, y: f32, width: f32, height: f32, color: Rgba) -> Quad {
     Quad::new(Rect::new(x, y, width, height), color)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn physical(logical: (f32, f32), scale: f32) -> (u32, u32) {
     (
-        (logical.0 * scale).ceil() as u32,
-        (logical.1 * scale).ceil() as u32,
+        convert::u32_from_f32((logical.0 * scale).ceil()),
+        convert::u32_from_f32((logical.1 * scale).ceil()),
     )
 }
 
@@ -1063,7 +1062,6 @@ impl Session {
     }
 
     /// Shapes the frame's lines and returns its scene.
-    #[allow(clippy::cast_precision_loss)]
     fn frame(&self, text: &mut TextSystem) -> Scene {
         let Shown {
             first,
@@ -1072,7 +1070,7 @@ impl Session {
             popup,
         } = self.shape(text);
         let width = SESSION_SIZE.0;
-        let pane_height = SESSION_ROWS as f32 * 20.0;
+        let pane_height = convert::f32_from_usize(SESSION_ROWS) * 20.0;
         let pane_width = if self.split { width / 2.0 } else { width };
         let mut runs = Vec::new();
         let mut pane_runs = |(gutter, body): (usize, usize), left: f32| {
@@ -1100,9 +1098,9 @@ impl Session {
             color: FOREGROUND,
         });
         let under = if self.cursor_on && self.cursor >= self.top {
-            let row = (self.cursor - self.top) as f32;
+            let row = convert::f32_from_usize(self.cursor - self.top);
             vec![quad(
-                30.4 + self.lines[self.cursor].len() as f32 * 8.4,
+                30.4 + convert::f32_from_usize(self.lines[self.cursor].len()) * 8.4,
                 SESSION_TOP + row * 20.0,
                 2.0,
                 20.0,

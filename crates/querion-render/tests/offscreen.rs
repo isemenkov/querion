@@ -2,7 +2,7 @@ use std::sync::mpsc;
 
 use querion_render::{
     Base, Corner, CornerAt, Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene,
-    TextSettings, TextSystem, Viewport,
+    TextSettings, TextSystem, Viewport, convert,
 };
 use wgpu::{
     BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Extent3d, MapMode, Origin3d,
@@ -208,8 +208,10 @@ fn a_base_draws_what_its_quads_draw_blended_under() {
     };
     for format in [TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm] {
         for scale in [1.0, 1.5] {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let size = ((40.0 * scale) as u32 + 2, (28.0 * scale) as u32 + 2);
+            let size = (
+                convert::u32_from_f32(40.0 * scale) + 2,
+                convert::u32_from_f32(28.0 * scale) + 2,
+            );
             let want = drawn(&gpu, &blended, size, scale, format);
             let got = drawn(&gpu, &based, size, scale, format);
             let worst = want

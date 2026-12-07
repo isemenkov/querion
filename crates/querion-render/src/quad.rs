@@ -12,6 +12,7 @@ use wgpu::{
     VertexStepMode,
 };
 
+use crate::convert;
 use crate::gpu::Gpu;
 use crate::scene::{Base, Corner, CornerAt, Layer, Quad, is_empty};
 
@@ -80,11 +81,10 @@ impl QuadPass {
             bind_group_layouts: &[Some(&layout)],
             ..PipelineLayoutDescriptor::default()
         });
-        let attributes = [0, 16, 32, 48].map(|offset| VertexAttribute {
+        let attributes = [0, 1, 2, 3].map(|location: u32| VertexAttribute {
             format: VertexFormat::Float32x4,
-            offset,
-            #[allow(clippy::cast_possible_truncation)]
-            shader_location: (offset / 16) as u32,
+            offset: u64::from(location) * 16,
+            shader_location: location,
         });
         let pipeline = |blend| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -162,8 +162,12 @@ impl QuadPass {
         );
         if size != self.size {
             self.size = size;
-            #[allow(clippy::cast_precision_loss)]
-            let floats = [size.0 as f32, size.1 as f32, 0.0, 0.0];
+            let floats = [
+                convert::f32_from_u32(size.0),
+                convert::f32_from_u32(size.1),
+                0.0,
+                0.0,
+            ];
             gpu.queue()
                 .write_buffer(&self.uniform, 0, &floats_bytes(&floats));
         }
@@ -265,8 +269,7 @@ impl Instance {
     }
 
     fn write(&self, bytes: &mut Vec<u8>) {
-        #[allow(clippy::cast_precision_loss)]
-        let rect = self.edges.map(|edge| edge as f32);
+        let rect = self.edges.map(convert::f32_from_i32);
         for floats in [&rect, &self.color, &self.outside, &self.arc] {
             bytes.extend(floats_bytes(floats));
         }
@@ -498,8 +501,7 @@ fn append(
 /// its radius the snapped square's shorter side, its center one radius
 /// in from the square's corner on both axes, and the corner's code.
 fn arc(corner: Corner, scale: f32) -> [f32; 4] {
-    #[allow(clippy::cast_precision_loss)]
-    let [left, top, right, bottom] = corner.square.to_physical(scale).map(|edge| edge as f32);
+    let [left, top, right, bottom] = corner.square.to_physical(scale).map(convert::f32_from_i32);
     let radius = (right - left).min(bottom - top).max(0.0);
     let (x, y, code) = match corner.at {
         CornerAt::TopLeft => (left + radius, top + radius, 1.0),
@@ -817,8 +819,10 @@ mod tests {
             3.0 => (-1.0, 1.0),
             _ => (1.0, 1.0),
         };
-        #[allow(clippy::cast_precision_loss)]
-        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+        let (px, py) = (
+            convert::f32_from_i32(x) + 0.5,
+            convert::f32_from_i32(y) + 0.5,
+        );
         let (bx, by) = (((px - cx) * ox).max(0.0), ((py - cy) * oy).max(0.0));
         let coverage = (0.5 - (bx.hypot(by) - radius)).clamp(0.0, 1.0);
         [0, 1, 2, 3].map(|n| piece.outside[n] + (piece.color[n] - piece.outside[n]) * coverage)

@@ -6,6 +6,7 @@ use querion_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSyste
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::lines::{Lines, Shaped};
+use querion_render::convert;
 
 const VERSION: &str = concat!("Querion ", env!("CARGO_PKG_VERSION"));
 const GAP: &str = "  ";
@@ -45,14 +46,11 @@ struct Plan {
 }
 
 /// The lines the logo takes in an area `fit` lines high; 0 leaves it out.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 fn logo_lines(fit: usize) -> usize {
     if fit >= LOGO_MIN_LINES {
-        LOGO_LINES.min((fit as f32 * LOGO_SHARE).floor() as usize)
+        LOGO_LINES.min(convert::usize_from_f32(
+            (convert::f32_from_usize(fit) * LOGO_SHARE).floor(),
+        ))
     } else {
         0
     }
@@ -69,16 +67,11 @@ struct LogoRect {
 /// The logo in `lines` lines from `top`, as high as they are in whole
 /// physical pixels unless the area is too narrow for its aspect, its
 /// edges on physical pixels so a copy of `size` is drawn 1:1.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 fn logo_rect(area: Rect, top: f32, lines: usize, frame: &Frame<'_>) -> LogoRect {
     let scale = if frame.scale > 0.0 { frame.scale } else { 1.0 };
     let (source_width, source_height) = frame.logo_source.unwrap_or((1, 1));
     let aspect = f64::from(source_width) / f64::from(source_height.max(1));
-    let box_height = lines as f32 * frame.line_height;
+    let box_height = convert::f32_from_usize(lines) * frame.line_height;
     let mut height = (f64::from(box_height * scale).round()).max(1.0);
     let mut width = (height * aspect).round().max(1.0);
     let room = f64::from(area.width * scale).floor().max(1.0);
@@ -86,12 +79,12 @@ fn logo_rect(area: Rect, top: f32, lines: usize, frame: &Frame<'_>) -> LogoRect 
         width = room;
         height = (width / aspect).round().max(1.0);
     }
-    let (width, height) = (width as f32, height as f32);
+    let (width, height) = (convert::f32_from_f64(width), convert::f32_from_f64(height));
     let x = ((area.x + (area.width - width / scale) / 2.0) * scale).floor();
     let y = ((top + (box_height - height / scale) / 2.0) * scale).round();
     LogoRect {
         rect: Rect::new(x / scale, y / scale, width / scale, height / scale),
-        size: (width as u32, height as u32),
+        size: (convert::u32_from_f32(width), convert::u32_from_f32(height)),
     }
 }
 
@@ -101,26 +94,21 @@ impl DashboardBox {
         Self
     }
 
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     fn plan(dashboard: &Dashboard, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
         let line_height = frame.line_height;
         if is_empty(area) || line_height <= 0.0 {
             return None;
         }
-        let fit = (area.height / line_height).floor() as usize;
+        let fit = convert::usize_from_f32((area.height / line_height).floor());
         let logo_lines = logo_lines(fit);
         let rows = dashboard.rows().len();
         let head = if logo_lines > 0 { logo_lines + 1 } else { 0 };
         let above = head + 2;
         let total = above + rows;
-        let top = area.y + (fit.saturating_sub(total) / 2) as f32 * line_height;
+        let top = area.y + convert::f32_from_usize(fit.saturating_sub(total) / 2) * line_height;
         let logo = (logo_lines > 0).then(|| logo_rect(area, top, logo_lines, frame));
-        let version_y = top + head as f32 * line_height;
-        let rows_y = top + above as f32 * line_height;
+        let version_y = top + convert::f32_from_usize(head) * line_height;
+        let rows_y = top + convert::f32_from_usize(above) * line_height;
         let lines = rows.min(fit.saturating_sub(above));
         let keys_cells = dashboard
             .rows()
@@ -136,13 +124,14 @@ impl DashboardBox {
             .unwrap_or(0);
         let fixed = 1 + 2 * GAP.len() + keys_cells;
         let room = if frame.cell_width > 0.0 {
-            ((area.width / frame.cell_width).floor() as usize).saturating_sub(2 * MARGIN)
+            convert::usize_from_f32((area.width / frame.cell_width).floor())
+                .saturating_sub(2 * MARGIN)
         } else {
             usize::MAX
         };
         let label_cells = longest.min(room.saturating_sub(fixed)).max(1);
         let cells = fixed + label_cells;
-        let width = cells as f32 * frame.cell_width;
+        let width = convert::f32_from_usize(cells) * frame.cell_width;
         let x = area.x + ((area.width - width) / 2.0).max(0.0).floor();
         Some(Plan {
             logo,
@@ -157,12 +146,11 @@ impl DashboardBox {
     }
 
     /// The box a row's selection fills, before clipping.
-    #[allow(clippy::cast_precision_loss)]
     fn row_rect(plan: &Plan, line: usize, frame: &Frame<'_>) -> Rect {
-        let margin = MARGIN as f32 * frame.cell_width;
+        let margin = convert::f32_from_usize(MARGIN) * frame.cell_width;
         Rect::new(
             plan.x - margin,
-            plan.rows_y + line as f32 * frame.line_height,
+            plan.rows_y + convert::f32_from_usize(line) * frame.line_height,
             plan.width + 2.0 * margin,
             frame.line_height,
         )
@@ -369,11 +357,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::cast_possible_wrap,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
     fn the_logo_lies_on_whole_physical_pixels_with_the_art_aspect() {
         let theme = Theme::default();
         for scale in [1.0, 1.25, 1.5, 2.0] {
@@ -386,9 +369,19 @@ mod tests {
             let area = Rect::new(13.4, 7.7, 801.3, 655.0);
             let logo = logo_rect(area, 21.1, 16, &frame);
             let (width, height) = logo.size;
-            assert_eq!(height, (16.0 * 19.3 * scale).round() as u32, "{scale}");
+            assert_eq!(
+                height,
+                convert::u32_from_f32((16.0 * 19.3 * scale).round()),
+                "{scale}"
+            );
             let [left, top, right, bottom] = logo.rect.to_physical(scale);
-            assert_eq!((right - left, bottom - top), (width as i32, height as i32));
+            assert_eq!(
+                (right - left, bottom - top),
+                (
+                    i32::try_from(width).unwrap_or(i32::MAX),
+                    i32::try_from(height).unwrap_or(i32::MAX)
+                )
+            );
             for edge in [logo.rect.x, logo.rect.y] {
                 let physical = edge * scale;
                 assert!(

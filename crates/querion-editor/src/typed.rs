@@ -31,7 +31,29 @@ pub struct TypedCommand {
     pub delimited: bool,
     /// What `tab` completes the argument from.
     pub completes: Option<Completes>,
-    pub run: fn(&mut Context<'_>, Line<'_>) -> Result<(), EditorError>,
+    pub run: TypedHandler,
+}
+
+/// The function a typed command runs.
+#[derive(Debug, Clone, Copy)]
+pub enum TypedHandler {
+    Plain(fn(&mut Context<'_>, Line<'_>)),
+    Fallible(fn(&mut Context<'_>, Line<'_>) -> Result<(), EditorError>),
+}
+
+impl TypedHandler {
+    /// # Errors
+    ///
+    /// What a `Fallible` handler returns.
+    pub fn call(self, ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+        match self {
+            Self::Plain(run) => {
+                run(ctx, line);
+                Ok(())
+            }
+            Self::Fallible(run) => run(ctx, line),
+        }
+    }
 }
 
 /// The names a command's argument is completed from.
@@ -58,7 +80,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: open,
+        run: TypedHandler::Fallible(open),
     },
     TypedCommand {
         name: "write",
@@ -68,7 +90,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: write,
+        run: TypedHandler::Fallible(write),
     },
     TypedCommand {
         name: "write-all",
@@ -78,7 +100,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: write_all,
+        run: TypedHandler::Plain(write_all),
     },
     TypedCommand {
         name: "format",
@@ -88,7 +110,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: format,
+        run: TypedHandler::Plain(format),
     },
     TypedCommand {
         name: "vsplit",
@@ -98,7 +120,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: vsplit,
+        run: TypedHandler::Fallible(vsplit),
     },
     TypedCommand {
         name: "hsplit",
@@ -108,7 +130,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: hsplit,
+        run: TypedHandler::Fallible(hsplit),
     },
     TypedCommand {
         name: "quit",
@@ -118,7 +140,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: quit,
+        run: TypedHandler::Fallible(quit),
     },
     TypedCommand {
         name: "quit-all",
@@ -128,7 +150,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: quit_all,
+        run: TypedHandler::Plain(quit_all),
     },
     TypedCommand {
         name: "write-quit",
@@ -138,7 +160,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: write_quit,
+        run: TypedHandler::Fallible(write_quit),
     },
     TypedCommand {
         name: "log",
@@ -148,7 +170,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: log,
+        run: TypedHandler::Plain(log),
     },
     TypedCommand {
         name: "recover",
@@ -158,7 +180,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: recover,
+        run: TypedHandler::Plain(recover),
     },
     TypedCommand {
         name: "goto",
@@ -168,7 +190,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: goto,
+        run: TypedHandler::Fallible(goto),
     },
     TypedCommand {
         name: "replace",
@@ -178,7 +200,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: true,
         completes: None,
-        run: replace,
+        run: TypedHandler::Fallible(replace),
     },
     TypedCommand {
         name: "config-reload",
@@ -188,7 +210,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: config_reload,
+        run: TypedHandler::Plain(config_reload),
     },
     TypedCommand {
         name: "theme",
@@ -198,7 +220,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: Some(Completes::Themes),
-        run: theme,
+        run: TypedHandler::Plain(theme),
     },
     TypedCommand {
         name: "buffer-next",
@@ -208,7 +230,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: buffer_next,
+        run: TypedHandler::Plain(buffer_next),
     },
     TypedCommand {
         name: "buffer-previous",
@@ -218,7 +240,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         completes: None,
-        run: buffer_previous,
+        run: TypedHandler::Plain(buffer_previous),
     },
     TypedCommand {
         name: "buffer-close",
@@ -228,7 +250,7 @@ const TYPED: [TypedCommand; 18] = [
         bang: true,
         delimited: false,
         completes: None,
-        run: buffer_close,
+        run: TypedHandler::Fallible(buffer_close),
     },
 ];
 
@@ -336,17 +358,13 @@ fn write(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(line.argument.map(PathBuf::from), line.bang)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn write_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+fn write_all(ctx: &mut Context<'_>, line: Line<'_>) {
     let now = ctx.now();
     ctx.editor_mut().write_all(line.bang, now);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn format(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.editor_mut().format_focused();
-    Ok(())
 }
 
 /// Closes the focused view while there are others; quits on the last.
@@ -354,17 +372,16 @@ fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     if ctx.editor_mut().close_focused_view()? {
         return Ok(());
     }
-    quit_all(ctx, line)
+    quit_all(ctx, line);
+    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn quit_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+fn quit_all(ctx: &mut Context<'_>, line: Line<'_>) {
     if line.bang {
         ctx.request(Request::Quit { force: true });
     } else {
         ctx.editor_mut().ask_quit();
     }
-    Ok(())
 }
 
 fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
@@ -376,16 +393,12 @@ fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> 
     Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn log(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn log(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.request(Request::OpenLog);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn recover(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn recover(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.request(Request::ScanRecovery);
-    Ok(())
 }
 
 fn replace(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
@@ -395,30 +408,23 @@ fn replace(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn buffer_next(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn buffer_next(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.editor_mut().step_tab(1, true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn buffer_previous(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn buffer_previous(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.editor_mut().step_tab(1, false);
-    Ok(())
 }
 
 fn buffer_close(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().close_buffer(line.bang)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn config_reload(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+fn config_reload(ctx: &mut Context<'_>, _: Line<'_>) {
     ctx.request(Request::ReloadConfig);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn theme(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+fn theme(ctx: &mut Context<'_>, line: Line<'_>) {
     if let Some(name) = line.argument {
         ctx.request(Request::SetTheme {
             name: name.to_owned(),
@@ -428,7 +434,6 @@ fn theme(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
         let message = format!("theme {}", editor.theme_name());
         editor.set_message(message);
     }
-    Ok(())
 }
 
 fn goto(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {

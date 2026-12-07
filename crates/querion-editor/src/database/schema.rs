@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use querion_db_protocol::{Objects, Part, SchemaEntry, SchemaRead};
 use querion_sql::{Dialect, Kind, Token, tokens};
 
-use crate::schema_complete::Catalogs;
+use crate::database::complete::Catalogs;
 
 /// What one schema read lists.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

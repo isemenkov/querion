@@ -12,8 +12,7 @@ fn editor_with(text: &str, height: usize, cells: usize) -> Editor {
     let doc = editor.open_document(Rope::from_str(text), None);
     let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(editor.set_view_size(view, height, cells), Ok(()));
-    #[allow(clippy::cast_precision_loss)]
-    let width = cells as f32 * CELL + 1.0;
+    let width = f32::from(u16::try_from(cells).unwrap_or(u16::MAX)) * CELL + 1.0;
     assert_eq!(editor.set_view_width(view, width), Ok(()));
     editor.set_measure(Measure::cells(CELL, 4));
     editor.set_soft_wrap(true);

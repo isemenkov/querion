@@ -98,7 +98,7 @@ pub enum PromptKind {
     DatabaseQuestion,
     /// Whether to roll back an open transaction to go on: `y` does what
     /// waited, any other key keeps the transaction.
-    DatabaseRollback(crate::database_console::RollbackThen),
+    DatabaseRollback(crate::database::console::RollbackThen),
     /// The file `database_export` writes, on this machine.
     ExportPath,
     /// Whether the export replaces the file there: `y` replaces it, any

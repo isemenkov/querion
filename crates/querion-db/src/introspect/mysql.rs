@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row, Value};
 use querion_db_protocol::{
-    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
-    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Constraints, Definable, EntryKind,
+    Error, FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
     SchemaEntry, SchemaRead, catalog,
 };
 
@@ -421,15 +421,17 @@ async fn columns(conn: &mut Conn, params: Vec<Value>) -> Result<Vec<SchemaEntry>
                 name: text(row, 0),
                 kind: EntryKind::Column(ColumnInfo {
                     type_name: text(row, 1),
-                    not_null: text(row, 2) == "NO",
                     default: if generated {
                         value(row, 6)
                     } else {
                         value(row, 3)
                     },
                     generated,
-                    primary: text(row, 5) == "PRI",
-                    foreign: truth(row, 7),
+                    constraints: Constraints {
+                        not_null: text(row, 2) == "NO",
+                        primary: text(row, 5) == "PRI",
+                        foreign: truth(row, 7),
+                    },
                 }),
             }
         })

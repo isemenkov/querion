@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 use querion_db_protocol::{
-    Access, Address, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, Commit,
-    Docker, ERROR_LIMIT, Error, Export, FilePath, Format, FromHelper, KeyringDocker, KeyringItem,
-    MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, Server, SessionId, Sql,
-    TEXT_LIMIT, TYPE_LIMIT, Table, Target, TlsMode, ToHelper, Transaction, Tunnel, Way, decode,
-    encode, encode_wiped, fit_row, row_weight,
+    Access, Address, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column,
+    ColumnInfo, Commit, Constraints, Docker, ERROR_LIMIT, Error, Export, FilePath, Format,
+    FromHelper, KeyringDocker, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT,
+    ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Table, Target, TlsMode,
+    ToHelper, Transaction, Tunnel, Way, decode, encode, encode_wiped, fit_row, row_weight,
 };
 use zeroize::Zeroizing;
 
@@ -55,14 +55,10 @@ fn column() -> Column {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
-fn every_message_round_trips() {
-    let (session, run) = (SessionId(1), RunId(u64::MAX));
+fn every_open_round_trips() {
+    let session = SessionId(1);
     let odd = PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'a']));
     for message in [
-        ToHelper::Hello {
-            version: "1.2.3".to_owned(),
-        },
         ToHelper::Open {
             session,
             target: Target::Sqlite {
@@ -136,6 +132,18 @@ fn every_message_round_trips() {
             }),
             access: Access::default(),
         },
+    ] {
+        round_trip(&message);
+    }
+}
+
+#[test]
+fn every_other_request_round_trips() {
+    let (session, run) = (SessionId(1), RunId(u64::MAX));
+    for message in [
+        ToHelper::Hello {
+            version: "1.2.3".to_owned(),
+        },
         ToHelper::Execute {
             session,
             run,
@@ -170,6 +178,11 @@ fn every_message_round_trips() {
     ] {
         round_trip(&message);
     }
+}
+
+#[test]
+fn every_answer_round_trips() {
+    let (session, run) = (SessionId(1), RunId(u64::MAX));
     for message in [
         FromHelper::Hello {
             version: "1.2.3".to_owned(),
@@ -599,4 +612,24 @@ fn each_format_is_named_by_its_extension() {
         .map(|format| format.extension())
         .collect();
     assert_eq!(names, ["csv", "tsv", "json", "jsonl", "sql"]);
+}
+
+#[test]
+fn a_columns_constraints_are_its_own_fields() {
+    let info = ColumnInfo {
+        type_name: "int".to_owned(),
+        default: None,
+        generated: false,
+        constraints: Constraints {
+            not_null: true,
+            primary: true,
+            foreign: false,
+        },
+    };
+    assert_eq!(
+        serde_json::to_string(&info).ok().as_deref(),
+        Some(
+            r#"{"type_name":"int","default":null,"generated":false,"not_null":true,"primary":true,"foreign":false}"#
+        )
+    );
 }

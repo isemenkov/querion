@@ -11,7 +11,7 @@ use querion_config::PATH_PLACEHOLDER;
 use querion_core::change::{keep_breaks, map_kept};
 use querion_core::{ChangeSet, HistoryError, Range, Selection, Transaction};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
@@ -22,7 +22,7 @@ use crate::window::WindowId;
 pub(crate) const BUILTIN: [Command; 1] = [Command {
     name: "format",
     doc: "Format the document with its language's formatter.",
-    run: format,
+    run: Handler::Plain(format),
     scope: Scope::Text,
 }];
 
@@ -89,10 +89,8 @@ impl Asks {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn format(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn format(ctx: &mut Context<'_>) {
     ctx.editor_mut().format_focused();
-    Ok(())
 }
 
 impl Editor {
@@ -107,23 +105,23 @@ impl Editor {
     /// Whether saving formats first: `auto-format` of the document's
     /// language, else the global one.
     pub fn set_auto_format(&mut self, on: bool) {
-        self.auto_format = on;
+        self.settings.set_auto_format(on);
     }
 
     fn formats_on_save(&self, document: DocumentId) -> bool {
-        let Some(doc) = self.documents.get(&document) else {
+        let Some(doc) = self.store.document(document) else {
             return false;
         };
         doc.path()
             .and_then(|path| self.languages.language_for(path))
             .and_then(|language| language.auto_format)
-            .unwrap_or(self.auto_format)
+            .unwrap_or(self.settings.auto_format())
     }
 
     /// The document's language's formatter; the message to show without
     /// one.
     fn format_source(&self, document: DocumentId) -> Result<FormatSource, String> {
-        let doc = &self.documents[&document];
+        let doc = &self.store[document];
         let formatter = doc
             .path()
             .and_then(|path| self.languages.language_for(path))
@@ -158,7 +156,7 @@ impl Editor {
     fn start_format(&mut self, document: DocumentId, held: Option<HeldSave>) -> Result<(), String> {
         let source = self.format_source(document)?;
         let seq = self.asks.next_seq(self.window.id);
-        let doc = &self.documents[&document];
+        let doc = &self.store[document];
         let version = doc.version();
         self.requests.push(Request::Format {
             document,
@@ -310,7 +308,7 @@ impl Editor {
     pub(crate) fn write_all(&mut self, force: bool, now: Instant) {
         let mut skipped = Vec::new();
         for document in self.modified_documents() {
-            let doc = &self.documents[&document];
+            let doc = &self.store[document];
             if doc.path().is_none() || doc.read_only().is_some() {
                 skipped.push(self.document_label(document));
                 continue;
@@ -342,19 +340,16 @@ impl Editor {
         let view: Option<ViewId> = if self.focused_view().document() == document {
             Some(self.window.focused)
         } else {
-            self.views
-                .iter()
-                .find(|(_, view)| view.document == document)
-                .map(|(&id, _)| id)
+            self.store.views_of(document).map(|(id, _)| id).next()
         };
         let before = view.map_or_else(
             || {
-                self.documents
-                    .get(&document)
+                self.store
+                    .document(document)
                     .and_then(|doc| doc.left.as_ref())
                     .map_or_else(|| Selection::point(0), |(selection, _)| selection.clone())
             },
-            |id| self.views[&id].selection.clone(),
+            |id| self.store[id].selection.clone(),
         );
         let doc = self.writable(document)?;
         let fix = keep_breaks(&doc.rope, changes, doc.line_ending.as_str())
@@ -383,8 +378,8 @@ impl Editor {
             self.land(view, document, &changes, after);
             self.settle_view(view);
         } else {
-            self.map_spots(document, &changes);
-            if let Some(doc) = self.documents.get_mut(&document)
+            self.store.map_spots(document, &changes);
+            if let Some(doc) = self.store.document_mut(document)
                 && !changes.is_identity()
             {
                 doc.version += 1;

@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use std::collections::BTreeMap;
 
 use querion_db_protocol::{
-    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
-    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Constraints, Definable, EntryKind,
+    Error, FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
     SchemaEntry, SchemaRead, catalog,
 };
 use tokio_postgres::types::ToSql;
@@ -343,11 +343,13 @@ async fn columns(client: &Client, schema: &str, table: &str) -> Result<Vec<Schem
             name: row.get(0),
             kind: EntryKind::Column(ColumnInfo {
                 type_name: row.get(1),
-                not_null: row.get(2),
                 default: row.get(3),
                 generated: row.get(4),
-                primary: row.get(5),
-                foreign: row.get(6),
+                constraints: Constraints {
+                    not_null: row.get(2),
+                    primary: row.get(5),
+                    foreign: row.get(6),
+                },
             }),
         })
         .collect())

@@ -178,16 +178,19 @@ pub(crate) fn resolve(read: Read, registry: &Registry, previous: &Keymap) -> Loa
     }
 }
 
-/// Which of the files a reload changed the result of.
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Changes {
-    pub(crate) config: bool,
-    pub(crate) theme: bool,
-    pub(crate) keymap: bool,
-    pub(crate) languages: bool,
-    pub(crate) databases: bool,
+/// A file a reload may change the result of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfigPart {
+    Config,
+    Theme,
+    Keymap,
+    Languages,
+    Databases,
 }
+
+/// Which of the files a reload changed the result of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Changes([bool; 5]);
 
 impl Changes {
     pub(crate) fn between(
@@ -197,27 +200,40 @@ impl Changes {
         languages: &Languages,
         databases: &Databases,
     ) -> Self {
-        Self {
-            config: loaded.settings.user != settings.user,
-            theme: loaded.settings.theme != settings.theme
+        Self([
+            loaded.settings.user != settings.user,
+            loaded.settings.theme != settings.theme
                 || loaded.settings.config.theme != settings.config.theme,
-            keymap: loaded.keymap != *keymap,
-            languages: loaded.languages != *languages,
-            databases: loaded.databases != *databases,
+            loaded.keymap != *keymap,
+            loaded.languages != *languages,
+            loaded.databases != *databases,
+        ])
+    }
+
+    pub(crate) const fn has(self, file: ConfigPart) -> bool {
+        self.0[file as usize]
+    }
+
+    #[cfg(test)]
+    fn of(files: &[ConfigPart]) -> Self {
+        let mut changes = Self::default();
+        for &file in files {
+            changes.0[file as usize] = true;
         }
+        changes
     }
 
     /// The files named in the message, the theme by its name.
     fn names(self, theme: &str) -> Vec<String> {
         [
-            (self.config, CONFIG_FILE.to_owned()),
-            (self.theme, format!("theme {theme}")),
-            (self.keymap, KEYMAP_FILE.to_owned()),
-            (self.languages, LANGUAGES_FILE.to_owned()),
-            (self.databases, DATABASES_FILE.to_owned()),
+            (ConfigPart::Config, CONFIG_FILE.to_owned()),
+            (ConfigPart::Theme, format!("theme {theme}")),
+            (ConfigPart::Keymap, KEYMAP_FILE.to_owned()),
+            (ConfigPart::Languages, LANGUAGES_FILE.to_owned()),
+            (ConfigPart::Databases, DATABASES_FILE.to_owned()),
         ]
         .into_iter()
-        .filter_map(|(changed, name)| changed.then_some(name))
+        .filter_map(|(file, name)| self.has(file).then_some(name))
         .collect()
     }
 }
@@ -1271,13 +1287,7 @@ mod tests {
         write(&dir, CONFIG_FILE, "mouse = false\n");
         let loaded = reload(&dir, &current);
         let changed = changes(&loaded, &current);
-        assert_eq!(
-            changed,
-            Changes {
-                config: true,
-                ..Changes::default()
-            }
-        );
+        assert_eq!(changed, Changes::of(&[ConfigPart::Config]));
         assert_eq!(
             reload_message(&loaded.problems, changed, DEFAULT_THEME, false).as_deref(),
             Some("reloaded config.toml")
@@ -1287,13 +1297,7 @@ mod tests {
         write(&dir, DATABASES_FILE, CONNECTION);
         let loaded = reload(&dir, &current);
         let changed = changes(&loaded, &current);
-        assert_eq!(
-            changed,
-            Changes {
-                databases: true,
-                ..Changes::default()
-            }
-        );
+        assert_eq!(changed, Changes::of(&[ConfigPart::Databases]));
         assert_eq!(
             reload_message(&loaded.problems, changed, DEFAULT_THEME, false).as_deref(),
             Some("reloaded databases.toml")
@@ -1312,11 +1316,7 @@ mod tests {
         let changed = changes(&loaded, &current);
         assert_eq!(
             changed,
-            Changes {
-                theme: true,
-                keymap: true,
-                ..Changes::default()
-            }
+            Changes::of(&[ConfigPart::Theme, ConfigPart::Keymap])
         );
         assert_eq!(
             reload_message(&[], changed, DEFAULT_THEME, true).as_deref(),

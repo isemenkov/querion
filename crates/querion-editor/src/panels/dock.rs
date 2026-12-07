@@ -2,7 +2,7 @@
 //! each holding panels as tabs. Sizes are in cells, columns for the side
 //! docks and rows for the bottom one.
 
-use crate::panel::PanelId;
+use crate::panels::panel::PanelId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DockSide {

@@ -6,6 +6,7 @@ use querion_render::{ColorSpan, Face, Layer, Rect, TextRun};
 use crate::component::{Frame, push_clipped};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
+use querion_render::convert;
 
 const PADDING: f32 = 2.0;
 
@@ -85,7 +86,7 @@ impl GridHeader {
     /// Draws the names over `text`, the pane's text area, each where its
     /// cells start in the first drawn row, else where a plain row's
     /// would.
-    #[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         self,
         editor: &Editor,
@@ -114,7 +115,7 @@ impl GridHeader {
                 Some(line.carets().x(span.start))
             } else {
                 let cells: usize = grid.widths()[..column].iter().map(|w| w + 3).sum();
-                Some(cells as f32 * frame.cell_width)
+                Some(convert::f32_from_usize(cells) * frame.cell_width)
             }
         };
         let clip = Rect::new(text.x, area.y, text.width, area.height);

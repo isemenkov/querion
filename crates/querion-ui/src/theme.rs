@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use querion_editor::{FileColor, Severity};
+use querion_render::convert;
 use querion_render::{ColorSpan, Face, Rgba};
 
 /// The colors panes draw with. The default is the built-in Dark theme,
@@ -112,7 +113,6 @@ impl Theme {
 }
 
 impl Default for Theme {
-    #[allow(clippy::too_many_lines)]
     fn default() -> Self {
         Self {
             background: Rgba::rgb(0x1e, 0x1f, 0x22),
@@ -154,8 +154,7 @@ impl Default for Theme {
 /// `color` with `by` of its alpha.
 pub(crate) fn faded(color: Rgba, by: f32) -> Rgba {
     let [r, g, b, a] = color.0;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let a = (f32::from(a) * by).round().clamp(0.0, 255.0) as u8;
+    let a = convert::u8_from_f32((f32::from(a) * by).round().clamp(0.0, 255.0));
     Rgba::new(r, g, b, a)
 }
 

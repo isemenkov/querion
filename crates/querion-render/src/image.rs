@@ -16,6 +16,7 @@ use wgpu::{
     VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
 
+use crate::convert::{self, f16_bits};
 use crate::gpu::Gpu;
 use crate::quad::grown_capacity;
 use crate::scene::{ImageDraw, is_empty, srgb_to_linear};
@@ -163,47 +164,15 @@ fn taps(from: u32, to: u32, n: u32) -> Vec<(usize, f32)> {
     (start / to..=(end - 1) / to)
         .filter_map(|x| {
             let overlap = ((x + 1) * to).min(end) - (x * to).max(start);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-            (overlap > 0).then(|| (x as usize, overlap as f32 / from as f32))
+            (overlap > 0).then(|| {
+                let x = usize::try_from(x).unwrap_or(usize::MAX);
+                (
+                    x,
+                    convert::f32_from_u64(overlap) / convert::f32_from_u64(from),
+                )
+            })
         })
         .collect()
-}
-
-/// `value` as IEEE 754 binary16 bits, rounded to nearest even.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap
-)]
-pub(crate) fn f16_bits(value: f32) -> u16 {
-    let bits = value.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exponent = ((bits >> 23) & 0xff) as i32;
-    let mantissa = bits & 0x7f_ffff;
-    if exponent == 0xff {
-        let nan = if mantissa == 0 { 0 } else { 0x200 };
-        return sign | 0x7c00 | nan;
-    }
-    let half_exponent = exponent - 127 + 15;
-    if half_exponent >= 0x1f {
-        return sign | 0x7c00;
-    }
-    let (half, rest, halfway) = if half_exponent <= 0 {
-        if half_exponent < -10 {
-            return sign;
-        }
-        let full = mantissa | 0x80_0000;
-        let shift = (14 - half_exponent) as u32;
-        (full >> shift, full & ((1 << shift) - 1), 1 << (shift - 1))
-    } else {
-        (
-            ((half_exponent as u32) << 10) | (mantissa >> 13),
-            mantissa & 0x1fff,
-            0x1000,
-        )
-    };
-    let up = rest > halfway || (rest == halfway && half & 1 == 1);
-    sign | (half + u32::from(up)) as u16
 }
 
 /// The texture's format and the bytes of each level.
@@ -223,8 +192,7 @@ pub(crate) fn texture_data(image: &Image, srgb_target: bool) -> (TextureFormat, 
             .collect();
         (TextureFormat::Rgba16Float, bytes)
     } else {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let unorm = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let unorm = |c: f32| convert::u8_from_f32((c.clamp(0.0, 1.0) * 255.0).round());
         let bytes = levels
             .iter()
             .map(|level| level.texels.iter().flatten().map(|&c| unorm(c)).collect())
@@ -430,8 +398,7 @@ impl ImagePass {
                     continue;
                 }
                 for edge in edges {
-                    #[allow(clippy::cast_precision_loss)]
-                    self.bytes.extend((edge as f32).to_ne_bytes());
+                    self.bytes.extend(convert::f32_from_i32(edge).to_ne_bytes());
                 }
                 self.draws.push(draw.image.id);
                 count += 1;
@@ -441,8 +408,12 @@ impl ImagePass {
         if size != self.size {
             self.size = size;
             let mut floats = [0u8; 16];
-            #[allow(clippy::cast_precision_loss)]
-            let values = [size.0 as f32, size.1 as f32, 0.0, 0.0];
+            let values = [
+                convert::f32_from_u32(size.0),
+                convert::f32_from_u32(size.1),
+                0.0,
+                0.0,
+            ];
             for (chunk, value) in floats.as_chunks_mut::<4>().0.iter_mut().zip(values) {
                 *chunk = value.to_ne_bytes();
             }
@@ -589,7 +560,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss)]
     fn taps_cover_every_source_texel_once() {
         for from in 1..=4096u32 {
             let to = (from / 2).max(1);
@@ -623,9 +593,9 @@ mod tests {
         }
         let image = Image::new(5, 1, pixels).unwrap_or_else(|| panic!("bad image"));
         let levels = mip_chain(&image, false);
-        #[allow(clippy::cast_precision_loss)]
         let mean = |level: &Level| {
-            level.texels.iter().map(|texel| texel[0]).sum::<f32>() / level.texels.len() as f32
+            level.texels.iter().map(|texel| texel[0]).sum::<f32>()
+                / convert::f32_from_usize(level.texels.len())
         };
         for level in &levels[1..] {
             assert!(close(mean(level), mean(&levels[0])), "{level:?}");

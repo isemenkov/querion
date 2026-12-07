@@ -23,15 +23,16 @@ use querion_sql::{
     Dialect, MysqlAction, begins_transaction, ends_transaction, mysql_action, mysql_commits,
     statements,
 };
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use crate::answers::{After, Answers, Ended, Wait};
 use crate::bridge::Bridge;
+use crate::engine::{Event, ServerSession, Start, serve_with};
 use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop};
-use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
-use crate::session::{IDLE, Idle, Mail, Mailbox, Notices};
+use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
+use crate::session::{IDLE, Idle, Mailbox, Notices};
 use crate::sqlite::OPEN;
 use crate::tls;
 use crate::ways;
@@ -73,53 +74,7 @@ const BINARY: u16 = 63;
 const READING_MODES: [&str; 2] = ["ANSI_QUOTES", "NO_BACKSLASH_ESCAPES"];
 
 pub(crate) fn serve(server: &Server, access: Access, mailbox: &Mailbox) {
-    serve_with(server, access, mailbox, Files::from_env(), IDLE);
-}
-
-fn serve_with(server: &Server, access: Access, mailbox: &Mailbox, files: Files, idle: Duration) {
-    let runtime = match Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(err) => return mailbox.not_opened(Error::new(err.to_string())),
-    };
-    let posted = Arc::new(Notify::new());
-    let wake = Arc::clone(&posted);
-    mailbox.wake_with(move || wake.notify_one());
-    let stopped = Arc::new(Notify::new());
-    let stop = Arc::clone(&stopped);
-    mailbox
-        .canceller()
-        .interrupt_with(move || stop.notify_one());
-    let mut session = Session {
-        server,
-        access,
-        account: account(server),
-        files,
-        mailbox,
-        runtime,
-        posted,
-        stopped,
-        idle,
-        live: None,
-        password: None,
-    };
-    if session.open() {
-        session.serve();
-        session.close();
-    }
-}
-
-fn account(server: &Server) -> Account {
-    Account {
-        name: server.name.clone(),
-        engine: Engine::Mysql,
-        host: server.host.clone(),
-        port: server.port,
-        user: server.user.clone(),
-        database: server.database.clone().unwrap_or_default(),
-        ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
-        keyring: server.keyring,
-        docker: Container::of(server.docker.as_ref()),
-    }
+    serve_with::<Session<'_>>(server, access, mailbox, Files::from_env(), IDLE);
 }
 
 /// A connection and how to stop what it runs.
@@ -257,7 +212,36 @@ struct Rows {
     read: bool,
 }
 
-impl Session<'_> {
+impl<'a> ServerSession<'a> for Session<'a> {
+    const ENGINE: Engine = Engine::Mysql;
+
+    fn start(start: Start<'a>) -> Self {
+        let Start {
+            server,
+            access,
+            account,
+            files,
+            mailbox,
+            runtime,
+            posted,
+            stopped,
+            idle,
+        } = start;
+        Self {
+            server,
+            access,
+            account,
+            files,
+            mailbox,
+            runtime,
+            posted,
+            stopped,
+            idle,
+            live: None,
+            password: None,
+        }
+    }
+
     /// Opens the session; false when it did not.
     fn open(&mut self) -> bool {
         let opened = secret::open(&self.account, &self.files, self.mailbox, |password| {
@@ -266,154 +250,77 @@ impl Session<'_> {
         self.up(opened)
     }
 
-    fn up(&mut self, opened: Option<Opened<Live>>) -> bool {
-        let Some(Opened {
-            connection,
-            password,
-        }) = opened
-        else {
-            return false;
-        };
-        self.live = Some(connection);
-        self.password = password;
-        true
+    fn next_event(&mut self) -> Event {
+        self.mailbox.next().map_or(Event::Closed, Event::Mail)
     }
 
-    fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
-        let notices = self.mailbox.notices();
-        let access = self.access;
-        let server = ways::current(self.server, self.mailbox.ways());
-        self.runtime.block_on(async {
-            let connected = connect(&server, &self.account, password, &notices, access);
-            tokio::select! {
-                connected = connected => connected,
-                () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
-            }
-        })
-    }
-
-    /// Ends when the session closes.
-    async fn closing(&self) {
-        while !self.mailbox.canceller().is_closing() {
-            self.posted.notified().await;
-        }
-    }
-
-    fn serve(&mut self) {
-        let mut next = None;
-        loop {
-            let mail = match next.take() {
-                Some(mail) => mail,
-                None => match self.mailbox.next() {
-                    Some(mail) => mail,
-                    None => return,
-                },
-            };
-            match mail {
-                Mail::Execute { run, sql } => match self.execute(run, &sql) {
-                    After::Next => {}
-                    After::Take(mail) => next = Some(mail),
-                    After::Close => return,
-                },
-                Mail::Schema { run, read } => {
-                    if !self.schema(run, &read) {
-                        return;
-                    }
-                }
-                Mail::Export { run, export } => match self.export(run, &export) {
-                    After::Next => {}
-                    After::Take(mail) => next = Some(mail),
-                    After::Close => return,
-                },
-                Mail::Commit(to) => self.set_commit(to),
-                Mail::Lose(reason) if self.live.is_some() => self.lose(reason),
-                _ => {}
-            }
-        }
-    }
-
-    /// Says goodbye to the server.
-    fn close(&mut self) {
-        if let Some(live) = self.live.take() {
-            let wait = async { timeout(CLOSE_WAIT, live.conn.disconnect()).await };
-            self.runtime.block_on(wait).ok();
-        }
-    }
-
-    fn lose(&mut self, reason: String) {
-        self.live = None;
-        self.mailbox.lost(reason);
-    }
-
-    /// Sets `autocommit` for the mode; refused while a transaction may be
-    /// open, as turning it on commits.
-    fn set_commit(&mut self, to: Commit) {
-        if self.access.read_only {
-            return;
-        }
-        if to != self.access.commit {
-            if self.mailbox.transaction() != Transaction::Idle {
-                self.mailbox.notice(OPEN.to_owned());
-            } else if let Some(live) = &mut self.live {
-                let on = u8::from(to == Commit::Auto);
-                let set = self
-                    .runtime
-                    .block_on(live.conn.query_drop(format!("SET autocommit = {on}")));
-                match set {
-                    Ok(()) => self.access.commit = to,
-                    Err(err) => self.mailbox.notice(error_of(&err).message),
-                }
-            } else {
-                self.access.commit = to;
-            }
-        }
-        self.mailbox
-            .state(self.mailbox.transaction(), self.access.commit);
-    }
-
-    /// The transaction after `sql` ran: what MariaDB says; MySQL has no
-    /// variable for it, so its own is a guess on the safe side.
-    fn transaction_after(&mut self, sql: &str, ok: bool, code: Option<u16>) -> Transaction {
-        let before = self.mailbox.transaction();
-        if let Some(live) = self.live.as_mut().filter(|live| live.mariadb) {
-            let read = self
-                .runtime
-                .block_on(live.conn.query_first::<i64, _>("SELECT @@in_transaction"));
-            if let Ok(Some(open)) = read {
-                return if open == 1 {
-                    Transaction::Open
-                } else {
-                    Transaction::Idle
-                };
-            }
-        }
-        guessed(before, self.access.commit, sql, ok, code)
-    }
-
-    /// Connects a lost session again for `run`; false when the run ended
-    /// without, `Err` when the session closes.
-    fn reconnect(&mut self, run: RunId) -> Result<bool, ()> {
-        if self.live.is_some() {
-            return Ok(true);
-        }
+    /// Runs a statement and serves its pages until it ends.
+    fn execute(&mut self, run: RunId, sql: &Sql) -> After {
         let mailbox = self.mailbox;
-        mailbox.connecting();
-        let kept = self.password.clone();
-        let connect = |password: Option<&Password>| self.connect(password);
-        match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
-            Ok(opened) => {
-                if self.up(opened) {
-                    Ok(true)
-                } else {
-                    Err(())
-                }
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
             }
-            Err(error) => {
-                let reason = error.message.clone();
-                let of = querion_db_protocol::Of::Run(run);
-                mailbox.end(run, &FromHelper::Failed { of, error });
+            after
+        };
+        let read_only = self.access.read_only;
+        if let Some(error) = refusal(&sql.0, read_only) {
+            return tell(answers.failed(error));
+        }
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        let text = sent(&sql.0);
+        let Ran {
+            halt,
+            begun,
+            ok,
+            unread,
+        } = self.run(&mut answers, text);
+        let ended = match halt {
+            Halt::Ended(ended) => *ended,
+            Halt::Lost(reason) => {
+                let after = tell(answers.failed(Error::new(&reason)));
                 self.lose(reason);
-                Ok(false)
+                return after;
+            }
+            Halt::Close(reason) => return self.close_with(&answers, reason),
+        };
+        let finished = self.finish(begun, ok, unread);
+        if !read_only && matches!(finished, Finished::Ok | Finished::Refused(_)) {
+            let code = match &ended.0 {
+                Some(FromHelper::Failed { error, .. }) => {
+                    error.code.as_deref().and_then(|code| code.parse().ok())
+                }
+                _ => None,
+            };
+            let transaction = self.transaction_after(text, ok, code);
+            self.mailbox.state(transaction, self.access.commit);
+        }
+        match finished {
+            Finished::Ok => tell(ended),
+            Finished::Refused(error) => tell(answers.failed(error)),
+            Finished::Left => self.close_with(&answers, Some(LEFT.to_owned())),
+            Finished::Close(reason) => {
+                tell(ended);
+                self.live = None;
+                mailbox.closed(reason);
+                After::Close
+            }
+            Finished::Lost(reason) => {
+                let after = tell(if ok {
+                    answers.failed(Error::new(&reason))
+                } else {
+                    ended
+                });
+                self.lose(reason);
+                after
             }
         }
     }
@@ -499,73 +406,127 @@ impl Session<'_> {
         }
     }
 
-    /// Runs a statement and serves its pages until it ends.
-    fn execute(&mut self, run: RunId, sql: &Sql) -> After {
-        let mailbox = self.mailbox;
-        let mut answers = Answers::new(mailbox, run);
-        let tell = |(message, after): Ended| {
-            if let Some(message) = message {
-                mailbox.end(run, &message);
-            }
-            after
-        };
-        let read_only = self.access.read_only;
-        if let Some(error) = refusal(&sql.0, read_only) {
-            return tell(answers.failed(error));
+    /// Sets `autocommit` for the mode; refused while a transaction may be
+    /// open, as turning it on commits.
+    fn set_commit(&mut self, to: Commit) {
+        if self.access.read_only {
+            return;
         }
-        if answers.timed(|| ()).is_none() {
-            return tell(answers.cancelled());
-        }
-        match self.reconnect(run) {
-            Ok(true) => {}
-            Ok(false) => return After::Next,
-            Err(()) => return After::Close,
-        }
-        let text = sent(&sql.0);
-        let Ran {
-            halt,
-            begun,
-            ok,
-            unread,
-        } = self.run(&mut answers, text);
-        let ended = match halt {
-            Halt::Ended(ended) => *ended,
-            Halt::Lost(reason) => {
-                let after = tell(answers.failed(Error::new(&reason)));
-                self.lose(reason);
-                return after;
-            }
-            Halt::Close(reason) => return self.close_with(&answers, reason),
-        };
-        let finished = self.finish(begun, ok, unread);
-        if !read_only && matches!(finished, Finished::Ok | Finished::Refused(_)) {
-            let code = match &ended.0 {
-                Some(FromHelper::Failed { error, .. }) => {
-                    error.code.as_deref().and_then(|code| code.parse().ok())
+        if to != self.access.commit {
+            if self.mailbox.transaction() != Transaction::Idle {
+                self.mailbox.notice(OPEN.to_owned());
+            } else if let Some(live) = &mut self.live {
+                let on = u8::from(to == Commit::Auto);
+                let set = self
+                    .runtime
+                    .block_on(live.conn.query_drop(format!("SET autocommit = {on}")));
+                match set {
+                    Ok(()) => self.access.commit = to,
+                    Err(err) => self.mailbox.notice(error_of(&err).message),
                 }
-                _ => None,
-            };
-            let transaction = self.transaction_after(text, ok, code);
-            self.mailbox.state(transaction, self.access.commit);
-        }
-        match finished {
-            Finished::Ok => tell(ended),
-            Finished::Refused(error) => tell(answers.failed(error)),
-            Finished::Left => self.close_with(&answers, Some(LEFT.to_owned())),
-            Finished::Close(reason) => {
-                tell(ended);
-                self.live = None;
-                mailbox.closed(reason);
-                After::Close
+            } else {
+                self.access.commit = to;
             }
-            Finished::Lost(reason) => {
-                let after = tell(if ok {
-                    answers.failed(Error::new(&reason))
+        }
+        self.mailbox
+            .state(self.mailbox.transaction(), self.access.commit);
+    }
+
+    fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    fn lose(&mut self, reason: String) {
+        self.live = None;
+        self.mailbox.lost(reason);
+    }
+
+    /// Says goodbye to the server.
+    fn close(&mut self) {
+        if let Some(live) = self.live.take() {
+            let wait = async { timeout(CLOSE_WAIT, live.conn.disconnect()).await };
+            self.runtime.block_on(wait).ok();
+        }
+    }
+}
+
+impl Session<'_> {
+    fn up(&mut self, opened: Option<Opened<Live>>) -> bool {
+        let Some(Opened {
+            connection,
+            password,
+        }) = opened
+        else {
+            return false;
+        };
+        self.live = Some(connection);
+        self.password = password;
+        true
+    }
+
+    fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
+        let notices = self.mailbox.notices();
+        let access = self.access;
+        let server = ways::current(self.server, self.mailbox.ways());
+        self.runtime.block_on(async {
+            let connected = connect(&server, &self.account, password, &notices, access);
+            tokio::select! {
+                connected = connected => connected,
+                () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
+            }
+        })
+    }
+
+    /// Ends when the session closes.
+    async fn closing(&self) {
+        while !self.mailbox.canceller().is_closing() {
+            self.posted.notified().await;
+        }
+    }
+
+    /// The transaction after `sql` ran: what MariaDB says; MySQL has no
+    /// variable for it, so its own is a guess on the safe side.
+    fn transaction_after(&mut self, sql: &str, ok: bool, code: Option<u16>) -> Transaction {
+        let before = self.mailbox.transaction();
+        if let Some(live) = self.live.as_mut().filter(|live| live.mariadb) {
+            let read = self
+                .runtime
+                .block_on(live.conn.query_first::<i64, _>("SELECT @@in_transaction"));
+            if let Ok(Some(open)) = read {
+                return if open == 1 {
+                    Transaction::Open
                 } else {
-                    ended
-                });
+                    Transaction::Idle
+                };
+            }
+        }
+        guessed(before, self.access.commit, sql, ok, code)
+    }
+
+    /// Connects a lost session again for `run`; false when the run ended
+    /// without, `Err` when the session closes.
+    fn reconnect(&mut self, run: RunId) -> Result<bool, ()> {
+        if self.live.is_some() {
+            return Ok(true);
+        }
+        let mailbox = self.mailbox;
+        mailbox.connecting();
+        let kept = self.password.clone();
+        let connect = |password: Option<&Password>| self.connect(password);
+        match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
+            Ok(opened) => {
+                if self.up(opened) {
+                    Ok(true)
+                } else {
+                    Err(())
+                }
+            }
+            Err(error) => {
+                let reason = error.message.clone();
+                let of = querion_db_protocol::Of::Run(run);
+                mailbox.end(run, &FromHelper::Failed { of, error });
                 self.lose(reason);
-                after
+                Ok(false)
             }
         }
     }

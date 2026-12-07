@@ -1,6 +1,6 @@
 use querion_render::{
     Carets, Gpu, Layer, OffscreenTarget, Rect, Renderer, Rgba, Scene, TextRun, TextSettings,
-    TextSystem, Viewport,
+    TextSystem, Viewport, convert,
 };
 use wgpu::TextureFormat;
 
@@ -205,8 +205,12 @@ fn offscreen_text_changes_pixels_only_inside_its_box() {
     text.shape_visible([(0, "Hg")]);
     let line_width = text.visible_line(0).map_or(0.0, |line| line.width());
     let origin = (4.0, 4.0);
-    #[allow(clippy::cast_precision_loss)]
-    let clip = Rect::new(0.0, 0.0, width as f32, height as f32);
+    let clip = Rect::new(
+        0.0,
+        0.0,
+        convert::f32_from_u32(width),
+        convert::f32_from_u32(height),
+    );
     let scene = Scene {
         background: Rgba::rgb(0, 0, 0),
         layers: vec![Layer {
@@ -240,8 +244,7 @@ fn offscreen_text_changes_pixels_only_inside_its_box() {
         for x in 0..width {
             let at = ((y * width + x) * 4) as usize;
             let lit = pixels[at..at + 3].iter().any(|&channel| channel > 0);
-            #[allow(clippy::cast_precision_loss)]
-            let (fx, fy) = (x as f32, y as f32);
+            let (fx, fy) = (convert::f32_from_u32(x), convert::f32_from_u32(y));
             let inside = fx >= origin.0 - 1.0
                 && fx <= origin.0 + line_width + 1.0
                 && fy >= origin.1 - 1.0

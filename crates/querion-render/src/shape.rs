@@ -12,6 +12,7 @@ use wgpu::{
     VertexStepMode,
 };
 
+use crate::convert;
 use crate::gpu::Gpu;
 use crate::quad::grown_capacity;
 use crate::scene::Shape;
@@ -243,13 +244,8 @@ pub(crate) fn pieces([p0, p1, p2, p3]: [Point; 4]) -> u32 {
     let third = [0, 1].map(|i| p3[i] - 3.0 * p2[i] + 3.0 * p1[i] - p0[i]);
     let error = 3.0f32.sqrt() / 36.0 * third[0].hypot(third[1]);
     let needed = (error / MAX_CURVE_ERROR).cbrt().ceil();
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     let needed = if needed.is_finite() {
-        needed.min(MAX_PIECES as f32) as u32
+        convert::u32_from_f32(needed.min(convert::f32_from_u32(MAX_PIECES)))
     } else {
         MAX_PIECES
     };
@@ -274,11 +270,12 @@ fn cubic_tangent([p0, p1, p2, p3]: [Point; 4], t: f32) -> Point {
 /// quadratic `[start, control, end]` closest at its middle.
 pub(crate) fn quadratics(cubic: [Point; 4]) -> impl Iterator<Item = [Point; 3]> {
     let count = pieces(cubic);
-    #[allow(clippy::cast_precision_loss)]
-    let step = 1.0 / count as f32;
+    let step = 1.0 / convert::f32_from_u32(count);
     (0..count).map(move |n| {
-        #[allow(clippy::cast_precision_loss)]
-        let (t0, t1) = (n as f32 * step, (n + 1) as f32 * step);
+        let (t0, t1) = (
+            convert::f32_from_u32(n) * step,
+            convert::f32_from_u32(n + 1) * step,
+        );
         let start = if n == 0 {
             cubic[0]
         } else {
@@ -460,8 +457,12 @@ impl ShapePass {
         );
         if size != self.size {
             self.size = size;
-            #[allow(clippy::cast_precision_loss)]
-            let floats = [size.0 as f32, size.1 as f32, 0.0, 0.0];
+            let floats = [
+                convert::f32_from_u32(size.0),
+                convert::f32_from_u32(size.1),
+                0.0,
+                0.0,
+            ];
             let bytes: Vec<u8> = floats
                 .iter()
                 .flat_map(|value| value.to_ne_bytes())
@@ -738,8 +739,7 @@ mod tests {
             cubic in [point(), point(), point(), point()],
         ) {
             let pieces: Vec<[Point; 3]> = quadratics(cubic).collect();
-            #[allow(clippy::cast_precision_loss)]
-            let count = pieces.len() as f32;
+            let count = convert::f32_from_usize(pieces.len());
             for window in pieces.windows(2) {
                 prop_assert!(distance(window[0][2], window[1][0]) < 1e-6);
             }
@@ -775,8 +775,7 @@ mod tests {
             );
             let half_width = half_stroke(width, scale);
             let physical = cubic.map(|[x, y]| [x * scale, y * scale]);
-            #[allow(clippy::cast_precision_loss)]
-            let count = curve.len() as f32;
+            let count = convert::f32_from_usize(curve.len());
             for (n, piece) in (0u8..).zip(&curve) {
                 for k in 0..=16u8 {
                     let t = (f32::from(n) + f32::from(k) / 16.0) / count;

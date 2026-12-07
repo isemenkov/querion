@@ -6,12 +6,12 @@ use querion_render::{ColorSpan, Face, Rgba, TextSettings, TextSystem};
 static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
 
 const SOURCES: [&str; 6] = [
-    include_str!("../../querion-core/src/text.rs"),
-    include_str!("../../querion-core/src/position.rs"),
-    include_str!("../../querion-core/src/history.rs"),
-    include_str!("../../querion-editor/src/commands.rs"),
-    include_str!("../../querion-editor/src/editor.rs"),
-    include_str!("../../querion-render/src/text.rs"),
+    include_str!("../fixtures/core_text.rs.txt"),
+    include_str!("../fixtures/core_position.rs.txt"),
+    include_str!("../fixtures/core_history.rs.txt"),
+    include_str!("../fixtures/editor_commands.rs.txt"),
+    include_str!("../fixtures/editor_editor.rs.txt"),
+    include_str!("../fixtures/render_text.rs.txt"),
 ];
 const FAMILY: &str = "JetBrains Mono";
 const FONT_SIZE: f32 = 14.0;
@@ -182,8 +182,7 @@ mod whole_buffer {
     };
 
     fn buffer(fonts: &mut FontSystem, file: &str) -> Buffer {
-        #[allow(clippy::cast_precision_loss)]
-        let height = VISIBLE as f32 * LINE_HEIGHT;
+        let height = querion_render::convert::f32_from_usize(VISIBLE) * LINE_HEIGHT;
         let mut buffer = Buffer::new(fonts, Metrics::new(FONT_SIZE, LINE_HEIGHT));
         buffer.set_size(None, Some(height));
         buffer.set_tab_width(TAB_WIDTH);
@@ -249,15 +248,17 @@ mod frame {
         scene: Scene,
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn scene(line_height: f32) -> Scene {
-        let (width, height) = (FRAME.0 as f32, FRAME.1 as f32);
+        let (width, height) = (
+            querion_render::convert::f32_from_u32(FRAME.0),
+            querion_render::convert::f32_from_u32(FRAME.1),
+        );
         let under = (0..FRAME_QUADS)
             .map(|n| {
                 Quad::new(
                     Rect::new(
-                        (n % 7) as f32 * 40.0,
-                        n as f32 * line_height,
+                        querion_render::convert::f32_from_usize(n % 7) * 40.0,
+                        querion_render::convert::f32_from_usize(n) * line_height,
                         width / 3.0,
                         line_height,
                     ),
@@ -283,14 +284,13 @@ mod frame {
     /// `FRAME_SHAPES` shapes in a grid of 40 px cells over the frame,
     /// cycling through a lane segment, a fork curve, a dot, a ring and a
     /// badge.
-    #[allow(clippy::cast_precision_loss)]
     fn shape_scene() -> Scene {
         let columns = FRAME.0 as usize / 40;
         let color = Rgba::new(90, 200, 220, 220);
         let shapes = (0..FRAME_SHAPES)
             .map(|n| {
-                let x = (n % columns) as f32 * 40.0;
-                let y = (n / columns) as f32 * 8.0;
+                let x = querion_render::convert::f32_from_usize(n % columns) * 40.0;
+                let y = querion_render::convert::f32_from_usize(n / columns) * 8.0;
                 match n % 5 {
                     0 => Shape::Segment {
                         from: (x + 4.5, y),
@@ -361,8 +361,8 @@ mod frame {
 
     fn setup() -> Setup {
         let gpu = gpu("frame_4k");
-        #[allow(clippy::cast_precision_loss)]
-        let line_height = FRAME.1 as f32 / VISIBLE as f32;
+        let line_height = querion_render::convert::f32_from_u32(FRAME.1)
+            / querion_render::convert::f32_from_usize(VISIBLE);
         let mut text = TextSystem::new(TextSettings {
             line_height,
             ..settings()

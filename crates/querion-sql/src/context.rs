@@ -353,6 +353,126 @@ struct Query {
 }
 
 impl Query {
+    /// Reads a token of a `WITH` list; true when it was one.
+    fn cte_token(&mut self, word: Option<&str>, name: &mut Option<String>, text: &str) -> bool {
+        match &mut self.cte {
+            Cte::Name => {
+                if word == Some("recursive") {
+                    return true;
+                }
+                if let Some(name) = name.take() {
+                    self.cte = Cte::After {
+                        name,
+                        columns: None,
+                    };
+                    return true;
+                }
+            }
+            Cte::After { name, columns } if word == Some("as") => {
+                self.cte = Cte::Body {
+                    name: std::mem::take(name),
+                    columns: columns.take(),
+                };
+                return true;
+            }
+            Cte::Body { .. } if matches!(word, Some("not" | "materialized")) => return true,
+            Cte::Between if text == "," => {
+                self.cte = Cte::Name;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// Reads a keyword that moves the clause; false when `word` is not one.
+    fn keyword(&mut self, word: &str, start: bool) -> bool {
+        match word {
+            "with" if self.clause == Clause::Start && self.first.is_none() => self.cte = Cte::Name,
+            "select" => {
+                self.clause = Clause::Select;
+                self.want = Want::Nothing;
+                self.cte = Cte::None;
+                if self.reading == Items::Before {
+                    self.reading = Items::Reading;
+                    self.items.push(Vec::new());
+                }
+            }
+            "from" if self.last.as_deref() != Some("distinct") => {
+                self.clause = Clause::From;
+                self.want = Want::Table;
+                self.stop_items();
+                self.on = None;
+            }
+            "join" | "straight_join" => {
+                self.clause = Clause::From;
+                self.want = Want::Table;
+                self.joining = true;
+                self.on = None;
+            }
+            "inner" | "left" | "right" | "full" | "cross" | "natural" | "outer" => {
+                if self.want != Want::Table {
+                    self.want = Want::Nothing;
+                }
+                self.on = None;
+            }
+            "lateral" if self.want == Want::Table => self.lateral = true,
+            "only" if self.want == Want::Table => {}
+            "on" if self.first.as_deref() == Some("create") => self.want = Want::Table,
+            "on" => {
+                self.clause = Clause::On;
+                self.want = Want::Nothing;
+                self.on = self.joined.take();
+            }
+            "using" if self.first.as_deref() == Some("delete") && self.clause == Clause::From => {
+                self.want = Want::Table;
+            }
+            "using" | "where" | "having" | "group" | "order" | "limit" | "offset" | "returning"
+            | "window" | "qualify" | "fetch" | "values" | "set" | "for" => {
+                self.clause = Clause::Expr;
+                self.want = Want::Nothing;
+                self.on = None;
+                self.stop_items();
+            }
+            "into" => {
+                self.clause = Clause::Into;
+                self.want = Want::Table;
+                self.stop_items();
+            }
+            "update" if start => {
+                self.first.get_or_insert_with(|| "update".to_owned());
+                self.clause = Clause::From;
+                self.want = Want::Table;
+            }
+            "table" => {
+                if self.clause == Clause::Start {
+                    self.clause = Clause::From;
+                }
+                self.want = Want::Table;
+            }
+            "truncate" | "describe" | "desc" if start => {
+                self.first.get_or_insert_with(|| word.to_owned());
+                self.clause = Clause::From;
+                self.want = Want::Table;
+            }
+            "union" | "intersect" | "except" | "minus" => {
+                self.reading = Items::Read;
+                self.clause = Clause::Start;
+                self.want = Want::Nothing;
+                self.on = None;
+            }
+            "as" => match self.want {
+                Want::After(source) => {
+                    self.want = Want::Alias(source);
+                    self.naming = true;
+                }
+                _ => self.naming = self.clause == Clause::Select,
+            },
+            _ => return false,
+        }
+        true
+    }
+
     fn stop_items(&mut self) {
         if self.reading == Items::Reading {
             self.reading = Items::Read;
@@ -733,10 +853,9 @@ impl<'a> Scan<'a> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn token(&mut self, q: &mut Query, me: usize, n: usize) {
         let word = self.keyword(n);
-        let name = self.name(n);
+        let mut name = self.name(n);
         let text = self.toks[n].text;
         q.naming = false;
         if let Want::Name { parts, dot } = &mut q.want {
@@ -752,32 +871,8 @@ impl<'a> Scan<'a> {
             }
             self.end_name(q, me);
         }
-        match &mut q.cte {
-            Cte::Name => {
-                if word.as_deref() == Some("recursive") {
-                    return;
-                }
-                if let Some(name) = name {
-                    q.cte = Cte::After {
-                        name,
-                        columns: None,
-                    };
-                    return;
-                }
-            }
-            Cte::After { name, columns } if word.as_deref() == Some("as") => {
-                q.cte = Cte::Body {
-                    name: std::mem::take(name),
-                    columns: columns.take(),
-                };
-                return;
-            }
-            Cte::Body { .. } if matches!(word.as_deref(), Some("not" | "materialized")) => return,
-            Cte::Between if text == "," => {
-                q.cte = Cte::Name;
-                return;
-            }
-            _ => {}
+        if q.cte_token(word.as_deref(), &mut name, text) {
+            return;
         }
         if text == "," {
             match q.clause {
@@ -801,90 +896,7 @@ impl<'a> Scan<'a> {
             return;
         };
         let start = q.clause == Clause::Start;
-        let mut handled = true;
-        match word.as_str() {
-            "with" if q.clause == Clause::Start && q.first.is_none() => q.cte = Cte::Name,
-            "select" => {
-                q.clause = Clause::Select;
-                q.want = Want::Nothing;
-                q.cte = Cte::None;
-                if q.reading == Items::Before {
-                    q.reading = Items::Reading;
-                    q.items.push(Vec::new());
-                }
-            }
-            "from" if q.last.as_deref() != Some("distinct") => {
-                q.clause = Clause::From;
-                q.want = Want::Table;
-                q.stop_items();
-                q.on = None;
-            }
-            "join" | "straight_join" => {
-                q.clause = Clause::From;
-                q.want = Want::Table;
-                q.joining = true;
-                q.on = None;
-            }
-            "inner" | "left" | "right" | "full" | "cross" | "natural" | "outer" => {
-                if q.want != Want::Table {
-                    q.want = Want::Nothing;
-                }
-                q.on = None;
-            }
-            "lateral" if q.want == Want::Table => q.lateral = true,
-            "only" if q.want == Want::Table => {}
-            "on" if q.first.as_deref() == Some("create") => q.want = Want::Table,
-            "on" => {
-                q.clause = Clause::On;
-                q.want = Want::Nothing;
-                q.on = q.joined.take();
-            }
-            "using" if q.first.as_deref() == Some("delete") && q.clause == Clause::From => {
-                q.want = Want::Table;
-            }
-            "using" | "where" | "having" | "group" | "order" | "limit" | "offset" | "returning"
-            | "window" | "qualify" | "fetch" | "values" | "set" | "for" => {
-                q.clause = Clause::Expr;
-                q.want = Want::Nothing;
-                q.on = None;
-                q.stop_items();
-            }
-            "into" => {
-                q.clause = Clause::Into;
-                q.want = Want::Table;
-                q.stop_items();
-            }
-            "update" if start => {
-                q.first.get_or_insert_with(|| "update".to_owned());
-                q.clause = Clause::From;
-                q.want = Want::Table;
-            }
-            "table" => {
-                if q.clause == Clause::Start {
-                    q.clause = Clause::From;
-                }
-                q.want = Want::Table;
-            }
-            "truncate" | "describe" | "desc" if start => {
-                q.first.get_or_insert_with(|| word.clone());
-                q.clause = Clause::From;
-                q.want = Want::Table;
-            }
-            "union" | "intersect" | "except" | "minus" => {
-                q.reading = Items::Read;
-                q.clause = Clause::Start;
-                q.want = Want::Nothing;
-                q.on = None;
-            }
-            "as" => match q.want {
-                Want::After(source) => {
-                    q.want = Want::Alias(source);
-                    q.naming = true;
-                }
-                _ => q.naming = q.clause == Clause::Select,
-            },
-            _ => handled = false,
-        }
+        let handled = q.keyword(&word, start);
         if !handled && let Some(name) = name {
             self.name_token(q, me, name, &word);
         }

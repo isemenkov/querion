@@ -6,7 +6,7 @@ use std::sync::Arc;
 use querion_core::search::{self as core_search, Query};
 use querion_core::{Assoc, ChangeSet, Operation, Range, RopeSlice, Selection, Transaction};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::commands;
 use crate::document::DocumentId;
 use crate::error::EditorError;
@@ -29,61 +29,61 @@ pub(crate) const BUILTIN: [Command; 10] = [
     Command {
         name: "search",
         doc: "Search for a regex after the selection.",
-        run: search,
+        run: Handler::Plain(search),
         scope: Scope::Text,
     },
     Command {
         name: "rsearch",
         doc: "Search for a regex before the selection.",
-        run: rsearch,
+        run: Handler::Plain(rsearch),
         scope: Scope::Text,
     },
     Command {
         name: "search_next",
         doc: "Select the next match of the last search; in select mode add it.",
-        run: search_next,
+        run: Handler::Fallible(search_next),
         scope: Scope::Text,
     },
     Command {
         name: "search_prev",
         doc: "Select the previous match of the last search; in select mode add it.",
-        run: search_prev,
+        run: Handler::Fallible(search_prev),
         scope: Scope::Text,
     },
     Command {
         name: "search_selection_detect_word_boundaries",
         doc: "Search for the selected texts, as whole words where they are words.",
-        run: search_selection_detect_word_boundaries,
+        run: Handler::Plain(search_selection_detect_word_boundaries),
         scope: Scope::Text,
     },
     Command {
         name: "search_selection",
         doc: "Search for the selected texts.",
-        run: search_selection,
+        run: Handler::Plain(search_selection),
         scope: Scope::Text,
     },
     Command {
         name: "select_regex",
         doc: "Select the matches of a regex inside each selection.",
-        run: select_regex,
+        run: Handler::Plain(select_regex),
         scope: Scope::Text,
     },
     Command {
         name: "split_selection",
         doc: "Split each selection on the matches of a regex.",
-        run: split_selection,
+        run: Handler::Plain(split_selection),
         scope: Scope::Text,
     },
     Command {
         name: "keep_selections",
         doc: "Keep the selections that match a regex.",
-        run: keep_selections,
+        run: Handler::Plain(keep_selections),
         scope: Scope::Text,
     },
     Command {
         name: "remove_selections",
         doc: "Drop the selections that match a regex.",
-        run: remove_selections,
+        run: Handler::Plain(remove_selections),
         scope: Scope::Text,
     },
 ];
@@ -548,36 +548,34 @@ pub(crate) fn parse_replace(argument: &str) -> Option<(String, String)> {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn open(ctx: &mut Context<'_>, kind: SearchKind) -> Result<(), EditorError> {
+fn open(ctx: &mut Context<'_>, kind: SearchKind) {
     if ctx.mode() != Mode::Insert {
         ctx.editor_mut().open_search(kind);
     }
-    Ok(())
 }
 
-fn search(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Forward)
+fn search(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Forward);
 }
 
-fn rsearch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Backward)
+fn rsearch(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Backward);
 }
 
-fn select_regex(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Select)
+fn select_regex(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Select);
 }
 
-fn split_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Split)
+fn split_selection(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Split);
 }
 
-fn keep_selections(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Keep)
+fn keep_selections(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Keep);
 }
 
-fn remove_selections(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    open(ctx, SearchKind::Remove)
+fn remove_selections(ctx: &mut Context<'_>) {
+    open(ctx, SearchKind::Remove);
 }
 
 fn search_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -634,28 +632,26 @@ pub(crate) fn run(
     Ok(())
 }
 
-fn search_selection_detect_word_boundaries(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    star(ctx, true)
+fn search_selection_detect_word_boundaries(ctx: &mut Context<'_>) {
+    star(ctx, true);
 }
 
-fn search_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    star(ctx, false)
+fn search_selection(ctx: &mut Context<'_>) {
+    star(ctx, false);
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn star(ctx: &mut Context<'_>, words: bool) -> Result<(), EditorError> {
+fn star(ctx: &mut Context<'_>, words: bool) {
     if ctx.mode() == Mode::Insert {
-        return Ok(());
+        return;
     }
     let pattern = selection_pattern(ctx.text().slice(..), ctx.selection(), words);
     if pattern.is_empty() {
-        return Ok(());
+        return;
     }
     let message = format!("register {SEARCH_REGISTER} set to {}", shown(&pattern));
     let editor = ctx.editor_mut();
     editor.set_search_pattern(&pattern);
     editor.set_message(message);
-    Ok(())
 }
 
 /// `:replace`: every match inside every range replaced, as one change;

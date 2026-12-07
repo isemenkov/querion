@@ -8,10 +8,11 @@ use querion_config::{Key, KeyCode, Modifiers};
 use querion_core::grapheme::snap_to_grapheme_next;
 use querion_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::commands;
 use crate::completion::{self, CompletionItem, is_word, word_start};
 use crate::cursor;
+use crate::database::complete::{DATABASE_ITEMS, Pool};
 use crate::diagnostic;
 use crate::document::DocumentId;
 use crate::editor::Editor;
@@ -20,20 +21,19 @@ use crate::input::KeyPress;
 use crate::markup::{Markup, Role};
 use crate::mode::Mode;
 use crate::motion::{Class, class_of};
-use crate::schema_complete::{DATABASE_ITEMS, Pool};
 use crate::view::ViewId;
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
         name: "hover",
         doc: "Show the diagnostics under the cursor.",
-        run: hover,
+        run: Handler::Plain(hover),
         scope: Scope::Text,
     },
     Command {
         name: "completion",
         doc: "Show the database's names at the cursor in a document bound to a database. Insert mode only.",
-        run: completion,
+        run: Handler::Plain(completion),
         scope: Scope::Text,
     },
 ];
@@ -835,7 +835,7 @@ impl Editor {
         {
             self.window.popups.close_hover();
         }
-        let cursor = self.views.get(&view).map(|v| v.selection().primary().head);
+        let cursor = self.store.view(view).map(|v| v.selection().primary().head);
         let ours = |v: ViewId, d: DocumentId| v == view && d == document;
         let keep = |start: usize| {
             cursor.is_some_and(|cursor| {
@@ -892,16 +892,12 @@ impl Editor {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn hover(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn hover(ctx: &mut Context<'_>) {
     ctx.editor_mut().open_hover();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn completion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn completion(ctx: &mut Context<'_>) {
     ctx.editor_mut().ask_completion();
-    Ok(())
 }
 
 #[cfg(test)]

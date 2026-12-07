@@ -1,17 +1,20 @@
 //! The editor's docks and panels: focus moving between views and panels,
 //! the panel keys and commands.
 
+pub mod dock;
+pub mod panel;
+
 use std::time::Instant;
 
-use crate::command::{Command, Context, Invocation, Scope};
-use crate::dock::{DEFAULT_BOTTOM, DEFAULT_LEFT, DEFAULT_RIGHT, DockSide};
+use crate::command::{Command, Context, Handler, Invocation, Scope};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::input::{Action, KeyPress, has_command_modifier, printable};
 use crate::layout::Direction;
 use crate::mode::Mode;
-use crate::panel::{FilterKey, Panel, PanelId, PanelKind};
 use crate::view::ViewId;
+use dock::{DEFAULT_BOTTOM, DEFAULT_LEFT, DEFAULT_RIGHT, DockSide};
+use panel::{FilterKey, Panel, PanelId, PanelKind};
 
 /// What has the keys: a view or a panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,11 +59,7 @@ impl PanelSettings {
     }
 }
 
-const fn command(
-    name: &'static str,
-    doc: &'static str,
-    run: fn(&mut Context<'_>) -> Result<(), EditorError>,
-) -> Command {
+const fn command(name: &'static str, doc: &'static str, run: Handler) -> Command {
     Command {
         name,
         doc,
@@ -73,69 +72,97 @@ pub(crate) const BUILTIN: [Command; 19] = [
     command(
         "toggle_left_dock",
         "Show or hide the left dock.",
-        toggle_left_dock,
+        Handler::Plain(toggle_left_dock),
     ),
     command(
         "toggle_right_dock",
         "Show or hide the right dock.",
-        toggle_right_dock,
+        Handler::Plain(toggle_right_dock),
     ),
     command(
         "toggle_bottom_dock",
         "Show or hide the bottom dock.",
-        toggle_bottom_dock,
+        Handler::Plain(toggle_bottom_dock),
     ),
     command(
         "grow_dock",
         "Make the focused or last focused dock bigger.",
-        grow_dock,
+        Handler::Plain(grow_dock),
     ),
     command(
         "shrink_dock",
         "Make the focused or last focused dock smaller.",
-        shrink_dock,
+        Handler::Plain(shrink_dock),
     ),
-    command("panel_down", "Select the next panel row.", panel_down),
-    command("panel_up", "Select the previous panel row.", panel_up),
-    command("panel_first", "Select the first panel row.", panel_first),
-    command("panel_last", "Select the last panel row.", panel_last),
+    command(
+        "panel_down",
+        "Select the next panel row.",
+        Handler::Plain(panel_down),
+    ),
+    command(
+        "panel_up",
+        "Select the previous panel row.",
+        Handler::Plain(panel_up),
+    ),
+    command(
+        "panel_first",
+        "Select the first panel row.",
+        Handler::Plain(panel_first),
+    ),
+    command(
+        "panel_last",
+        "Select the last panel row.",
+        Handler::Plain(panel_last),
+    ),
     command(
         "panel_page_down",
         "Select the panel row a page down.",
-        panel_page_down,
+        Handler::Plain(panel_page_down),
     ),
     command(
         "panel_page_up",
         "Select the panel row a page up.",
-        panel_page_up,
+        Handler::Plain(panel_page_up),
     ),
-    command("panel_expand", "Expand the selected row.", panel_expand),
+    command(
+        "panel_expand",
+        "Expand the selected row.",
+        Handler::Plain(panel_expand),
+    ),
     command(
         "panel_collapse",
         "Collapse the selected row, or the selected row's parent.",
-        panel_collapse,
+        Handler::Plain(panel_collapse),
     ),
     command(
         "panel_open",
         "Expand or collapse the selected row.",
-        panel_open,
+        Handler::Plain(panel_open),
     ),
-    command("panel_filter", "Filter the panel's rows.", panel_filter),
+    command(
+        "panel_filter",
+        "Filter the panel's rows.",
+        Handler::Plain(panel_filter),
+    ),
     command(
         "panel_next_tab",
         "Show the dock's next panel.",
-        panel_next_tab,
+        Handler::Plain(panel_next_tab),
     ),
     command(
         "panel_prev_tab",
         "Show the dock's previous panel.",
-        panel_prev_tab,
+        Handler::Plain(panel_prev_tab),
     ),
-    command("panel_close", "Hide the panel's dock.", panel_close),
+    command(
+        "panel_close",
+        "Hide the panel's dock.",
+        Handler::Plain(panel_close),
+    ),
     command(
         "panel_leave",
         "Return to the last focused view.",
-        panel_leave,
+        Handler::Plain(panel_leave),
     ),
 ];
 
@@ -149,7 +176,7 @@ impl Editor {
     }
 
     #[must_use]
-    pub const fn docks(&self) -> &crate::dock::Docks {
+    pub const fn docks(&self) -> &dock::Docks {
         &self.window.docks
     }
 
@@ -354,7 +381,7 @@ impl Editor {
             .layout
             .on_edge(edge)
             .into_iter()
-            .max_by_key(|id| self.views.get(id).map_or(0, |view| view.focused_at));
+            .max_by_key(|&id| self.store.view(id).map_or(0, |view| view.focused_at));
         self.leave_panel();
         if let Some(id) = best {
             self.focus(id).ok();
@@ -426,7 +453,7 @@ impl Editor {
     }
 
     /// Runs `change` on the focused panel's list.
-    fn panel_move(&mut self, change: impl FnOnce(&mut crate::panel::PanelList)) {
+    fn panel_move(&mut self, change: impl FnOnce(&mut panel::PanelList)) {
         if let Some(panel) = self.focused_panel_mut() {
             change(&mut panel.list);
         }
@@ -519,123 +546,84 @@ impl Editor {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn toggle_left_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn toggle_left_dock(ctx: &mut Context<'_>) {
     ctx.editor_mut().toggle_dock(DockSide::Left);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn toggle_right_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn toggle_right_dock(ctx: &mut Context<'_>) {
     ctx.editor_mut().toggle_dock(DockSide::Right);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn toggle_bottom_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn toggle_bottom_dock(ctx: &mut Context<'_>) {
     ctx.editor_mut().toggle_dock(DockSide::Bottom);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn grow_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn grow_dock(ctx: &mut Context<'_>) {
     let count = ctx.count();
     ctx.editor_mut().grow(count, true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn shrink_dock(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn shrink_dock(ctx: &mut Context<'_>) {
     let count = ctx.count();
     ctx.editor_mut().grow(count, false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_down(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.step(1));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_up(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.step(-1));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_first(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_first(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.select(0));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_last(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_last(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.select(usize::MAX));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_page_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_page_down(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.page(true));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_page_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_page_up(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| list.page(false));
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_expand(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_expand(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_move(|list| {
         list.expand();
     });
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_collapse(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut()
-        .panel_move(crate::panel::PanelList::collapse);
-    Ok(())
+fn panel_collapse(ctx: &mut Context<'_>) {
+    ctx.editor_mut().panel_move(panel::PanelList::collapse);
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_open(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_open(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_open_selected();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_filter(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_filter(ctx: &mut Context<'_>) {
     if let Some(panel) = ctx.editor_mut().focused_panel_mut() {
         panel.list.start_filter();
     }
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_next_tab(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_next_tab(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_tab(true);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_prev_tab(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_prev_tab(ctx: &mut Context<'_>) {
     ctx.editor_mut().panel_tab(false);
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_close(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_close(ctx: &mut Context<'_>) {
     ctx.editor_mut().close_panel_dock();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn panel_leave(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn panel_leave(ctx: &mut Context<'_>) {
     ctx.editor_mut().leave_panel();
-    Ok(())
 }

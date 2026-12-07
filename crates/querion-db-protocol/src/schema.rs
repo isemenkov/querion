@@ -120,14 +120,21 @@ pub enum EntryKind {
     },
 }
 
-#[allow(clippy::struct_excessive_bools, reason = "the catalogs' own flags")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnInfo {
     pub type_name: String,
-    pub not_null: bool,
     /// A generated column's expression, when `generated`.
     pub default: Option<String>,
     pub generated: bool,
+    /// Sent as fields of the column itself.
+    #[serde(flatten)]
+    pub constraints: Constraints,
+}
+
+/// What a column's constraints make it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Constraints {
+    pub not_null: bool,
     pub primary: bool,
     pub foreign: bool,
 }

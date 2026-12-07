@@ -285,8 +285,6 @@ fn delimited(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unnecessary_wraps)]
-
     use super::*;
     use crate::parse::parse;
 
@@ -304,28 +302,28 @@ mod tests {
         indent_for_newline(&syntax, text, byte)
     }
 
-    const fn at(base_line: usize, closing_on_next: bool) -> Option<Indent> {
-        Some(Indent {
+    const fn at(base_line: usize, closing_on_next: bool) -> Indent {
+        Indent {
             base_line,
             levels: 1,
             closing_on_next,
-        })
+        }
     }
 
-    const fn closing(base_line: usize) -> Option<Indent> {
-        Some(Indent {
+    const fn closing(base_line: usize) -> Indent {
+        Indent {
             base_line,
             levels: 0,
             closing_on_next: false,
-        })
+        }
     }
 
     #[test]
     fn an_edited_tree_after_lone_crs_indents_as_a_fresh_parse() {
         let (edited, fresh, text) = crate::fixtures::edited_after_lone_crs();
         let byte = text.to_string().find("int,").unwrap_or_default() + 4;
-        assert_eq!(indent_for_newline(&edited, &text, byte), at(0, false));
-        assert_eq!(indent_for_newline(&fresh, &text, byte), at(0, false));
+        assert_eq!(indent_for_newline(&edited, &text, byte), Some(at(0, false)));
+        assert_eq!(indent_for_newline(&fresh, &text, byte), Some(at(0, false)));
     }
 
     #[test]
@@ -337,7 +335,7 @@ mod tests {
         assert_eq!(sql("CREATE TABLE t (\n    -- a|b\n    a int\n);\n"), None);
         assert_eq!(
             sql("CREATE TABLE t (\n    -- ab|\n    a int\n);\n"),
-            at(0, false)
+            Some(at(0, false))
         );
         let no_tree = indent_for_newline(&Syntax::new(Grammar::Sql), &Rope::from_str("()"), 1);
         assert_eq!(no_tree, None);
@@ -346,12 +344,12 @@ mod tests {
     #[test]
     fn json_and_toml() {
         let json = |marked| indent(Grammar::Json, marked);
-        assert_eq!(json("{|}"), at(0, true));
-        assert_eq!(json("{\n  \"a\": [|1, 2]\n}"), at(1, false));
+        assert_eq!(json("{|}"), Some(at(0, true)));
+        assert_eq!(json("{\n  \"a\": [|1, 2]\n}"), Some(at(1, false)));
         assert_eq!(json("{\"a\": \"x|y\"}"), None);
         let toml = |marked| indent(Grammar::Toml, marked);
-        assert_eq!(toml("a = [|\n  1,\n]\n"), at(0, false));
-        assert_eq!(toml("t = { a = 1,| b = 2 }\n"), at(0, false));
+        assert_eq!(toml("a = [|\n  1,\n]\n"), Some(at(0, false)));
+        assert_eq!(toml("t = { a = 1,| b = 2 }\n"), Some(at(0, false)));
         assert_eq!(toml("a = 1|\n"), None);
         assert_eq!(toml("a = \"x|y\"\n"), None);
     }
@@ -359,10 +357,13 @@ mod tests {
     #[test]
     fn ignored_nodes_end_at_their_delimiters() {
         let sql = |marked| indent(Grammar::Sql, marked);
-        assert_eq!(sql("INSERT INTO t VALUES (\n    |'ab'\n);\n"), at(0, false));
+        assert_eq!(
+            sql("INSERT INTO t VALUES (\n    |'ab'\n);\n"),
+            Some(at(0, false))
+        );
         assert_eq!(
             sql("CREATE TABLE t (\n    |-- a\n    a int\n);\n"),
-            at(0, false)
+            Some(at(0, false))
         );
     }
 
@@ -374,46 +375,55 @@ mod tests {
         assert!(text.chunks().count() > 1);
         let paren = source.rfind('(').unwrap_or_default() + 1;
         let line = text.byte_to_line(paren);
-        assert_eq!(indent_in(Grammar::Sql, &text, paren), at(line, false));
+        assert_eq!(indent_in(Grammar::Sql, &text, paren), Some(at(line, false)));
         let close = source.rfind(')').unwrap_or_default();
-        assert_eq!(indent_in(Grammar::Sql, &text, close), closing(0));
-        assert_eq!(indent_in(Grammar::Sql, &text, close - 1), at(0, false));
+        assert_eq!(indent_in(Grammar::Sql, &text, close), Some(closing(0)));
+        assert_eq!(
+            indent_in(Grammar::Sql, &text, close - 1),
+            Some(at(0, false))
+        );
     }
 
     #[test]
     fn sql_parens_case_and_begin_blocks() {
         let sql = |marked| indent(Grammar::Sql, marked);
-        assert_eq!(sql("CREATE TABLE t (|\n    a int\n);\n"), at(0, false));
-        assert_eq!(sql("CREATE TABLE t (a int|);\n"), at(0, true));
+        assert_eq!(
+            sql("CREATE TABLE t (|\n    a int\n);\n"),
+            Some(at(0, false))
+        );
+        assert_eq!(sql("CREATE TABLE t (a int|);\n"), Some(at(0, true)));
         assert_eq!(
             sql("CREATE TABLE t (\n    a int,|\n    b int\n);\n"),
-            at(0, false)
+            Some(at(0, false))
         );
-        assert_eq!(sql("CREATE TABLE t (\n    a int\n|);\n"), closing(0));
-        assert_eq!(sql("CREATE TABLE t (|\n"), at(0, false));
+        assert_eq!(sql("CREATE TABLE t (\n    a int\n|);\n"), Some(closing(0)));
+        assert_eq!(sql("CREATE TABLE t (|\n"), Some(at(0, false)));
         assert_eq!(
             sql("SELECT a FROM t WHERE a IN (|\n    SELECT b FROM u\n);\n"),
-            at(0, false)
+            Some(at(0, false))
         );
-        assert_eq!(sql("INSERT INTO t VALUES (|1, 2);\n"), at(0, false));
-        assert_eq!(sql("SELECT f(|\n"), at(0, false));
+        assert_eq!(sql("INSERT INTO t VALUES (|1, 2);\n"), Some(at(0, false)));
+        assert_eq!(sql("SELECT f(|\n"), Some(at(0, false)));
         assert_eq!(
             sql("SELECT\n    CASE|\n        WHEN a THEN 1\n    END;\n"),
-            at(1, false)
+            Some(at(1, false))
         );
-        assert_eq!(sql("SELECT CASE WHEN a THEN 1|\nEND;\n"), at(0, false));
-        assert_eq!(sql("SELECT CASE|\n"), at(0, false));
-        assert_eq!(sql("BEGIN;|\nDELETE FROM t;\nEND;\n"), at(0, false));
-        assert_eq!(sql("BEGIN;\nDELETE FROM t;\n|END;\n"), closing(0));
+        assert_eq!(
+            sql("SELECT CASE WHEN a THEN 1|\nEND;\n"),
+            Some(at(0, false))
+        );
+        assert_eq!(sql("SELECT CASE|\n"), Some(at(0, false)));
+        assert_eq!(sql("BEGIN;|\nDELETE FROM t;\nEND;\n"), Some(at(0, false)));
+        assert_eq!(sql("BEGIN;\nDELETE FROM t;\n|END;\n"), Some(closing(0)));
         assert_eq!(
             sql(
                 "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN|\n    RETURN 1;\nEND;\n$$ LANGUAGE sql;\n"
             ),
-            at(0, false)
+            Some(at(0, false))
         );
         assert_eq!(
             sql("CREATE PROCEDURE p() BEGIN ATOMIC|\n    DELETE FROM t;\nEND;\n"),
-            at(0, false)
+            Some(at(0, false))
         );
         assert_eq!(sql("SELECT 1;|\n"), None);
         assert_eq!(sql("-- (|\n"), None);
@@ -431,12 +441,12 @@ mod tests {
         indent_for_line(&syntax, &text, byte)
     }
 
-    fn inside(base_line: usize, closer: Option<&str>) -> Option<LineIndent> {
-        Some(LineIndent::In {
+    fn inside(base_line: usize, closer: Option<&str>) -> LineIndent {
+        LineIndent::In {
             base_line,
             levels: 1,
             closer: closer.map(str::to_owned),
-        })
+        }
     }
 
     #[test]
@@ -448,7 +458,7 @@ mod tests {
         assert_eq!(sql("SELECT 1;|\nSELECT 2;\n"), None);
         assert_eq!(
             sql("CREATE TABLE t (|\n    a int\n);\n"),
-            inside(0, Some(")"))
+            Some(inside(0, Some(")")))
         );
 
         assert_eq!(sql("SELECT 'a|\nb';\n"), None);
@@ -456,8 +466,14 @@ mod tests {
         let no_tree = indent_for_line(&Syntax::new(Grammar::Sql), &Rope::from_str("()"), 1);
         assert_eq!(no_tree, None);
         let json = |marked| line(Grammar::Json, marked);
-        assert_eq!(json("{\n  \"a\": 1,|\n  \"b\": 2\n}"), inside(0, Some("}")));
-        assert_eq!(json("{\n  \"a\": [\n    1,|\n  ]\n}"), inside(1, Some("]")));
+        assert_eq!(
+            json("{\n  \"a\": 1,|\n  \"b\": 2\n}"),
+            Some(inside(0, Some("}")))
+        );
+        assert_eq!(
+            json("{\n  \"a\": [\n    1,|\n  ]\n}"),
+            Some(inside(1, Some("]")))
+        );
     }
 
     #[test]
@@ -467,7 +483,7 @@ mod tests {
             sql(
                 "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN|\n    RETURN 1;\nEND;\n$$ LANGUAGE sql;\n"
             ),
-            inside(0, None)
+            Some(inside(0, None))
         );
     }
 }

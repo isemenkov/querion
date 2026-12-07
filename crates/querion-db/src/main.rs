@@ -5,6 +5,7 @@
 
 mod answers;
 mod bridge;
+mod engine;
 mod export;
 mod introspect;
 mod mysql;

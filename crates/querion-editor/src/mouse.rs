@@ -326,11 +326,11 @@ impl Editor {
         self.seal_focused();
         self.clear_pending();
         let mode = self.window.mode;
-        let doc = &self.documents[&document];
+        let doc = &self.store[document];
         let version = doc.version();
         let text = doc.text().slice(..);
         let pos = pos.min(text.len_chars());
-        let selection = self.views[&view].selection.clone();
+        let selection = self.store[view].selection.clone();
         let (range, from) = match kind {
             ClickKind::Extend => {
                 let primary = selection.primary();
@@ -368,7 +368,7 @@ impl Editor {
         kind: ClickKind,
     ) -> Result<bool, EditorError> {
         let document = self.view(view)?.document();
-        let text = self.documents[&document].text().slice(..);
+        let text = self.store[document].text().slice(..);
         let line = line.min(text.len_lines() - 1);
         let pos = text.line_to_char(line);
         self.click(view, pos, Unit::Line, kind)
@@ -387,7 +387,7 @@ impl Editor {
         let Some(drag) = self.window.drag else {
             return Ok(false);
         };
-        let doc = &self.documents[&document];
+        let doc = &self.store[document];
         if drag.view != view
             || drag.document != document
             || drag.version != doc.version()
@@ -402,7 +402,7 @@ impl Editor {
             From::Unit(from, unit) => span(from, unit_at(text, pos, unit, mode)),
             From::Extend(primary) => extended(text, primary, pos, mode),
         };
-        let selection = &self.views[&view].selection;
+        let selection = &self.store[view].selection;
         if selection.primary() == range {
             return Ok(false);
         }
@@ -425,7 +425,7 @@ impl Editor {
         column: usize,
     ) -> Result<bool, EditorError> {
         let v = self.view(view)?;
-        let text = self.documents[&v.document()].text().slice(..);
+        let text = self.store[v.document()].text().slice(..);
         let line = cursor::line_of(text, cursor::cursor_position(text, v.selection().primary()));
         let last = text.len_lines() - 1;
         let target = line.saturating_add_signed(lines).min(last);
@@ -493,8 +493,8 @@ impl Editor {
             return Ok(false);
         }
         let v = self
-            .views
-            .get_mut(&view)
+            .store
+            .view_mut(view)
             .ok_or(EditorError::UnknownView(view))?;
         let most = v.measured.max_left().max(v.left);
         let left = if left.is_nan() {
@@ -517,7 +517,7 @@ impl Editor {
     /// `UnknownView`.
     pub fn scroll_view_to(&mut self, view: ViewId, top: usize) -> Result<bool, EditorError> {
         let v = self.view(view)?;
-        let lines = self.documents[&v.document()].text().len_lines();
+        let lines = self.store[v.document()].text().len_lines();
         let top = if self.wraps(view) {
             Top::line(top.min(lines - 1))
         } else {
@@ -536,7 +536,7 @@ impl Editor {
     fn scroll_view_top(&mut self, view: ViewId, top: Top) -> Result<bool, EditorError> {
         let v = self.view(view)?;
         let height = v.height();
-        let text = self.documents[&v.document()].text().slice(..);
+        let text = self.store[v.document()].text().slice(..);
         let Some(layout) = self.layout_of(v) else {
             return Ok(false);
         };
@@ -558,7 +558,7 @@ impl Editor {
             None
         };
         let Some(target) = moved else {
-            if let Some(v) = self.views.get_mut(&view) {
+            if let Some(v) = self.store.view_mut(view) {
                 v.top = top;
             }
             return Ok(true);
@@ -577,8 +577,8 @@ impl Editor {
             self.seal_focused();
         }
         let v = self
-            .views
-            .get_mut(&view)
+            .store
+            .view_mut(view)
             .ok_or(EditorError::UnknownView(view))?;
         v.top = top;
         let kept = selection.len() == count && selection.primary_index() == index;

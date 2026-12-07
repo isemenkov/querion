@@ -3,7 +3,7 @@
 //! picker queries). Plain types the binary writes as JSON; the editor
 //! builds them and takes them back.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -12,12 +12,12 @@ use querion_core::{Range, Rope, Selection};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::cursor;
-use crate::dock::DockSide;
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::jump::{self, JumpList, Spot, Where};
 use crate::layout::{Axis, Layout, Shape};
-use crate::panel::{Panel, PanelId, PanelKind};
+use crate::panels::dock::DockSide;
+use crate::panels::panel::{Panel, PanelId, PanelKind};
 use crate::path_text;
 use crate::prompt::HISTORY_LEN;
 use crate::register::DEFAULT_REGISTER;
@@ -454,10 +454,10 @@ impl Editor {
         RunHistory {
             history: History {
                 version: SESSION_VERSION,
-                commands: self.history.iter().cloned().collect(),
-                searches: self.search_history.iter().cloned().collect(),
+                commands: self.histories.commands().map(str::to_owned).collect(),
+                searches: self.histories.searches().map(str::to_owned).collect(),
                 registers,
-                palette: self.recent_commands.iter().cloned().collect(),
+                palette: self.histories.palette().map(str::to_owned).collect(),
                 picker: self.picker_history(),
                 frecency: Dropped,
             },
@@ -474,19 +474,14 @@ impl Editor {
     /// Takes the history of earlier runs as this run's start: the newest
     /// lines up to the caps, the kept registers that fit.
     pub fn seed_history(&mut self, history: History) {
-        fn newest(lines: Vec<String>, cap: usize) -> VecDeque<String> {
-            let skip = lines.len().saturating_sub(cap);
-            lines.into_iter().skip(skip).collect()
-        }
-        self.history = newest(history.commands, HISTORY_LEN);
-        self.search_history = newest(history.searches, HISTORY_LEN);
         for (name, values) in history.registers {
             if is_kept_register(name) && fits(&values) {
                 let values = values.iter().map(|value| Rope::from_str(value)).collect();
                 self.registers.seed(name, values);
             }
         }
-        self.recent_commands = history.palette.into_iter().take(RECENT_COMMANDS).collect();
+        self.histories
+            .seed(history.commands, history.searches, history.palette);
         self.seed_picker_history(history.picker);
     }
 
@@ -511,8 +506,8 @@ impl Editor {
         let mut views = BTreeMap::new();
         for id in window.layout.leaves() {
             match self
-                .views
-                .get(&id)
+                .store
+                .view(id)
                 .and_then(|view| self.saved_view(id, view))
             {
                 Some(saved) => {
@@ -591,7 +586,7 @@ impl Editor {
         let (path, selection, top) = match self.restoring.waiting_for(id) {
             Some((path, waiting)) => (path, &waiting.selection, waiting.top),
             None => (
-                self.documents.get(&view.document)?.path()?,
+                self.store.document(view.document)?.path()?,
                 &view.selection,
                 view.top.line,
             ),
@@ -619,7 +614,7 @@ impl Editor {
         let selection = SavedSelection::from(&spot.selection);
         match &spot.at {
             Where::Open(id) => {
-                let doc = self.documents.get(id)?;
+                let doc = self.store.document(*id)?;
                 let text = doc.rope.slice(..);
                 let pos = cursor::cursor_position(text, spot.selection.primary());
                 Some(SavedSpot {
@@ -657,19 +652,17 @@ impl Editor {
         let Some(saved) = workspace.windows.into_iter().nth(active) else {
             return;
         };
-        let mut next_view = self.next_view;
         let mut leaves = Vec::new();
+        let store = &mut self.store;
         let shape = shape_of(saved.layout, &mut |view| {
-            let id = ViewId(next_view);
-            next_view += 1;
+            let id = store.next_view_id();
             leaves.push((id, view));
             id
         });
         let Some(layout) = Layout::from_shape(shape) else {
             return;
         };
-        self.next_view = next_view;
-        self.views.clear();
+        self.store.clear_views();
         self.window.pending_jump = None;
         for (id, saved) in leaves {
             let entries = saved.jumps.into_iter().map(closed_spot).collect();
@@ -677,7 +670,7 @@ impl Editor {
                 jumps: JumpList::from_entries(entries, saved.jump_position),
                 ..View::new(scratch)
             };
-            self.views.insert(id, view);
+            self.store.insert_view(id, view);
             restoring
                 .waiting
                 .entry(saved.path)
@@ -728,22 +721,23 @@ impl Editor {
     /// clamped; lands a jump waiting for the path in the focused view. A
     /// document no view shows then is closed unless modified.
     pub(crate) fn fill_restored(&mut self, id: DocumentId) {
-        let Some(doc) = self.documents.get(&id) else {
+        let Some(doc) = self.store.document(id) else {
             return;
         };
         let Some(path) = doc.path().map(Path::to_path_buf) else {
             return;
         };
         let waiting = self.restoring.waiting.remove(&path).unwrap_or_default();
-        let text = doc.rope.slice(..);
-        let last = doc.rope.len_lines() - 1;
+        let rope = doc.rope.clone();
+        let text = rope.slice(..);
+        let last = rope.len_lines() - 1;
         for Waiting {
             view,
             selection,
             top,
         } in waiting
         {
-            if let Some(v) = self.views.get_mut(&view) {
+            if let Some(v) = self.store.view_mut(view) {
                 v.document = id;
                 v.selection = jump::fit(text, &selection, self.window.mode);
                 v.top = Top::line(top.min(last));
@@ -756,14 +750,14 @@ impl Editor {
             .take_if(|pending| pending.path == path && pending.view == focused)
         {
             self.show_restored(id);
-            let selection = pending.landing(self.documents[&id].rope.slice(..));
+            let selection = pending.landing(self.store[id].rope.slice(..));
             self.land_spot(focused, &selection);
         }
-        let shown = self.views.values().any(|view| view.document == id);
+        let shown = self.store.is_shown(id);
         if !shown
             && self
-                .documents
-                .get(&id)
+                .store
+                .document(id)
                 .is_some_and(|doc| !doc.is_modified())
         {
             self.remove_document(id);
@@ -816,10 +810,10 @@ impl Editor {
             failed, scratch, ..
         } = std::mem::take(&mut self.restoring);
         if let Some(scratch) = scratch
-            && !self.views.values().any(|view| view.document == scratch)
+            && !self.store.is_shown(scratch)
             && self
-                .documents
-                .get(&scratch)
+                .store
+                .document(scratch)
                 .is_some_and(|doc| !doc.is_modified())
         {
             self.remove_document(scratch);

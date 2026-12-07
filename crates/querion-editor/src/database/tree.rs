@@ -15,14 +15,13 @@ use querion_db_protocol::{
 use querion_sql::Dialect;
 use querion_syntax::Grammar;
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
+use crate::database::schema::{Level, Listing, SchemaCache, changes_schema};
 use crate::database::{Purpose, RunKind, dialect_of, error_text, one_line};
 use crate::document::ReadOnly;
 use crate::editor::Editor;
-use crate::error::EditorError;
-use crate::panel::{Node, PanelKind, TreeIcon};
+use crate::panels::panel::{Node, PanelKind, TreeIcon};
 use crate::request::Request;
-use crate::schema::{Level, Listing, SchemaCache, changes_schema};
 use crate::window::WindowId;
 
 /// How long the tree's session stays open without a read.
@@ -35,45 +34,41 @@ pub(crate) const BUILTIN: [Command; 7] = [
     command(
         "database_tree",
         "Show the Database panel: the connections' schemas as a tree.",
-        database_tree,
+        Handler::Plain(database_tree),
     ),
     command(
         "database_tree_rows",
         "Show the rows of the selected table or view in a grid.",
-        database_tree_rows,
+        Handler::Plain(database_tree_rows),
     ),
     command(
         "database_tree_console",
         "Open the console of the selected row's connection.",
-        database_tree_console,
+        Handler::Plain(database_tree_console),
     ),
     command(
         "database_tree_copy_name",
         "Copy the selected object's name, quoted where its database needs it.",
-        database_tree_copy_name,
+        Handler::Plain(database_tree_copy_name),
     ),
     command(
         "database_tree_ddl",
         "Show the statement that makes the selected object.",
-        database_tree_ddl,
+        Handler::Plain(database_tree_ddl),
     ),
     command(
         "database_tree_refresh",
         "Read the selected node's part of the schema again.",
-        database_tree_refresh,
+        Handler::Plain(database_tree_refresh),
     ),
     command(
         "database_tree_system",
         "Show or hide the system schemas and tables.",
-        database_tree_system,
+        Handler::Plain(database_tree_system),
     ),
 ];
 
-const fn command(
-    name: &'static str,
-    doc: &'static str,
-    run: fn(&mut Context<'_>) -> Result<(), EditorError>,
-) -> Command {
+const fn command(name: &'static str, doc: &'static str, run: Handler) -> Command {
     Command {
         name,
         doc,
@@ -306,7 +301,7 @@ const fn parts_of(objects: Objects) -> &'static [Part] {
 /// A column as the tree shows it: `integer not null = 0`.
 fn column_detail(info: &ColumnInfo) -> String {
     let mut detail = info.type_name.clone();
-    if info.not_null {
+    if info.constraints.not_null {
         detail.push_str(" not null");
     }
     match (&info.default, info.generated) {
@@ -324,7 +319,7 @@ fn column_detail(info: &ColumnInfo) -> String {
 }
 
 fn key_marks(info: &ColumnInfo) -> String {
-    match (info.primary, info.foreign) {
+    match (info.constraints.primary, info.constraints.foreign) {
         (true, true) => "PK FK",
         (true, false) => "PK",
         (false, true) => "FK",
@@ -1334,7 +1329,7 @@ impl Editor {
             .iter()
             .find(|language| language.name == "sql")
             .cloned();
-        if let Some(doc) = self.documents.get_mut(&document) {
+        if let Some(doc) = self.store.document_mut(document) {
             doc.read_only = Some(ReadOnly::Generated);
             doc.generated = Some(format!("definition: {title}"));
             if let Some(language) = language {
@@ -1348,52 +1343,40 @@ impl Editor {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree(ctx: &mut Context<'_>) {
     let editor = ctx.editor_mut();
     editor.open_panel(PanelKind::Database);
     editor.settle_tree();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_rows(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_rows(ctx: &mut Context<'_>) {
     ctx.editor_mut().tree_rows();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_console(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_console(ctx: &mut Context<'_>) {
     ctx.editor_mut().tree_console();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_copy_name(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_copy_name(ctx: &mut Context<'_>) {
     ctx.editor_mut().tree_copy_name();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_ddl(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_ddl(ctx: &mut Context<'_>) {
     ctx.editor_mut().tree_ddl();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_refresh(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_refresh(ctx: &mut Context<'_>) {
     ctx.editor_mut().tree_refresh();
-    Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn database_tree_system(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn database_tree_system(ctx: &mut Context<'_>) {
     ctx.editor_mut().toggle_tree_system();
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use querion_db_protocol::Constraints;
+
     use super::*;
 
     #[test]
@@ -1414,18 +1397,23 @@ mod tests {
     fn a_column_shows_its_type_null_default_and_keys() {
         let info = ColumnInfo {
             type_name: "integer".to_owned(),
-            not_null: true,
             default: Some("0".to_owned()),
             generated: false,
-            primary: true,
-            foreign: true,
+            constraints: Constraints {
+                not_null: true,
+                primary: true,
+                foreign: true,
+            },
         };
         assert_eq!(column_detail(&info), "integer not null = 0");
         assert_eq!(key_marks(&info), "PK FK");
         let generated = ColumnInfo {
             default: Some("a * 2".to_owned()),
             generated: true,
-            not_null: false,
+            constraints: Constraints {
+                not_null: false,
+                ..info.constraints
+            },
             ..info
         };
         assert_eq!(column_detail(&generated), "integer as a * 2");

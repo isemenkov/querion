@@ -28,7 +28,7 @@ fn a_result_not_read_on_is_stopped_and_its_transaction_ended() {
     let (sender, frames) = channel();
     let serve = |target: &Target, access: Access, mailbox: &Mailbox| {
         if let Target::Mysql(server) = target {
-            serve_with(
+            serve_with::<Session<'_>>(
                 server,
                 access,
                 mailbox,

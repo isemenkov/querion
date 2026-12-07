@@ -6,7 +6,7 @@
 use querion_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary};
 use querion_core::{Direction, Range, RopeSlice};
 
-use crate::command::{Command, Context, Invocation, Scope};
+use crate::command::{Command, Context, Handler, Invocation, Scope};
 use crate::commands::{motion, screen_row_motion, span_motion, text_row_near};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
@@ -21,151 +21,151 @@ pub(crate) const BUILTIN: [Command; 25] = [
     Command {
         name: "move_next_word_start",
         doc: "Select to the start of the next word.",
-        run: move_next_word_start,
+        run: Handler::Fallible(move_next_word_start),
         scope: Scope::Text,
     },
     Command {
         name: "move_prev_word_start",
         doc: "Select back to the start of the previous word.",
-        run: move_prev_word_start,
+        run: Handler::Fallible(move_prev_word_start),
         scope: Scope::Text,
     },
     Command {
         name: "move_next_word_end",
         doc: "Select to the end of the next word.",
-        run: move_next_word_end,
+        run: Handler::Fallible(move_next_word_end),
         scope: Scope::Text,
     },
     Command {
         name: "move_next_long_word_start",
         doc: "Select to the start of the next WORD (words and punctuation joined).",
-        run: move_next_long_word_start,
+        run: Handler::Fallible(move_next_long_word_start),
         scope: Scope::Text,
     },
     Command {
         name: "move_prev_long_word_start",
         doc: "Select back to the start of the previous WORD.",
-        run: move_prev_long_word_start,
+        run: Handler::Fallible(move_prev_long_word_start),
         scope: Scope::Text,
     },
     Command {
         name: "move_next_long_word_end",
         doc: "Select to the end of the next WORD.",
-        run: move_next_long_word_end,
+        run: Handler::Fallible(move_next_long_word_end),
         scope: Scope::Text,
     },
     Command {
         name: "find_next_char",
         doc: "Select to the next occurrence of the character typed next.",
-        run: find_next_char,
+        run: Handler::Fallible(find_next_char),
         scope: Scope::Text,
     },
     Command {
         name: "till_next_char",
         doc: "Select up to before the next occurrence of the character typed next.",
-        run: till_next_char,
+        run: Handler::Fallible(till_next_char),
         scope: Scope::Text,
     },
     Command {
         name: "find_prev_char",
         doc: "Select back to the previous occurrence of the character typed next.",
-        run: find_prev_char,
+        run: Handler::Fallible(find_prev_char),
         scope: Scope::Text,
     },
     Command {
         name: "till_prev_char",
         doc: "Select back to after the previous occurrence of the character typed next.",
-        run: till_prev_char,
+        run: Handler::Fallible(till_prev_char),
         scope: Scope::Text,
     },
     Command {
         name: "goto_next_paragraph",
         doc: "Select to the start of the next paragraph.",
-        run: goto_next_paragraph,
+        run: Handler::Fallible(goto_next_paragraph),
         scope: Scope::Text,
     },
     Command {
         name: "goto_prev_paragraph",
         doc: "Select back to the start of the paragraph.",
-        run: goto_prev_paragraph,
+        run: Handler::Fallible(goto_prev_paragraph),
         scope: Scope::Text,
     },
     Command {
         name: "goto_file_start",
         doc: "Go to the first line, or to line count.",
-        run: goto_file_start,
+        run: Handler::Fallible(goto_file_start),
         scope: Scope::Text,
     },
     Command {
         name: "goto_line",
         doc: "Go to line count, or to the last line.",
-        run: goto_line,
+        run: Handler::Fallible(goto_line),
         scope: Scope::Text,
     },
     Command {
         name: "goto_last_line",
         doc: "Go to the last line.",
-        run: goto_last_line,
+        run: Handler::Fallible(goto_last_line),
         scope: Scope::Text,
     },
     Command {
         name: "match_brackets",
         doc: "Go to the bracket matching the one under the cursor.",
-        run: match_brackets,
+        run: Handler::Fallible(match_brackets),
         scope: Scope::Text,
     },
     Command {
         name: "page_down",
         doc: "Scroll a page down, the cursors moving with the text.",
-        run: page_down,
+        run: Handler::Fallible(page_down),
         scope: Scope::Text,
     },
     Command {
         name: "page_up",
         doc: "Scroll a page up, the cursors moving with the text.",
-        run: page_up,
+        run: Handler::Fallible(page_up),
         scope: Scope::Text,
     },
     Command {
         name: "page_cursor_half_down",
         doc: "Scroll half a page down, the cursors moving with the text.",
-        run: page_cursor_half_down,
+        run: Handler::Fallible(page_cursor_half_down),
         scope: Scope::Text,
     },
     Command {
         name: "page_cursor_half_up",
         doc: "Scroll half a page up, the cursors moving with the text.",
-        run: page_cursor_half_up,
+        run: Handler::Fallible(page_cursor_half_up),
         scope: Scope::Text,
     },
     Command {
         name: "goto_window_top",
         doc: "Go to the top line on screen, or count lines below it.",
-        run: goto_window_top,
+        run: Handler::Fallible(goto_window_top),
         scope: Scope::Text,
     },
     Command {
         name: "goto_window_center",
         doc: "Go to the middle line on screen.",
-        run: goto_window_center,
+        run: Handler::Fallible(goto_window_center),
         scope: Scope::Text,
     },
     Command {
         name: "goto_window_bottom",
         doc: "Go to the bottom line on screen, or count lines above it.",
-        run: goto_window_bottom,
+        run: Handler::Fallible(goto_window_bottom),
         scope: Scope::Text,
     },
     Command {
         name: "goto_first_nonwhitespace",
         doc: "Go to the first non-blank character of the line.",
-        run: goto_first_nonwhitespace,
+        run: Handler::Fallible(goto_first_nonwhitespace),
         scope: Scope::Text,
     },
     Command {
         name: "repeat_last_motion",
         doc: "Repeat the last find, paragraph or text object motion.",
-        run: repeat_last_motion,
+        run: Handler::Fallible(repeat_last_motion),
         scope: Scope::Text,
     },
 ];
@@ -847,7 +847,9 @@ fn repeat_last_motion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         ..invocation
     };
     for _ in 0..ctx.count() {
-        (command.run)(&mut Context::new(ctx.editor_mut(), Some(name), invocation))?;
+        command
+            .run
+            .call(&mut Context::new(ctx.editor_mut(), Some(name), invocation))?;
     }
     Ok(())
 }

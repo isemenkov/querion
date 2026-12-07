@@ -19,7 +19,6 @@ use crate::picker::{
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, Request};
-use crate::session::RECENT_COMMANDS;
 use crate::typed::{self, ArgKind};
 
 /// The smallest part a split of several rows may leave.
@@ -100,11 +99,11 @@ impl Editor {
     }
 
     fn buffer_items(&self) -> Items {
-        let mut documents: Vec<(&DocumentId, &Document)> = self.documents.iter().collect();
-        documents.sort_by_key(|(id, doc)| (std::cmp::Reverse(doc.shown), **id));
+        let mut documents: Vec<(DocumentId, &Document)> = self.store.documents().collect();
+        documents.sort_by_key(|&(id, doc)| (std::cmp::Reverse(doc.shown), id));
         documents
             .into_iter()
-            .map(|(&id, doc)| Item::new(self.buffer_cells(doc), Target::Document(id)))
+            .map(|(id, doc)| Item::new(self.buffer_cells(doc), Target::Document(id)))
             .collect()
     }
 
@@ -214,13 +213,9 @@ impl Editor {
             });
         let items: Vec<Item> = registered.chain(typed).collect();
         let front = self
-            .recent_commands
-            .iter()
-            .filter_map(|recent| {
-                items
-                    .iter()
-                    .position(|item| *item.cells[0].text == **recent)
-            })
+            .histories
+            .palette()
+            .filter_map(|recent| items.iter().position(|item| *item.cells[0].text == *recent))
             .collect();
         (items.into_iter().collect(), front)
     }
@@ -468,7 +463,7 @@ impl Editor {
     /// How many splits along `axis` `view` takes, each leaving the parts
     /// big enough to read; all of them while its size is not known.
     fn splits_fitting(&self, view: crate::view::ViewId, axis: Axis) -> usize {
-        let Some(view) = self.views.get(&view) else {
+        let Some(view) = self.store.view(view) else {
             return usize::MAX;
         };
         let (size, least) = match axis {
@@ -519,7 +514,7 @@ impl Editor {
                 return Ok(());
             }
             Place::Split { from, axis } => {
-                let from = if self.views.contains_key(&from) {
+                let from = if self.store.has_view(from) {
                     from
                 } else {
                     self.window.focused
@@ -613,9 +608,7 @@ impl Editor {
 
     /// Puts a palette label first among the recent commands.
     fn note_command(&mut self, label: String) {
-        self.recent_commands.retain(|recent| *recent != label);
-        self.recent_commands.push_front(label);
-        self.recent_commands.truncate(RECENT_COMMANDS);
+        self.histories.note_palette(label);
     }
 
     /// An action that keeps the picker open, on `targets`.
@@ -639,7 +632,7 @@ impl Editor {
                     1 => self.set_message("1 buffer has unsaved changes"),
                     n => self.set_message(format!("{n} buffers have unsaved changes")),
                 }
-                if to_scratch && self.dashboard_on_last_close {
+                if to_scratch && self.settings.dashboard_on_last_close() {
                     self.close_picker();
                     self.dashboard_after_last_close();
                 }

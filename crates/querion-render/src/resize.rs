@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 
+use crate::convert;
 use crate::image::Image;
 use crate::scene::srgb_to_linear;
 
@@ -17,7 +18,6 @@ struct Taps {
 /// downscaling, on premultiplied linear light; results are clamped so
 /// the filter's overshoot leaves no halo on transparent edges.
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
 pub fn resize(image: &Image, width: u32, height: u32) -> Image {
     let (width, height) = (width.max(1), height.max(1));
     if (width, height) == (image.width(), image.height()) {
@@ -70,7 +70,6 @@ fn weighted(taps: &Taps, texel: impl Fn(usize) -> [f32; 4]) -> [f32; 4] {
     sum
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn taps(from: u32, to: u32) -> Vec<Taps> {
     let ratio = f64::from(from) / f64::from(to);
     let scale = ratio.max(1.0);
@@ -78,16 +77,18 @@ fn taps(from: u32, to: u32) -> Vec<Taps> {
     (0..to)
         .map(|n| {
             let center = (f64::from(n) + 0.5) * ratio;
-            let first = (center - support).floor().max(0.0) as usize;
-            let end = ((center + support).ceil() as usize).min(from as usize);
-            #[allow(clippy::cast_precision_loss)]
+            let first = convert::usize_from_f64((center - support).floor());
+            let end = convert::usize_from_f64((center + support).ceil()).min(from as usize);
             let raw: Vec<f64> = (first..end)
-                .map(|j| lanczos((j as f64 + 0.5 - center) / scale))
+                .map(|j| lanczos((convert::f64_from_usize(j) + 0.5 - center) / scale))
                 .collect();
             let sum: f64 = raw.iter().sum();
             Taps {
                 first,
-                weights: raw.iter().map(|w| (w / sum) as f32).collect(),
+                weights: raw
+                    .iter()
+                    .map(|w| convert::f32_from_f64_weight(w / sum))
+                    .collect(),
             }
         })
         .collect()
@@ -129,9 +130,8 @@ fn encode(c: f32) -> u8 {
     })
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn byte(value: f32) -> u8 {
-    (value * 255.0).round().clamp(0.0, 255.0) as u8
+    convert::u8_from_f32((value * 255.0).round().clamp(0.0, 255.0))
 }
 
 #[cfg(test)]

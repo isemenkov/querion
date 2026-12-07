@@ -6,40 +6,33 @@ use crate::component::clipped;
 pub(crate) const CORNER: f32 = 8.0;
 
 /// Which corners of a [`RoundedBox`] are rounded.
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Corners {
-    pub(crate) top_left: bool,
-    pub(crate) top_right: bool,
-    pub(crate) bottom_left: bool,
-    pub(crate) bottom_right: bool,
-}
+pub(crate) struct Corners([bool; 4]);
 
 impl Corners {
-    pub(crate) const ALL: Self = Self {
-        top_left: true,
-        top_right: true,
-        bottom_left: true,
-        bottom_right: true,
-    };
-    pub(crate) const LEFT: Self = Self {
-        top_left: true,
-        top_right: false,
-        bottom_left: true,
-        bottom_right: false,
-    };
-    pub(crate) const RIGHT: Self = Self {
-        top_left: false,
-        top_right: true,
-        bottom_left: false,
-        bottom_right: true,
-    };
-    pub(crate) const TOP: Self = Self {
-        top_left: true,
-        top_right: true,
-        bottom_left: false,
-        bottom_right: false,
-    };
+    pub(crate) const ALL: Self = Self([true; 4]);
+    pub(crate) const LEFT: Self = Self([true, false, true, false]);
+    pub(crate) const RIGHT: Self = Self([false, true, false, true]);
+    pub(crate) const TOP: Self = Self([true, true, false, false]);
+
+    const fn index(at: CornerAt) -> usize {
+        match at {
+            CornerAt::TopLeft => 0,
+            CornerAt::TopRight => 1,
+            CornerAt::BottomLeft => 2,
+            CornerAt::BottomRight => 3,
+        }
+    }
+
+    pub(crate) const fn has(self, at: CornerAt) -> bool {
+        self.0[Self::index(at)]
+    }
+
+    /// These corners with the one `at` rounded or not.
+    pub(crate) const fn with(mut self, at: CornerAt, rounded: bool) -> Self {
+        self.0[Self::index(at)] = rounded;
+        self
+    }
 }
 
 /// A box with some corners rounded by `radius`, at most half its
@@ -81,10 +74,10 @@ impl RoundedBox {
         } = *self;
         let rounded = |on: bool| on && radius > 0.0;
         let (top_left, top_right, bottom_left, bottom_right) = (
-            rounded(corners.top_left),
-            rounded(corners.top_right),
-            rounded(corners.bottom_left),
-            rounded(corners.bottom_right),
+            rounded(corners.has(CornerAt::TopLeft)),
+            rounded(corners.has(CornerAt::TopRight)),
+            rounded(corners.has(CornerAt::BottomLeft)),
+            rounded(corners.has(CornerAt::BottomRight)),
         );
         let (right, bottom) = (whole.x + whole.width, whole.y + whole.height);
         let left_cut = if top_left || bottom_left {

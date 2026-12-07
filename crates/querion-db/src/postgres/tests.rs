@@ -25,7 +25,7 @@ fn a_result_not_read_on_is_closed_with_its_transaction() {
     let (sender, frames) = channel();
     let serve = |target: &Target, access: Access, mailbox: &Mailbox| {
         if let Target::Postgres(server) = target {
-            serve_with(
+            serve_with::<Session<'_>>(
                 server,
                 access,
                 mailbox,

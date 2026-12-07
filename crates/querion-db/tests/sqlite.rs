@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use querion_db_protocol::{
-    Access, BYTES_LIMIT, Catalog, Cell, Class, ColumnInfo, Commit, Definable, EntryKind,
-    ForeignKey, FromHelper, KeyKind, LEVEL_LIMIT, Objects, Of, Origin, PAGE_ROWS, Part, Reference,
-    SchemaEntry, SchemaRead, SessionId, TEXT_LIMIT, Target, ToHelper, Transaction, row_weight,
+    Access, BYTES_LIMIT, Catalog, Cell, Class, ColumnInfo, Commit, Constraints, Definable,
+    EntryKind, ForeignKey, FromHelper, KeyKind, LEVEL_LIMIT, Objects, Of, Origin, PAGE_ROWS, Part,
+    Reference, SchemaEntry, SchemaRead, SessionId, TEXT_LIMIT, Target, ToHelper, Transaction,
+    row_weight,
 };
 use rusqlite::Connection;
 
@@ -655,21 +656,23 @@ fn the_schema_lists_objects_with_odd_names() {
         })
         .collect();
     assert_eq!(got[0].0, "a");
-    assert!(got[0].1.primary);
+    assert!(got[0].1.constraints.primary);
     assert_eq!(got[2].0, "total");
     assert!(got[2].1.generated);
     assert_eq!(got[2].1.default.as_deref(), Some("a * 2"));
-    assert!(got[3].1.foreign);
+    assert!(got[3].1.constraints.foreign);
     let (plain, _) = helper.schema(parts("plain", Part::Columns));
     assert_eq!(
         plain[1].kind,
         EntryKind::Column(ColumnInfo {
             type_name: "TEXT".to_owned(),
-            not_null: true,
             default: Some("'none'".to_owned()),
             generated: false,
-            primary: false,
-            foreign: false,
+            constraints: Constraints {
+                not_null: true,
+                primary: false,
+                foreign: false,
+            },
         })
     );
     assert_eq!(helper.names(parts(INJECTION, Part::Columns)), ["y"]);

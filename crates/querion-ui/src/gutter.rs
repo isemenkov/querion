@@ -11,6 +11,7 @@ use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipp
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::pane::{Screen, document_of};
+use querion_render::convert;
 
 /// Left of the sign cell.
 const PADDING: f32 = 8.0;
@@ -52,11 +53,10 @@ impl Gutter {
     /// The gutter's width for a text of `lines` lines: its last cell
     /// is the gap before the text.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
         let cells = Self::number_cells(lines, numbers);
         let numbers = if cells == 0 { 0 } else { cells + 1 };
-        PADDING + cell_width * (numbers + 1) as f32 + Self::gap(cell_width)
+        PADDING + cell_width * convert::f32_from_usize(numbers + 1) + Self::gap(cell_width)
     }
 
     /// The gap between the numbers and the text, the gutter's last cell.

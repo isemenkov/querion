@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::dashboard::Shown;
-use crate::dock::Docks;
 use crate::editor::{Editor, PendingJump, Preview, Waiting, Wanted};
 use crate::error::EditorError;
 use crate::input::Pending;
 use crate::layout::Layout;
 use crate::mode::Mode;
 use crate::mouse::Drag;
-use crate::panel::{Panel, PanelId, PanelKind};
+use crate::panels::dock::Docks;
+use crate::panels::panel::{Panel, PanelId, PanelKind};
 use crate::picker::{Picker, PickerId};
 use crate::popup::Popups;
 use crate::prompt::Prompt;
@@ -57,6 +57,8 @@ pub(crate) struct WindowState {
     pub(crate) offer: Option<String>,
     /// The connection form, kept while a prompt of it is up.
     pub(crate) form: Option<crate::database::Form>,
+    /// The last popup request asked.
+    popup_seq: u64,
 }
 
 impl WindowState {
@@ -89,7 +91,13 @@ impl WindowState {
             waiting: None,
             offer: None,
             form: None,
+            popup_seq: 0,
         }
+    }
+
+    pub(crate) const fn next_popup_seq(&mut self) -> u64 {
+        self.popup_seq += 1;
+        self.popup_seq
     }
 }
 

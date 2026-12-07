@@ -17,7 +17,7 @@ use querion_db_protocol::{
     RunId, Server, Sql, Table, fit_row, row_weight,
 };
 use querion_sql::{Action, Dialect, action, controls_transaction, statements};
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::time::{sleep_until, timeout};
 use tokio_postgres::error::SqlState;
@@ -25,9 +25,10 @@ use tokio_postgres::types::{Kind, Type};
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::engine::{Event, ServerSession, Start, serve_with};
 use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop, Value};
-use crate::secret::{self, Account, Container, Engine, Files, Opened, Password, Refused};
-use crate::session::{IDLE, Look, Mail, Mailbox};
+use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
+use crate::session::{IDLE, Look, Mailbox};
 use crate::sqlite::{OPEN, OUTSIDE};
 use crate::ways;
 use connect::{Live, error_of};
@@ -55,53 +56,7 @@ const LEFT: &str = "the statement left its read-only transaction; the connection
 const IN_TRANSACTION: &str = "25001";
 
 pub(crate) fn serve(server: &Server, access: Access, mailbox: &Mailbox) {
-    serve_with(server, access, mailbox, Files::from_env(), IDLE);
-}
-
-fn serve_with(server: &Server, access: Access, mailbox: &Mailbox, files: Files, idle: Duration) {
-    let runtime = match Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(err) => return mailbox.not_opened(Error::new(err.to_string())),
-    };
-    let posted = Arc::new(Notify::new());
-    let wake = Arc::clone(&posted);
-    mailbox.wake_with(move || wake.notify_one());
-    let stopped = Arc::new(Notify::new());
-    let stop = Arc::clone(&stopped);
-    mailbox
-        .canceller()
-        .interrupt_with(move || stop.notify_one());
-    let mut session = Session {
-        server,
-        access,
-        account: account(server),
-        files,
-        mailbox,
-        runtime,
-        posted,
-        stopped,
-        idle,
-        live: None,
-        password: None,
-    };
-    if session.open() {
-        session.serve();
-        session.close();
-    }
-}
-
-fn account(server: &Server) -> Account {
-    Account {
-        name: server.name.clone(),
-        engine: Engine::Postgres,
-        host: server.host.clone(),
-        port: server.port,
-        user: server.user.clone(),
-        database: server.database.clone().unwrap_or_default(),
-        ssh: server.tunnel.as_ref().map(|tunnel| tunnel.ssh.clone()),
-        keyring: server.keyring,
-        docker: Container::of(server.docker.as_ref()),
-    }
+    serve_with::<Session<'_>>(server, access, mailbox, Files::from_env(), IDLE);
 }
 
 struct Session<'a> {
@@ -119,14 +74,6 @@ struct Session<'a> {
     /// `None` while the session is lost.
     live: Option<Live>,
     password: Option<Password>,
-}
-
-/// What ends a wait.
-enum Event {
-    Mail(Mail),
-    Closed,
-    Idle,
-    Lost(String),
 }
 
 /// How far the transaction of a run is.
@@ -160,7 +107,36 @@ enum Finished {
     Lost(String),
 }
 
-impl Session<'_> {
+impl<'a> ServerSession<'a> for Session<'a> {
+    const ENGINE: Engine = Engine::Postgres;
+
+    fn start(start: Start<'a>) -> Self {
+        let Start {
+            server,
+            access,
+            account,
+            files,
+            mailbox,
+            runtime,
+            posted,
+            stopped,
+            idle,
+        } = start;
+        Self {
+            server,
+            access,
+            account,
+            files,
+            mailbox,
+            runtime,
+            posted,
+            stopped,
+            idle,
+            live: None,
+            password: None,
+        }
+    }
+
     /// Opens the session; false when it did not.
     fn open(&mut self) -> bool {
         let opened = secret::open(&self.account, &self.files, self.mailbox, |password| {
@@ -169,262 +145,8 @@ impl Session<'_> {
         self.up(opened)
     }
 
-    fn up(&mut self, opened: Option<Opened<Live>>) -> bool {
-        let Some(Opened {
-            connection,
-            password,
-        }) = opened
-        else {
-            return false;
-        };
-        self.live = Some(connection);
-        self.password = password;
-        true
-    }
-
-    fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
-        let notices = self.mailbox.notices();
-        let read_only = self.access.read_only;
-        let server = ways::current(self.server, self.mailbox.ways());
-        self.runtime.block_on(async {
-            let connected = connect::connect(&server, &self.account, password, &notices, read_only);
-            tokio::select! {
-                connected = connected => connected,
-                () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
-            }
-        })
-    }
-
-    /// Ends when the session closes.
-    async fn closing(&self) {
-        while !self.mailbox.canceller().is_closing() {
-            self.posted.notified().await;
-        }
-    }
-
-    fn serve(&mut self) {
-        let mut next = None;
-        loop {
-            let event = match next.take() {
-                Some(mail) => Event::Mail(mail),
-                None => self.next(None),
-            };
-            match event {
-                Event::Mail(Mail::Execute { run, sql }) => match self.execute(run, &sql) {
-                    After::Next => {}
-                    After::Take(mail) => next = Some(mail),
-                    After::Close => return,
-                },
-                Event::Mail(Mail::Schema { run, read }) => {
-                    if !self.schema(run, &read) {
-                        return;
-                    }
-                }
-                Event::Mail(Mail::Export { run, export }) => match self.export(run, &export) {
-                    After::Next => {}
-                    After::Take(mail) => next = Some(mail),
-                    After::Close => return,
-                },
-                Event::Mail(Mail::Commit(to)) => self.set_commit(to),
-                Event::Mail(Mail::Lose(reason)) if self.live.is_some() => self.lose(reason),
-                Event::Mail(_) | Event::Idle => {}
-                Event::Lost(reason) => self.lose(reason),
-                Event::Closed => return,
-            }
-        }
-    }
-
-    /// Says goodbye to the server.
-    fn close(&mut self) {
-        if let Some(Live { client, driver, .. }) = self.live.take() {
-            drop(client);
-            let wait = async { timeout(CLOSE_WAIT, driver).await };
-            self.runtime.block_on(wait).ok();
-        }
-    }
-
-    fn lose(&mut self, reason: String) {
-        self.live = None;
-        self.mailbox.lost(reason);
-    }
-
-    /// The transaction the server is in, as Querion is told it.
-    fn transaction(&self) -> querion_db_protocol::Transaction {
-        use querion_db_protocol::Transaction as Told;
-        match self.live.as_ref().map(|live| live.state.get()) {
-            Some(Transaction::Open) => Told::Open,
-            Some(Transaction::Failed) => Told::Failed,
-            _ => Told::Idle,
-        }
-    }
-
-    fn report(&self) {
-        if !self.access.read_only {
-            self.mailbox.state(self.transaction(), self.access.commit);
-        }
-    }
-
-    fn set_commit(&mut self, to: Commit) {
-        if self.access.read_only {
-            return;
-        }
-        let open = self.transaction() != querion_db_protocol::Transaction::Idle;
-        if open && to != self.access.commit {
-            self.mailbox.notice(OPEN.to_owned());
-        } else {
-            self.access.commit = to;
-        }
-        self.report();
-    }
-
-    /// Whether a statement of a read-write session gets a transaction
-    /// begun for it: none is open, and it is in manual mode or a query,
-    /// whose cursor needs one.
-    fn own_transaction(&self, sql: &str) -> bool {
-        let idle = self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.state.get() == Transaction::Idle);
-        idle && !controls_transaction(sql, Dialect::Postgres)
-            && (self.access.commit == Commit::Manual || action(sql) == Action::Query)
-    }
-
-    /// Waits for mail, the connection being served meanwhile.
-    fn next(&mut self, until: Option<Instant>) -> Event {
-        let Self {
-            mailbox,
-            runtime,
-            posted,
-            live,
-            ..
-        } = self;
-        runtime.block_on(async {
-            loop {
-                match mailbox.look() {
-                    Look::Mail(mail) => return Event::Mail(mail),
-                    Look::Closed => return Event::Closed,
-                    Look::Nothing => {}
-                }
-                let lost = async {
-                    match live {
-                        Some(live) => gone((&mut live.driver).await),
-                        None => pending().await,
-                    }
-                };
-                let idle = async {
-                    match until {
-                        Some(until) => sleep_until(until.into()).await,
-                        None => pending().await,
-                    }
-                };
-                tokio::select! {
-                    () = posted.notified() => {}
-                    reason = lost => return Event::Lost(reason),
-                    () = idle => return Event::Idle,
-                }
-            }
-        })
-    }
-
-    /// Connects a lost session again for `run`; false when the run ended
-    /// without, `Err` when the session closes.
-    fn reconnect(&mut self, run: RunId) -> Result<bool, ()> {
-        if self.live.is_some() {
-            return Ok(true);
-        }
-        let mailbox = self.mailbox;
-        mailbox.connecting();
-        let kept = self.password.clone();
-        let connect = |password: Option<&Password>| self.connect(password);
-        match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
-            Ok(opened) => {
-                if self.up(opened) {
-                    Ok(true)
-                } else {
-                    Err(())
-                }
-            }
-            Err(error) => {
-                let reason = error.message.clone();
-                let of = querion_db_protocol::Of::Run(run);
-                mailbox.end(run, &FromHelper::Failed { of, error });
-                self.lose(reason);
-                Ok(false)
-            }
-        }
-    }
-
-    /// Reads part of the schema; false when the session closes.
-    fn schema(&mut self, run: RunId, read: &querion_db_protocol::SchemaRead) -> bool {
-        match self.reconnect(run) {
-            Ok(true) => {}
-            Ok(false) => return true,
-            Err(()) => return false,
-        }
-        let Some(live) = &self.live else {
-            return true;
-        };
-        let found = self
-            .runtime
-            .block_on(crate::introspect::postgres::read(&live.client, read));
-        crate::introspect::answer(self.mailbox, run, found);
-        true
-    }
-
-    /// Writes a query's rows to the export's file, in a read-only
-    /// transaction of its own.
-    fn export(&mut self, run: RunId, export: &Export) -> After {
-        let mailbox = self.mailbox;
-        let mut answers = Answers::new(mailbox, run);
-        let tell = |(message, after): Ended| {
-            if let Some(message) = message {
-                mailbox.end(run, &message);
-            }
-            after
-        };
-        let sql = export.sql.0.as_str();
-        if let Some(error) = refusal(sql, true) {
-            return tell(answers.failed(error));
-        }
-        if action(sql) != Action::Query {
-            return tell(answers.failed(Error::new(ONLY_QUERIES)));
-        }
-        if answers.timed(|| ()).is_none() {
-            return tell(answers.cancelled());
-        }
-        match self.reconnect(run) {
-            Ok(true) => {}
-            Ok(false) => return After::Next,
-            Err(()) => return After::Close,
-        }
-        let mut begun = Begun::No;
-        let written = self.timed(&mut answers, async |client| {
-            begun = Begun::Sent;
-            client
-                .batch_execute(EXPORT_BEGIN)
-                .await
-                .map_err(|err| Fault::of(&err, 0))?;
-            begun = Begun::Yes;
-            write_export(client, mailbox, run, export).await
-        });
-        let ended = match written {
-            Ok(written) => answers.exported(written),
-            Err(ended) => *ended,
-        };
-        match self.finish(begun, false, None) {
-            Finished::Ok | Finished::Refused(_) => tell(ended),
-            Finished::Left => {
-                tell(answers.failed(Error::new(LEFT)));
-                self.live = None;
-                mailbox.closed(LEFT.to_owned());
-                After::Close
-            }
-            Finished::Lost(reason) => {
-                let after = tell(ended);
-                self.lose(reason);
-                after
-            }
-        }
+    fn next_event(&mut self) -> Event {
+        self.next(None)
     }
 
     /// Runs a statement and serves its pages until it ends.
@@ -510,6 +232,238 @@ impl Session<'_> {
                 });
                 self.lose(reason);
                 after
+            }
+        }
+    }
+
+    /// Reads part of the schema; false when the session closes.
+    fn schema(&mut self, run: RunId, read: &querion_db_protocol::SchemaRead) -> bool {
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return true,
+            Err(()) => return false,
+        }
+        let Some(live) = &self.live else {
+            return true;
+        };
+        let found = self
+            .runtime
+            .block_on(crate::introspect::postgres::read(&live.client, read));
+        crate::introspect::answer(self.mailbox, run, found);
+        true
+    }
+
+    /// Writes a query's rows to the export's file, in a read-only
+    /// transaction of its own.
+    fn export(&mut self, run: RunId, export: &Export) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        let sql = export.sql.0.as_str();
+        if let Some(error) = refusal(sql, true) {
+            return tell(answers.failed(error));
+        }
+        if action(sql) != Action::Query {
+            return tell(answers.failed(Error::new(ONLY_QUERIES)));
+        }
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        let mut begun = Begun::No;
+        let written = self.timed(&mut answers, async |client| {
+            begun = Begun::Sent;
+            client
+                .batch_execute(EXPORT_BEGIN)
+                .await
+                .map_err(|err| Fault::of(&err, 0))?;
+            begun = Begun::Yes;
+            write_export(client, mailbox, run, export).await
+        });
+        let ended = match written {
+            Ok(written) => answers.exported(written),
+            Err(ended) => *ended,
+        };
+        match self.finish(begun, false, None) {
+            Finished::Ok | Finished::Refused(_) => tell(ended),
+            Finished::Left => {
+                tell(answers.failed(Error::new(LEFT)));
+                self.live = None;
+                mailbox.closed(LEFT.to_owned());
+                After::Close
+            }
+            Finished::Lost(reason) => {
+                let after = tell(ended);
+                self.lose(reason);
+                after
+            }
+        }
+    }
+
+    fn set_commit(&mut self, to: Commit) {
+        if self.access.read_only {
+            return;
+        }
+        let open = self.transaction() != querion_db_protocol::Transaction::Idle;
+        if open && to != self.access.commit {
+            self.mailbox.notice(OPEN.to_owned());
+        } else {
+            self.access.commit = to;
+        }
+        self.report();
+    }
+
+    fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    fn lose(&mut self, reason: String) {
+        self.live = None;
+        self.mailbox.lost(reason);
+    }
+
+    /// Says goodbye to the server.
+    fn close(&mut self) {
+        if let Some(Live { client, driver, .. }) = self.live.take() {
+            drop(client);
+            let wait = async { timeout(CLOSE_WAIT, driver).await };
+            self.runtime.block_on(wait).ok();
+        }
+    }
+}
+
+impl Session<'_> {
+    fn up(&mut self, opened: Option<Opened<Live>>) -> bool {
+        let Some(Opened {
+            connection,
+            password,
+        }) = opened
+        else {
+            return false;
+        };
+        self.live = Some(connection);
+        self.password = password;
+        true
+    }
+
+    fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
+        let notices = self.mailbox.notices();
+        let read_only = self.access.read_only;
+        let server = ways::current(self.server, self.mailbox.ways());
+        self.runtime.block_on(async {
+            let connected = connect::connect(&server, &self.account, password, &notices, read_only);
+            tokio::select! {
+                connected = connected => connected,
+                () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
+            }
+        })
+    }
+
+    /// Ends when the session closes.
+    async fn closing(&self) {
+        while !self.mailbox.canceller().is_closing() {
+            self.posted.notified().await;
+        }
+    }
+
+    /// The transaction the server is in, as Querion is told it.
+    fn transaction(&self) -> querion_db_protocol::Transaction {
+        use querion_db_protocol::Transaction as Told;
+        match self.live.as_ref().map(|live| live.state.get()) {
+            Some(Transaction::Open) => Told::Open,
+            Some(Transaction::Failed) => Told::Failed,
+            _ => Told::Idle,
+        }
+    }
+
+    fn report(&self) {
+        if !self.access.read_only {
+            self.mailbox.state(self.transaction(), self.access.commit);
+        }
+    }
+
+    /// Whether a statement of a read-write session gets a transaction
+    /// begun for it: none is open, and it is in manual mode or a query,
+    /// whose cursor needs one.
+    fn own_transaction(&self, sql: &str) -> bool {
+        let idle = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.state.get() == Transaction::Idle);
+        idle && !controls_transaction(sql, Dialect::Postgres)
+            && (self.access.commit == Commit::Manual || action(sql) == Action::Query)
+    }
+
+    /// Waits for mail, the connection being served meanwhile.
+    fn next(&mut self, until: Option<Instant>) -> Event {
+        let Self {
+            mailbox,
+            runtime,
+            posted,
+            live,
+            ..
+        } = self;
+        runtime.block_on(async {
+            loop {
+                match mailbox.look() {
+                    Look::Mail(mail) => return Event::Mail(mail),
+                    Look::Closed => return Event::Closed,
+                    Look::Nothing => {}
+                }
+                let lost = async {
+                    match live {
+                        Some(live) => gone((&mut live.driver).await),
+                        None => pending().await,
+                    }
+                };
+                let idle = async {
+                    match until {
+                        Some(until) => sleep_until(until.into()).await,
+                        None => pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = posted.notified() => {}
+                    reason = lost => return Event::Lost(reason),
+                    () = idle => return Event::Idle,
+                }
+            }
+        })
+    }
+
+    /// Connects a lost session again for `run`; false when the run ended
+    /// without, `Err` when the session closes.
+    fn reconnect(&mut self, run: RunId) -> Result<bool, ()> {
+        if self.live.is_some() {
+            return Ok(true);
+        }
+        let mailbox = self.mailbox;
+        mailbox.connecting();
+        let kept = self.password.clone();
+        let connect = |password: Option<&Password>| self.connect(password);
+        match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
+            Ok(opened) => {
+                if self.up(opened) {
+                    Ok(true)
+                } else {
+                    Err(())
+                }
+            }
+            Err(error) => {
+                let reason = error.message.clone();
+                let of = querion_db_protocol::Of::Run(run);
+                mailbox.end(run, &FromHelper::Failed { of, error });
+                self.lose(reason);
+                Ok(false)
             }
         }
     }

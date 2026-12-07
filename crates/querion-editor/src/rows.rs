@@ -868,9 +868,8 @@ mod tests {
         );
     }
 
-    fn wrap<'a>(measure: &'a Measure, cache: &'a WrapCache, cells: usize) -> Wrap<'a> {
-        #[allow(clippy::cast_precision_loss)]
-        let width = cells as f32 * 10.0 + 1.0;
+    fn wrap<'a>(measure: &'a Measure, cache: &'a WrapCache, cells: u16) -> Wrap<'a> {
+        let width = f32::from(cells) * 10.0 + 1.0;
         Wrap {
             measure,
             generation: 1,
@@ -973,7 +972,7 @@ mod tests {
         #[test]
         fn rows_from_a_line_table_equal_those_from_the_rope(
             text in "[a b日\t\r\n]{0,80}",
-            cells in 1usize..12,
+            cells in 1u16..12,
             from in 0usize..12,
             len in 0usize..12,
         ) {

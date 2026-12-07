@@ -19,8 +19,30 @@ use crate::view::{View, ViewId};
 pub struct Command {
     pub name: &'static str,
     pub doc: &'static str,
-    pub run: fn(&mut Context<'_>) -> Result<(), EditorError>,
+    pub run: Handler,
     pub scope: Scope,
+}
+
+/// The function a command runs.
+#[derive(Debug, Clone, Copy)]
+pub enum Handler {
+    Plain(fn(&mut Context<'_>)),
+    Fallible(fn(&mut Context<'_>) -> Result<(), EditorError>),
+}
+
+impl Handler {
+    /// # Errors
+    ///
+    /// What a `Fallible` handler returns.
+    pub fn call(self, ctx: &mut Context<'_>) -> Result<(), EditorError> {
+        match self {
+            Self::Plain(run) => {
+                run(ctx);
+                Ok(())
+            }
+            Self::Fallible(run) => run(ctx),
+        }
+    }
 }
 
 /// Where a command may run from.
@@ -306,7 +328,7 @@ impl<'a> Context<'a> {
     /// Makes `top` the focused view's first row.
     pub(crate) fn set_top(&mut self, top: Top) {
         let view = self.editor.focused();
-        if let Some(v) = self.editor.views.get_mut(&view) {
+        if let Some(v) = self.editor.store.view_mut(view) {
             v.top = top;
         }
     }
@@ -334,7 +356,7 @@ impl<'a> Context<'a> {
     }
 
     pub(crate) const fn tab_width(&self) -> usize {
-        self.editor.tab_width
+        self.editor.settings.tab_width()
     }
 
     pub(crate) const fn editor_mut(&mut self) -> &mut Editor {
@@ -364,16 +386,13 @@ impl<'a> Context<'a> {
 mod tests {
     use super::*;
 
-    #[allow(clippy::unnecessary_wraps)]
-    fn noop(_: &mut Context<'_>) -> Result<(), EditorError> {
-        Ok(())
-    }
+    fn noop(_: &mut Context<'_>) {}
 
     const fn command(name: &'static str) -> Command {
         Command {
             name,
             doc: "Does nothing.",
-            run: noop,
+            run: Handler::Plain(noop),
             scope: Scope::Text,
         }
     }
@@ -401,5 +420,31 @@ mod tests {
         assert_eq!(registry.get("delete").map(|c| c.doc), Some("Does nothing."));
         assert!(registry.get("missing").is_none());
         assert!(!registry.is_empty());
+    }
+
+    #[test]
+    fn plain_handler_runs_and_succeeds() {
+        fn insert(ctx: &mut Context<'_>) {
+            ctx.set_mode(Mode::Insert);
+        }
+        let mut editor = Editor::new();
+        let mut ctx = Context::new(&mut editor, None, Invocation::new(Instant::now()));
+        assert_eq!(Handler::Plain(insert).call(&mut ctx), Ok(()));
+        assert_eq!(ctx.mode(), Mode::Insert);
+    }
+
+    #[test]
+    fn fallible_handler_returns_its_result() {
+        fn fail(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+            ctx.set_mode(Mode::Insert);
+            Err(EditorError::LastView)
+        }
+        let mut editor = Editor::new();
+        let mut ctx = Context::new(&mut editor, None, Invocation::new(Instant::now()));
+        assert_eq!(
+            Handler::Fallible(fail).call(&mut ctx),
+            Err(EditorError::LastView)
+        );
+        assert_eq!(ctx.mode(), Mode::Insert);
     }
 }

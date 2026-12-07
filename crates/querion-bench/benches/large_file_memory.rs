@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use common::{Input, check, generate};
 use querion_core::{Edit, History, Rope, Selection, Transaction};
+use querion_render::convert;
 
 const CHILD_INPUT: &str = "QUERION_BENCH_MEMORY_INPUT";
 const CHILD_HISTORY: &str = "QUERION_BENCH_MEMORY_HISTORY";
@@ -159,12 +160,10 @@ fn reset_peak() -> bool {
     fs::write("/proc/self/clear_refs", "5").is_ok()
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn mib(bytes: usize) -> f64 {
-    bytes as f64 / MIB
+    convert::f64_from_usize(bytes) / MIB
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn ratio(part: usize, whole: usize) -> f64 {
-    part as f64 / whole as f64
+    convert::f64_from_usize(part) / convert::f64_from_usize(whole)
 }

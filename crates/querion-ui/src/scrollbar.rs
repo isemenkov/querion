@@ -6,6 +6,7 @@ use querion_render::{Quad, Rect};
 
 use crate::component::{Frame, push_clipped};
 use crate::theme::Theme;
+use querion_render::convert;
 
 pub(crate) const WIDTH: f32 = 6.0;
 /// Between the bar and the text area's right edge.
@@ -16,7 +17,6 @@ pub(crate) const TICK: f32 = 2.0;
 /// of `rows` rows from row `top` over `lines` rows of text and blocks;
 /// `None` when they fit the view or the view is under two rows.
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
 pub(crate) fn thumb(
     lines: usize,
     rows: usize,
@@ -27,12 +27,12 @@ pub(crate) fn thumb(
     if lines <= rows || rows < 2 || track <= 0.0 {
         return None;
     }
-    let total = lines.max(top + rows) as f32;
-    let height = (rows as f32 / total * track)
+    let total = convert::f32_from_usize(lines.max(top + rows));
+    let height = (convert::f32_from_usize(rows) / total * track)
         .max(2.0 * line_height)
         .min(track);
     let free = track - height;
-    let scrolled = top as f32 / (total - rows as f32);
+    let scrolled = convert::f32_from_usize(top) / (total - convert::f32_from_usize(rows));
     Some((free * scrolled.min(1.0), height))
 }
 
@@ -46,18 +46,13 @@ pub(crate) fn bar_x(text: Rect) -> f32 {
 /// `rows` at a time: the first row at the track's top, the last place
 /// at its bottom. `None` when the thumb fills the track.
 #[must_use]
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 pub(crate) fn top_at(lines: usize, rows: usize, free: f32, at: f32) -> Option<usize> {
     if free <= 0.0 {
         return None;
     }
     let most = lines.saturating_sub(rows);
     let share = f64::from((at / free).clamp(0.0, 1.0));
-    Some(((share * most as f64).round() as usize).min(most))
+    Some(convert::usize_from_f64((share * convert::f64_from_usize(most)).round()).min(most))
 }
 
 /// The horizontal track under `text`, left of the vertical bar.
@@ -135,14 +130,12 @@ pub(crate) enum Tick {
 
 /// The pixel row on a track `track` pixels tall of view row `row` among
 /// `total`.
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 fn pixel_of(row: usize, total: usize, track: u32) -> u32 {
-    let last = track.saturating_sub(TICK as u32);
-    let at = (row as f64 / total.max(1) as f64 * f64::from(track)).floor() as u32;
+    let last = track.saturating_sub(convert::u32_from_f32(TICK));
+    let at = convert::u32_from_f64(
+        (convert::f64_from_usize(row) / convert::f64_from_usize(total.max(1)) * f64::from(track))
+            .floor(),
+    );
     at.min(last)
 }
 
@@ -185,9 +178,8 @@ pub(crate) fn ticks(
 
 /// Ticks of one kind whose 2 px boxes touch, as one `(row, height,
 /// tick)` each, so a dense hit set draws a few quads, not one per row.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub(crate) fn runs(ticks: &[(u32, Tick)]) -> Vec<(u32, u32, Tick)> {
-    let tick = TICK as u32;
+    let tick = convert::u32_from_f32(TICK);
     let mut out: Vec<(u32, u32, Tick)> = Vec::new();
     for &(row, kind) in ticks {
         match out.last_mut() {
@@ -276,7 +268,7 @@ impl TickCache {
 
 /// The bar over the right edge of `text`, a view `rows` rows tall from
 /// row `top` with blocks `map`: ticks, then the thumb over them.
-#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     cache: &TickCache,
     view: ViewId,
@@ -296,8 +288,7 @@ pub(crate) fn draw(
     };
     let x = bar_x(text);
     let total = all.max(top + rows);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let track = text.height.max(0.0).floor() as u32;
+    let track = convert::u32_from_f32(text.height.max(0.0).floor());
     let theme: &Theme = frame.theme;
     let hits = hits.filter(|hits| !hits.provisional());
     cache.with(view, id, document, hits, map, total, track, |ticks| {
@@ -306,7 +297,12 @@ pub(crate) fn draw(
                 Tick::Diagnostic(severity) => theme.severity(severity),
                 Tick::Hit => theme.scrollbar_hit,
             };
-            let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
+            let rect = Rect::new(
+                x,
+                text.y + convert::f32_from_u32(row),
+                WIDTH,
+                convert::f32_from_u32(height),
+            );
             push_clipped(quads, rect, color, text);
         }
     });

@@ -9,7 +9,7 @@ use querion_core::grapheme::{
 use querion_core::{Assoc, ChangeSet, Edit, Range, RopeSlice, Selection, Transaction};
 use querion_syntax::LineIndent;
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor;
 use crate::document::Document;
 use crate::error::EditorError;
@@ -20,25 +20,25 @@ pub(crate) const BUILTIN: [Command; 4] = [
     Command {
         name: "move_text_up",
         doc: "Move the lines of each selection up, reindented.",
-        run: move_text_up,
+        run: Handler::Fallible(move_text_up),
         scope: Scope::Text,
     },
     Command {
         name: "move_text_down",
         doc: "Move the lines of each selection down, reindented.",
-        run: move_text_down,
+        run: Handler::Fallible(move_text_down),
         scope: Scope::Text,
     },
     Command {
         name: "move_text_left",
         doc: "Move each selection left inside its line; dedent the lines of a cursor or of selected lines.",
-        run: move_text_left,
+        run: Handler::Fallible(move_text_left),
         scope: Scope::Text,
     },
     Command {
         name: "move_text_right",
         doc: "Move each selection right inside its line; indent the lines of a cursor or of selected lines.",
-        run: move_text_right,
+        run: Handler::Fallible(move_text_right),
         scope: Scope::Text,
     },
 ];

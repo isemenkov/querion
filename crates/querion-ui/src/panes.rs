@@ -17,6 +17,7 @@ use crate::lines::{Lines, Shaped};
 use crate::pane::{EditorPane, Screen, TOP_PADDING};
 use crate::scrollbar::{self, TickCache};
 use crate::status_bar::StatusBar;
+use querion_render::convert;
 
 /// Between side-by-side panes, in logical pixels; stacked panes have none,
 /// the status line separates them.
@@ -182,7 +183,6 @@ impl Drawn {
     /// The text row under `y`: the top padding counts to the first row,
     /// a gap to the row below it, and below the drawn rows they go on one
     /// line height apart.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn row(&self, y: f32) -> usize {
         if self.line_height <= 0.0 {
             return 0;
@@ -194,7 +194,7 @@ impl Drawn {
             .ys
             .last()
             .map_or(self.text.y + TOP_PADDING, |&top| top + self.line_height);
-        self.ys.len() + ((y - below) / self.line_height).floor().max(0.0) as usize
+        self.ys.len() + convert::usize_from_f32(((y - below) / self.line_height).floor().max(0.0))
     }
 
     /// The drawn row under `y` and what it shows; `None` below the last
@@ -452,9 +452,8 @@ impl Panes {
     /// pane shorter than its status line is all status line, one
     /// narrower than its gutter all gutter. A result grid's header takes
     /// the top of a pane with room for it, a text row and the status line.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn panes(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Vec<Pane> {
-        let whole = |value: f32| value.max(0.0).floor() as u32;
+        let whole = |value: f32| convert::u32_from_f32(value.max(0.0).floor());
         let fill = Area::new(0, 0, whole(area.width), whole(area.height));
         let status = StatusBar::height(frame.line_height);
         editor
@@ -542,13 +541,12 @@ fn scroll_place(editor: &Editor, view: &View, screen: &Screen) -> (usize, usize)
     }
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn rect(origin: Rect, part: Area) -> Rect {
     Rect::new(
-        origin.x + part.x as f32,
-        origin.y + part.y as f32,
-        part.width as f32,
-        part.height as f32,
+        origin.x + convert::f32_from_u32(part.x),
+        origin.y + convert::f32_from_u32(part.y),
+        convert::f32_from_u32(part.width),
+        convert::f32_from_u32(part.height),
     )
 }
 

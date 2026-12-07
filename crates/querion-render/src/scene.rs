@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use crate::convert;
 use crate::image::ImageId;
 
 /// An sRGB color with straight (not premultiplied) alpha.
@@ -83,9 +84,8 @@ impl Rect {
     /// physical one. Empty (`right <= left` or `bottom <= top`) when the
     /// rectangle is thinner than half a physical pixel.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
     pub fn to_physical(self, scale: f32) -> [i32; 4] {
-        let snap = |v: f32| (v * scale).round() as i32;
+        let snap = |v: f32| convert::i32_from_f32((v * scale).round());
         let (left, top) = (snap(self.x), snap(self.y));
         let right = snap(self.x + self.width.max(0.0));
         let bottom = snap(self.y + self.height.max(0.0));

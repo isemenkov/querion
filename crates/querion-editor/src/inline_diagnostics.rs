@@ -4,7 +4,7 @@ use querion_core::RopeSlice;
 use querion_core::grapheme::{graphemes, next_grapheme_boundary};
 use unicode_width::UnicodeWidthStr;
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor;
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::editor::Editor;
@@ -17,7 +17,7 @@ use crate::view::ViewId;
 pub(crate) const BUILTIN: [Command; 1] = [Command {
     name: "toggle_inline_diagnostics",
     doc: "Show diagnostics inside the text, or stop showing them there.",
-    run: toggle_inline_diagnostics,
+    run: Handler::Plain(toggle_inline_diagnostics),
     scope: Scope::Global,
 }];
 
@@ -424,25 +424,25 @@ impl Editor {
     /// Sets each inline placement's lowest severity; every view shows
     /// them at once.
     pub fn set_inline_diagnostics(&mut self, settings: InlineDiagnostics) {
-        self.inline_diagnostics = settings;
+        self.diagnostics.set_inline(settings);
         self.sync_diagnostic_blocks();
     }
 
     #[must_use]
     pub const fn inline_diagnostics(&self) -> InlineDiagnostics {
-        self.inline_diagnostics
+        self.diagnostics.inline()
     }
 
     /// Whether diagnostics show inside the text; `toggle_inline_diagnostics`
     /// flips it for the run.
     #[must_use]
     pub const fn inline_diagnostics_shown(&self) -> bool {
-        self.inline_shown
+        self.diagnostics.shown()
     }
 
     /// Shows or hides both inline placements in every view.
     pub fn set_inline_diagnostics_shown(&mut self, shown: bool) {
-        self.inline_shown = shown;
+        self.diagnostics.set_shown(shown);
         self.sync_diagnostic_blocks();
     }
 
@@ -451,7 +451,7 @@ impl Editor {
     /// rows in insert mode, so diagnostics arriving while typing never
     /// move the text.
     pub(crate) fn sync_diagnostic_blocks(&mut self) {
-        let ids: Vec<ViewId> = self.views.keys().copied().collect();
+        let ids: Vec<ViewId> = self.store.view_ids();
         for view in ids {
             self.sync_view_diagnostics(view);
         }
@@ -461,17 +461,17 @@ impl Editor {
         if self.window.mode == Mode::Insert && self.window.focused == view {
             return;
         }
-        let Some(v) = self.views.get(&view) else {
+        let Some(v) = self.store.view(view) else {
             return;
         };
-        let Some(doc) = self.documents.get(&v.document) else {
+        let Some(doc) = self.store.document(v.document) else {
             return;
         };
-        let settings = self.inline_diagnostics;
+        let settings = self.diagnostics.inline();
         let rows_on = settings.cursor_line.is_some() || settings.other_lines.is_some();
-        if !self.inline_shown || !rows_on || doc.diagnostics().is_empty() {
+        if !self.diagnostics.shown() || !rows_on || doc.diagnostics().is_empty() {
             if v.diagnostics_key.is_some() || !v.diagnostic_lines.is_empty() {
-                let v = self.views.get_mut(&view).unwrap_or_else(|| unreachable!());
+                let v = self.store.view_mut(view).unwrap_or_else(|| unreachable!());
                 v.diagnostics_key = None;
                 v.diagnostic_lines.clear();
                 let _ = self.set_blocks(view, BlockSource::Diagnostics, Vec::new());
@@ -519,7 +519,7 @@ impl Editor {
                     let row_start = start + part;
                     let from = text.slice(row_start..chars.end);
                     Placed {
-                        column: column(from, offset - part, self.tab_width),
+                        column: column(from, offset - part, self.settings.tab_width()),
                         item,
                     }
                 })
@@ -534,7 +534,7 @@ impl Editor {
             });
         }
         let had = v.diagnostics_key.is_some() || !v.diagnostic_lines.is_empty();
-        let v = self.views.get_mut(&view).unwrap_or_else(|| unreachable!());
+        let v = self.store.view_mut(view).unwrap_or_else(|| unreachable!());
         v.diagnostics_key = Some(key);
         v.diagnostic_lines = lines;
         if had || !blocks.is_empty() {
@@ -556,14 +556,14 @@ impl Editor {
         lines: ops::Range<usize>,
     ) -> Result<Vec<EndOfLine<'_>>, EditorError> {
         let v = self
-            .views
-            .get(&view)
+            .store
+            .view(view)
             .ok_or(EditorError::UnknownView(view))?;
-        let threshold = self.inline_diagnostics.end_of_line;
-        let Some(doc) = self.documents.get(&v.document) else {
+        let threshold = self.diagnostics.inline().end_of_line;
+        let Some(doc) = self.store.document(v.document) else {
             return Ok(Vec::new());
         };
-        if !self.inline_shown || threshold.is_none() {
+        if !self.diagnostics.shown() || threshold.is_none() {
             return Ok(Vec::new());
         }
         let text = doc.rope.slice(..);
@@ -597,8 +597,7 @@ impl Editor {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn toggle_inline_diagnostics(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn toggle_inline_diagnostics(ctx: &mut Context<'_>) {
     let editor = ctx.editor_mut();
     let shown = !editor.inline_diagnostics_shown();
     editor.set_inline_diagnostics_shown(shown);
@@ -607,7 +606,6 @@ fn toggle_inline_diagnostics(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     } else {
         "inline diagnostics hidden"
     });
-    Ok(())
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 mod block_on;
+pub mod convert;
 mod glyph_atlas;
 mod gpu;
 mod image;

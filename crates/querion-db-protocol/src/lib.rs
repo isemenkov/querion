@@ -17,7 +17,7 @@ pub use message::{
     row_weight,
 };
 pub use schema::{
-    CATALOG_COLUMNS, Catalog, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind,
-    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, LEVEL_LIMIT, Names, Objects, Part,
-    Reference, SchemaEntry, SchemaRead, catalog, limited,
+    CATALOG_COLUMNS, Catalog, CatalogColumn, CatalogTable, ColumnInfo, Constraints, Definable,
+    EntryKind, FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, LEVEL_LIMIT, Names, Objects,
+    Part, Reference, SchemaEntry, SchemaRead, catalog, limited,
 };

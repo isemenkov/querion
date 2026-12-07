@@ -12,6 +12,7 @@ use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::rounded::{CORNER, Corners, RoundedBox, inset};
 use crate::spinner;
+use querion_render::convert;
 
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
@@ -77,37 +78,38 @@ impl Picker {
     }
 
     /// Whole rows that fit under the input row, the hint row left out.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn rows(frame_box: Rect, line_height: f32, hints: bool) -> usize {
         if line_height <= 0.0 {
             return 0;
         }
-        let rows = ((frame_box.height - 2.0 * PADDING.1 - line_height) / line_height)
-            .floor()
-            .max(0.0) as usize;
+        let rows = convert::usize_from_f32(
+            ((frame_box.height - 2.0 * PADDING.1 - line_height) / line_height)
+                .floor()
+                .max(0.0),
+        );
         rows.saturating_sub(usize::from(hints && rows > 1))
     }
 
     /// The cells `width` has room for inside the padding.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn cells(width: f32, frame: &Frame<'_>) -> usize {
         if frame.cell_width > 0.0 {
-            ((width - 2.0 * PADDING.0) / frame.cell_width)
-                .floor()
-                .max(1.0) as usize
+            convert::usize_from_f32(
+                ((width - 2.0 * PADDING.0) / frame.cell_width)
+                    .floor()
+                    .max(1.0),
+            )
         } else {
             usize::MAX
         }
     }
 
     /// The parts of the box.
-    #[allow(clippy::cast_precision_loss)]
     fn geometry(area: Rect, frame: &Frame<'_>) -> Geometry {
         let hints = frame.options.picker_hints;
         let frame_box = Self::frame_box(area);
         let rows = Self::rows(frame_box, frame.line_height, hints);
         let top = frame_box.y + PADDING.1 + frame.line_height;
-        let height = rows as f32 * frame.line_height;
+        let height = convert::f32_from_usize(rows) * frame.line_height;
         let hints = (hints && rows > 0).then(|| {
             Rect::new(
                 frame_box.x,
@@ -215,7 +217,6 @@ impl Component for Picker {
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn render(
         &self,
         editor: &Editor,
@@ -281,7 +282,7 @@ impl Component for Picker {
         {
             let rect = Rect::new(
                 frame_box.x,
-                list_y + n as f32 * frame.line_height,
+                list_y + convert::f32_from_usize(n) * frame.line_height,
                 geometry.list.width,
                 frame.line_height,
             );
@@ -402,12 +403,13 @@ fn list_lines(
 }
 
 /// The list row under `y`, from the top of the rows shown.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
     if line_height <= 0.0 || y < list.y {
         return None;
     }
-    Some(((y - list.y) / line_height).floor() as usize)
+    Some(convert::usize_from_f32(
+        ((y - list.y) / line_height).floor(),
+    ))
 }
 
 fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {

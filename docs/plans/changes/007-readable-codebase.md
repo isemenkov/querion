@@ -195,10 +195,53 @@ profile into Status.
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Numbers measured before 006 | Measured again after 006: 92 `unnecessary_wraps`, 13 `too_many_lines`, 5 `struct_excessive_bools`, 137 `cast_*` allows; `editor.rs` 4952 lines, `app.rs` 3414 | 006 removed code first, as planned |
+| `Run` enum | Named `Handler` (`TypedHandler` for typed commands) | `picker::Run` already exists in the crate |
+| `pairs` under `text_objects/` | `pairs.rs` stays at the top level | It holds auto-pairs, an editing feature, not a text object |
+| `Windows` part (window, popup_seq) | The existing `WindowState` gains `popup_seq` as a private field; its own fields stay `pub(crate)` | About 480 uses across the crate read them; making them private is its own change |
+| Histories inside `SearchState` | `Histories` is its own part (commands, searches, palette) | The command and palette histories are not search state |
+| `editor/` files `search.rs`, `prompt.rs` | `searching.rs`, `prompts.rs`; also `edits.rs`, `spots.rs`, `syntax.rs`, `keys.rs`, `store.rs`, `settings.rs`, `histories.rs`, `render_cache.rs` | `search` and `prompt` are crate modules already; the extra files keep each under about 800 lines |
+| `app/recovery.rs` | `app/recover.rs`, plus `app/databases.rs` | `crate::recovery` and `crate::database` exist; the database side of `App` was large enough for a file |
+| App field groups with private fields | `InputState`, `PasteWait`, `RecoveryState` with `pub(super)` fields | They are read only inside `app/`; methods for every read would add code without hiding anything |
+| `struct_excessive_bools` gone by the `Editor` split | Also `Config` grouped (`font`, `editing`, `mouse`, `completion`, `ui`), protocol `ColumnInfo` with `Constraints` (sent flattened, JSON fields unchanged), `config_files::Changes` and `ui::Corners` as arrays indexed by an enum | The other four structs carried the same allow; the maintainer asked for all five |
+| 15 long functions split | 13 allows after 006: `App`'s `run`, `theme`, `finished`, `requests` and `job` split in Phase E; `dock_pane` render, `pane` `lines_in`, `querion-sql` `token` and the protocol round-trip test split in Phase G; 4 were stale (under 100 lines) and only dropped | Only those were over the limit |
+| `Engine` trait | `ServerSession` trait with one hook per mail kind plus `start`, `open`, `next_event`, `is_live`, `lose`, `close`; it shares the setup and the serve loop, while each engine keeps its own run, page and export code. SQLite stays as it is | `Engine` names the engine enum already; the engines' statement code differs in shape (portal against connection paging), as the risk note foresaw; SQLite's session is synchronous |
+| Conversion module per crate in `querion-ui` and `querion-render` | One public `querion_render::convert`, used by `querion-ui`, `querion` and the benches; integer casts use `try_from`; editor test helpers take `u16`; `path_text` parses hex digits as `u8`. Allows with a reason stay on the two range-checked config casts and on the test copy of `glyphon`'s placement | `querion-ui` and `querion` depend on `querion-render`, so one module serves them without copies; `querion-config` does not depend on it, and the `glyphon` copy must match its source |
+| `database/mod.rs` from `database.rs` | Also `database/connections.rs` and `database/runs.rs` for its `Editor` methods | `database.rs` was 2260 lines without its tests, over the 1500 the definition of done allows |
+| Bench inputs | The text benches read frozen copies of the source files they used (`querion-bench/fixtures/`) | They read `editor.rs` and other moved files with `include_str!`; a moving input would make the comparison meaningless |
 
 ## Status
 
-Planned.
+Implemented in 0.4.1 (untagged), phases A–H. `editor.rs` and `app.rs`
+are gone; the largest non-test files are `database/runs.rs` (899
+lines) in `querion-editor` and `database/docker.rs` (1405) in
+`querion`. No `unnecessary_wraps`, `too_many_lines` or
+`struct_excessive_bools` allow is left; `cast_*` allows stay in
+`querion_render::convert` and in three places with a reason. One
+`serve_with` in `querion-db`, tested against a fake session. Snapshot
+files unchanged. Crate tests, `make lint` and `make test-mysql` run
+locally; `CI` pending.
+
+`make test-mysql`: 20 of 22 pass. `export::mysql84::sql_runs_back` and
+`mysql::mysql84::definitions_run_back` fail the same way on `e52d859`
+before this change: MySQL 8.4 refuses their fixture table (`ERROR 3109:
+Generated column 'g' cannot refer to auto-increment column`).
+
+Benches: the baseline binaries (built on `e52d859`) and the new ones run
+back to back, two rounds, then the outliers again with 300 samples.
+Every bench's fastest time is within 3 % of the baseline's; medians on
+this host vary up to 2× between rounds of the same binary.
+`make bench-check`: `full scroll_line 4k` sits at its 13000 µs budget
+on both builds (baseline 12302 and 13007 µs, new 13200 and 12747 µs);
+llvmpipe's draw is about 95 % of it, Querion's key, frame and prepare
+steps about 650 µs on both.
+
+Profile (`make bench-profile`): `typing full_4k` spends about 91 % in
+llvmpipe (`libvulkan_lvp` and its JIT code), with no Querion function
+in the top 15. `virtual_rows` has no single hot spot: allocation
+(`malloc`, `free`, `memcpy`) about 15 %, `unicode_width` over chars
+3 %, `ropey` slicing and line lookups about 6 %,
+`Editor::sync_view_diagnostics` 2 %.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

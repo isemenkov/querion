@@ -13,6 +13,7 @@ use querion_editor::{
     RoleSpan, Severity, VirtualRow,
 };
 use querion_render::Rgba;
+use querion_render::convert;
 use querion_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -614,7 +615,6 @@ fn underlines_follow_a_range_over_lines_and_a_lone_break() {
 }
 
 #[test]
-#[allow(clippy::cast_precision_loss)]
 fn diagnostic_underlines_are_dashed_per_cell() {
     let items = vec![
         diagnostic(16, 20, Severity::Error, "four cells"),
@@ -637,7 +637,7 @@ fn diagnostic_underlines_are_dashed_per_cell() {
     let errors = under(theme.error);
     assert_eq!(errors.len(), 4, "{errors:?}");
     for (k, rect) in errors.iter().enumerate() {
-        let left = text_x + (4 + k) as f32 * cell;
+        let left = text_x + convert::f32_from_usize(4 + k) * cell;
         assert!(near(rect.x, left + cell / 8.0), "{k}: {rect:?}");
         assert!(near(rect.width, cell * 0.75), "{k}: {rect:?}");
         assert!(near(rect.height, 2.0), "{k}: {rect:?}");
@@ -1936,7 +1936,7 @@ mod grid {
 
 #[test]
 fn the_database_panel_draws_the_schema_tree_with_icons() {
-    use querion_db_protocol::{ColumnInfo, EntryKind, FromHelper, SchemaEntry};
+    use querion_db_protocol::{ColumnInfo, Constraints, EntryKind, FromHelper, SchemaEntry};
     let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 240.0));
     let databases = querion_config::Databases::parse(
         "[connections.notes]\nengine = \"sqlite\"\npath = \"/data/notes.db\"\n",
@@ -1978,11 +1978,13 @@ fn the_database_panel_draws_the_schema_tree_with_icons() {
         name: name.to_owned(),
         kind: EntryKind::Column(ColumnInfo {
             type_name: type_name.to_owned(),
-            not_null: primary,
             default: None,
             generated: false,
-            primary,
-            foreign: false,
+            constraints: Constraints {
+                not_null: primary,
+                primary,
+                foreign: false,
+            },
         }),
     };
     case.editor.database_message(FromHelper::Schema {

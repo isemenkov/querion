@@ -87,7 +87,9 @@ header, so tables are searched by their keys first. When serde's
 message already names the key, only the table path goes before it:
 `colors: unknown field `caret`, expected one of …`.
 `UserConfig::apply(&Config)` lays the set values over the defaults
-(`Config::defaults()` with the theme's colors). The same lookup also
+(`Config::defaults()` with the theme's colors). `Config` keeps related
+settings in groups (`font`, `editing`, `mouse`, `completion`, `ui`);
+the keys of `config.toml` stay flat. The same lookup also
 searches arrays of tables, so a `[[language]]` error reads
 `language.grammar: …`.
 

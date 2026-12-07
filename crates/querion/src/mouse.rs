@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use querion_editor::{ClickKind, DockSide, ViewId};
+use querion_render::convert;
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
 use winit::keyboard::ModifiersState;
@@ -17,10 +18,12 @@ pub(crate) const AUTOSCROLL_STEP: Duration = Duration::from_millis(50);
 const AUTOSCROLL_MAX: usize = 8;
 
 /// A window position in logical pixels.
-#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn logical(position: PhysicalPosition<f64>, scale: f32) -> (f32, f32) {
     let scale = f64::from(scale.max(f32::EPSILON));
-    ((position.x / scale) as f32, (position.y / scale) as f32)
+    (
+        convert::f32_from_f64(position.x / scale),
+        convert::f32_from_f64(position.y / scale),
+    )
 }
 
 /// The selection change a left click asks for with these modifiers.
@@ -75,7 +78,6 @@ impl Wheel {
     /// `scroll_lines` lines, touchpad pixels (physical, `scale` per
     /// logical pixel) one line per `line_height` logical pixels.
     /// Horizontal travel is ignored.
-    #[allow(clippy::cast_possible_truncation)]
     pub(crate) fn lines(
         &mut self,
         view: ViewId,
@@ -87,7 +89,7 @@ impl Wheel {
         let travel = match delta {
             MouseScrollDelta::LineDelta(_, y) => -y * f32::from(scroll_lines),
             MouseScrollDelta::PixelDelta(position) if line_height > 0.0 => {
-                -(position.y as f32) / scale.max(f32::EPSILON) / line_height
+                -convert::f32_from_f64(position.y) / scale.max(f32::EPSILON) / line_height
             }
             MouseScrollDelta::PixelDelta(_) => 0.0,
         };
@@ -95,14 +97,13 @@ impl Wheel {
         let sum = *rest + travel;
         let whole = sum.trunc();
         *rest = sum - whole;
-        whole as isize
+        convert::isize_from_f32(whole)
     }
 
     /// The logical pixels to scroll `view` right (left when negative): a
     /// sideways notch, or a vertical one with `shift` held, is
     /// `scroll_lines` times two cells `cell` wide, touchpad pixels
     /// (physical, `scale` per logical pixel) their travel.
-    #[allow(clippy::cast_possible_truncation)]
     pub(crate) fn pixels(
         &mut self,
         view: ViewId,
@@ -118,7 +119,7 @@ impl Wheel {
                 -notches * f32::from(scroll_lines) * CELLS_PER_LINE * cell
             }
             MouseScrollDelta::PixelDelta(position) => {
-                -(position.x as f32) / scale.max(f32::EPSILON)
+                -convert::f32_from_f64(position.x) / scale.max(f32::EPSILON)
             }
         };
         let rest = self.rest_x.entry(view).or_default();
@@ -138,16 +139,11 @@ impl Wheel {
 /// Lines one autoscroll step moves a drag held `distance` logical pixels
 /// past the text: one, and one more per line height further out, at most
 /// `AUTOSCROLL_MAX`.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 pub(crate) fn autoscroll_lines(distance: f32, line_height: f32) -> usize {
     if line_height <= 0.0 || distance <= 0.0 {
         return 1;
     }
-    let extra = (distance / line_height).floor() as usize;
+    let extra = convert::usize_from_f32((distance / line_height).floor());
     (1 + extra).min(AUTOSCROLL_MAX)
 }
 

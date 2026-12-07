@@ -3,7 +3,7 @@
 use querion_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary};
 use querion_core::{Direction, Range, RopeSlice, Selection};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::mode::Mode;
@@ -12,55 +12,55 @@ pub(crate) const BUILTIN: [Command; 9] = [
     Command {
         name: "collapse_selection",
         doc: "Make each selection the block at its cursor.",
-        run: collapse_selection,
+        run: Handler::Fallible(collapse_selection),
         scope: Scope::Text,
     },
     Command {
         name: "flip_selections",
         doc: "Swap the anchor and the cursor of each selection.",
-        run: flip_selections,
+        run: Handler::Fallible(flip_selections),
         scope: Scope::Text,
     },
     Command {
         name: "keep_primary_selection",
         doc: "Drop every selection but the primary one.",
-        run: keep_primary_selection,
+        run: Handler::Fallible(keep_primary_selection),
         scope: Scope::Text,
     },
     Command {
         name: "remove_primary_selection",
         doc: "Drop the primary selection; the next one becomes primary.",
-        run: remove_primary_selection,
+        run: Handler::Fallible(remove_primary_selection),
         scope: Scope::Text,
     },
     Command {
         name: "rotate_selections_forward",
         doc: "Make the next selection primary.",
-        run: rotate_selections_forward,
+        run: Handler::Fallible(rotate_selections_forward),
         scope: Scope::Text,
     },
     Command {
         name: "rotate_selections_backward",
         doc: "Make the previous selection primary.",
-        run: rotate_selections_backward,
+        run: Handler::Fallible(rotate_selections_backward),
         scope: Scope::Text,
     },
     Command {
         name: "copy_selection_on_next_line",
         doc: "Add a copy of each selection on the next line it fits. Normal and select mode only.",
-        run: copy_selection_on_next_line,
+        run: Handler::Fallible(copy_selection_on_next_line),
         scope: Scope::Text,
     },
     Command {
         name: "copy_selection_on_prev_line",
         doc: "Add a copy of each selection on the previous line it fits. Normal and select mode only.",
-        run: copy_selection_on_prev_line,
+        run: Handler::Fallible(copy_selection_on_prev_line),
         scope: Scope::Text,
     },
     Command {
         name: "split_selection_on_newline",
         doc: "Split each selection into one per line, without the line breaks. Normal and select mode only.",
-        run: split_selection_on_newline,
+        run: Handler::Fallible(split_selection_on_newline),
         scope: Scope::Text,
     },
 ];

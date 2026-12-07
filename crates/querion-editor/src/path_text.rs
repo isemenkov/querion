@@ -49,7 +49,11 @@ pub fn encode(path: &Path) -> String {
 /// `BadEscape` for a `%` not followed by two hex digits, `Empty` when
 /// nothing is left.
 pub fn decode(encoded: &[u8]) -> Result<PathBuf, PathTextError> {
-    let hex = |byte: u8| char::from(byte).to_digit(16);
+    let hex = |byte: u8| {
+        char::from(byte)
+            .to_digit(16)
+            .and_then(|digit| u8::try_from(digit).ok())
+    };
     let mut out = Vec::with_capacity(encoded.len());
     let mut bytes = encoded.iter().copied();
     while let Some(byte) = bytes.next() {
@@ -60,8 +64,7 @@ pub fn decode(encoded: &[u8]) -> Result<PathBuf, PathTextError> {
         let high = bytes.next().and_then(hex);
         let low = bytes.next().and_then(hex);
         match (high, low) {
-            #[allow(clippy::cast_possible_truncation)]
-            (Some(high), Some(low)) => out.push((high * 16 + low) as u8),
+            (Some(high), Some(low)) => out.push(high * 16 + low),
             _ => return Err(PathTextError::BadEscape),
         }
     }

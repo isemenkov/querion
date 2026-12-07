@@ -1,6 +1,6 @@
 use querion_db_protocol::{
-    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Definable, EntryKind, Error,
-    FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
+    CATALOG_COLUMNS, CatalogColumn, CatalogTable, ColumnInfo, Constraints, Definable, EntryKind,
+    Error, FUNCTION_LIMIT, ForeignKey, Function, KeyKind, Keyword, Names, Objects, Part, Reference,
     SchemaEntry, SchemaRead, catalog,
 };
 use rusqlite::{Connection, Params, Row, params};
@@ -234,11 +234,13 @@ fn columns(connection: &Connection, table: &str) -> Result<Vec<SchemaEntry>, Err
             name,
             kind: EntryKind::Column(ColumnInfo {
                 type_name: row.get(1)?,
-                not_null: row.get(2)?,
                 default,
                 generated,
-                primary: row.get::<_, i64>(4)? > 0,
-                foreign: row.get(6)?,
+                constraints: Constraints {
+                    not_null: row.get(2)?,
+                    primary: row.get::<_, i64>(4)? > 0,
+                    foreign: row.get(6)?,
+                },
             }),
         })
     })

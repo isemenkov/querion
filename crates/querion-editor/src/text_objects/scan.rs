@@ -6,7 +6,7 @@ use querion_core::{Direction, Range, RopeSlice};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
 use crate::motion;
-use crate::object::is_cursor;
+use crate::text_objects::object::is_cursor;
 
 /// The lines of the indentation block around `range` with their breaks:
 /// the lines around its lines indented at least as deep as the least

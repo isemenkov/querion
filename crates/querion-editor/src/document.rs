@@ -142,7 +142,7 @@ pub struct Document {
     /// kept out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
     /// The statements of a console's runs, moved with every edit.
-    pub(crate) sql_marks: crate::database_console::SqlMarks,
+    pub(crate) sql_marks: crate::database::console::SqlMarks,
 }
 
 impl Document {
@@ -169,7 +169,7 @@ impl Document {
             language: None,
             left: None,
             generated: None,
-            sql_marks: crate::database_console::SqlMarks::default(),
+            sql_marks: crate::database::console::SqlMarks::default(),
             rope,
             path,
             version: 0,
@@ -313,7 +313,7 @@ impl Document {
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         if self.sql_marks.edited(changes) {
-            let database = crate::database_console::DATABASE_DIAGNOSTICS;
+            let database = crate::database::console::DATABASE_DIAGNOSTICS;
             self.diagnostics.retain(|item| item.server != database);
         }
         let Some(before) = before else {

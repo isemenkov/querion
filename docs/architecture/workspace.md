@@ -71,6 +71,16 @@ Keymaps: `querion-config` parses `keymap.toml` into `(mode, key sequence)
 nothing of the registry. `querion-editor` checks the names against its
 registry and reports unknown ones with that file and line.
 
+## Numeric casts
+
+`querion_render::convert` holds the workspace's numeric `as` casts (counts
+and sizes to `f32` and back, `f32` to color channels, binary16 bits),
+each with why it is safe, so call sites need no `cast_*` allow; casts
+between integers use `try_from`. Elsewhere a `cast_*` allow stays only with a
+reason: the font size and line height of `querion-config`, cast after
+a range check, and the test copy of `glyphon`'s glyph placement in
+`text_draw.rs`, kept as `glyphon` has it.
+
 ## Dependencies
 
 | Crate | Version | Used by | Why |

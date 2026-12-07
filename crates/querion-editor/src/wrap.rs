@@ -237,10 +237,9 @@ mod tests {
 
     use super::*;
 
-    fn at(text: &str, cells: usize) -> Vec<usize> {
+    fn at(text: &str, cells: u16) -> Vec<usize> {
         let rope = Rope::from_str(text);
-        #[allow(clippy::cast_precision_loss)]
-        let width = cells as f32 * 10.0 + SLACK;
+        let width = f32::from(cells) * 10.0 + SLACK;
         breaks(rope.slice(..), width, &Measure::cells(10.0, 4))
     }
 
@@ -326,13 +325,12 @@ mod tests {
         #[test]
         fn rows_fit_and_cover_the_line(
             text in "[a b\t日]{0,60}",
-            cells in 1usize..20,
+            cells in 1u16..20,
         ) {
             let measure = Measure::new(|g| if g == "日" { 20.0 } else { 10.0 }, 40.0, 10.0);
             let rope = Rope::from_str(&text);
             let line = rope.slice(..);
-            #[allow(clippy::cast_precision_loss)]
-            let width = cells as f32 * 10.0 + SLACK;
+            let width = f32::from(cells) * 10.0 + SLACK;
             let found = breaks(line, width, &measure);
             let len = line.len_chars();
             let mut starts = vec![0];

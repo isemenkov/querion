@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use querion_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use querion_core::{ChangeSet, Direction, Range, RopeSlice, Selection};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::commands;
 use crate::cursor;
 use crate::document::DocumentId;
@@ -21,19 +21,19 @@ pub(crate) const BUILTIN: [Command; 3] = [
     Command {
         name: "jump_backward",
         doc: "Go back to the place jumped from, or count places back.",
-        run: jump_backward,
+        run: Handler::Fallible(jump_backward),
         scope: Scope::Text,
     },
     Command {
         name: "jump_forward",
         doc: "Go forward again through the places jumped from.",
-        run: jump_forward,
+        run: Handler::Fallible(jump_forward),
         scope: Scope::Text,
     },
     Command {
         name: "save_selection",
         doc: "Add the selection to the jump list.",
-        run: save_selection,
+        run: Handler::Plain(save_selection),
         scope: Scope::Text,
     },
 ];
@@ -277,7 +277,7 @@ pub(crate) fn jumping(
     f(ctx)?;
     let editor = ctx.editor_mut();
     if editor.focused() == view && editor.focused_spot() != before {
-        editor.push_spot(view, before);
+        editor.store.push_spot(view, before);
     }
     Ok(())
 }
@@ -286,7 +286,7 @@ fn jump_backward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     let editor = ctx.editor_mut();
     let view = editor.focused();
-    match editor.jump_back(view, count) {
+    match editor.store.jump_back(view, count) {
         Some(spot) => editor.go_to_spot(spot),
         None => Ok(()),
     }
@@ -296,16 +296,14 @@ fn jump_forward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     let editor = ctx.editor_mut();
     let view = editor.focused();
-    match editor.jump_ahead(view, count) {
+    match editor.store.jump_ahead(view, count) {
         Some(spot) => editor.go_to_spot(spot),
         None => Ok(()),
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn save_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn save_selection(ctx: &mut Context<'_>) {
     ctx.push_jump();
-    Ok(())
 }
 
 #[cfg(test)]

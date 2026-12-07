@@ -220,7 +220,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
     fn builtin_dark_sets_every_ui_key() {
         let source = BUILTIN[0].1;
         let Ok(dark) = parse(source) else {

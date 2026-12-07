@@ -1,7 +1,7 @@
 use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::{Assoc, ChangeSet, Rope, Selection};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::jump::jumping;
@@ -11,19 +11,19 @@ pub(crate) const BUILTIN: [Command; 3] = [
     Command {
         name: "goto_next_diagnostic",
         doc: "Select the next diagnostic, wrapping at the end.",
-        run: goto_next_diagnostic,
+        run: Handler::Fallible(goto_next_diagnostic),
         scope: Scope::Text,
     },
     Command {
         name: "goto_prev_diagnostic",
         doc: "Select the previous diagnostic, wrapping at the start.",
-        run: goto_prev_diagnostic,
+        run: Handler::Fallible(goto_prev_diagnostic),
         scope: Scope::Text,
     },
     Command {
         name: "copy_diagnostic",
         doc: "Copy the diagnostic under the cursor to the clipboard.",
-        run: copy_diagnostic,
+        run: Handler::Plain(copy_diagnostic),
         scope: Scope::Text,
     },
 ];
@@ -201,8 +201,7 @@ pub(crate) fn under(items: &[Diagnostic], pos: usize) -> Vec<&Diagnostic> {
     covering
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn copy_diagnostic(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn copy_diagnostic(ctx: &mut Context<'_>) {
     let copied = ctx
         .editor()
         .diagnostic_at_cursor()
@@ -215,7 +214,6 @@ fn copy_diagnostic(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         }
         None => editor.set_message("no diagnostic here"),
     }
-    Ok(())
 }
 
 #[cfg(test)]

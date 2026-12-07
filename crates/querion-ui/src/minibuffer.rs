@@ -8,6 +8,7 @@ use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::spinner;
+use querion_render::convert;
 
 const PADDING: (f32, f32) = (8.0, 2.0);
 const BAR_WIDTH: f32 = 2.0;
@@ -96,15 +97,16 @@ impl Minibuffer {
 
     /// The cells the loader's text may take: its half of the row less the
     /// spinner.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn loader_cells(area: Rect, frame: &Frame<'_>) -> usize {
         if frame.cell_width <= 0.0 {
             return 0;
         }
         let taken = PADDING.0 + spinner::width(frame.line_height) + frame.cell_width;
-        ((area.width / 2.0 - taken) / frame.cell_width)
-            .floor()
-            .max(0.0) as usize
+        convert::usize_from_f32(
+            ((area.width / 2.0 - taken) / frame.cell_width)
+                .floor()
+                .max(0.0),
+        )
     }
 
     /// The loader's text in `area`, when it shows.

@@ -11,6 +11,7 @@ use crate::component::{Component, Frame, Size, TabBarMode, is_empty, push_clippe
 use crate::hit::{Hit, Side, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
+use querion_render::convert;
 
 const PADDING_Y: f32 = 2.0;
 const SEPARATOR: f32 = 1.0;
@@ -146,7 +147,6 @@ pub(crate) fn cut_left(text: &str, cells: usize) -> String {
 /// fit, else from the first tab that keeps `current` fully in view with
 /// `more` wide marks at an edge with tabs hidden past it. `widths` holds
 /// each tab with its padding; `gap` lies between two tabs.
-#[allow(clippy::cast_precision_loss)]
 pub(crate) fn window(
     widths: &[f32],
     gap: f32,
@@ -155,7 +155,8 @@ pub(crate) fn window(
     current: usize,
 ) -> Range<usize> {
     let span = |range: Range<usize>| -> f32 {
-        widths[range.clone()].iter().sum::<f32>() + gap * range.len().saturating_sub(1) as f32
+        widths[range.clone()].iter().sum::<f32>()
+            + gap * convert::f32_from_usize(range.len().saturating_sub(1))
     };
     if widths.is_empty() || span(0..widths.len()) <= room {
         return 0..widths.len();
@@ -214,7 +215,6 @@ impl Component for TabBar {
         lines.push(tabs.len(), MORE);
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn render(
         &self,
         editor: &Editor,

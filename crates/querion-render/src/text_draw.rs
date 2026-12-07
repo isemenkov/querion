@@ -14,6 +14,7 @@ use wgpu::{
     VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
 };
 
+use crate::convert;
 use crate::glyph_atlas::{Full, GlyphAtlas, Placed, Sizes};
 use crate::gpu::Gpu;
 use crate::scene::TextRun;
@@ -133,8 +134,7 @@ fn build(
     let mut glyphs = Vec::new();
     for run in buffer.layout_runs() {
         let start = glyphs.len();
-        #[allow(clippy::cast_possible_truncation)]
-        let line_y = (run.line_y * scale).round() as i32;
+        let line_y = convert::i32_from_f32((run.line_y * scale).round());
         for layout in run.glyphs {
             let physical = layout.physical(fraction, scale);
             let Some(placed) = glyph(physical.cache_key)? else {
@@ -180,11 +180,14 @@ impl Area {
     /// The origin split into whole pixels, towards zero, and the
     /// fraction left, so the whole pixels move the glyphs as they would
     /// have been placed.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     fn split(&self) -> ((i32, i32), (f32, f32)) {
         let whole = (self.left.trunc(), self.top.trunc());
         let fraction = (self.left - whole.0 + 0.0, self.top - whole.1 + 0.0);
-        ((whole.0 as i32, whole.1 as i32), fraction)
+        let whole = (
+            convert::i32_from_f32(whole.0),
+            convert::i32_from_f32(whole.1),
+        );
+        (whole, fraction)
     }
 }
 
@@ -350,10 +353,9 @@ impl TextPass {
         )?;
         if size != self.size {
             self.size = size;
-            #[allow(clippy::cast_precision_loss)]
             let floats = [
-                size.0 as f32,
-                size.1 as f32,
+                convert::f32_from_u32(size.0),
+                convert::f32_from_u32(size.1),
                 f32::from(u8::from(self.srgb)),
                 0.0,
             ];
@@ -672,10 +674,9 @@ fn place(
     let x_max = right.min(clip.width).max(x_min);
     let y_min = top.max(0);
     let y_max = bottom.min(clip.height).max(y_min);
-    #[allow(clippy::cast_possible_truncation)]
     let visible = |run: &&KeptRun| {
-        let start = (area.top + run.line_top * scale) as i32;
-        let end = start + (run.line_height * scale) as i32;
+        let start = convert::i32_from_f32(area.top + run.line_top * scale);
+        let end = start + convert::i32_from_f32(run.line_height * scale);
         start <= bottom && top <= end
     };
     let runs = variant
@@ -942,7 +943,8 @@ mod tests {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
-        clippy::cast_sign_loss
+        clippy::cast_sign_loss,
+        reason = "glyphon's code as it is, casts included, to compare against"
     )]
     fn glyphon_place(
         buffer: &Buffer,
@@ -1192,11 +1194,13 @@ mod tests {
         for (frame, chunk) in chars.chunks(10).enumerate() {
             let line: String = chunk.iter().collect();
             text.shape_visible((0..4).map(|n| (n, line.as_str())));
-            #[allow(clippy::cast_precision_loss)]
             let runs: Vec<TextRun> = (0..4)
                 .map(|n| TextRun {
                     lines: n..n + 1,
-                    origin: (4.0 + n as f32 * 0.25, 2.0 + n as f32 * 18.0),
+                    origin: (
+                        4.0 + convert::f32_from_usize(n) * 0.25,
+                        2.0 + convert::f32_from_usize(n) * 18.0,
+                    ),
                     ..editor_runs(0)[0].clone()
                 })
                 .collect();

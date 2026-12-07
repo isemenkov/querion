@@ -41,7 +41,7 @@ impl Editor {
     /// <n>, column <c>`, the line kept on the text; none, and what to type,
     /// for an empty query or one that is not a line.
     fn refresh_line_picker(&mut self, document: DocumentId) {
-        let Some(doc) = self.documents.get(&document) else {
+        let Some(doc) = self.store.document(document) else {
             return;
         };
         let Some(picker) = &self.window.picker else {

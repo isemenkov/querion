@@ -26,7 +26,7 @@ Each phase becomes one or more change requests with a plan.
 | [004](plans/changes/004-remote-servers.md) | Databases on an ssh host: Unix sockets through the tunnel, and the connection form finds the servers on its ssh host (`A-f`) | planned | next patch (untagged) |
 | [005](plans/changes/005-no-projects.md) | No projects: every connection shown everywhere, one Querion per user with one saved workspace, files from the working directory; recent projects, switching and binding leave | implemented, CI pending | 0.3.0 (untagged) |
 | [006](plans/changes/006-database-only-trim.md) | Database features only: file explorer, second window, outlines and breadcrumbs, label jumps, marks, swatches, code-block tinting, word completion, Problems and Locations, picker previews, profiler, injection layers and language-server leftovers leave; removed config keys warn instead of failing | implemented, CI pending | 0.4.0 (untagged) |
-| [007](plans/changes/007-readable-codebase.md) | Readable codebase (after 006): `Editor` and `App` split into owned parts, database UI in one module, one engine loop in the database helper, command signature without lint suppressions, bench baseline; no behaviour change | planned | next patch (untagged) |
+| [007](plans/changes/007-readable-codebase.md) | Readable codebase (after 006): `Editor` and `App` split into owned parts, database UI in one module, one engine loop in the database helper, command signature without lint suppressions, bench baseline; no behaviour change | done | 0.4.1 (untagged) |
 | [008](plans/changes/008-yanked-pin-project-lite.md) | Replace yanked `pin-project-lite` 0.2.17 with 0.2.19 so `cargo deny` passes again (before 006) | done | 0.3.1 (untagged) |
 
 ## From Glyph

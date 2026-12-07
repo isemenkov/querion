@@ -4,7 +4,8 @@ use std::time::Instant;
 use querion_config::keymap::{self, KeymapFile};
 use querion_config::{Experiment, Experiments, KeyCode, KeySequence, Modifiers};
 use querion_editor::{
-    Command, Context, Editor, EditorError, Invocation, KeyPress, Keymap, Lookup, Mode, Scope,
+    Command, Context, Editor, EditorError, Handler, Invocation, KeyPress, Keymap, Lookup, Mode,
+    Scope,
 };
 
 const KNOWN: &[Experiment] = &[Experiment {
@@ -13,10 +14,8 @@ const KNOWN: &[Experiment] = &[Experiment {
 }];
 const USER: &str = "/c/querion/keymap.toml";
 
-#[allow(clippy::unnecessary_wraps)]
-fn enter_insert(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn enter_insert(ctx: &mut Context<'_>) {
     ctx.set_mode(Mode::Insert);
-    Ok(())
 }
 
 fn experiments(on: bool) -> Experiments {
@@ -30,7 +29,7 @@ fn editor(on: bool) -> Editor {
     let registered = editor.register(Command {
         name: "exp_demo",
         doc: "Enter insert mode, as an experiment.",
-        run: enter_insert,
+        run: Handler::Plain(enter_insert),
         scope: Scope::Text,
     });
     assert_eq!(registered, Ok(()));
@@ -135,7 +134,7 @@ fn an_exp_command_of_no_known_experiment_is_off() {
     let registered = editor.register(Command {
         name: "exp_stray",
         doc: "Enter insert mode.",
-        run: enter_insert,
+        run: Handler::Plain(enter_insert),
         scope: Scope::Text,
     });
     assert_eq!(registered, Ok(()));

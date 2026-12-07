@@ -85,6 +85,11 @@ being read (`the result was closed by a later statement`): an interrupt
 in SQLite stops every open statement of a connection, and a held result
 keeps its snapshot.
 
+`engine.rs` holds what the PostgreSQL and MySQL sessions share: the
+`ServerSession` trait each implements and one `serve_with` that builds
+the session's runtime and wakers, opens it and hands it mail until it
+closes. SQLite's session is synchronous and keeps its own loop.
+
 A session's thread gets its answers through its mailbox too. While it
 waits for one, mail is held for the engine; closing the session ends the
 wait, also one for the keyring.
@@ -608,7 +613,8 @@ as an oracle on valid SQL. MySQL's `ANSI_QUOTES` and
 
 ## In Querion
 
-`crates/querion/src/database.rs`. The helper is `querion-db` beside the
+`crates/querion/src/database.rs`, with `App`'s side in
+`crates/querion/src/app/databases.rs`. The helper is `querion-db` beside the
 running executable, never looked for on `PATH`, so an older install or
 another program of that name is not started. The first `DatabaseOpen`,
 `DatabaseConnect` or keyring request starts it as one async task on the workers; before that there is no
@@ -635,7 +641,7 @@ kills the group.
 
 ## Commands
 
-`crates/querion-editor/src/database.rs`, keys in
+`crates/querion-editor/src/database/mod.rs`, keys in
 [keymap.md](../keymap.md) (`space q`).
 
 | Command | Does |
@@ -682,7 +688,7 @@ text is being typed: then it is a tab. Closing it closes its run.
 
 ## Result grid
 
-`crates/querion-editor/src/database_grid.rs` (`Grid`, the commands),
+`crates/querion-editor/src/database/grid.rs` (`Grid`, the commands),
 drawn by `crates/querion-ui/src/grid.rs`. The grid is a read-only text document, not a view of its own:
 motions, `/` search, the mouse, scrolling, splits and tabs work on its
 text unchanged. The editor keeps a `Grid` per result document
@@ -741,7 +747,7 @@ helper cut is refused: `<column> is longer than 64 KiB; export it`
 ## Consoles
 
 Change [186](../plans/glyph/186-sql-console.md);
-`crates/querion-editor/src/database_console.rs`.
+`crates/querion-editor/src/database/console.rs`.
 
 - **Binding.** A document bound to a connection runs its statements in a
   session of its own (`owner`), so two consoles' transactions never mix.
@@ -886,7 +892,7 @@ table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
   (`pg_catalog`, `information_schema`, `mysql`, `sys`,
   `performance_schema`, `sqlite_` tables) show after
   `database_tree_system`.
-- **Cache.** `SchemaCache` (`querion-editor/src/schema.rs`) keeps every
+- **Cache.** `SchemaCache` (`querion-editor/src/database/schema.rs`) keeps every
   level read per connection, for change 189's completion too. A
   statement that starts with `create`, `alter`, `drop`, `rename`,
   `truncate` or `comment` in a user session marks its connection
@@ -938,7 +944,7 @@ its labels is left out. A document bound to nothing is as before.
   DDL statement forget what was read and read it again, cancelling
   reads under way; closing the last document bound to a connection
   cancels its reads.
-- **Items** (`schema_complete`). The cache (`Catalogs`, one per
+- **Items** (`database/complete.rs`, exported as `schema_complete`). The cache (`Catalogs`, one per
   connection, in the schema cache) keeps each schema's tables by
   folded name and the items of its tables, the functions and the
   keywords, built on the UI thread when an answer lands (1.3 ms for

@@ -11,11 +11,11 @@ mod theme;
 
 pub use color::Color;
 pub use config::{
-    BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, COMPLETION_DELAY_MAX, Colors,
-    CompletionDelay, Config, Diagnostics, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize,
+    BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, COMPLETION_DELAY_MAX, Colors, Completion,
+    CompletionDelay, Config, Diagnostics, Editing, FONT_SIZE_MAX, FONT_SIZE_MIN, Font, FontSize,
     LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, LineHeight, LineNumbers, LogLevel,
-    PanelDock, Panels, SCROLL_LINES_MAX, SCROLL_LINES_MIN, SIDE_DOCK_MAX, SIDE_DOCK_MIN,
-    ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN, TabBar, Threshold, TriggerLen,
+    Mouse, PanelDock, Panels, SCROLL_LINES_MAX, SCROLL_LINES_MIN, SIDE_DOCK_MAX, SIDE_DOCK_MIN,
+    ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN, TabBar, Threshold, TriggerLen, Ui,
     UserColors, UserConfig, UserDiagnostics, UserPanels,
 };
 pub use databases::{

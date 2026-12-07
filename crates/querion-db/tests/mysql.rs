@@ -573,9 +573,9 @@ fn the_schema_lists_objects_and_parts(my: &Mysql) {
         info.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         ["a", "b", "total", "parent_id"]
     );
-    assert!(info[0].1.primary && info[0].1.not_null);
+    assert!(info[0].1.constraints.primary && info[0].1.constraints.not_null);
     assert!(info[2].1.generated);
-    assert!(info[3].1.foreign);
+    assert!(info[3].1.constraints.foreign);
     let indexes = helper.names(parts_in(my, ODD, Part::Indexes));
     for name in ["PRIMARY", "odd_prefix", "odd_total"] {
         assert!(indexes.iter().any(|index| index == name), "{indexes:?}");

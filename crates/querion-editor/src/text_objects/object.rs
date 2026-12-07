@@ -9,38 +9,38 @@ use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::{Direction, Range, RopeSlice, Selection};
 use querion_syntax::{Syntax, TextObject};
 
-use crate::command::{Command, Context, Scope};
+use crate::command::{Command, Context, Handler, Scope};
 use crate::commands::{fit, snap_out};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class, PAIRS};
-use crate::object_scan;
+use crate::text_objects::scan;
 
 pub(crate) const BUILTIN: [Command; 4] = [
     Command {
         name: "expand_selection",
         doc: "Grow each selection to the syntax node around it.",
-        run: expand_selection,
+        run: Handler::Fallible(expand_selection),
         scope: Scope::Text,
     },
     Command {
         name: "shrink_selection",
         doc: "Shrink each selection back to where expanding started, or to its first syntax node.",
-        run: shrink_selection,
+        run: Handler::Fallible(shrink_selection),
         scope: Scope::Text,
     },
     Command {
         name: "select_textobject_inner",
         doc: "Select inside the text object of the character typed next around each selection.",
-        run: select_textobject_inner,
+        run: Handler::Fallible(select_textobject_inner),
         scope: Scope::Text,
     },
     Command {
         name: "select_textobject_around",
         doc: "Select the text object of the character typed next around each selection, with its delimiters or spacing.",
-        run: select_textobject_around,
+        run: Handler::Fallible(select_textobject_around),
         scope: Scope::Text,
     },
 ];
@@ -230,7 +230,7 @@ fn select_textobject(ctx: &mut Context<'_>, around: bool) -> Result<(), EditorEr
     let object = Object::of(c).ok_or(EditorError::UnknownTextObject(c))?;
     ctx.repeatable();
     let mode = ctx.mode();
-    let tab_width = ctx.editor().tab_width;
+    let tab_width = ctx.editor().settings.tab_width();
     let mut found = false;
     let selection = {
         let syntax = match object {
@@ -279,10 +279,10 @@ fn plain(
             .min_by_key(|&(open, close)| close - open)
             .map(|ends| inside_or_around(ends, around)),
         Object::AnyQuote => any_quote(text, range, around),
-        Object::Indentation => object_scan::indentation(text, range, around, tab_width),
-        Object::Subword => object_scan::subword(text, range, around),
-        Object::Number => object_scan::number(text, range, around),
-        Object::Url => object_scan::url(text, range),
+        Object::Indentation => scan::indentation(text, range, around, tab_width),
+        Object::Subword => scan::subword(text, range, around),
+        Object::Number => scan::number(text, range, around),
+        Object::Url => scan::url(text, range),
         Object::Syntax(_) => None,
     }
 }

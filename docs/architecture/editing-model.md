@@ -47,6 +47,18 @@ commands. It builds on `querion-core` for text and transactions,
 
 `querion-editor` (change [007](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/007-editor-documents-views-modes.md)):
 
+- **Layout** (Querion change [007](../plans/changes/007-readable-codebase.md)).
+  `Editor` is in `editor/`: `mod.rs` holds the struct, made of owned
+  parts with private fields: `Store` (documents, views, their counters
+  and jump spots), `Settings`, `Histories` (command, search and
+  palette), `SearchState`, `RenderCache`, `DiagnosticsState` and
+  `WindowState`. Its methods are split by topic into `blocks`,
+  `documents`, `edits`, `spots`, `diagnostics`, `syntax`, `prompts`,
+  `searching`, `windows`, `keys` and `paste`. The database modules are
+  under `database/` (its `Editor` methods for connections and their
+  form in `connections.rs`, for sessions, runs and result paging in
+  `runs.rs`), the docks and panels under `panels/`, text
+  objects and surround under `text_objects/`.
 - **Ids.** `DocumentId`, `ViewId` (and `WindowId` since change
   [115](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/115-linked-windows.md)): numbers from
   per-kind counters, never reused, so a stale request or worker result
@@ -279,8 +291,10 @@ commands. It builds on `querion-core` for text and transactions,
   change, when focus moves to another view (or the focused view
   closes), and after every command whose mode after it is not insert,
   also when it fails. Only insert-mode typing merges into one undo step.
-- **Commands.** `Command { name, doc, run }` with `run` a plain
-  function; `Registry` keyed by name, iterated in name order, duplicate
+- **Commands.** `Command { name, doc, run }` with `run` a `Handler`:
+  `Handler::Plain` for a function that cannot fail,
+  `Handler::Fallible` for one returning `Result<(), EditorError>`
+  (typed commands: `TypedHandler`, the same with the argument line); `Registry` keyed by name, iterated in name order, duplicate
   names refused. `Editor::run(name, Invocation { count, register, char,
   now })` is the one entry point for keymaps, palette and `:` commands;
   the caller passes the time of the input event; `char` is the
@@ -399,8 +413,8 @@ routing away. A second launch's files open in this window
 
 ## Panels
 
-Change [080](../plans/glyph/080-panels.md), modules `dock`, `panel`
-and `panels`. Three docks lie outside the
+Change [080](../plans/glyph/080-panels.md), module `panels` (with
+`panels/dock.rs` and `panels/panel.rs`). Three docks lie outside the
 split tree: `Docks` holds a left, a right and a bottom `Dock { panels,
 active, open, size }`, `size` in columns for the side docks (12–200)
 and rows for the bottom one (3–100). A panel lives in exactly one
@@ -573,7 +587,7 @@ database console is their only source ([database.md](database.md#consoles)).
 - **Store.** `Editor::set_diagnostics(document, Vec<Diagnostic>)`
   replaces the list (char ranges, `Severity` error, warning, info,
   hint, message, source, code, the source's number in `server`), cut
-  to the text and sorted by start; `set_server_diagnostics(document,
+  to the text and sorted by start; `set_source_diagnostics(document,
   source, items)` replaces only one source's, the console's being
   `DATABASE_DIAGNOSTICS`. Every later transaction maps them
   (`map_positions`; text inserted at a range's ends stays outside it,
@@ -659,7 +673,7 @@ and Markdown left markup, in change
   cursor leaving the word, leaving insert mode, an undo, a click or a
   change from another view closes it.
 - **Database** (change [189](../plans/glyph/189-schema-completion.md),
-  module `schema_complete`). The menu offers the schema's names from
+  module `database/complete.rs`, exported as `schema_complete`). The menu offers the schema's names from
   the cache at once, at most 200
   ([database.md](database.md#schema-completion)), with no request. A menu that finds nothing
   while the schema is read opens when it comes; an open one takes the
@@ -1198,7 +1212,7 @@ dropped when an edit touched it; the error is a diagnostic of source
 statement or the console runs again.
 
 Change [191](../plans/glyph/191-database-export.md) adds
-`database_export` (`database_export.rs`): the format picker
+`database_export` (`database/export.rs`): the format picker
 (`PickerKind::ExportFormat`), the path prompt (`PromptKind::ExportPath`,
 checked by `Request::DatabaseExportPath` and answered with
 `Editor::export_path_checked`) and the replace question

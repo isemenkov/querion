@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use querion_core::RopeSlice;
 use querion_editor::dock::{BOTTOM_MIN, SIDE_MIN};
-use querion_editor::{DockSide, Editor, Focus, Panel, PanelId, PanelRow};
+use querion_editor::{DockSide, Editor, Focus, Panel, PanelId, PanelList, PanelRow};
 use querion_render::{ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
@@ -14,6 +14,7 @@ use crate::picker::cut_right;
 use crate::rounded::{CORNER, Corners, RoundedBox, inset};
 use crate::status_bar::StatusBar;
 use crate::tab_bar::TabBar;
+use querion_render::convert;
 
 /// The line around a dock.
 const BORDER: f32 = 1.0;
@@ -106,19 +107,14 @@ impl DockPane {
     }
 
     /// The list rows and the columns that fit `area`.
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     fn cells(area: Rect, frame: &Frame<'_>) -> (usize, usize) {
         if is_empty(area) || frame.cell_width <= 0.0 {
             return (0, 0);
         }
         let content = Self::content(area);
         let row = Self::row_height(frame.line_height);
-        let rows = ((content.height / row).floor() as usize).saturating_sub(1);
-        let columns = (content.width / frame.cell_width).floor() as usize;
+        let rows = convert::usize_from_f32((content.height / row).floor()).saturating_sub(1);
+        let columns = convert::usize_from_f32((content.width / frame.cell_width).floor());
         (rows, columns)
     }
 
@@ -139,7 +135,6 @@ impl DockPane {
 /// drawn: the panes keep 20 columns and 3 rows; the bottom dock shrinks
 /// to its minimum, then the right, then the left; then they are not
 /// drawn in that order.
-#[allow(clippy::cast_precision_loss)]
 fn plan(editor: &Editor, frame: &Frame<'_>) -> [Option<f32>; 3] {
     let docks = editor.docks();
     let cell = frame.cell_width;
@@ -284,7 +279,6 @@ impl Component for DockPane {
         Some((self.side, rows, columns))
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn dock_cells(
         &self,
         side: DockSide,
@@ -303,7 +297,9 @@ impl Component for DockPane {
                     - 1.0
             }
         };
-        Some(cells.round().clamp(0.0, f32::from(u16::MAX)) as u16)
+        Some(convert::u16_from_f32(
+            cells.round().clamp(0.0, f32::from(u16::MAX)),
+        ))
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
@@ -331,7 +327,6 @@ impl Component for DockPane {
         }
     }
 
-    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn render(
         &self,
         editor: &Editor,
@@ -346,119 +341,39 @@ impl Component for DockPane {
             return;
         };
         let theme = frame.theme;
-        let focused = self.focused(editor);
         let list = panel.list();
         RoundedBox::new(area, CORNER, self.corners()).fill(&mut layer.under, theme.border);
         drawn.edge = Some(self.edge(area));
         let content = Self::content(area);
-        let inner = RoundedBox::new(content, CORNER - BORDER, self.corners());
-        inner.fill(&mut layer.under, theme.panel_background);
-        let push = |quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect| {
-            if let Some(rect) = clipped(rect, clip) {
-                inner.push(quads, rect, color);
-            }
+        let paint = Paint {
+            frame,
+            shaped,
+            inner: RoundedBox::new(content, CORNER - BORDER, self.corners()),
+            content,
+            row: Self::row_height(frame.line_height),
+            pad: frame.cell_width,
+            first: shaped.lines().start,
+            focused: self.focused(editor),
         };
-        let row = Self::row_height(frame.line_height);
-        let pad = frame.cell_width;
-        let header = Rect::new(content.x, content.y, content.width, row.min(content.height));
-        push(&mut layer.under, header, theme.status_background, content);
-        drawn.header = header;
-        let first = shaped.lines().start;
-        let text_y = |top: f32| top + ROW_PAD;
-        let mut n = 0;
-        if list.is_filtering() {
-            layer.text.push(TextRun {
-                lines: first..first + 1,
-                origin: (content.x + pad, text_y(header.y)),
-                clip: header,
-                color: theme.foreground,
-            });
-            if focused
-                && frame.cursor_visible
-                && let Some(cursor) = list.filter_cursor()
-            {
-                let x = content.x + pad + (2 + cursor) as f32 * frame.cell_width;
-                let bar = Rect::new(x, text_y(header.y), BAR_WIDTH, frame.line_height);
-                push_clipped(&mut layer.over, bar, theme.cursor, header);
-            }
-            n = 1;
-        } else {
-            let tabs = self.tabs(editor);
-            let active = editor.docks().get(self.side).active();
-            let mut x = content.x;
-            for (id, _) in &tabs {
-                let width = shaped.get(n).map_or(0.0, |line| line.width()) + 2.0 * pad;
-                let tab = Rect::new(x, header.y, width, header.height);
-                let current = Some(*id) == active;
-                if current {
-                    push(&mut layer.under, tab, theme.panel_background, header);
-                    if focused {
-                        let bar =
-                            Rect::new(x, header.y + header.height - UNDERLINE, width, UNDERLINE);
-                        push(&mut layer.under, bar, theme.line_number_current, header);
-                    }
-                }
-                layer.text.push(TextRun {
-                    lines: first + n..first + n + 1,
-                    origin: (x + pad, text_y(header.y)),
-                    clip: Rect::new(
-                        tab.x,
-                        tab.y,
-                        tab.width.min(header.x + header.width - tab.x).max(0.0),
-                        tab.height,
-                    ),
-                    color: if current {
-                        theme.status_foreground
-                    } else {
-                        theme.status_inactive_foreground
-                    },
-                });
-                drawn.tabs.push((x, x + width, *id));
-                x += width;
-                n += 1;
-            }
-        }
-        let rows_top = header.y + header.height;
-        let rows_area = Rect::new(
+        paint.inner.fill(&mut layer.under, theme.panel_background);
+        let header = Rect::new(
             content.x,
-            rows_top,
+            content.y,
             content.width,
-            (content.y + content.height - rows_top).max(0.0),
+            paint.row.min(content.height),
         );
-        drawn.rows_top = rows_top;
-        drawn.row_height = row;
-        let shown = list.shown();
-        drawn.rows = shown.len();
-        let selected = list.selected().checked_sub(list.scroll());
-        for (i, _) in shown.iter().enumerate() {
-            let top = rows_top + i as f32 * row;
-            let rect = Rect::new(content.x, top, content.width, row);
-            if Some(i) == selected {
-                let color = if focused {
-                    theme.selection
-                } else {
-                    theme.current_line
-                };
-                push(&mut layer.under, rect, color, rows_area);
-            }
-            layer.text.push(TextRun {
-                lines: first + n..first + n + 1,
-                origin: (content.x + pad, text_y(top)),
-                clip: rows_area,
-                color: theme.foreground,
-            });
-            let width = shaped.get(n + 1).map_or(0.0, |line| line.width());
-            layer.text.push(TextRun {
-                lines: first + n + 1..first + n + 2,
-                origin: (content.x + content.width - pad - width, text_y(top)),
-                clip: rows_area,
-                color: theme.status_inactive_foreground,
-            });
-            n += 2;
-        }
+        paint.push(&mut layer.under, header, theme.status_background, content);
+        drawn.header = header;
+        let n = if list.is_filtering() {
+            paint.filter(list, header, layer);
+            1
+        } else {
+            let active = editor.docks().get(self.side).active();
+            paint.tabs(&self.tabs(editor), active, header, layer, &mut drawn)
+        };
+        paint.rows(list, header, n, layer, &mut drawn);
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn caret(
         &self,
         editor: &Editor,
@@ -472,7 +387,8 @@ impl Component for DockPane {
         }
         let cursor = panel.list().filter_cursor()?;
         let content = Self::content(area);
-        let x = content.x + frame.cell_width + (2 + cursor) as f32 * frame.cell_width;
+        let x =
+            content.x + frame.cell_width + convert::f32_from_usize(2 + cursor) * frame.cell_width;
         Some(Rect::new(
             x,
             content.y + ROW_PAD,
@@ -481,7 +397,6 @@ impl Component for DockPane {
         ))
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn hit(
         &self,
         _editor: &Editor,
@@ -519,7 +434,8 @@ impl Component for DockPane {
             return Some(hit);
         }
         if drawn.row_height > 0.0 && point.1 >= drawn.rows_top {
-            let row = ((point.1 - drawn.rows_top) / drawn.row_height).floor() as usize;
+            let row =
+                convert::usize_from_f32(((point.1 - drawn.rows_top) / drawn.row_height).floor());
             if row < drawn.rows {
                 return Some(Hit::Panel {
                     side: self.side,
@@ -528,6 +444,146 @@ impl Component for DockPane {
             }
         }
         Some(Hit::None)
+    }
+}
+
+/// What the parts of an open panel are drawn with.
+struct Paint<'a> {
+    frame: &'a Frame<'a>,
+    shaped: &'a Shaped<'a>,
+    inner: RoundedBox,
+    content: Rect,
+    row: f32,
+    pad: f32,
+    first: usize,
+    focused: bool,
+}
+
+impl Paint<'_> {
+    fn push(&self, quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect) {
+        if let Some(rect) = clipped(rect, clip) {
+            self.inner.push(quads, rect, color);
+        }
+    }
+
+    const fn text_y(top: f32) -> f32 {
+        top + ROW_PAD
+    }
+
+    fn filter(&self, list: &PanelList, header: Rect, layer: &mut Layer) {
+        let (frame, theme) = (self.frame, self.frame.theme);
+        layer.text.push(TextRun {
+            lines: self.first..self.first + 1,
+            origin: (self.content.x + self.pad, Self::text_y(header.y)),
+            clip: header,
+            color: theme.foreground,
+        });
+        if self.focused
+            && frame.cursor_visible
+            && let Some(cursor) = list.filter_cursor()
+        {
+            let x =
+                self.content.x + self.pad + convert::f32_from_usize(2 + cursor) * frame.cell_width;
+            let bar = Rect::new(x, Self::text_y(header.y), BAR_WIDTH, frame.line_height);
+            push_clipped(&mut layer.over, bar, theme.cursor, header);
+        }
+    }
+
+    /// The tabs of the dock's panels, `active` marked; how many lines of
+    /// the shaped text they took.
+    fn tabs(
+        &self,
+        tabs: &[(PanelId, String)],
+        active: Option<PanelId>,
+        header: Rect,
+        layer: &mut Layer,
+        drawn: &mut Drawn,
+    ) -> usize {
+        let (theme, pad, first) = (self.frame.theme, self.pad, self.first);
+        let mut x = self.content.x;
+        for (n, (id, _)) in tabs.iter().enumerate() {
+            let width = self.shaped.get(n).map_or(0.0, |line| line.width()) + 2.0 * pad;
+            let tab = Rect::new(x, header.y, width, header.height);
+            let current = Some(*id) == active;
+            if current {
+                self.push(&mut layer.under, tab, theme.panel_background, header);
+                if self.focused {
+                    let bar = Rect::new(x, header.y + header.height - UNDERLINE, width, UNDERLINE);
+                    self.push(&mut layer.under, bar, theme.line_number_current, header);
+                }
+            }
+            layer.text.push(TextRun {
+                lines: first + n..first + n + 1,
+                origin: (x + pad, Self::text_y(header.y)),
+                clip: Rect::new(
+                    tab.x,
+                    tab.y,
+                    tab.width.min(header.x + header.width - tab.x).max(0.0),
+                    tab.height,
+                ),
+                color: if current {
+                    theme.status_foreground
+                } else {
+                    theme.status_inactive_foreground
+                },
+            });
+            drawn.tabs.push((x, x + width, *id));
+            x += width;
+        }
+        tabs.len()
+    }
+
+    /// The rows, from line `n` of the shaped text on.
+    fn rows(
+        &self,
+        list: &PanelList,
+        header: Rect,
+        mut n: usize,
+        layer: &mut Layer,
+        drawn: &mut Drawn,
+    ) {
+        let (theme, content, row, first) = (self.frame.theme, self.content, self.row, self.first);
+        let rows_top = header.y + header.height;
+        let rows_area = Rect::new(
+            content.x,
+            rows_top,
+            content.width,
+            (content.y + content.height - rows_top).max(0.0),
+        );
+        drawn.rows_top = rows_top;
+        drawn.row_height = row;
+        let shown = list.shown();
+        drawn.rows = shown.len();
+        let selected = list.selected().checked_sub(list.scroll());
+        for (i, _) in shown.iter().enumerate() {
+            let top = rows_top + convert::f32_from_usize(i) * row;
+            let rect = Rect::new(content.x, top, content.width, row);
+            if Some(i) == selected {
+                let color = if self.focused {
+                    theme.selection
+                } else {
+                    theme.current_line
+                };
+                self.push(&mut layer.under, rect, color, rows_area);
+            }
+            layer.text.push(TextRun {
+                lines: first + n..first + n + 1,
+                origin: (content.x + self.pad, Self::text_y(top)),
+                clip: rows_area,
+                color: theme.foreground,
+            });
+            let width = self.shaped.get(n + 1).map_or(0.0, |line| line.width());
+            layer.text.push(TextRun {
+                lines: first + n + 1..first + n + 2,
+                origin: (
+                    content.x + content.width - self.pad - width,
+                    Self::text_y(top),
+                ),
+                clip: rows_area,
+                color: theme.status_inactive_foreground,
+            });
+            n += 2;
+        }
     }
 }
 
