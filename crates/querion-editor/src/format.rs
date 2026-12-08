@@ -184,6 +184,9 @@ impl Editor {
         force: bool,
         now: Instant,
     ) -> Result<(), EditorError> {
+        if to.is_none() && self.save_cell_value(document) {
+            return Ok(());
+        }
         let request = self.save_request(document, to.clone(), force)?;
         if !self.formats_on_save(document) {
             self.request(request);

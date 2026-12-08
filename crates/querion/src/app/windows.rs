@@ -140,6 +140,7 @@ impl App {
                 prompt.kind(),
                 PromptKind::Quit { .. }
                     | PromptKind::DatabaseRollback(querion_editor::RollbackThen::Quit)
+                    | PromptKind::DropChanges(querion_editor::DropThen::Quit)
             )
         });
         if asking || self.quitting.is_some() {

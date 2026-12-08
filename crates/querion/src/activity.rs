@@ -290,6 +290,7 @@ pub(crate) fn shown(request: &Request) -> Shown {
         Request::DatabaseConnect { connection, .. } => Shown::Label(connecting(&connection.name)),
         Request::DatabaseRun { .. } => label("running the statement"),
         Request::DatabaseExport { .. } => label("exporting rows"),
+        Request::DatabaseApply { .. } => label("applying changes"),
         Request::DatabaseMore { .. } => label("reading rows"),
         Request::DatabaseSchema { .. } => label("reading the schema"),
         Request::DatabasePasswords
@@ -314,6 +315,7 @@ pub(crate) fn shown(request: &Request) -> Shown {
         | Request::DatabaseCancel { .. }
         | Request::DatabaseCloseRun { .. }
         | Request::DatabaseClose { .. }
+        | Request::DatabaseReview { .. }
         | Request::DatabaseRestart
         | Request::DatabaseAnswer { .. }
         | Request::DatabaseSshAnswer { .. }

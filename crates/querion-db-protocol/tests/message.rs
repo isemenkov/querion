@@ -5,11 +5,12 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 use querion_db_protocol::{
-    Access, Address, Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column,
-    ColumnInfo, Commit, Constraints, Docker, ERROR_LIMIT, Error, Export, FilePath, Format,
-    FromHelper, KeyringDocker, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT,
-    ROW_WEIGHT, RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Table, Target, TlsMode,
-    ToHelper, Transaction, Tunnel, Way, decode, encode, encode_wiped, fit_row, row_weight,
+    Access, Address, Answer, Apply, AskId, BYTES_LIMIT, Cell, Change, Class, ClientCertificate,
+    Column, ColumnInfo, Commit, Constraints, Datum, Docker, ERROR_LIMIT, EditColumn, Engine, Error,
+    Export, FilePath, Format, FromHelper, KeyringDocker, KeyringItem, MAX_FRAME, NAME_LIMIT, Of,
+    Origin, PAGE_WEIGHT, ROW_WEIGHT, ReadBack, RunId, Server, SessionId, Set, Sql, TEXT_LIMIT,
+    TYPE_LIMIT, Table, Target, TlsMode, ToHelper, Transaction, Tunnel, Value, Way, decode, encode,
+    encode_wiped, fit_row, row_weight,
 };
 use zeroize::Zeroizing;
 
@@ -50,6 +51,7 @@ fn column() -> Column {
             table: "t".to_owned(),
             column: "id".to_owned(),
             key: true,
+            key_size: 1,
         }),
     )
 }
@@ -137,6 +139,62 @@ fn every_open_round_trips() {
     }
 }
 
+fn apply() -> Apply {
+    let text = |text: &str| Datum(text.to_owned());
+    Apply {
+        table: Table {
+            schema: Some("shop".to_owned()),
+            name: "orders".to_owned(),
+        },
+        columns: vec![
+            EditColumn {
+                name: "id".to_owned(),
+                type_name: "integer".to_owned(),
+                class: Class::Number,
+                key: true,
+            },
+            EditColumn {
+                name: "note".to_owned(),
+                type_name: "text".to_owned(),
+                class: Class::Text,
+                key: false,
+            },
+        ],
+        changes: vec![
+            Change::Delete {
+                key: vec![text("1")],
+            },
+            Change::Update {
+                key: vec![text("2")],
+                set: vec![Set {
+                    column: 1,
+                    old: None,
+                    new: Value::Text(text("'😀\n")),
+                }],
+            },
+            Change::Insert {
+                values: vec![(0, Value::Default), (1, Value::Null)],
+            },
+        ],
+        inside: true,
+    }
+}
+
+#[test]
+fn a_datum_is_not_logged() {
+    assert_eq!(
+        format!("{:?}", Datum("secret".to_owned())),
+        "Datum(6 bytes)"
+    );
+}
+
+#[test]
+fn an_origin_without_a_key_size_reads_as_none() {
+    let json = r#"{"schema":"s","table":"t","column":"c","key":true}"#;
+    let origin: Origin = serde_json::from_str(json).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(origin.key_size, 0);
+}
+
 #[test]
 fn every_other_request_round_trips() {
     let (session, run) = (SessionId(1), RunId(u64::MAX));
@@ -174,6 +232,16 @@ fn every_other_request_round_trips() {
         ToHelper::SetCommit {
             session,
             commit: Commit::Auto,
+        },
+        ToHelper::Apply {
+            session,
+            run,
+            apply: Box::new(apply()),
+        },
+        ToHelper::Review {
+            run,
+            engine: Engine::Mysql,
+            apply: Box::new(apply()),
         },
     ] {
         round_trip(&message);
@@ -257,6 +325,27 @@ fn every_answer_round_trips() {
             reason: "gone".to_owned(),
         },
         FromHelper::Connecting { session },
+        FromHelper::Applied {
+            run,
+            rows: vec![ReadBack {
+                change: 1,
+                cells: vec![Cell::Null, Cell::text(b"x")],
+            }],
+        },
+        FromHelper::NotApplied {
+            run,
+            change: Some(2),
+            error: Error::new("row changed or deleted on the server since it was read"),
+        },
+        FromHelper::NotApplied {
+            run,
+            change: None,
+            error: Error::new("no"),
+        },
+        FromHelper::Review {
+            run,
+            sql: "DELETE FROM \"t\" WHERE \"id\" = $1".to_owned(),
+        },
     ] {
         round_trip(&message);
     }
@@ -433,6 +522,7 @@ fn over_long_names_are_cut_and_their_origin_dropped() {
             table: table.to_owned(),
             column: "c".to_owned(),
             key: false,
+            key_size: 0,
         })
     };
     let column = Column::new(&long, &long, Class::Text, origin(&long));

@@ -4,6 +4,7 @@
 //! installs no logger, as drivers log statements.
 
 mod answers;
+mod apply;
 mod bridge;
 mod engine;
 mod export;

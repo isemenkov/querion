@@ -30,6 +30,9 @@ panel-background = "#2b2d30"
 file-icon = "#9da0a8"
 file-icon-config = "#8c9bb0"
 file-icon-json = "#cbcb41"
+grid-changed = "#375fad4d"
+grid-added = "#5491592e"
+grid-deleted = "#f754641f"
 
 [syntax]
 attribute = "#b3ae60"

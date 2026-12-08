@@ -263,6 +263,9 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `file-icon` | any other file's icon (`cod-file`) in the file pickers ([ui.md](ui.md#icons), change [160](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/160-file-type-icons.md)) | `#9da0a8` |
 | `file-icon-config` | config: `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `#8c9bb0` |
 | `file-icon-json` | JSON | `#cbcb41` |
+| `grid-changed` | under a result grid's changed cells, until submitted (change [003](../plans/changes/003-grid-editing.md)) | `#375fad4d` (30 %) |
+| `grid-added` | under a result grid's added rows | `#5491592e` (18 %) |
+| `grid-deleted` | under a result grid's deleted rows, which are struck through in the text color | `#f754641f` (12 %) |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. The defaults are the

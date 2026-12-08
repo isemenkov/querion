@@ -8,8 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use querion_db_protocol::{
-    Access, Catalog, Cell, Column, Commit, Error, Export, Framer, FromHelper, Names, Of, RunId,
-    SchemaEntry, SchemaRead, SessionId, Sql, Target, ToHelper, Transaction, decode, encode,
+    Access, Apply, Catalog, Cell, Column, Commit, Error, Export, Framer, FromHelper, Names, Of,
+    ReadBack, RunId, SchemaEntry, SchemaRead, SessionId, Sql, Target, ToHelper, Transaction,
+    decode, encode,
 };
 use rusqlite::Connection;
 
@@ -189,6 +190,39 @@ impl Helper {
 
     pub(crate) fn execute(&mut self, sql: &str) -> RunId {
         self.execute_in(SESSION, sql)
+    }
+
+    /// Sends changes to apply in `SESSION`; its run.
+    pub(crate) fn apply(&mut self, apply: Apply) -> RunId {
+        self.runs += 1;
+        let run = RunId(self.runs);
+        self.send(&ToHelper::Apply {
+            session: SESSION,
+            run,
+            apply: Box::new(apply),
+        });
+        run
+    }
+
+    /// How the changes of `run` ended, the session's states and notices
+    /// skipped.
+    pub(crate) fn applied(&mut self, run: RunId) -> Applied {
+        loop {
+            match self.next() {
+                FromHelper::Applied { run: of, rows } if of == run => return Applied::Rows(rows),
+                FromHelper::NotApplied {
+                    run: of,
+                    change,
+                    error,
+                } if of == run => return Applied::Not(change, error.message),
+                FromHelper::Failed {
+                    of: Of::Run(of),
+                    error,
+                } if of == run => return Applied::Failed(error.message),
+                FromHelper::State { .. } | FromHelper::Notice { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// Sends an export of `SESSION`; its run.
@@ -494,6 +528,15 @@ impl Drop for Helper {
         self.child.kill().ok();
         self.child.wait().ok();
     }
+}
+
+/// How changes ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Applied {
+    Rows(Vec<ReadBack>),
+    /// Not applied, as the change or what was around them failed.
+    Not(Option<u32>, String),
+    Failed(String),
 }
 
 pub(crate) fn text(value: &str) -> Cell {

@@ -5,6 +5,7 @@ pub mod complete;
 mod connections;
 pub(crate) mod console;
 pub(crate) mod docker;
+pub(crate) mod edit;
 pub(crate) mod export;
 mod form;
 pub mod grid;
@@ -154,6 +155,8 @@ pub(crate) enum Purpose {
     Rows,
     /// An export's own, read-only, closed when it ends.
     Export,
+    /// A submit of a grid's changes, closed when it ends.
+    Submit,
 }
 
 /// A connection to a database.
@@ -263,6 +266,10 @@ pub(crate) struct Run {
     pub(crate) mark: Option<u64>,
     /// The console's next statement was sent after it.
     pub(crate) continued: bool,
+    /// Its session's connection, file and dialect, which outlive it.
+    pub(crate) connection: Option<String>,
+    pub(crate) file: Option<PathBuf>,
+    pub(crate) dialect: Dialect,
 }
 
 impl Run {
@@ -283,6 +290,9 @@ impl Run {
             console: None,
             mark: None,
             continued: false,
+            connection: session.connection.clone(),
+            file: session.file.clone(),
+            dialect: session.dialect,
         }
     }
 
@@ -363,6 +373,7 @@ pub(crate) struct DatabaseState {
     pub(crate) complete: complete::CompleteState,
     pub(crate) docker: docker::DockerState,
     pub(crate) export: export::ExportState,
+    pub(crate) edit: edit::EditState,
 }
 
 /// A change to `databases.toml` being written.

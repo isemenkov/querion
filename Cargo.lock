@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "querion"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "globset",
  "ignore",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "querion-bench"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "querion-config"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
  "querion-remote",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "querion-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
  "regex-cursor",
@@ -2761,9 +2761,10 @@ dependencies = [
 
 [[package]]
 name = "querion-db"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "base64",
+ "bytes",
  "csv",
  "futures-util",
  "mysql_async",
@@ -2785,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "querion-db-protocol"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
  "serde",
@@ -2795,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "querion-editor"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "nucleo-matcher",
  "proptest",
@@ -2812,14 +2813,14 @@ dependencies = [
 
 [[package]]
 name = "querion-remote"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "querion-render"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -2833,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "querion-sql"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
  "sqlparser",
@@ -2841,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "querion-syntax"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "proptest",
  "querion-core",
@@ -2855,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "querion-ui"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "insta",
  "querion-config",

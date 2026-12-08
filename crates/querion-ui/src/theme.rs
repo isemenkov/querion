@@ -37,6 +37,11 @@ pub struct Theme {
     pub scrollbar_hit: Rgba,
     pub popup_background: Rgba,
     pub panel_background: Rgba,
+    /// Under the changed cells, the added rows and the deleted rows of a
+    /// result grid.
+    pub grid_changed: Rgba,
+    pub grid_added: Rgba,
+    pub grid_deleted: Rgba,
     /// File type icons, by `FileColor` index.
     pub file_icons: [Rgba; FileColor::ALL.len()],
     /// Highlight names such as `function.method` to text styles.
@@ -141,6 +146,9 @@ impl Default for Theme {
             scrollbar_hit: Rgba::rgb(0x72, 0xd6, 0xd6),
             popup_background: Rgba::rgb(0x2b, 0x2d, 0x30),
             panel_background: Rgba::rgb(0x2b, 0x2d, 0x30),
+            grid_changed: Rgba::new(0x37, 0x5f, 0xad, 0x4d),
+            grid_added: Rgba::new(0x54, 0x91, 0x59, 0x2e),
+            grid_deleted: Rgba::new(0xf7, 0x54, 0x64, 0x1f),
             file_icons: [
                 Rgba::rgb(0x9d, 0xa0, 0xa8),
                 Rgba::rgb(0x8c, 0x9b, 0xb0),

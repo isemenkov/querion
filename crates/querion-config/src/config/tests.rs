@@ -2,7 +2,7 @@ use super::*;
 
 const FILE: &str = "/c/querion/config.toml";
 const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
-const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`";
+const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`, `grid-changed`, `grid-added`, `grid-deleted`";
 
 fn parse(source: &str) -> Result<UserConfig, String> {
     match UserConfig::parse(source, Path::new(FILE)) {

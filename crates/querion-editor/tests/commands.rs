@@ -15,7 +15,7 @@ use querion_editor::{
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 178] = [
+const NAMES: [&str; 188] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -87,6 +87,16 @@ const NAMES: [&str; 178] = [
     "database_column_fit",
     "database_column_widen",
     "database_column_narrow",
+    "database_cell_edit",
+    "database_cell_null",
+    "database_cell_default",
+    "database_row_add",
+    "database_row_copy",
+    "database_row_delete",
+    "database_revert",
+    "database_revert_all",
+    "database_changes",
+    "database_submit",
     "delete_char_backward",
     "delete_char_forward",
     "insert_newline",
@@ -198,7 +208,7 @@ const NAMES: [&str; 178] = [
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 68] = [
+const GLOBAL: [&str; 70] = [
     "database_open",
     "database_connect",
     "database_docker",
@@ -267,6 +277,8 @@ const GLOBAL: [&str; 68] = [
     "panel_prev_tab",
     "panel_close",
     "panel_leave",
+    "database_changes",
+    "database_submit",
 ];
 
 const PICKERS: [&str; 9] = [

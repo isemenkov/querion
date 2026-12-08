@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use querion_db_protocol::{Access, Commit, Error, Export, RunId, SchemaRead, Server, Sql};
+use querion_db_protocol::{Access, Apply, Commit, Error, Export, RunId, SchemaRead, Server, Sql};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Notify;
 
@@ -48,6 +48,7 @@ pub(crate) trait ServerSession<'a>: Sized {
     /// False when the session is to close.
     fn schema(&mut self, run: RunId, read: &SchemaRead) -> bool;
     fn export(&mut self, run: RunId, export: &Export) -> After;
+    fn apply(&mut self, run: RunId, apply: &Apply) -> After;
     fn set_commit(&mut self, to: Commit);
     fn is_live(&self) -> bool;
     fn lose(&mut self, reason: String);
@@ -108,6 +109,7 @@ fn serve<'a, S: ServerSession<'a>>(session: &mut S) {
                 }
             }
             Event::Mail(Mail::Export { run, export }) => session.export(run, &export),
+            Event::Mail(Mail::Apply { run, apply }) => session.apply(run, &apply),
             Event::Mail(Mail::Commit(to)) => {
                 session.set_commit(to);
                 After::Next
@@ -229,6 +231,11 @@ mod tests {
 
         fn export(&mut self, _: RunId, export: &Export) -> After {
             self.tell(format!("export {}", export.sql.0));
+            After::Next
+        }
+
+        fn apply(&mut self, _: RunId, apply: &Apply) -> After {
+            self.tell(format!("apply {}", apply.table.name));
             After::Next
         }
 

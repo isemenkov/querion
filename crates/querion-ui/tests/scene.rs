@@ -1851,6 +1851,7 @@ mod grid {
             table: "t".to_owned(),
             column: "id".to_owned(),
             key: true,
+            key_size: 1,
         };
         vec![
             Column::new("id", "", Class::Number, Some(key)),

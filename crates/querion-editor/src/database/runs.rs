@@ -285,6 +285,7 @@ impl Editor {
     /// `database_restart`.
     pub(super) fn restart_database(&mut self) {
         self.exports_ended("the database helper was stopped");
+        self.edits_ended("the database helper was stopped");
         self.database.end_all("the database helper was stopped");
         self.tree_reset();
         self.database_questions_end(None);
@@ -302,6 +303,7 @@ impl Editor {
         self.database_questions_end(None);
         self.database.passwords_for = None;
         self.set_message(message);
+        self.edits_ended(message);
         self.open_offer();
     }
 
@@ -309,6 +311,7 @@ impl Editor {
     /// session closes, its transaction rolled back.
     pub(crate) fn database_result_closed(&mut self, document: DocumentId) {
         self.console_closed(document);
+        self.edit_document_closed(document);
         self.database.grids.remove(&document);
         if let Some(id) = self.database.run_of(document)
             && let Some(run) = self.database.runs.remove(&id)
@@ -332,6 +335,7 @@ impl Editor {
         if self.test_message(&message)
             || self.tree_message(&message)
             || self.export_message(&message)
+            || self.edit_message(&message)
         {
             return;
         }
@@ -343,19 +347,17 @@ impl Editor {
             | FromHelper::Catalog { .. }
             | FromHelper::ContainerPassword { .. }
             | FromHelper::Exporting { .. }
-            | FromHelper::Exported { .. } => {}
+            | FromHelper::Exported { .. }
+            | FromHelper::Applied { .. }
+            | FromHelper::NotApplied { .. }
+            | FromHelper::Review { .. } => {}
             FromHelper::Opened { session, server } => self.session_opened(session, &server),
             FromHelper::Lost { session, reason } => self.session_lost(session, &reason),
             FromHelper::State {
                 session,
                 transaction,
                 commit,
-            } => {
-                if let Some(open) = self.database.session_mut(session) {
-                    open.transaction = transaction;
-                    open.access.commit = commit;
-                }
-            }
+            } => self.session_state(session, transaction, commit),
             FromHelper::Connecting { session } => {
                 if let Some(open) = self.database.session_mut(session) {
                     open.link = Link::Connecting { again: true };
@@ -426,6 +428,13 @@ impl Editor {
             }
             FromHelper::Stored { item, error } => self.stored(&item, error.is_none()),
             FromHelper::Has { item, kept } => self.kept_answered(&item, kept),
+        }
+    }
+
+    fn session_state(&mut self, session: SessionId, transaction: Transaction, commit: Commit) {
+        if let Some(open) = self.database.session_mut(session) {
+            open.transaction = transaction;
+            open.access.commit = commit;
         }
     }
 
@@ -777,8 +786,8 @@ impl Editor {
     #[must_use]
     pub fn grid_rows_label(&self, document: DocumentId) -> Option<String> {
         let grid = self.database.grids.get(&document)?;
-        let count = thousands(grid.len());
-        let s = if grid.len() == 1 { "" } else { "s" };
+        let count = thousands(grid.read_len());
+        let s = if grid.read_len() == 1 { "" } else { "s" };
         let run = self
             .database
             .run_of(document)

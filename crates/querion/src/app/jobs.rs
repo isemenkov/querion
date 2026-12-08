@@ -335,6 +335,8 @@ impl App {
                 | Request::DatabaseConnect { .. }
                 | Request::DatabaseRun { .. }
                 | Request::DatabaseExport { .. }
+                | Request::DatabaseApply { .. }
+                | Request::DatabaseReview { .. }
                 | Request::DatabaseSchema { .. }
                 | Request::DatabaseSetCommit { .. }
                 | Request::DatabaseMore { .. }

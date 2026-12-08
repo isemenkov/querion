@@ -16,7 +16,7 @@ const PASSWORD: &str = "s3cret";
 
 /// A helper whose home is `home`, so that no password file of the
 /// machine is read.
-fn helper_in(home: &Path) -> Helper {
+pub(crate) fn helper_in(home: &Path) -> Helper {
     Helper::with(|command| {
         command.env("HOME", home).env_remove("PGPASSFILE");
     })
@@ -129,6 +129,7 @@ fn columns_of_a_table_name_it() {
             table: "t".to_owned(),
             column: column.to_owned(),
             key: column == "id",
+            key_size: 1,
         })
     };
     let described: Vec<_> = columns

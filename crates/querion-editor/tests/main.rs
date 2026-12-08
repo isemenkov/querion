@@ -5,6 +5,7 @@ mod commands;
 mod dashboard;
 mod database;
 mod database_console;
+mod database_edit;
 mod database_grid;
 mod database_tree;
 mod editor;

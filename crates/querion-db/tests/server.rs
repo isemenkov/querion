@@ -169,6 +169,11 @@ impl Postgres {
         panic!("PostgreSQL did not start: {last}");
     }
 
+    /// What the server logged.
+    pub(crate) fn log(&self) -> String {
+        fs::read_to_string(self.root.join("log")).unwrap_or_default()
+    }
+
     /// The directory of its socket.
     pub(crate) fn socket(&self) -> String {
         self.root.display().to_string()

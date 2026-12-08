@@ -3,7 +3,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use querion_core::{Revision, Rope};
-use querion_db_protocol::{Access, AskId, Export, KeyringItem, RunId, SessionId, Sql};
+use querion_db_protocol::{
+    Access, Apply, AskId, Engine, Export, KeyringItem, RunId, SessionId, Sql,
+};
 use querion_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
@@ -160,6 +162,20 @@ pub enum Request {
         id: u64,
         path: PathBuf,
         base: Option<PathBuf>,
+    },
+    /// Apply changes of a table's rows in the session; answered with
+    /// `FromHelper::Applied`, `NotApplied` or `Failed`.
+    DatabaseApply {
+        session: SessionId,
+        run: RunId,
+        apply: Box<Apply>,
+    },
+    /// The statements changes would run, as `run`; answered with
+    /// `FromHelper::Review` or `Failed`.
+    DatabaseReview {
+        run: RunId,
+        engine: Engine,
+        apply: Box<Apply>,
     },
     /// Read the run's next page.
     DatabaseMore {

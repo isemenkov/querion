@@ -27,9 +27,9 @@ In scope:
   `database_row_delete` (toggles), `database_revert` (the
   selection's rows) and `_revert_all`.
 - **Pending changes** are kept with the grid, never sent: changed cells
-  drawn in `diff-changed`, added rows in `diff-added`, deleted ones in
-  `diff-deleted` with the struck line picker cells have
-  (`CellStyle::Struck`, its drawing shared); the tab shows `●`. Closing the grid,
+  drawn on `grid-changed`, added rows on `grid-added`, deleted ones on
+  `grid-deleted` and struck through with a line in the text color (new
+  `[ui]` theme keys, drawn by `querion-ui`'s grid); the tab shows `●`. Closing the grid,
   running the console again or quitting with pending changes asks
   first. Undo inside the grid is `database_revert`.
 - **Review**: `database_changes` opens a read-only SQL document with
@@ -58,9 +58,12 @@ In scope:
   the review marks them.
 - **Cut values** (over 64 KiB) and binary cells cannot be edited, nor
   rows whose key is one.
-- **Protocol**: `Apply { session, changes }` with typed changes; the
-  helper builds the statements. The review text comes from the same
-  builder, so what is shown is what runs.
+- **Protocol**: `Apply { session, run, apply }` with typed changes; the
+  helper builds the statements. `Review { run, engine, apply }` is
+  answered by the same builder on the helper's reader thread, without a
+  session, so what is shown is what runs. A column's `Origin` says the
+  size of the key it is part of, so a result with only part of the key
+  is told apart.
 
 Out of scope: editing results of joins, bulk paste, binary values,
 foreign-key pickers. On MySQL a submit inside the grid's own
@@ -86,20 +89,30 @@ transaction stops the rows still being read first.
 | Editing in a prompt | Yes, document for several lines | The grid's text is read-only and padded; a text edit inside it would move the other cells |
 | Statement builder | In the helper, used for review and for running | Two builders would drift |
 | Experiment or core | Core (maintainer, 2026-11-24) | As all of phase 6 (078) |
+| Pending rows drawn | `grid-changed`, `grid-added`, `grid-deleted` in `[ui]` (cell tints), deleted rows struck by `querion-ui`'s grid (maintainer, 2026-12-08: "make the best") | `diff-*` were git's scopes and `CellStyle::Struck` the language server's deprecated names, both gone with 002 and 006; the grid's own names say what they color |
+| Unique key fallback | `Origin::key` is the primary key's, else the first unique key of `NOT NULL` columns; `Origin::key_size` its column count | The editor tells a whole key from part of one without a schema read |
+| Values and reading back | PostgreSQL: text-format parameters typed by the server, `RETURNING` through each type's output function; MySQL: prepared statements, rows read back by key through a prepared `SELECT`, its values written as the text protocol writes them; SQLite: text bound, `RETURNING` | Read-back cells look as the grid's own; no statement text holds a value; a key in a user variable would meet `Illegal mix of collations` on string keys |
+| Session of a submit | The grid's when its transaction is open or the table is temporary; else one of its own, with the connection's access, closed after | A tree's grid reads in a read-only session; a user's open transaction is never committed by a submit |
 | Version bump | Next patch, untagged | New feature, backwards compatible, before 1.0 |
 
 ## Files created / modified
 
-Created: `crates/querion-editor/src/database_edit.rs`,
-`crates/querion-db/src/apply.rs`, `crates/querion-editor/tests/database_edit.rs`,
+Created: `crates/querion-editor/src/database/edit.rs`,
+`crates/querion-editor/src/database/review.rs`, `crates/querion-db/src/apply.rs`,
+`crates/querion-db/src/apply/tests.rs`, `crates/querion-editor/tests/database_edit.rs`,
 `crates/querion-db/tests/apply.rs`.
 
 Modified: `crates/querion-db-protocol/src/message.rs`,
-`crates/querion-db/src/` (`postgres.rs`, `mysql.rs`, `sqlite.rs`),
-`crates/querion-editor/src/` (`database_grid.rs`, `database.rs`,
-`prompt.rs`, `commands.rs`, `editor.rs`), `crates/querion-ui/src/grid.rs`,
-`crates/querion/src/database.rs`, `docs/keymap.md`, `docs/architecture/`
-(`database.md`, `ui.md`, `editing-model.md`),
+`crates/querion-db/src/` (`session.rs`, `engine.rs`, `answers.rs`,
+`postgres.rs`, `mysql.rs`, `sqlite.rs`),
+`crates/querion-editor/src/database/` (`grid.rs`, `mod.rs`, `runs.rs`,
+`console.rs`), `crates/querion-editor/src/` (`prompt.rs`, `request.rs`,
+`commands.rs`, `editor/keys.rs`, `editor/prompts.rs`,
+`editor/documents.rs`), `crates/querion-config/src/theme.rs`,
+`crates/querion-config/themes/dark.toml`, `crates/querion-ui/src/`
+(`grid.rs`, `pane.rs`, `tab_bar.rs`), `crates/querion/src/` (`database.rs`,
+`app/input.rs`), `docs/keymap.md`, `docs/architecture/`
+(`database.md`, `ui.md`, `config.md`),
 `crates/querion-config/src/default_keymap.toml`, `docs/roadmap.md`,
 `CHANGELOG.md`.
 
@@ -129,14 +142,15 @@ Modified: `crates/querion-db-protocol/src/message.rs`,
 - Review equals what ran (the server's log in PostgreSQL's test).
 - Closing, re-running, quitting and a lost helper with pending changes:
   asked or kept, nothing applied.
-- `make ci`, `make test-mysql`.
+- Locally: the touched crates' tests, `make lint`, `make test-mysql`;
+  the full check is the `CI` workflow.
 
 ## Definition of done
 
 - Rows of a keyed table are edited, reviewed and submitted on the three
   engines; a conflict or an error applies nothing.
 - Version, changelog (under **Added**), docs, roadmap row and status
-  filled, `make ci` passes.
+  filled, the `CI` workflow passes on `master`.
 
 ## Open risks to watch during implementation
 
@@ -149,10 +163,21 @@ Modified: `crates/querion-db-protocol/src/message.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| No new dependency | `bytes` 1.12.1 in `[workspace.dependencies]`, used by `querion-db` | `postgres-types`' `ToSql`, which the text-format parameters implement, writes into its `BytesMut`; already in the tree through `tokio-postgres`, so no new package ([workspace.md](../../architecture/workspace.md#dependencies)) |
+| PostgreSQL values through `query_typed` with casts (Sources of truth) | Text-format parameters the server types from the statement | No type name to cast to is guessed; arrays, `bit` and zones round-trip as the server reads its own text (Decisions row "Values and reading back") |
+| On MySQL a submit in the grid's own transaction stops its unread rows | On every engine | One session runs one statement at a time on each engine; the result is closed as a later statement closes it |
+| Running the console again with changes asks first | The grid with changes stays open (`kept the result with changes not submitted`) | The new result is already there when old grids close; keeping the grid loses nothing and needs no question |
+| The failing row marked | The cursor goes to it and the message names it (`(row <n>)`) | The changes stay as they were drawn; a mark of its own would need a fourth tint for one message |
+| Files: `database/review.rs`; `editor/documents.rs` modified | The review is in `database/edit.rs`; the close question is asked from `console.rs`'s `close_asks`, `documents.rs` untouched; `format.rs` (`:w` of a value) and the theme in `querion-config/src/config.rs`, `querion/src/app/config.rs` changed as well | The review is a request and one document, about 40 lines beside the submit that builds the same changes; `close_asks` is where closing already waits for questions |
+| Keys from 078's table | `c`, `r`, `R`, `o`, `O`, `d`, `u`, `U` in `[database-grid]`; `space q v`, `space q s` | 078 named the commands, not free keys of Querion's keymap; these were free in the grid |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24. Implemented 2026-12-08 as 0.4.4 (untagged).
+Locally: the tests of `querion-db`, `querion-db-protocol`,
+`querion-editor`, `querion-config`, `querion-ui` and `querion` pass,
+`make test-mysql` passes (28 tests, 5 of them of this change), `make
+lint` passes; the full check is left to the `CI` workflow.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

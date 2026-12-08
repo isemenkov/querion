@@ -292,6 +292,9 @@ impl Database {
                 };
                 self.start_run(editor, (session, run), message, shown);
             }
+            request @ (Request::DatabaseApply { .. } | Request::DatabaseReview { .. }) => {
+                self.changes(editor, workers, request, shown);
+            }
             Request::DatabaseSchema { session, run, read } => {
                 let message = ToHelper::Schema { session, run, read };
                 self.start_run(editor, (session, run), message, shown);
@@ -346,6 +349,38 @@ impl Database {
             }
             request @ (Request::DatabaseDockerList { .. }
             | Request::DatabaseDockerAccount { .. }) => self.docker_job(workers, request),
+            _ => {}
+        }
+    }
+
+    /// Changes of a grid applied, or shown as statements.
+    fn changes<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        request: Request,
+        shown: Option<Guard>,
+    ) where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        match request {
+            Request::DatabaseApply {
+                session,
+                run,
+                apply,
+            } => {
+                let message = ToHelper::Apply {
+                    session,
+                    run,
+                    apply,
+                };
+                self.start_run(editor, (session, run), message, shown);
+            }
+            Request::DatabaseReview { run, engine, apply }
+                if self.commands.is_some() || self.start(editor, workers) =>
+            {
+                self.send(ToHelper::Review { run, engine, apply });
+            }
             _ => {}
         }
     }
@@ -726,6 +761,8 @@ impl Database {
             | FromHelper::Catalog { run, .. }
             | FromHelper::Cancelled { run }
             | FromHelper::RunClosed { run, .. }
+            | FromHelper::Applied { run, .. }
+            | FromHelper::NotApplied { run, .. }
             | FromHelper::Failed {
                 of: Of::Run(run), ..
             } => self.forget_run(*run),
@@ -743,6 +780,7 @@ impl Database {
             | FromHelper::Secret { .. }
             | FromHelper::ContainerPassword { .. }
             | FromHelper::Exporting { .. }
+            | FromHelper::Review { .. }
             | FromHelper::Keep { .. } => {}
         }
     }

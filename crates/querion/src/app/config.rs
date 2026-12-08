@@ -93,6 +93,9 @@ pub(crate) fn theme(
         scrollbar_hit: rgba(colors.scrollbar_hit),
         popup_background: rgba(colors.popup_background),
         panel_background: rgba(colors.panel_background),
+        grid_changed: rgba(colors.grid_changed),
+        grid_added: rgba(colors.grid_added),
+        grid_deleted: rgba(colors.grid_deleted),
         file_icons: [
             rgba(colors.file_icon),
             rgba(colors.file_icon_config),

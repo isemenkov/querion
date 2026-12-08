@@ -303,6 +303,95 @@ pub struct Export {
     pub table: Option<Table>,
 }
 
+/// The engine statements are built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Engine {
+    Sqlite,
+    Postgres,
+    /// MySQL or MariaDB.
+    Mysql,
+}
+
+/// A value held for a change; its `Debug` says its length only, so no
+/// log shows it.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Datum(pub String);
+
+impl fmt::Debug for Datum {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Datum({} bytes)", self.0.len())
+    }
+}
+
+/// What a change sets a column to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Value {
+    Null,
+    /// Text the server reads as the column's type.
+    Text(Datum),
+    /// The column's default.
+    Default,
+}
+
+/// A column of the table changes are applied to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditColumn {
+    pub name: String,
+    /// The type as the engine names it, empty when it has none.
+    pub type_name: String,
+    pub class: Class,
+    /// Part of the key rows are found by.
+    pub key: bool,
+}
+
+/// A column an update sets, with the value it was read with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Set {
+    /// Of `Apply::columns`.
+    pub column: u32,
+    /// `None` for `NULL`.
+    pub old: Option<Datum>,
+    pub new: Value,
+}
+
+/// A change of one row. `key` holds the values of the key columns, in
+/// the order `Apply::columns` has them, as the row was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    Delete {
+        key: Vec<Datum>,
+    },
+    Update {
+        key: Vec<Datum>,
+        set: Vec<Set>,
+    },
+    /// Columns not given take their defaults.
+    Insert {
+        values: Vec<(u32, Value)>,
+    },
+}
+
+/// Changes of one table's rows, applied together or not at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Apply {
+    pub table: Table,
+    pub columns: Vec<EditColumn>,
+    pub changes: Vec<Change>,
+    /// Applied under a savepoint of the transaction that is open, which
+    /// stays open; else in a transaction of their own, committed.
+    pub inside: bool,
+}
+
+/// A row read back after it was changed or added, its cells in the order
+/// of `Apply::columns`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadBack {
+    /// Of `Apply::changes`.
+    pub change: u32,
+    pub cells: Vec<Cell>,
+}
+
 /// What Querion tells the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToHelper {
@@ -398,6 +487,20 @@ pub enum ToHelper {
     Ways {
         session: SessionId,
         ways: Vec<Way>,
+    },
+    /// Apply changes as `run`, each statement changing exactly one row;
+    /// answered with `Applied`, `NotApplied`, `Cancelled` or `Failed`.
+    Apply {
+        session: SessionId,
+        run: RunId,
+        apply: Box<Apply>,
+    },
+    /// The statements `Apply` would run, as text; answered with `Review`
+    /// or `Failed`, without a session.
+    Review {
+        run: RunId,
+        engine: Engine,
+        apply: Box<Apply>,
     },
 }
 
@@ -549,6 +652,22 @@ pub enum FromHelper {
         run: RunId,
         catalog: Catalog,
     },
+    /// Every change was applied; the rows changed and added as read back.
+    Applied {
+        run: RunId,
+        rows: Vec<ReadBack>,
+    },
+    /// Nothing was applied: `change` failed, or what was around them.
+    NotApplied {
+        run: RunId,
+        change: Option<u32>,
+        error: Error,
+    },
+    /// The statements of a `Review`.
+    Review {
+        run: RunId,
+        sql: String,
+    },
 }
 
 /// What failed.
@@ -602,8 +721,12 @@ pub struct Origin {
     pub schema: String,
     pub table: String,
     pub column: String,
-    /// Part of the table's primary key.
+    /// Part of the key rows are found by: the primary key, else the
+    /// first unique key of `NOT NULL` columns.
     pub key: bool,
+    /// The columns of that key; 0 when the table has none.
+    #[serde(default)]
+    pub key_size: u16,
 }
 
 /// One value; its `Debug` says its length only, so no log shows it.

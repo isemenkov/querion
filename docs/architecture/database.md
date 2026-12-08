@@ -24,12 +24,15 @@ by the helper.
 
 - To the helper: `Hello`, `Open`, `Execute`, `Schema`, `More`, `Cancel`,
   `CloseRun`, `CloseSession`, `SetCommit`, `Answer`, `Kept`,
-  `Passwords`, `Forget`, `Store`, `Has`, `Ways`.
+  `Passwords`, `Forget`, `Store`, `Has`, `Ways`, `Apply`, `Review`.
 - From the helper: `Hello`, `Opened`, `Schema`, `Definition`, `Columns`, `Rows`, `Done`,
   `Cancelled`, `RunClosed`, `Notice`, `State`, `Failed`,
   `SessionClosed`, `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`,
-  `Forgotten`, `KeyringFailed`, `Stored`, `Has`, `ContainerPassword`. A run ends with one of `Done`, `Cancelled`, `Failed`
-  and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
+  `Forgotten`, `KeyringFailed`, `Stored`, `Has`, `ContainerPassword`,
+  `Applied`, `NotApplied`, `Review`. A run ends with one of `Done`, `Cancelled`, `Failed`,
+  `RunClosed`, `Applied` and `NotApplied`; `SessionClosed` ends a session with its runs.
+  `Review` is answered on the reader thread without a session
+  ([editing rows](#editing-rows)). `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
 - **Transactions** (change [186](../plans/glyph/186-sql-console.md)):
@@ -51,9 +54,15 @@ by the helper.
   after `Columns`, then nothing until `More`. The row after a page is
   read ahead, so `more` is exact.
 - **Columns** carry a name, the engine's type name, a class and, when
-  the column reads one of a table, its origin: schema, table, column
-  and whether it is part of the table's primary key (change
-  [184](../plans/glyph/184-result-grid.md)).
+  the column reads one of a table, its origin: schema, table, column,
+  whether it is part of the table's key (change
+  [184](../plans/glyph/184-result-grid.md)) and that key's column count
+  (`key_size`, change [003](../plans/changes/003-grid-editing.md); 0 for
+  a table without one, and read as 0 from an older helper). The key is
+  the primary key, else the first unique key of `NOT NULL` columns
+  without a predicate or expression; SQLite's falls back to `rowid`
+  (under `rowid`, `oid` or `_rowid_`, or the `INTEGER PRIMARY KEY` that
+  is its alias).
 - **Cells** are the engine's own text with a class per column for
   alignment; text is cut at 64 KiB on a char boundary, bytes at 4 KiB,
   with the whole length kept. `fit_row` cuts the longest cells of a row
@@ -445,8 +454,12 @@ takes a `String`. Connect timeout 15 s, TCP keepalive 30 s.
   (`unsigned`, enum, set) and character set: the `binary` character set
   makes `BINARY`, `VARBINARY` and blobs bytes, as are `BIT` and
   geometry; MariaDB's JSON is `text`. The origin is the original
-  schema, table and column. Errors carry the server's number as their
-  code.
+  schema, table and column, its key read from
+  `information_schema.STATISTICS`. Errors carry the server's number as
+  their code.
+- **Found rows**: every session sets `CLIENT_FOUND_ROWS`, so the count
+  of an `UPDATE` is the rows it matched, also those set to what they
+  held (change [003](../plans/changes/003-grid-editing.md)).
 - `sql_mode` with `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` gives the
   notice `sql_mode has …: statements are split as without it`; the
   session sets neither.
@@ -719,10 +732,11 @@ width and where each row's cells lie.
 - **Cap.** 200 000 rows or 256 MiB of cells (a cell weighs its bytes
   and 32): the rows past it are dropped, the run closed (`CloseRun`)
   and `stopped at <n> rows; export reads them all` said.
-- **Keys.** Each origin carries `key` (the column is part of its
-  table's primary key): SQLite's `sqlite3_table_column_metadata`,
-  PostgreSQL's `pg_index.indisprimary` in the query naming the
-  columns, MySQL's `PRI_KEY_FLAG`.
+- **Keys.** Each origin carries `key` and `key_size`
+  ([protocol](#protocol)): SQLite's `pragma_table_info` and
+  `pragma_index_list`, PostgreSQL's `pg_index` in the query naming the
+  columns, MySQL's `information_schema.STATISTICS` for the tables of a
+  result (16 at most).
 - **Commands** (keys in [keymap.md](../keymap.md), `[database-grid]`):
 
 | Command | Does |
@@ -743,6 +757,87 @@ with a tab, line break or `"`; CSV is RFC 4180 (CRLF between rows, a
 value with a comma, line break or `"` quoted, `"` doubled). A value the
 helper cut is refused: `<column> is longer than 64 KiB; export it`
 (4 KiB for bytes).
+
+## Editing rows
+
+Change [003](../plans/changes/003-grid-editing.md):
+`crates/querion-editor/src/database/edit.rs` (commands, review,
+submit), the pending changes in `Grid`, and the statements built and run
+by `crates/querion-db/src/apply.rs` with each engine's session.
+
+- **Which grids.** Every column from one table (its `origin`), the
+  whole key among them, the connection not `read_only` in
+  `databases.toml` (a grid the tree opened reads in a read-only session
+  of its own, yet can be edited). The first edit otherwise says why:
+  `<column> is computed`, `columns of two tables`, `the result has no
+  key of <table>`, `<name> is read-only`. A column shown twice changes
+  in both. Cut and binary cells, and rows whose key is one, cannot be
+  edited; SQLite cannot set a value to its default in an update.
+- **Pending.** Each row keeps the row as read, the columns set to their
+  default (shown `DEFAULT`, dim as `NULL`) and whether it is deleted;
+  an added row has nothing read. A cell set back to its read value is
+  no change. Nothing is sent before a submit. Changed cells, added rows
+  and deleted rows are drawn by the UI ([ui.md](ui.md#result-grid)); the
+  tab shows `●`. Pages still come in under added rows. Every change
+  lays the text out again, each cursor kept on its cell.
+- **Commands** (keys in [keymap.md](../keymap.md)):
+
+| Command | Does |
+|---|---|
+| `database_cell_edit` | The value in a prompt (`<column>: `, filled with it); a value of several lines opens in a document, and `:w` sets the cell from it |
+| `database_cell_null` / `_default` | Every cell the selections touch to `NULL` or the column's default |
+| `database_row_add` / `_copy` | A row below the cursor's: all defaults, or the cursor's row with its key left to the defaults |
+| `database_row_delete` | Deletes the selections' rows, or keeps them again; an added row goes |
+| `database_revert` / `_all` | Drops the changes of the selections' rows, or of every row |
+| `database_changes` | A read-only SQL document, `changes: <table>`, with the statements as the helper builds them |
+| `database_submit` | Asks, then applies them |
+
+- **Statements** (`apply.rs`). Deletes, then updates, then inserts, the
+  table and columns quoted and schema-qualified; values are bound as
+  text, never in the text of a statement: PostgreSQL's parameters are
+  text-format and typed by the server, MySQL's are bound to a prepared
+  statement, SQLite's are text. An update sets the changed columns and
+  finds its row by the key and each changed column's old value
+  (`IS NOT DISTINCT FROM`, `<=>`, SQLite's `CAST(… AS TEXT) IS`), so
+  another session's change is not overwritten; floats, `json`, `xml`,
+  arrays and their kin compare by the key alone, and the review says
+  `<column> is not compared`. An insert leaves out what is `DEFAULT`
+  (`DEFAULT VALUES`, MySQL's `() VALUES ()`).
+- **One row each.** A statement that changes no row fails the submit
+  with `row changed or deleted on the server since it was read`, more
+  than one with `<n> rows have this row's key; nothing was applied`.
+  MySQL counts found rows (`CLIENT_FOUND_ROWS` on every session), so a
+  value set to itself still finds its row.
+- **All or none.** Outside a transaction the changes run in one of
+  their own (`BEGIN`, MySQL's `START TRANSACTION`), committed at the
+  end; inside the session's open transaction, under `SAVEPOINT
+  querion_apply`, released at the end, and the transaction stays open.
+  Any failure rolls back to the start. Refused: a read-only session, a
+  failed transaction (`the transaction failed; roll it back first`), a
+  transaction ended since (`the transaction was ended; submit again`),
+  one opened since (`a transaction is open; commit or roll it back
+  first`). An apply in a session stops its result still being read.
+- **Reading back.** PostgreSQL and SQLite return the changed and added
+  rows (`RETURNING`, PostgreSQL's through each type's output function);
+  MySQL reads them by key with a prepared `SELECT`, its values written
+  as the text protocol writes them. The cells replace the grid's row,
+  deleted rows go, and the grid has no changes left.
+- **Session.** The grid's own when its transaction is open (the
+  question says `in the open transaction, not committed yet`) or the
+  table is temporary (`pg_temp*`, SQLite's `temp`); otherwise a session
+  of the submit's own with the connection's access and auto commit,
+  closed after (the question says `apply and commit`), so a grid's
+  reading goes on and a user's open transaction is never committed.
+- **Answers.** `Applied` (the rows read back, by change) says `applied
+  <what> to <table>`; `NotApplied` (the change that failed and why)
+  keeps the changes, says `<what> not applied to <table>: <error> (row
+  <n>)` and puts the cursor on that row. A helper that ends meanwhile
+  leaves them too: `<table>: the helper ended before the changes were
+  confirmed`.
+- **Closing.** Closing the grid, or quitting, with changes asks
+  `changes to <table> not submitted; drop them? y/n`; running the
+  console again keeps a grid with changes open (`kept the result with
+  changes not submitted`).
 
 ## Consoles
 

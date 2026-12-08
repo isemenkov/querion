@@ -3,7 +3,7 @@ use std::ops;
 use querion_core::grapheme::next_grapheme_boundary;
 use querion_core::line_table::{LineSpan, LineTable};
 use querion_core::{Range, RopeSlice};
-use querion_editor::database_grid::Grid;
+use querion_editor::database_grid::{Grid, RowState};
 use querion_editor::{
     Document, Editor, EndOfLine, Focus, FollowX, Mode, Role, RowMap, Span, Top, View, ViewId,
     ViewRow, ViewRows, VirtualRow, cursor_position,
@@ -21,6 +21,8 @@ use querion_render::convert;
 pub(crate) const TOP_PADDING: f32 = 4.0;
 const BAR_WIDTH: f32 = 2.0;
 const UNDERLINE: f32 = 2.0;
+/// The line through a deleted row of a grid.
+const STRIKE: f32 = 1.0;
 
 /// How an underline is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +468,9 @@ impl EditorPane {
                 push_clipped(&mut layer.base.quads, rect, frame.theme.current_line, area);
             }
         }
+        if let Some(grid) = editor.grid_of_view(self.view) {
+            rows.grid_marks(grid, frame, layer);
+        }
         if let Some(hits) = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document())
@@ -862,6 +867,44 @@ impl<'a> Rows<'a> {
                 if row.last && to > row.content_end && from < row.end && row.end > row.content_end {
                     let x = row.x(row.content_end);
                     self.span(&row, x, x + frame.cell_width, color, quads);
+                }
+            }
+        }
+    }
+
+    /// The changes of a grid's drawn rows: changed cells, added rows and
+    /// deleted rows tinted, deleted rows struck through.
+    fn grid_marks(&self, grid: &Grid, frame: &Frame<'_>, layer: &mut Layer) {
+        for line in self.lines.clone() {
+            let state = grid.row_state(line);
+            if state == RowState::Read {
+                continue;
+            }
+            let start = self.text.line_to_char(line);
+            let whole = || {
+                let len =
+                    querion_core::position::line_content_len(self.text, line).unwrap_or_default();
+                Range::new(start, start + len)
+            };
+            match state {
+                RowState::Read => {}
+                RowState::Changed => {
+                    for span in grid.changed_cells(line) {
+                        let range = Range::new(start + span.start, start + span.end);
+                        self.spans(range, frame.theme.grid_changed, frame, &mut layer.under);
+                    }
+                }
+                RowState::Added => {
+                    self.spans(whole(), frame.theme.grid_added, frame, &mut layer.under);
+                }
+                RowState::Deleted => {
+                    self.spans(whole(), frame.theme.grid_deleted, frame, &mut layer.under);
+                    for row in self.rows_of(line) {
+                        let (x1, x2) = (row.x(row.start), row.x(row.content_end));
+                        let y = row.y + (self.line_height - STRIKE) / 2.0;
+                        let rect = Rect::new(self.origin.0 + x1, y, x2 - x1, STRIKE);
+                        push_clipped(&mut layer.over, rect, frame.theme.foreground, self.clip);
+                    }
                 }
             }
         }

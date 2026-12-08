@@ -257,6 +257,9 @@ mod tests {
                 ui.file_icon,
                 ui.file_icon_config,
                 ui.file_icon_json,
+                ui.grid_changed,
+                ui.grid_added,
+                ui.grid_deleted,
             ]
             .iter()
             .all(Option::is_some)
@@ -303,7 +306,7 @@ mod tests {
         assert_eq!(
             parse("[ui]\ncaret = \"#123456\"\n").map(|_| ()),
             Err(format!(
-                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`"
+                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `panel-background`, `file-icon`, `file-icon-config`, `file-icon-json`, `grid-changed`, `grid-added`, `grid-deleted`"
             ))
         );
         assert_eq!(

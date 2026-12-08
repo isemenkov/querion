@@ -6,8 +6,8 @@ use std::path::{self, Path};
 use std::time::Duration;
 
 use querion_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
-    RunId, Sql, Table, Transaction, fit_row, row_weight,
+    Access, Apply, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS,
+    PAGE_WEIGHT, ReadBack, RunId, Sql, Table, Transaction, fit_row, row_weight,
 };
 use querion_sql::{Dialect, controls_transaction};
 use rusqlite::config::DbConfig;
@@ -16,6 +16,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Rows, Statement};
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::apply::{self as changes, Failure, Kind as Change, Statement as Applied};
 use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop, Value};
 use crate::session::{Mail, Mailbox};
 
@@ -76,6 +77,15 @@ pub(crate) fn serve(path: &Path, access: Access, mailbox: &Mailbox) {
             }
             Mail::Export { run, export } => {
                 if let (Some(message), _) = export_rows(&connection, mailbox, run, &export) {
+                    mailbox.end(run, &message);
+                }
+                mailbox.next()
+            }
+            Mail::Apply { run, apply } => {
+                let read_only = access.read_only;
+                let ended = apply_changes(&connection, &text, mailbox, run, &apply, read_only);
+                state(commit);
+                if let (Some(message), _) = ended {
                     mailbox.end(run, &message);
                 }
                 mailbox.next()
@@ -186,6 +196,7 @@ fn execute_in(
     };
     let width = statement.column_count();
     let mut columns = columns(&statement);
+    with_keys(connection, &mut columns);
     let writes = !statement.readonly();
     let mut pages = Pages {
         rows: statement.raw_query(),
@@ -230,6 +241,199 @@ fn execute_in(
             None => return answers.cancelled(),
         };
     }
+}
+
+/// The names a table's rowid goes by.
+const ROWID: [&str; 3] = ["rowid", "oid", "_rowid_"];
+
+/// The key a row of a table is found by: the names its columns go by,
+/// and how many columns it has.
+#[derive(Debug, Clone)]
+struct Key {
+    names: Vec<String>,
+    size: usize,
+}
+
+impl Key {
+    fn of(names: Vec<String>) -> Self {
+        Self {
+            size: names.len(),
+            names,
+        }
+    }
+
+    /// The rowid, under `column` too when that is its alias.
+    fn rowid(column: Option<&str>) -> Self {
+        let mut names: Vec<String> = column.into_iter().map(str::to_owned).collect();
+        names.extend(ROWID.map(str::to_owned));
+        Self { names, size: 1 }
+    }
+}
+
+/// The key a row of a table is found by: its primary key, else the
+/// first unique key of `NOT NULL` columns, else its rowid; `None` for a
+/// table it cannot be read of.
+fn key_of(connection: &Connection, schema: &str, table: &str) -> rusqlite::Result<Option<Key>> {
+    let mut info = connection
+        .prepare("SELECT name, pk, \"notnull\", type FROM pragma_table_info(?1, ?2) ORDER BY pk")?;
+    let columns: Vec<(String, i64, bool, String)> = info
+        .query_map((table, schema), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let primary: Vec<&(String, i64, bool, String)> =
+        columns.iter().filter(|(_, pk, _, _)| *pk > 0).collect();
+    if let [(name, _, _, declared)] = primary.as_slice()
+        && declared.eq_ignore_ascii_case("integer")
+    {
+        return Ok(Some(Key::rowid(Some(name))));
+    }
+    if !primary.is_empty() {
+        let names = primary.iter().map(|(name, ..)| name.clone()).collect();
+        return Ok(Some(Key::of(names)));
+    }
+    let not_null = |name: &str| {
+        columns
+            .iter()
+            .any(|(column, _, not_null, _)| column == name && *not_null)
+    };
+    let mut indexes = connection.prepare(
+        "SELECT name FROM pragma_index_list(?1, ?2) WHERE \"unique\" AND NOT partial ORDER BY seq DESC",
+    )?;
+    let unique: Vec<String> = indexes
+        .query_map((table, schema), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut parts =
+        connection.prepare("SELECT cid, name FROM pragma_index_info(?1, ?2) ORDER BY seqno")?;
+    for index in unique {
+        let found: Vec<(i64, Option<String>)> = parts
+            .query_map((index.as_str(), schema), |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let names: Option<Vec<String>> = found
+            .into_iter()
+            .map(|(cid, name)| name.filter(|name| cid >= 0 && not_null(name)))
+            .collect();
+        if let Some(names) = names.filter(|names| !names.is_empty()) {
+            return Ok(Some(Key::of(names)));
+        }
+    }
+    Ok(Some(Key::rowid(None)))
+}
+
+/// Marks the columns of each table's key, and its size.
+fn with_keys(connection: &Connection, columns: &mut [Column]) {
+    let mut keys: Vec<((String, String), Option<Key>)> = Vec::new();
+    for origin in columns
+        .iter_mut()
+        .filter_map(|column| column.origin.as_mut())
+    {
+        let table = (origin.schema.clone(), origin.table.clone());
+        let key = if let Some((_, key)) = keys.iter().find(|(of, _)| *of == table) {
+            key.clone()
+        } else {
+            let key = key_of(connection, &table.0, &table.1).ok().flatten();
+            keys.push((table, key.clone()));
+            key
+        };
+        let Some(key) = key else {
+            continue;
+        };
+        origin.key = key
+            .names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&origin.column));
+        origin.key_size = u16::try_from(key.size).unwrap_or(u16::MAX);
+    }
+}
+
+/// Applies changes of a table's rows, all or none: in a transaction of
+/// their own, or under a savepoint of the one open.
+fn apply_changes(
+    connection: &Connection,
+    text: &Connection,
+    mailbox: &Mailbox,
+    run: RunId,
+    apply: &Apply,
+    read_only: bool,
+) -> Ended {
+    let mut answers = Answers::new(mailbox, run);
+    let engine = querion_db_protocol::Engine::Sqlite;
+    let statements = match changes::statements(engine, apply) {
+        Ok(statements) => statements,
+        Err(error) => return answers.failed(error),
+    };
+    if let Some(error) = changes::refusal(apply, read_only, transaction(connection)) {
+        return answers.failed(error);
+    }
+    let frame = changes::frame(apply.inside, engine);
+    let done = answers.timed(|| {
+        if let Err(err) = connection.execute_batch(frame.begin) {
+            return Err(Failure::around(error_of(&err, frame.begin)));
+        }
+        let applied = apply_all(connection, text, &statements).and_then(|rows| {
+            connection
+                .execute_batch(frame.keep)
+                .map(|()| rows)
+                .map_err(|err| Failure::around(error_of(&err, frame.keep)))
+        });
+        if applied.is_err() && !connection.is_autocommit() {
+            for sql in frame.undo {
+                connection.execute_batch(sql).ok();
+            }
+        }
+        applied
+    });
+    match done {
+        None => answers.cancelled(),
+        Some(_) if mailbox.canceller().was_cancelled(run) => answers.cancelled(),
+        Some(Ok(rows)) => answers.applied(rows),
+        Some(Err(Failure { change, error })) => answers.not_applied(change, error),
+    }
+}
+
+/// Runs the statements of changes in order, each changing one row; the
+/// rows they return.
+fn apply_all(
+    connection: &Connection,
+    text: &Connection,
+    statements: &[Applied],
+) -> Result<Vec<ReadBack>, Failure> {
+    let mut read = Vec::new();
+    for statement in statements {
+        let failed =
+            |err: &rusqlite::Error| Failure::of(statement.change, error_of(err, &statement.sql));
+        let mut prepared = connection
+            .prepare(&statement.sql)
+            .map_err(|err| failed(&err))?;
+        let params = rusqlite::params_from_iter(statement.params.iter());
+        if statement.kind == Change::Delete {
+            let count = prepared.execute(params).map_err(|err| failed(&err))?;
+            changes::one_row(statement, count as u64)?;
+            continue;
+        }
+        let width = prepared.column_count();
+        let mut rows = prepared.query(params).map_err(|err| failed(&err))?;
+        let (mut count, mut first) = (0_u64, None);
+        while let Some(row) = rows.next().map_err(|err| failed(&err))? {
+            if first.is_none() {
+                first = Some(cells(row, text, width).map_err(|err| failed(&err))?);
+            }
+            count += 1;
+        }
+        changes::one_row(statement, count)?;
+        if let Some(cells) = first {
+            read.push(ReadBack {
+                change: statement.change,
+                cells,
+            });
+        }
+    }
+    Ok(read)
 }
 
 /// Writes a query's rows, read in one statement, to the export's file.
@@ -423,6 +627,7 @@ fn columns(statement: &Statement<'_>) -> Vec<Column> {
                         statement.column_metadata(n),
                         Ok(Some((_, _, _, _, _, _, true, _)))
                     ),
+                    key_size: 0,
                 }),
                 _ => None,
             };

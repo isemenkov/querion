@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -22,6 +22,7 @@ querion-render = { path = "crates/querion-render" }
 querion-ui = { path = "crates/querion-ui" }
 base64 = "0.22.1"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
+bytes = "1.12.1"
 csv = "1.4.0"
 divan = { version = "0.1.21", default-features = false }
 etagere = "0.3.0"

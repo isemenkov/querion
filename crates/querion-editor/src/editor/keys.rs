@@ -141,6 +141,7 @@ impl Editor {
             | PromptKind::ContainerUser
             | PromptKind::ExportPath
             | PromptKind::EnvFile
+            | PromptKind::CellValue
             | PromptKind::FormField(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
@@ -178,6 +179,23 @@ impl Editor {
                 self.window.prompt = None;
                 if yes_key(press) {
                     self.roll_back_then(then)
+                } else {
+                    Ok(())
+                }
+            }
+            PromptKind::DatabaseSubmit(document) => {
+                let document = *document;
+                self.window.prompt = None;
+                if yes_key(press) {
+                    self.submit(document);
+                }
+                Ok(())
+            }
+            PromptKind::DropChanges(then) => {
+                let then = *then;
+                self.window.prompt = None;
+                if yes_key(press) {
+                    self.drop_changes_then(then)
                 } else {
                     Ok(())
                 }

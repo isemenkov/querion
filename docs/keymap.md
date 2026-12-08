@@ -227,6 +227,8 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q u` | `database_rollback` | Roll back the open transaction of the focused console's database |
 | `space q m` | `database_commit_mode` | Switch the focused console's database between manual and auto commit |
 | `space q t` | `database_tree` | Show the Database panel: the connections' schemas as a tree |
+| `space q v` | `database_changes` | Show the statements the focused grid's changes will run |
+| `space q s` | `database_submit` | Apply the focused grid's changes in one transaction, after a question |
 | `space q d` | `database_disconnect` | Close the database of the focused console or result, else the one opened last |
 | `space q k` | `database_forget_password` | Pick a database password in the keyring to delete |
 | `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
@@ -330,10 +332,12 @@ on the selected row's connection.
 Looked up first while the focused view shows a result grid, in normal
 and select mode; keys it leaves free are the mode's own. A
 `[database-grid]` key hides a longer mode key starting with it there.
-The grid is read-only, so
+The grid's text is read-only, so
 the mode keys it hides only edit text there, but for `x`, `y` and `K`,
-whose grid forms mean the same, and `tab` (`jump_forward` is still
-`C-i`); `space y` still copies the text as shown. The command palette
+whose grid forms mean the same, `u` and `U` (undo inside a grid is
+`database_revert`), and `tab` (`jump_forward` is still `C-i`); `space y`
+still copies the text as shown. Changes to a table's rows wait with the
+grid until `database_submit`. The command palette
 marks these keys `(result)`.
 
 | Keys | Command | What it does |
@@ -352,6 +356,14 @@ marks these keys `(result)`.
 | `=` | `database_column_fit` | Fit the cursor's column to its read values |
 | `>` | `database_column_widen` | Widen the cursor's column by 4 cells, times the count |
 | `<` | `database_column_narrow` | Narrow the cursor's column by 4 cells, times the count |
+| `c` | `database_cell_edit` | Change the cell's value in a prompt; a value of several lines opens in a document, set by `:w` |
+| `r` | `database_cell_null` | Set the cells the selections touch to `NULL` |
+| `R` | `database_cell_default` | Set them to their column's default |
+| `o` | `database_row_add` | Add a row below the cursor's, every value its default |
+| `O` | `database_row_copy` | Add a copy of the cursor's row below it, its key left to the defaults |
+| `d` | `database_row_delete` | Delete the rows the selections are on, or keep them again |
+| `u` | `database_revert` | Drop the changes of the rows the selections are on |
+| `U` | `database_revert_all` | Drop every change of the grid |
 
 Going to the last row (`g e`, `G`) reads the result on to its end; `esc`
 stops it.

@@ -159,6 +159,9 @@ impl Editor {
     /// Quits at once with nothing modified and no transaction open;
     /// otherwise asks first.
     pub(crate) fn ask_quit(&mut self) {
+        if self.ask_to_drop_changes(crate::database::edit::DropThen::Quit) {
+            return;
+        }
         let open = self.sessions_in_transaction();
         if self.ask_to_roll_back(&open, crate::database::console::RollbackThen::Quit) {
             return;
@@ -357,6 +360,7 @@ impl Editor {
             PromptKind::FormField(field) => self.accept_field(*field, line),
             PromptKind::ContainerUser => self.accept_container_user(line),
             PromptKind::ExportPath => self.accept_export_path(line),
+            PromptKind::CellValue => self.accept_cell_value(line),
             PromptKind::EnvFile => self.accept_env_file(line),
             PromptKind::FormSecret(_) => {}
             PromptKind::Search(kind) => {
@@ -375,7 +379,9 @@ impl Editor {
             | PromptKind::RemoveConnection(_)
             | PromptKind::DatabaseQuestion
             | PromptKind::DatabaseRollback(_)
-            | PromptKind::ExportReplace => {
+            | PromptKind::ExportReplace
+            | PromptKind::DatabaseSubmit(_)
+            | PromptKind::DropChanges(_) => {
                 self.histories.remember_command(line);
                 return self.run_typed(line, now);
             }

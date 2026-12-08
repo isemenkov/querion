@@ -13,11 +13,13 @@ use std::time::{Duration, Instant};
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::prelude::Queryable;
 use mysql_async::{
-    ClientIdentity, Conn, DriverError, Opts, OptsBuilder, QueryResult, SslOpts, TextProtocol, Value,
+    ClientIdentity, Conn, DriverError, Opts, OptsBuilder, Params, QueryResult, SslOpts,
+    TextProtocol, Value,
 };
 use querion_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
-    RunId, Server, Sql, Table, TlsMode, Transaction, Way, fit_row, row_weight,
+    Access, Apply, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS,
+    PAGE_WEIGHT, ReadBack, RunId, Server, Sql, Table, TlsMode, Transaction, Way, fit_row,
+    row_weight,
 };
 use querion_sql::{
     Dialect, MysqlAction, begins_transaction, ends_transaction, mysql_action, mysql_commits,
@@ -28,6 +30,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::apply::{self as changes, Failure, Kind as Change, Statement};
 use crate::bridge::Bridge;
 use crate::engine::{Event, ServerSession, Start, serve_with};
 use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop};
@@ -45,6 +48,16 @@ const GENERATED: &str = "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
      WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? \
      AND (EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%' \
      OR EXTRA LIKE '%PERSISTENT GENERATED%')";
+/// The unique keys of a table, `?` its database and its name: the
+/// primary one first, then the others by name, their columns in order.
+const KEYS: &str = "SELECT s.INDEX_NAME, s.COLUMN_NAME, c.IS_NULLABLE \
+     FROM information_schema.STATISTICS s \
+     LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = s.TABLE_SCHEMA \
+     AND c.TABLE_NAME = s.TABLE_NAME AND c.COLUMN_NAME = s.COLUMN_NAME \
+     WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.NON_UNIQUE = 0 \
+     ORDER BY s.INDEX_NAME <> 'PRIMARY', s.INDEX_NAME, s.SEQ_IN_INDEX";
+/// Tables of one result whose keys are looked up, at most.
+const KEYED_TABLES: usize = 16;
 /// How long connecting may take, the server's answers included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE: Duration = Duration::from_secs(30);
@@ -406,6 +419,90 @@ impl<'a> ServerSession<'a> for Session<'a> {
         }
     }
 
+    /// Applies changes of a table's rows, all or none: in a transaction
+    /// of their own, or under a savepoint of the one open.
+    fn apply(&mut self, run: RunId, apply: &Apply) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        let engine = querion_db_protocol::Engine::Mysql;
+        let statements = match changes::statements(engine, apply) {
+            Ok(statements) => statements,
+            Err(error) => return tell(answers.failed(error)),
+        };
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        let open = mailbox.transaction();
+        if let Some(error) = changes::refusal(apply, self.access.read_only, open) {
+            return tell(answers.failed(error));
+        }
+        let frame = changes::frame(apply.inside, engine);
+        let mut begun = false;
+        let done = self.timed(&mut answers, async |live| {
+            settle(live).await?;
+            live.conn
+                .query_drop(frame.begin)
+                .await
+                .map_err(|err| Fault::of(&err))?;
+            begun = true;
+            let applied = match apply_all(live, apply, &statements).await? {
+                Ok(rows) => rows,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            match live.conn.query_drop(frame.keep).await {
+                Ok(()) => {
+                    begun = false;
+                    Ok(Ok(applied))
+                }
+                Err(err) if !err.is_fatal() && !apply.inside => {
+                    begun = false;
+                    Ok(Err(Failure::around(error_of(&err))))
+                }
+                Err(err) => Err(Fault::of(&err)),
+            }
+        });
+        if begun && let Some(live) = &mut self.live {
+            let undo = async {
+                for sql in frame.undo {
+                    live.conn.query_drop(*sql).await?;
+                }
+                Ok::<(), mysql_async::Error>(())
+            };
+            self.runtime
+                .block_on(async { timeout(END_WAIT, undo).await })
+                .ok();
+        }
+        let ended = match done {
+            Ok(Ok(rows)) => answers.applied(rows),
+            Ok(Err(Failure { change, error })) => answers.not_applied(change, error),
+            Err(Halt::Ended(ended)) => *ended,
+            Err(Halt::Lost(reason)) => {
+                let after = tell(answers.failed(Error::new(&reason)));
+                self.lose(reason);
+                return after;
+            }
+            Err(Halt::Close(reason)) => return self.close_with(&answers, reason),
+        };
+        let transaction = if apply.inside {
+            Transaction::Open
+        } else {
+            Transaction::Idle
+        };
+        mailbox.state(transaction, self.access.commit);
+        tell(ended)
+    }
+
     /// Sets `autocommit` for the mode; refused while a transaction may be
     /// open, as turning it on commits.
     fn set_commit(&mut self, to: Commit) {
@@ -764,9 +861,11 @@ async fn start(
     sql: &str,
     read_only: bool,
 ) -> Result<(Vec<Column>, Rows, Page), Fault> {
+    let mut keys = Keys::new();
     match live.conn.prep(sql).await {
         Ok(statement) => {
             let params = statement.num_params();
+            let tables = tables_of(&statement.columns());
             live.conn
                 .close(statement)
                 .await
@@ -775,6 +874,7 @@ async fn start(
                 let error = "the statement has parameters without values";
                 return Err(Fault::own(Error::new(error)));
             }
+            keys = table_keys(live, tables).await?;
         }
         Err(mysql_async::Error::Server(err)) if !read_only && err.code == UNSUPPORTED_PS => {}
         Err(err) => return Err(Fault::of(&err)),
@@ -787,7 +887,8 @@ async fn start(
     let described = result.columns();
     drop(result);
     let described = described.as_deref().unwrap_or(&[]);
-    let columns: Vec<Column> = described.iter().map(column).collect();
+    let mut columns: Vec<Column> = described.iter().map(column).collect();
+    with_keys(&mut columns, &keys);
     let mut rows = Rows {
         binary: described.iter().map(is_binary).collect(),
         held: None,
@@ -944,19 +1045,7 @@ impl Rows {
             self.read = true;
             return Ok(None);
         };
-        let mut cells: Vec<Cell> = (0..row.len())
-            .map(|n| {
-                let binary = self.binary.get(n).copied().unwrap_or(false);
-                match row.as_ref(n) {
-                    None | Some(Value::NULL) => Cell::Null,
-                    Some(Value::Bytes(bytes)) if binary => Cell::bytes(bytes),
-                    Some(Value::Bytes(bytes)) => Cell::text(bytes),
-                    Some(value) => Cell::text(value.as_sql(false).as_bytes()),
-                }
-            })
-            .collect();
-        fit_row(&mut cells);
-        Ok(Some(cells))
+        Ok(Some(text_cells(&row, &self.binary)))
     }
 
     async fn page(&mut self, live: &mut Live) -> Result<Page, Fault> {
@@ -978,6 +1067,259 @@ impl Rows {
         let more = next.is_some();
         self.held = next;
         Ok(Page { rows, more })
+    }
+}
+
+/// The cells of a row of the text protocol.
+fn text_cells(row: &mysql_async::Row, binary: &[bool]) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = (0..row.len())
+        .map(|n| {
+            let binary = binary.get(n).copied().unwrap_or(false);
+            match row.as_ref(n) {
+                None | Some(Value::NULL) => Cell::Null,
+                Some(Value::Bytes(bytes)) if binary => Cell::bytes(bytes),
+                Some(Value::Bytes(bytes)) => Cell::text(bytes),
+                Some(value) => Cell::text(value.as_sql(false).as_bytes()),
+            }
+        })
+        .collect();
+    fit_row(&mut cells);
+    cells
+}
+
+/// The key of each table: its columns, the primary key's else those of
+/// the first unique key of `NOT NULL` columns.
+type Keys = std::collections::BTreeMap<(String, String), Vec<String>>;
+
+/// The tables the columns are of, each once.
+fn tables_of(columns: &[mysql_async::Column]) -> Vec<(String, String)> {
+    let mut tables: Vec<(String, String)> = columns
+        .iter()
+        .map(|column| {
+            (
+                column.schema_str().into_owned(),
+                column.org_table_str().into_owned(),
+            )
+        })
+        .filter(|(schema, table)| !schema.is_empty() && !table.is_empty())
+        .collect();
+    tables.sort();
+    tables.dedup();
+    tables.truncate(KEYED_TABLES);
+    tables
+}
+
+/// Looks up the key of each table; one the server will not tell has none.
+async fn table_keys(live: &mut Live, tables: Vec<(String, String)>) -> Result<Keys, Fault> {
+    let mut keys = Keys::new();
+    for (schema, table) in tables {
+        let found: Vec<(String, Option<String>, Option<String>)> = match live
+            .conn
+            .exec(KEYS, (schema.as_str(), table.as_str()))
+            .await
+        {
+            Ok(found) => found,
+            Err(err) if err.is_fatal() => return Err(Fault::of(&err)),
+            Err(_) => continue,
+        };
+        if let Some(columns) = first_key(found) {
+            keys.insert((schema, table), columns);
+        }
+    }
+    Ok(keys)
+}
+
+/// The columns of the first index of `found` that can find a row: no
+/// part an expression, and besides the primary key's no column nullable.
+fn first_key(found: Vec<(String, Option<String>, Option<String>)>) -> Option<Vec<String>> {
+    let mut indexes: Vec<(String, Vec<Option<String>>, bool)> = Vec::new();
+    for (index, column, nullable) in found {
+        let nullable = nullable.as_deref() != Some("NO");
+        match indexes.last_mut() {
+            Some((name, columns, any_null)) if *name == index => {
+                columns.push(column);
+                *any_null |= nullable;
+            }
+            _ => indexes.push((index, vec![column], nullable)),
+        }
+    }
+    indexes
+        .into_iter()
+        .find(|(name, columns, nullable)| {
+            columns.iter().all(Option::is_some) && (name == "PRIMARY" || !nullable)
+        })
+        .map(|(_, columns, _)| columns.into_iter().flatten().collect())
+}
+
+/// Marks the columns of each table's key, and its size.
+fn with_keys(columns: &mut [Column], keys: &Keys) {
+    for origin in columns
+        .iter_mut()
+        .filter_map(|column| column.origin.as_mut())
+    {
+        let Some(key) = keys.get(&(origin.schema.clone(), origin.table.clone())) else {
+            continue;
+        };
+        origin.key = key
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&origin.column));
+        origin.key_size = u16::try_from(key.len()).unwrap_or(u16::MAX);
+    }
+}
+
+/// Runs the statements of changes in order, each changing one row, then
+/// reads back the rows changed and added by their key. A statement the
+/// server refuses is the failure of its change; a cancel or a broken
+/// connection is a fault.
+async fn apply_all(
+    live: &mut Live,
+    apply: &Apply,
+    statements: &[Statement],
+) -> Result<Result<Vec<ReadBack>, Failure>, Fault> {
+    let failed = |change: Option<u32>, err: &mysql_async::Error| {
+        let fault = Fault::of(err);
+        if fault.lost || fault.stopped || !matches!(err, mysql_async::Error::Server(_)) {
+            Err(fault)
+        } else {
+            Ok(Err(Failure {
+                change,
+                error: fault.error,
+            }))
+        }
+    };
+    let mut back = Vec::new();
+    for statement in statements {
+        let params = bound(statement.params.iter().map(String::as_str));
+        if let Err(err) = live.conn.exec_drop(statement.sql.as_str(), params).await {
+            return failed(Some(statement.change), &err);
+        }
+        if let Err(failure) = changes::one_row(statement, live.conn.affected_rows()) {
+            return Ok(Err(failure));
+        }
+        if statement.kind == Change::Delete {
+            continue;
+        }
+        let mut key = statement.key_after.clone();
+        let missing: Vec<usize> = (0..key.len()).filter(|&n| key[n].is_none()).collect();
+        if let ([one], Change::Insert) = (missing.as_slice(), statement.kind)
+            && let Some(id) = live.conn.last_insert_id().filter(|&id| id > 0)
+        {
+            key[*one] = Some(id.to_string());
+        }
+        if let Some(key) = key.into_iter().collect::<Option<Vec<String>>>() {
+            back.push((statement.change, key));
+        }
+    }
+    let mut read = Vec::new();
+    for (change, key) in back {
+        match read_back(live, apply, &key).await {
+            Ok(Some(cells)) => read.push(ReadBack { change, cells }),
+            Ok(None) => {}
+            Err(err) => return failed(None, &err),
+        }
+    }
+    Ok(Ok(read))
+}
+
+fn bound<'a>(values: impl Iterator<Item = &'a str>) -> Params {
+    let values: Vec<Value> = values
+        .map(|value| Value::Bytes(value.as_bytes().to_vec()))
+        .collect();
+    if values.is_empty() {
+        Params::Empty
+    } else {
+        Params::Positional(values)
+    }
+}
+
+/// The row of `key` as the grid reads it, `None` when it is gone.
+async fn read_back(
+    live: &mut Live,
+    apply: &Apply,
+    key: &[String],
+) -> Result<Option<Vec<Cell>>, mysql_async::Error> {
+    let engine = querion_db_protocol::Engine::Mysql;
+    let names: Vec<String> = apply
+        .columns
+        .iter()
+        .map(|column| changes::quoted(&column.name, engine))
+        .collect();
+    let found: Vec<String> = changes::key_columns(apply)
+        .into_iter()
+        .map(|n| format!("{} = ?", changes::quoted(&apply.columns[n].name, engine)))
+        .collect();
+    let sql = format!(
+        "SELECT {} FROM {} WHERE {}",
+        names.join(", "),
+        changes::table(apply, engine),
+        found.join(" AND ")
+    );
+    let result = live
+        .conn
+        .exec_iter(sql, bound(key.iter().map(String::as_str)))
+        .await?;
+    let columns = result.columns();
+    let rows: Vec<mysql_async::Row> = result.collect_and_drop().await?;
+    let columns = columns.as_deref().unwrap_or(&[]);
+    Ok(rows.first().map(|row| {
+        let mut cells: Vec<Cell> = (0..row.len())
+            .map(|n| {
+                let column = columns.get(n);
+                let binary = column.is_some_and(is_binary);
+                match row.as_ref(n) {
+                    None | Some(Value::NULL) => Cell::Null,
+                    Some(Value::Bytes(bytes)) if binary => Cell::bytes(bytes),
+                    Some(Value::Bytes(bytes)) => Cell::text(bytes),
+                    Some(value) => Cell::text(as_text(value, column).as_bytes()),
+                }
+            })
+            .collect();
+        fit_row(&mut cells);
+        cells
+    }))
+}
+
+/// A value of the binary protocol as the text protocol writes it.
+fn as_text(value: &Value, column: Option<&mysql_async::Column>) -> String {
+    use ColumnType::{MYSQL_TYPE_DATE, MYSQL_TYPE_NEWDATE};
+
+    let decimals = column.map_or(0, |column| usize::from(column.decimals()).min(6));
+    let fraction = |micros: u32| {
+        if decimals == 0 {
+            String::new()
+        } else {
+            let digits = format!("{micros:06}");
+            format!(".{}", &digits[..decimals])
+        }
+    };
+    match *value {
+        Value::Int(n) => n.to_string(),
+        Value::UInt(n) => n.to_string(),
+        Value::Float(n) => n.to_string(),
+        Value::Double(n) => n.to_string(),
+        Value::Date(year, month, day, hour, minute, second, micros) => {
+            let date = format!("{year:04}-{month:02}-{day:02}");
+            let only_date = column.is_some_and(|column| {
+                matches!(column.column_type(), MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE)
+            });
+            if only_date {
+                date
+            } else {
+                format!(
+                    "{date} {hour:02}:{minute:02}:{second:02}{}",
+                    fraction(micros)
+                )
+            }
+        }
+        Value::Time(negative, days, hours, minutes, seconds, micros) => {
+            let sign = if negative { "-" } else { "" };
+            let hours = u32::from(hours) + days * 24;
+            format!(
+                "{sign}{hours:02}:{minutes:02}:{seconds:02}{}",
+                fraction(micros)
+            )
+        }
+        Value::NULL | Value::Bytes(_) => value.as_sql(false),
     }
 }
 
@@ -1201,6 +1543,7 @@ fn column(column: &mysql_async::Column) -> Column {
         table: table.into_owned(),
         column: of.into_owned(),
         key: flags.contains(ColumnFlags::PRI_KEY_FLAG),
+        key_size: 0,
     });
     Column::new(&column.name_str(), &name, class, origin)
 }
@@ -1397,6 +1740,9 @@ fn options(
         .tcp_nodelay(true)
         .tcp_keepalive(Some(KEEPALIVE))
         .enable_cleartext_plugin(false)
+        // A row set to the values it has counts as changed, so that each
+        // statement of an apply is seen to find its row.
+        .client_found_rows(true)
         .connect_attribute("program_name", "querion");
     let bridge = match into {
         Some(bridge) => Some(bridge),

@@ -509,6 +509,11 @@ pub struct Colors {
     pub file_icon: Color,
     pub file_icon_config: Color,
     pub file_icon_json: Color,
+    /// Under the changed cells, the added rows and the deleted rows of a
+    /// result grid, until they are submitted.
+    pub grid_changed: Color,
+    pub grid_added: Color,
+    pub grid_deleted: Color,
 }
 
 impl Default for Colors {
@@ -543,6 +548,9 @@ impl Default for Colors {
             file_icon: Color::rgb(0x9d, 0xa0, 0xa8),
             file_icon_config: Color::rgb(0x8c, 0x9b, 0xb0),
             file_icon_json: Color::rgb(0xcb, 0xcb, 0x41),
+            grid_changed: Color::rgba(0x37, 0x5f, 0xad, 0x4d),
+            grid_added: Color::rgba(0x54, 0x91, 0x59, 0x2e),
+            grid_deleted: Color::rgba(0xf7, 0x54, 0x64, 0x1f),
         }
     }
 }
@@ -741,6 +749,9 @@ pub struct UserColors {
     pub file_icon: Option<Color>,
     pub file_icon_config: Option<Color>,
     pub file_icon_json: Option<Color>,
+    pub grid_changed: Option<Color>,
+    pub grid_added: Option<Color>,
+    pub grid_deleted: Option<Color>,
 }
 
 impl UserColors {
@@ -780,6 +791,9 @@ impl UserColors {
             file_icon: self.file_icon.unwrap_or(below.file_icon),
             file_icon_config: self.file_icon_config.unwrap_or(below.file_icon_config),
             file_icon_json: self.file_icon_json.unwrap_or(below.file_icon_json),
+            grid_changed: self.grid_changed.unwrap_or(below.grid_changed),
+            grid_added: self.grid_added.unwrap_or(below.grid_added),
+            grid_deleted: self.grid_deleted.unwrap_or(below.grid_deleted),
         }
     }
 }

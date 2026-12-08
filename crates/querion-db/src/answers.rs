@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use querion_db_protocol::{Error, FromHelper, Of, RunId};
+use querion_db_protocol::{Error, FromHelper, Of, ReadBack, RunId};
 
 use crate::session::{Idle, Mail, Mailbox, idle_deadline};
 
@@ -73,6 +73,7 @@ impl<'a> Answers<'a> {
             mail @ (Mail::Execute { .. }
             | Mail::Schema { .. }
             | Mail::Export { .. }
+            | Mail::Apply { .. }
             | Mail::Commit(_)) => self.closed(
                 "the result was closed by a later statement",
                 After::Take(mail),
@@ -115,6 +116,25 @@ impl<'a> Answers<'a> {
             rows,
             bytes,
             elapsed_us: u64::try_from(self.spent.as_micros()).unwrap_or(u64::MAX),
+        };
+        (Some(message), After::Next)
+    }
+
+    /// Every change was applied.
+    pub(crate) fn applied(&self, rows: Vec<ReadBack>) -> Ended {
+        let message = FromHelper::Applied {
+            run: self.run,
+            rows,
+        };
+        (Some(message), After::Next)
+    }
+
+    /// No change was applied, as `change` or what was around them failed.
+    pub(crate) const fn not_applied(&self, change: Option<u32>, error: Error) -> Ended {
+        let message = FromHelper::NotApplied {
+            run: self.run,
+            change,
+            error,
         };
         (Some(message), After::Next)
     }

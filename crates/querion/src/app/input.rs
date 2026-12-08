@@ -32,6 +32,7 @@ pub(super) const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::ContainerUser
         | PromptKind::ExportPath
         | PromptKind::EnvFile
+        | PromptKind::CellValue
         | PromptKind::FormField(_) => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -44,7 +45,9 @@ pub(super) const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::RemoveConnection(_)
         | PromptKind::DatabaseQuestion
         | PromptKind::DatabaseRollback(_)
-        | PromptKind::ExportReplace => false,
+        | PromptKind::ExportReplace
+        | PromptKind::DatabaseSubmit(_)
+        | PromptKind::DropChanges(_) => false,
     }
 }
 

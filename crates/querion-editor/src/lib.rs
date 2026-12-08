@@ -56,6 +56,7 @@ pub use dashboard::{Dashboard, DashboardAction, DashboardRow};
 pub use database::ConnectionField;
 pub use database::Link as DatabaseLink;
 pub use database::console::RollbackThen;
+pub use database::edit::DropThen;
 pub use database::{complete as schema_complete, grid as database_grid};
 pub use diagnostic::{Diagnostic, Severity};
 pub use dir_entry::{DirEntry, EntryKind};

@@ -922,7 +922,15 @@ impl Editor {
             binding.results = shown;
         }
         for old in old {
-            if !self.database.console.pinned.contains(&old) && self.store.has_document(old) {
+            if self.grid_has_changes(old) {
+                if let Some(binding) = self.database.console.bindings.get_mut(&console) {
+                    binding.grids.push(old);
+                }
+                self.say_in(
+                    window,
+                    "kept the result with changes not submitted".to_owned(),
+                );
+            } else if !self.database.console.pinned.contains(&old) && self.store.has_document(old) {
                 self.close_buffer_of(old, true).ok();
             }
         }
@@ -989,6 +997,9 @@ impl Editor {
     /// Whether closing the document waits for a question: its session
     /// has an open transaction.
     pub(crate) fn close_asks(&mut self, document: DocumentId) -> bool {
+        if self.ask_to_drop_changes(crate::database::edit::DropThen::Close(document)) {
+            return true;
+        }
         let Some(session) = self
             .database
             .console

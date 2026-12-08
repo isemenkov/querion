@@ -104,6 +104,14 @@ pub enum PromptKind {
     /// Whether the export replaces the file there: `y` replaces it, any
     /// other key exports nothing.
     ExportReplace,
+    /// The new value of a cell of a result grid.
+    CellValue,
+    /// Whether to apply the changes of the grid: `y` applies them, any
+    /// other key keeps them waiting.
+    DatabaseSubmit(crate::document::DocumentId),
+    /// Whether to drop changes of grids not submitted to go on: `y` does
+    /// what waited, any other key keeps them.
+    DropChanges(crate::database::edit::DropThen),
 }
 
 impl PromptKind {
@@ -121,7 +129,8 @@ impl PromptKind {
             | Self::ContainerUser
             | Self::FormSecret(_)
             | Self::EnvFile
-            | Self::ExportPath => true,
+            | Self::ExportPath
+            | Self::CellValue => true,
             Self::Quit { .. }
             | Self::Recover
             | Self::KeepPassword
@@ -131,7 +140,9 @@ impl PromptKind {
             | Self::RemoveConnection(_)
             | Self::DatabaseQuestion
             | Self::DatabaseRollback(_)
-            | Self::ExportReplace => false,
+            | Self::ExportReplace
+            | Self::DatabaseSubmit(_)
+            | Self::DropChanges(_) => false,
         }
     }
 }

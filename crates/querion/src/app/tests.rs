@@ -282,6 +282,9 @@ fn each_color_maps_to_its_theme_field() {
         file_icon: Color::rgba(67, 0, 0, 67),
         file_icon_config: Color::rgba(68, 0, 0, 68),
         file_icon_json: Color::rgba(69, 0, 0, 69),
+        grid_changed: Color::rgba(70, 0, 0, 70),
+        grid_added: Color::rgba(71, 0, 0, 71),
+        grid_deleted: Color::rgba(72, 0, 0, 72),
     };
     assert_eq!(
         theme(&colors, &BTreeMap::new()),
@@ -312,6 +315,9 @@ fn each_color_maps_to_its_theme_field() {
             scrollbar_hit: Rgba::new(23, 0, 0, 23),
             popup_background: Rgba::new(24, 0, 0, 24),
             panel_background: Rgba::new(32, 0, 0, 32),
+            grid_changed: Rgba::new(70, 0, 0, 70),
+            grid_added: Rgba::new(71, 0, 0, 71),
+            grid_deleted: Rgba::new(72, 0, 0, 72),
             file_icons: std::array::from_fn(|n| {
                 let n = u8::try_from(n).map_or(0, |n| n + 67);
                 Rgba::new(n, 0, 0, n)

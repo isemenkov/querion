@@ -11,20 +11,22 @@ use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bytes::BytesMut;
 use futures_util::StreamExt;
 use querion_db_protocol::{
-    Access, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT,
-    RunId, Server, Sql, Table, fit_row, row_weight,
+    Access, Apply, Cell, Class, Column, Commit, Error, Export, FromHelper, Origin, PAGE_ROWS,
+    PAGE_WEIGHT, ReadBack, RunId, Server, Sql, Table, fit_row, row_weight,
 };
 use querion_sql::{Action, Dialect, action, controls_transaction, statements};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::time::{sleep_until, timeout};
 use tokio_postgres::error::SqlState;
-use tokio_postgres::types::{Kind, Type};
+use tokio_postgres::types::{Format, IsNull, Kind, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
 
 use crate::answers::{After, Answers, Ended, Wait};
+use crate::apply::{self as changes, Failure, Kind as Change, Statement};
 use crate::engine::{Event, ServerSession, Start, serve_with};
 use crate::export::{self, Generated, Insert, ONLY_QUERIES, Stop, Value};
 use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
@@ -307,6 +309,87 @@ impl<'a> ServerSession<'a> for Session<'a> {
                 after
             }
         }
+    }
+
+    /// Applies changes of a table's rows, all or none: in a transaction
+    /// of their own, or under a savepoint of the one open.
+    fn apply(&mut self, run: RunId, apply: &Apply) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        let engine = querion_db_protocol::Engine::Postgres;
+        let statements = match changes::statements(engine, apply) {
+            Ok(statements) => statements,
+            Err(error) => return tell(answers.failed(error)),
+        };
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        match self.reconnect(run) {
+            Ok(true) => {}
+            Ok(false) => return After::Next,
+            Err(()) => return After::Close,
+        }
+        if let Some(error) = changes::refusal(apply, self.access.read_only, self.transaction()) {
+            return tell(answers.failed(error));
+        }
+        let frame = changes::frame(apply.inside, engine);
+        let mut begun = false;
+        let done = self.timed(&mut answers, async |client| {
+            client
+                .batch_execute(frame.begin)
+                .await
+                .map_err(|err| Fault::of(&err, 0))?;
+            begun = true;
+            let applied = match apply_all(client, &statements).await? {
+                Ok(rows) => rows,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            match client.batch_execute(frame.keep).await {
+                Ok(()) => {
+                    begun = false;
+                    Ok(Ok(applied))
+                }
+                Err(err) if err.as_db_error().is_some() && !apply.inside => {
+                    begun = false;
+                    Ok(Err(Failure::around(error_of(&err, 0))))
+                }
+                Err(err) => Err(Fault::of(&err, 0)),
+            }
+        });
+        if begun && let Some(live) = &self.live {
+            let client = &live.client;
+            let undo = async {
+                for sql in frame.undo {
+                    client.batch_execute(sql).await?;
+                }
+                Ok::<(), tokio_postgres::Error>(())
+            };
+            self.runtime
+                .block_on(async { timeout(END_WAIT, undo).await })
+                .ok();
+        }
+        let ended = match done {
+            Ok(Ok(rows)) => answers.applied(rows),
+            Ok(Err(Failure { change, error })) => answers.not_applied(change, error),
+            Err(ended) => *ended,
+        };
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.client.is_closed())
+        {
+            let after = tell(ended);
+            self.lose("the connection was lost; nothing was applied".to_owned());
+            return after;
+        }
+        self.report();
+        tell(ended)
     }
 
     fn set_commit(&mut self, to: Commit) {
@@ -1046,18 +1129,31 @@ async fn columns(
             )
         })
         .collect();
-    // Names with their schemas: `search_path` is the user's.
+    // Names with their schemas: `search_path` is the user's. The key is
+    // the primary one, else the first unique key of `NOT NULL` columns,
+    // without a predicate or expressions.
     let sql = format!(
         "SELECT pg_catalog.format_type(v.type::pg_catalog.oid, v.modifier), \
          n.nspname, c.relname, a.attname, \
-         EXISTS (SELECT FROM pg_catalog.pg_index i \
-         WHERE i.indrelid OPERATOR(pg_catalog.=) c.oid AND i.indisprimary \
-         AND a.attnum OPERATOR(pg_catalog.=) ANY (i.indkey)) \
+         a.attnum OPERATOR(pg_catalog.=) ANY (k.columns), \
+         pg_catalog.cardinality(k.columns) \
          FROM (VALUES {}) AS v (n, type, modifier, relation, number) \
          LEFT JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) v.relation::pg_catalog.oid \
          LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid \
          AND a.attnum OPERATOR(pg_catalog.=) v.number \
+         LEFT JOIN LATERAL (SELECT ARRAY(SELECT u.x \
+         FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY AS u (x, o) \
+         WHERE u.o OPERATOR(pg_catalog.<=) i.indnkeyatts) AS columns \
+         FROM pg_catalog.pg_index i \
+         WHERE i.indrelid OPERATOR(pg_catalog.=) c.oid AND i.indisunique AND i.indisvalid \
+         AND i.indpred IS NULL AND i.indexprs IS NULL \
+         AND (i.indisprimary OR NOT EXISTS (SELECT \
+         FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY AS u (x, o) \
+         JOIN pg_catalog.pg_attribute b ON b.attrelid OPERATOR(pg_catalog.=) c.oid \
+         AND b.attnum OPERATOR(pg_catalog.=) u.x \
+         WHERE u.o OPERATOR(pg_catalog.<=) i.indnkeyatts AND NOT b.attnotnull)) \
+         ORDER BY i.indisprimary DESC, i.indnkeyatts, i.indexrelid LIMIT 1) k ON true \
          ORDER BY v.n",
         values.join(", ")
     );
@@ -1083,6 +1179,7 @@ async fn columns(
                     table,
                     column,
                     key: text(4).as_deref() == Some("t"),
+                    key_size: text(5).and_then(|size| size.parse().ok()).unwrap_or(0),
                 }),
                 _ => None,
             };
@@ -1259,6 +1356,94 @@ impl Rows {
         self.held = next;
         Ok(Page { rows, more })
     }
+}
+
+/// A value sent as text, which the server reads as the type it gives the
+/// parameter.
+#[derive(Debug)]
+struct Text<'a>(&'a str);
+
+impl ToSql for Text<'_> {
+    fn to_sql(
+        &self,
+        _: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        out.extend_from_slice(self.0.as_bytes());
+        Ok(IsNull::No)
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+
+    fn encode_format(&self, _: &Type) -> Format {
+        Format::Text
+    }
+
+    to_sql_checked!();
+}
+
+/// Runs the statements of changes in order, each changing one row; the
+/// rows they return. A statement the server refuses is the failure of
+/// its change; a cancel or a broken connection is a fault.
+async fn apply_all(
+    client: &Client,
+    statements: &[Statement],
+) -> Result<Result<Vec<ReadBack>, Failure>, Fault> {
+    let failed = |statement: &Statement, err: &tokio_postgres::Error| {
+        let fault = Fault::of(err, 0);
+        if err.as_db_error().is_none() || fault.stopped {
+            Err(fault)
+        } else {
+            Ok(Err(Failure::of(statement.change, fault.error)))
+        }
+    };
+    let mut read = Vec::new();
+    for statement in statements {
+        let prepared = match client.prepare(&statement.sql).await {
+            Ok(prepared) => prepared,
+            Err(err) => return failed(statement, &err),
+        };
+        let params: Vec<Text<'_>> = statement.params.iter().map(|p| Text(p)).collect();
+        let bound: Vec<&(dyn ToSql + Sync)> = params
+            .iter()
+            .map(|param| param as &(dyn ToSql + Sync))
+            .collect();
+        if statement.kind == Change::Delete {
+            let count = match client.execute(&prepared, &bound).await {
+                Ok(count) => count,
+                Err(err) => return failed(statement, &err),
+            };
+            if let Err(failure) = changes::one_row(statement, count) {
+                return Ok(Err(failure));
+            }
+            continue;
+        }
+        let rows = match client.query(&prepared, &bound).await {
+            Ok(rows) => rows,
+            Err(err) => return failed(statement, &err),
+        };
+        if let Err(failure) = changes::one_row(statement, rows.len() as u64) {
+            return Ok(Err(failure));
+        }
+        let Some(row) = rows.first() else {
+            continue;
+        };
+        let mut cells = (0..row.len())
+            .map(|n| {
+                let value: Option<&str> = row.try_get(n)?;
+                Ok(value.map_or(Cell::Null, |value| Cell::text(value.as_bytes())))
+            })
+            .collect::<Result<Vec<Cell>, tokio_postgres::Error>>()
+            .map_err(|err| Fault::of(&err, 0))?;
+        fit_row(&mut cells);
+        read.push(ReadBack {
+            change: statement.change,
+            cells,
+        });
+    }
+    Ok(Ok(read))
 }
 
 fn fetch(count: usize) -> String {

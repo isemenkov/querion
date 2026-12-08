@@ -41,6 +41,7 @@ fn of_table(name: &str, table: &str) -> Column {
         table: table.to_owned(),
         column: name.to_owned(),
         key: false,
+        key_size: 0,
     };
     Column::new(name, "", Class::Other, Some(origin))
 }

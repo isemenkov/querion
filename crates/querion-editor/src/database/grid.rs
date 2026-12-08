@@ -2,7 +2,7 @@
 //! line per row, each cell padded to its column's width and joined by
 //! ` │ `, with the values and where each cell lies kept beside the text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::{Range, RangeInclusive};
 
@@ -40,6 +40,8 @@ pub const GRID_AHEAD: usize = 200;
 /// Bytes of a binary value its cell shows.
 const SHOWN_BYTES: usize = 16;
 pub const NULL: &str = "NULL";
+/// What a cell set to its column's default shows.
+pub const DEFAULT: &str = "DEFAULT";
 /// Cells the key mark and its space take before a key column's name.
 pub const KEY_MARK: usize = 2;
 /// Selections `database_column_select` makes at most.
@@ -138,8 +140,38 @@ pub(crate) const BUILTIN: [Command; 14] = [
 /// then the line's length.
 type Offsets = Box<[u32]>;
 
+/// A row's changes waiting to be submitted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Pending {
+    /// The row as read; `None` for a row added.
+    pub(crate) read: Option<Vec<Cell>>,
+    /// The columns set to their default.
+    pub(crate) defaults: BTreeSet<usize>,
+    pub(crate) deleted: bool,
+}
+
+impl Pending {
+    /// Whether column `n` of `cells`, the row now, differs from the row
+    /// read.
+    fn changed(&self, cells: &[Cell], n: usize) -> bool {
+        match &self.read {
+            None => true,
+            Some(read) => self.defaults.contains(&n) || read.get(n) != cells.get(n),
+        }
+    }
+}
+
+/// What a row of a grid waits to become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowState {
+    Read,
+    Changed,
+    Added,
+    Deleted,
+}
+
 /// A result's columns and the rows read of it, with how its lines are
-/// laid out.
+/// laid out, and the changes of its rows not submitted yet.
 #[derive(Debug, Clone)]
 pub struct Grid {
     columns: Vec<Column>,
@@ -151,6 +183,12 @@ pub struct Grid {
     /// The offsets of each row that is not plain.
     offsets: Vec<Option<Offsets>>,
     bytes: usize,
+    /// Each row's changes.
+    pending: Vec<Option<Box<Pending>>>,
+    added: usize,
+    /// Raised each time rows are added or go, so that a row's number
+    /// kept elsewhere is known to be stale.
+    pub(crate) shape: u64,
 }
 
 impl Grid {
@@ -179,6 +217,9 @@ impl Grid {
             widths,
             offsets: Vec::new(),
             bytes: 0,
+            pending: Vec::new(),
+            added: 0,
+            shape: 0,
         };
         grid.plain = plain_offsets(&grid.widths);
         let (text, capped) = grid.append(rows);
@@ -198,17 +239,23 @@ impl Grid {
             if !self.rows.is_empty() {
                 text.push('\n');
             }
-            let offsets = self.push_line(&mut text, &row);
+            let offsets = self.push_line(&mut text, &row, None);
             self.bytes += row.iter().map(weight).sum::<usize>();
             self.offsets.push(offsets);
             self.rows.push(row);
+            self.pending.push(None);
         }
         capped |= self.rows.len() >= ROW_CAP || self.bytes >= BYTE_CAP;
         (text, capped)
     }
 
     /// Pushes the row's line, giving its offsets when it is not plain.
-    fn push_line(&self, text: &mut String, row: &[Cell]) -> Option<Offsets> {
+    fn push_line(
+        &self,
+        text: &mut String,
+        row: &[Cell],
+        defaults: Option<&BTreeSet<usize>>,
+    ) -> Option<Offsets> {
         let mut starts = Vec::with_capacity(self.columns.len() + 1);
         let mut at = 0;
         let mut plain = true;
@@ -220,7 +267,12 @@ impl Grid {
             starts.push(at);
             let cell = row.get(n).unwrap_or(&Cell::Null);
             let width = self.widths[n];
-            let chars = push_fitted(text, &shown(cell), width, column.class == Class::Number);
+            let value = if defaults.is_some_and(|defaults| defaults.contains(&n)) {
+                DEFAULT.to_owned()
+            } else {
+                shown(cell)
+            };
+            let chars = push_fitted(text, &value, width, column.class == Class::Number);
             plain &= chars == width;
             at += chars;
         }
@@ -238,7 +290,8 @@ impl Grid {
             if n > 0 {
                 text.push('\n');
             }
-            let offsets = self.push_line(&mut text, row);
+            let defaults = self.defaults(n);
+            let offsets = self.push_line(&mut text, row, defaults);
             self.offsets.push(offsets);
         }
         self.rows = rows;
@@ -255,10 +308,200 @@ impl Grid {
         &self.widths
     }
 
-    /// Rows read.
+    /// Rows shown: those read and those added.
     #[must_use]
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Rows read of the result.
+    #[must_use]
+    pub fn read_len(&self) -> usize {
+        self.rows.len() - self.added
+    }
+
+    fn defaults(&self, row: usize) -> Option<&BTreeSet<usize>> {
+        Some(&self.pending.get(row)?.as_deref()?.defaults)
+    }
+
+    pub(crate) fn pending(&self, row: usize) -> Option<&Pending> {
+        self.pending.get(row)?.as_deref()
+    }
+
+    /// The rows with changes, in order.
+    pub(crate) fn changed_rows(&self) -> impl Iterator<Item = (usize, &Pending)> {
+        self.pending
+            .iter()
+            .enumerate()
+            .filter_map(|(row, pending)| Some((row, pending.as_deref()?)))
+    }
+
+    /// Whether any row waits to be submitted.
+    #[must_use]
+    pub fn has_changes(&self) -> bool {
+        self.pending.iter().any(Option::is_some)
+    }
+
+    /// What the row waits to become.
+    #[must_use]
+    pub fn row_state(&self, row: usize) -> RowState {
+        match self.pending(row) {
+            None => RowState::Read,
+            Some(pending) if pending.read.is_none() => RowState::Added,
+            Some(pending) if pending.deleted => RowState::Deleted,
+            Some(_) => RowState::Changed,
+        }
+    }
+
+    /// The chars of the line of a changed row that show its changed
+    /// cells, padding in.
+    #[must_use]
+    pub fn changed_cells(&self, row: usize) -> Vec<Range<usize>> {
+        let (Some(pending), Some(cells)) = (self.pending(row), self.rows.get(row)) else {
+            return Vec::new();
+        };
+        (0..self.columns.len())
+            .filter(|&n| pending.changed(cells, n))
+            .filter_map(|n| self.cell_span(row, n))
+            .collect()
+    }
+
+    /// Sets the cell to `cell`, or to its column's default with
+    /// `default`; its line is laid out by `text`.
+    pub(crate) fn set_cell(&mut self, row: usize, column: usize, cell: Cell, default: bool) {
+        let Some(cells) = self.rows.get_mut(row) else {
+            return;
+        };
+        if column >= cells.len() {
+            return;
+        }
+        let pending = self.pending[row].get_or_insert_with(|| {
+            Box::new(Pending {
+                read: Some(cells.clone()),
+                ..Pending::default()
+            })
+        });
+        cells[column] = cell;
+        if default {
+            pending.defaults.insert(column);
+        } else {
+            pending.defaults.remove(&column);
+        }
+        self.settle(row);
+    }
+
+    /// Drops the row's changes when it is a read row back as it was.
+    fn settle(&mut self, row: usize) {
+        let (Some(Some(pending)), Some(cells)) = (self.pending.get(row), self.rows.get(row)) else {
+            return;
+        };
+        let same = pending
+            .read
+            .as_ref()
+            .is_some_and(|read| !pending.deleted && pending.defaults.is_empty() && read == cells);
+        if same {
+            self.pending[row] = None;
+        }
+    }
+
+    /// Adds a row at `at` whose cells are `cells`, the columns of
+    /// `defaults` set to their default.
+    pub(crate) fn insert_row(&mut self, at: usize, cells: Vec<Cell>, defaults: BTreeSet<usize>) {
+        let at = at.min(self.rows.len());
+        self.shape += 1;
+        self.rows.insert(at, cells);
+        self.offsets.insert(at, None);
+        self.pending.insert(
+            at,
+            Some(Box::new(Pending {
+                read: None,
+                defaults,
+                deleted: false,
+            })),
+        );
+        self.added += 1;
+    }
+
+    fn remove_row(&mut self, row: usize) {
+        if row >= self.rows.len() {
+            return;
+        }
+        self.shape += 1;
+        self.rows.remove(row);
+        self.offsets.remove(row);
+        if self.pending.remove(row).is_some_and(|p| p.read.is_none()) {
+            self.added -= 1;
+        }
+    }
+
+    /// Deletes a read row, or keeps it again; an added row goes. True
+    /// when the row went.
+    pub(crate) fn toggle_delete(&mut self, row: usize) -> bool {
+        if self.row_state(row) == RowState::Added {
+            self.remove_row(row);
+            return true;
+        }
+        let Some(cells) = self.rows.get(row) else {
+            return false;
+        };
+        let pending = self.pending[row].get_or_insert_with(|| {
+            Box::new(Pending {
+                read: Some(cells.clone()),
+                ..Pending::default()
+            })
+        });
+        pending.deleted = !pending.deleted;
+        self.settle(row);
+        false
+    }
+
+    /// Drops the row's changes: an added row goes, a read row is as it
+    /// was read. True when the row went.
+    pub(crate) fn revert(&mut self, row: usize) -> bool {
+        let Some(pending) = self.pending.get_mut(row).and_then(Option::take) else {
+            return false;
+        };
+        match pending.read {
+            None => {
+                self.pending[row] = Some(pending);
+                self.remove_row(row);
+                true
+            }
+            Some(read) => {
+                self.rows[row] = read;
+                false
+            }
+        }
+    }
+
+    /// The changes were applied: each row of `read` takes the cells read
+    /// back, the deleted rows go and no change is left. The new row of
+    /// each row left, `None` for one that went.
+    pub(crate) fn submitted(&mut self, read: Vec<(usize, Vec<Cell>)>) -> Vec<Option<usize>> {
+        for (row, cells) in read {
+            if let Some(old) = self.rows.get_mut(row) {
+                *old = cells;
+            }
+        }
+        self.shape += 1;
+        let mut kept = Vec::with_capacity(self.rows.len());
+        let mut at = 0;
+        let pending = std::mem::take(&mut self.pending);
+        let rows = std::mem::take(&mut self.rows);
+        let offsets = std::mem::take(&mut self.offsets);
+        for ((cells, offset), pending) in rows.into_iter().zip(offsets).zip(pending) {
+            if pending.is_some_and(|pending| pending.deleted && pending.read.is_some()) {
+                kept.push(None);
+                continue;
+            }
+            kept.push(Some(at));
+            at += 1;
+            self.rows.push(cells);
+            self.offsets.push(offset);
+            self.pending.push(None);
+        }
+        self.added = 0;
+        kept
     }
 
     #[must_use]
@@ -301,17 +544,25 @@ impl Grid {
         Some(after)
     }
 
-    /// The chars of the line of `row` showing `NULL` values, in order.
+    /// The chars of the line of `row` showing `NULL` or `DEFAULT`, in
+    /// order.
     #[must_use]
     pub fn nulls(&self, row: usize) -> Vec<Range<usize>> {
         let Some(cells) = self.rows.get(row) else {
             return Vec::new();
         };
+        let defaults = self.defaults(row);
         (0..self.columns.len())
-            .filter(|&column| matches!(cells.get(column), None | Some(Cell::Null)))
             .filter_map(|column| {
+                let len = if defaults.is_some_and(|defaults| defaults.contains(&column)) {
+                    DEFAULT.len()
+                } else if matches!(cells.get(column), None | Some(Cell::Null)) {
+                    NULL.len()
+                } else {
+                    return None;
+                };
                 let span = self.cell_span(row, column)?;
-                Some(trimmed(span, NULL.len(), self.right(column)))
+                Some(trimmed(span, len, self.right(column)))
             })
             .collect()
     }
@@ -754,7 +1005,7 @@ enum Step {
 }
 
 /// The row and column of the char `pos` of a grid's text.
-fn place_of(grid: &Grid, text: RopeSlice<'_>, pos: usize) -> Option<(usize, usize)> {
+pub(super) fn place_of(grid: &Grid, text: RopeSlice<'_>, pos: usize) -> Option<(usize, usize)> {
     let row = text.char_to_line(pos.min(text.len_chars()));
     let column = grid.column_at(row, pos - text.line_to_char(row))?;
     Some((row, column))
@@ -762,7 +1013,7 @@ fn place_of(grid: &Grid, text: RopeSlice<'_>, pos: usize) -> Option<(usize, usiz
 
 /// The rows and columns a range touches: from its first char's cell to
 /// its last char's, as a block.
-fn block_of(
+pub(super) fn block_of(
     grid: &Grid,
     text: RopeSlice<'_>,
     range: querion_core::Range,
@@ -829,7 +1080,7 @@ impl Editor {
     }
 
     /// The focused view's grid and its text.
-    fn focused_grid(&self) -> Option<(DocumentId, &Grid, RopeSlice<'_>)> {
+    pub(super) fn focused_grid(&self) -> Option<(DocumentId, &Grid, RopeSlice<'_>)> {
         let document = self.focused_view().document;
         let grid = self.database.grids.get(&document)?;
         Some((
@@ -1043,8 +1294,27 @@ impl Editor {
         let Some(width) = width(grid, column) else {
             return;
         };
-        let Some(doc) = self.store.document(document) else {
-            return;
+        let changed = self.lay_out_grid(document, |grid| {
+            grid.set_width(column, width).then_some(Moved::Same)
+        });
+        if changed {
+            self.set_message(format!("{} cells wide", width.clamp(MIN_WIDTH, FIT_WIDTH)));
+        }
+    }
+
+    /// Changes the grid by `change`, then lays its text out again, each
+    /// cursor kept on its cell; a cursor on a row that went goes to the
+    /// row now there. False when `change` changed nothing.
+    pub(crate) fn lay_out_grid(
+        &mut self,
+        document: DocumentId,
+        change: impl FnOnce(&mut Grid) -> Option<Moved>,
+    ) -> bool {
+        let (Some(grid), Some(doc)) = (
+            self.database.grids.get(&document),
+            self.store.document(document),
+        ) else {
+            return false;
         };
         let old = doc.rope.slice(..);
         let keep = |pos: usize| {
@@ -1067,18 +1337,20 @@ impl Editor {
             }
         }
         let Some(grid) = self.database.grids.get_mut(&document) else {
-            return;
+            return false;
         };
-        if !grid.set_width(column, width) {
-            return;
-        }
+        let Some(moved) = change(grid) else {
+            return false;
+        };
         let rope = Rope::from(grid.text().as_str());
         let grid = &self.database.grids[&document];
         let new = rope.slice(..);
+        let last = grid.len().saturating_sub(1);
         let put = |at: Option<CellAt>| {
             let (row, column, offset, past) = at?;
-            let span = grid.cell_span(row, column)?;
-            let start = new.line_to_char(row);
+            let row = moved.row(row).unwrap_or(row).min(last);
+            let span = grid.cell_span(row, column).unwrap_or(0..0);
+            let start = new.line_to_char(row.min(new.len_lines().saturating_sub(1)));
             let offset = if past {
                 span.len()
             } else {
@@ -1113,7 +1385,28 @@ impl Editor {
             }
         }
         self.scroll_to_cursor(self.window.focused);
-        self.set_message(format!("{} cells wide", width.clamp(MIN_WIDTH, FIT_WIDTH)));
+        true
+    }
+}
+
+/// Where the rows of a grid went in a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Moved {
+    Same,
+    /// A row was put at this row, those from it on one down.
+    Inserted(usize),
+    /// Each former row's new row, `None` for one that went.
+    Map(Vec<Option<usize>>),
+}
+
+impl Moved {
+    /// The new row of former row `row`; `None` when it went.
+    fn row(&self, row: usize) -> Option<usize> {
+        match self {
+            Self::Inserted(at) if row >= *at => Some(row + 1),
+            Self::Same | Self::Inserted(_) => Some(row),
+            Self::Map(map) => map.get(row).copied().flatten(),
+        }
     }
 }
 

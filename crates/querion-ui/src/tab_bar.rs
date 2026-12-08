@@ -63,16 +63,16 @@ impl TabBar {
     pub fn labels(editor: &Editor, tabs: &[DocumentId], icons: bool) -> Vec<String> {
         let documents: Vec<_> = tabs
             .iter()
-            .filter_map(|&id| editor.document(id).ok())
+            .filter_map(|&id| Some((id, editor.document(id).ok()?)))
             .collect();
-        let paths: Vec<Option<&Path>> = documents.iter().map(|doc| doc.path()).collect();
+        let paths: Vec<Option<&Path>> = documents.iter().map(|(_, doc)| doc.path()).collect();
         names(&paths)
             .into_iter()
             .zip(&documents)
-            .map(|(name, doc)| {
+            .map(|(name, &(id, doc))| {
                 let name = if doc.is_generated() { doc.name() } else { name };
                 let name = cut_left(&name, LABEL_CELLS);
-                if doc.is_modified() {
+                if doc.is_modified() || editor.grid_has_changes(id) {
                     format!("{name} {}", Icon::Modified.show(icons))
                 } else {
                     name

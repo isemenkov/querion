@@ -15,7 +15,7 @@ use querion_db_protocol::{
 use crate::common::{Helper, SESSION, TestDir, text};
 use crate::server::{Mysql, MysqlSetup, certificates};
 
-const PASSWORD: &str = "s3cret";
+pub(crate) const PASSWORD: &str = "s3cret";
 /// Rows by the thousand, from a recursive query both engines take.
 const MANY: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
     SELECT a.i, REPEAT('x', 200) FROM n a, n b";
@@ -23,7 +23,7 @@ const READ_ONLY: &str = "1792";
 
 /// A helper whose home is `home`, so that no password file of the
 /// machine is read.
-fn helper_in(home: &Path) -> Helper {
+pub(crate) fn helper_in(home: &Path) -> Helper {
     Helper::with(|command| {
         command.env("HOME", home).env_remove("PGPASSFILE");
     })
@@ -77,7 +77,7 @@ fn session_as(my: &Mysql, user: &str) -> (TestDir, Helper) {
 }
 
 /// Answers the question for the password of `SESSION`.
-fn answer(helper: &mut Helper, password: &str) {
+pub(crate) fn answer(helper: &mut Helper, password: &str) {
     let ask = loop {
         match helper.next() {
             FromHelper::Secret { ask, session, .. } => {
@@ -955,6 +955,7 @@ mod mariadb {
                 table: "types".to_owned(),
                 column: "a".to_owned(),
                 key: false,
+                key_size: 0,
             })
         );
         let (columns, _) = helper.select("SELECT a + 1 AS next FROM types");

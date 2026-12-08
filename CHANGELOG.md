@@ -4,6 +4,30 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-12-08 (untagged)
+
+### Added
+
+- Editing a table's rows in its result grid: `c` changes a cell's
+  value (a value of several lines opens in a document, set by `:w`),
+  `r` and `R` set cells to `NULL` or the column's default, `o` and `O`
+  add a row or a copy of one, `d` deletes rows, `u` and `U` drop
+  changes. Changes wait with the grid, tinted by the new `grid-changed`,
+  `grid-added` and `grid-deleted` theme keys, until `space q s`
+  (`database_submit`) applies them all in one transaction after a
+  question; `space q v` (`database_changes`) shows the statements first.
+  A row changed or deleted by someone else since it was read, or any
+  error, applies nothing. Works on PostgreSQL, MySQL, MariaDB and
+  SQLite, for a result of one table with its whole primary key, or a
+  unique key of `NOT NULL` columns.
+- Closing a grid, or quitting, with changes not submitted asks first.
+
+### Changed
+
+- MySQL and MariaDB sessions count the rows an `UPDATE` matched, not
+  only those it changed, so a statement's `n rows` includes rows set
+  to the value they held.
+
 ## [0.4.3] - 2026-12-08 (untagged)
 
 ### Security

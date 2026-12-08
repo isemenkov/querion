@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use querion_db_protocol::{
-    Access, AskId, Commit, Error, Export, FromHelper, KeyringItem, Of, RunId, SchemaRead,
-    SessionId, Sql, Target, ToHelper, Transaction, Way, encode,
+    Access, Apply, AskId, Commit, Engine, Error, Export, FromHelper, KeyringItem, Of, RunId,
+    SchemaRead, SessionId, Sql, Target, ToHelper, Transaction, Way, encode,
 };
 
 use crate::secret::Password;
@@ -38,7 +38,9 @@ impl Out {
                 | FromHelper::Schema { run, .. }
                 | FromHelper::Definition { run, .. }
                 | FromHelper::Names { run, .. }
-                | FromHelper::Catalog { run, .. } => Of::Run(*run),
+                | FromHelper::Catalog { run, .. }
+                | FromHelper::Applied { run, .. }
+                | FromHelper::Review { run, .. } => Of::Run(*run),
                 _ => return Err(err),
             };
             encode(&FromHelper::Failed {
@@ -70,6 +72,11 @@ pub(crate) enum Mail {
     Export {
         run: RunId,
         export: Box<Export>,
+    },
+    /// Apply changes of a table's rows.
+    Apply {
+        run: RunId,
+        apply: Box<Apply>,
     },
     More(RunId),
     Cancel(RunId),
@@ -605,6 +612,12 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 let export = Box::new(export);
                 self.start_run(session, run, Mail::Export { run, export });
             }
+            ToHelper::Apply {
+                session,
+                run,
+                apply,
+            } => self.start_run(session, run, Mail::Apply { run, apply }),
+            ToHelper::Review { run, engine, apply } => self.review(run, engine, &apply),
             ToHelper::More { run } => self.tell(run, Mail::More(run)),
             ToHelper::Cancel { run } => {
                 self.cancel(run);
@@ -642,6 +655,16 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 self.asks.answer(ask, Post::Answer { ask, password });
             }
             ToHelper::Kept { ask, keep } => self.asks.answer(ask, Post::Kept { ask, keep }),
+            keyring @ (ToHelper::Passwords
+            | ToHelper::Forget { .. }
+            | ToHelper::Store { .. }
+            | ToHelper::Has { .. }) => self.ask_keyring(keyring),
+        }
+    }
+
+    /// What is asked of the keyring, answered from its thread.
+    fn ask_keyring(&self, message: ToHelper) {
+        match message {
             ToHelper::Passwords => {
                 let out = self.out.clone();
                 self.keyring.run(move |service| {
@@ -678,7 +701,19 @@ impl<S: Fn(&Target, Access, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                     out.send(&FromHelper::Has { item, kept });
                 });
             }
+            _ => {}
         }
+    }
+
+    /// The statements of changes, built here: they need no session.
+    fn review(&self, run: RunId, engine: Engine, apply: &Apply) {
+        self.out.send(&match crate::apply::review(engine, apply) {
+            Ok(sql) => FromHelper::Review { run, sql },
+            Err(error) => FromHelper::Failed {
+                of: Of::Run(run),
+                error,
+            },
+        });
     }
 
     /// Sends a run's first mail; it fails when the session is not open.

@@ -436,6 +436,13 @@ are drawn in `status-inactive-foreground` (the text `NULL` draws as
 any text), through the pane's usual text path, so selections, search
 hits work as on any line. The separators are not dimmed:
 a color span each cost a 4K frame about 0.5 ms more.
+Rows with changes not submitted ([editing rows](database.md#editing-rows),
+change [003](../plans/changes/003-grid-editing.md)) are tinted under
+the text, under the selections and search hits: a changed row's
+changed cells on `grid-changed`, an added row on `grid-added`, a
+deleted row on `grid-deleted` with a 1 px line through its middle in
+`foreground`, over the text. The tab of a grid with changes shows the
+modified mark.
 `GridHeader` is a row of its own (line height plus 4 px) at the top
 of the pane, on `background` with a 1 px `separator` line under it,
 kept while the rows scroll down and empty when there are none: each
