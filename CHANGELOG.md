@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-08 (untagged)
+
+### Security
+
+- `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649: deserializing
+  a `RawValue` from a map skipped JSON validation.
+
 ## [0.4.2] - 2026-12-07 (untagged)
 
 ### Added

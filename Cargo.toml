@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -43,7 +43,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 rustls-native-certs = "0.8.5"
 secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 similar = { version = "3.2.1", default-features = false, features = ["std", "text"] }
 smol = "2.0.2"
 sqlparser = { version = "0.64.0", default-features = false, features = ["std"] }
