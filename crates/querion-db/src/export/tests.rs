@@ -521,10 +521,10 @@ proptest! {
             .map(|row| row.iter().map(csv_cell).collect())
             .collect();
         prop_assert_eq!(read, expected);
-        for (line, row) in out.split("\r\n").skip(1).zip(&rows) {
-            if row.len() == 1 {
-                prop_assert_eq!(line == "\"\"", row[0] == text(""));
-            }
+        for row in rows.iter().filter(|row| row.len() == 1) {
+            let alone = plain(Format::Csv, &names, std::slice::from_ref(row));
+            let record = alone.strip_prefix("c0\r\n").unwrap_or(&alone);
+            prop_assert_eq!(record == "\"\"\r\n", row[0] == text(""));
         }
     }
 
