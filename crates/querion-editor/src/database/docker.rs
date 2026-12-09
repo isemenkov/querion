@@ -298,6 +298,7 @@ impl Editor {
             }),
             read_only: false,
             commit: CommitMode::Manual,
+            color: None,
         };
         let session = self.database.add_session(NewSession {
             name: connection.name.clone(),

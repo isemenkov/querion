@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::{Range, RangeInclusive};
 
+use querion_config::Color;
 use querion_core::{Rope, RopeSlice, Selection};
 use querion_db_protocol::{BYTES_LIMIT, Cell, Class, Column, TEXT_LIMIT};
 use unicode_width::UnicodeWidthChar;
@@ -189,6 +190,9 @@ pub struct Grid {
     /// Raised each time rows are added or go, so that a row's number
     /// kept elsewhere is known to be stale.
     pub(crate) shape: u64,
+    /// The connection of the session its rows came from, whose color
+    /// tints it as `databases.toml` has it now.
+    pub(crate) connection: Option<String>,
 }
 
 impl Grid {
@@ -220,6 +224,7 @@ impl Grid {
             pending: Vec::new(),
             added: 0,
             shape: 0,
+            connection: None,
         };
         grid.plain = plain_offsets(&grid.widths);
         let (text, capped) = grid.append(rows);
@@ -1065,6 +1070,13 @@ impl Editor {
     #[must_use]
     pub fn grid_of_view(&self, view: ViewId) -> Option<&Grid> {
         self.database_grid(self.store.view(view)?.document)
+    }
+
+    /// The tint of the grid the view shows: its connection's color.
+    #[must_use]
+    pub fn grid_tint(&self, view: ViewId) -> Option<Color> {
+        let name = self.grid_of_view(view)?.connection.as_deref()?;
+        Some(self.database.connections.get(name)?.color?.tint)
     }
 
     /// The column of the view's primary cursor in the grid it shows.

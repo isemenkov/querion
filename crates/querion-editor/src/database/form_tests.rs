@@ -22,7 +22,8 @@ const FILE: &str = "[connections.shop]\n\
      ca = \"/ca.pem\"\n\
      client-cert = \"/me.pem\"\n\
      client-key = \"/me.key\"\n\
-     read-only = true\n";
+     read-only = true\n\
+     color = \"#FF0000\"\n";
 
 fn databases() -> Databases {
     Databases::parse(FILE, Path::new("/c")).unwrap_or_else(|err| panic!("{err:?}"))
@@ -88,6 +89,7 @@ fn each_engine_has_its_fields() {
             "password|ask",
             "read-only|yes",
             "commit|manual",
+            "color|█ #ff0000",
         ]
     );
     assert_eq!(
@@ -110,6 +112,7 @@ fn each_engine_has_its_fields() {
             "password|keep in the keyring",
             "read-only|no",
             "commit|auto",
+            "color|none",
         ]
     );
     assert_eq!(
@@ -120,8 +123,81 @@ fn each_engine_has_its_fields() {
             "path|/f.db",
             "read-only|no",
             "commit|manual",
+            "color|none",
         ]
     );
+}
+
+#[test]
+fn the_color_row_shows_a_swatch_and_checks_the_value() {
+    let databases = databases();
+    let mut form = form("api");
+    let color_row = |form: &Form| {
+        let problems = form.check(&databases).err().unwrap_or_default();
+        let items: Vec<Item> = form.items(&problems).iter().cloned().collect();
+        let cells = &items.last().unwrap_or_else(|| panic!("no rows")).cells;
+        (
+            cells[0].text.to_string(),
+            cells[1].text.to_string(),
+            cells[1].style,
+            cells[2].text.to_string(),
+        )
+    };
+    assert_eq!(
+        color_row(&form),
+        (
+            "color".to_owned(),
+            "█ #ff0000".to_owned(),
+            CellStyle::Swatch([0xff, 0, 0]),
+            String::new()
+        )
+    );
+    assert_eq!(Form::label(ConnectionField::Color), "color: ");
+    assert_eq!(form.input(ConnectionField::Color), "#ff0000");
+    assert!(!form.step(ConnectionField::Color));
+    form.set(ConnectionField::Color, " #00ff0040 ");
+    assert_eq!(color_row(&form).1, "█ #00ff0040");
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    assert_eq!(
+        connection.color,
+        querion_config::ConnectionColor::parse("#00ff0040").ok()
+    );
+    form.set(ConnectionField::Color, "red");
+    assert_eq!(
+        color_row(&form),
+        (
+            "color".to_owned(),
+            "red".to_owned(),
+            CellStyle::Normal,
+            "\"red\" is not a color, use #rrggbb or #rrggbbaa".to_owned()
+        )
+    );
+    form.set(ConnectionField::Color, "");
+    assert_eq!(
+        color_row(&form),
+        (
+            "color".to_owned(),
+            "none".to_owned(),
+            CellStyle::Dim,
+            String::new()
+        )
+    );
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    assert_eq!(connection.color, None);
+    let written = Databases::edit(
+        Some(FILE),
+        Path::new("/c"),
+        &querion_config::DatabaseEdit::Change {
+            name: "api".to_owned(),
+            connection,
+        },
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(written, FILE.replace("color = \"#FF0000\"\n", ""));
 }
 
 #[test]

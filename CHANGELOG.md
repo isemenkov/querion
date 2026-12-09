@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-12-09 (untagged)
+
+### Added
+
+- Connection colors: `color = "#rrggbb"` (or `#rrggbbaa`) on a
+  connection in `databases.toml` or the connection form, so production,
+  development and local databases are told apart at a glance. The
+  Database panel draws the connection's name in the color and tints its
+  rows; result grids of its sessions are tinted under their data. The
+  tint lies at 20 % over the background, or at the alpha given, and
+  follows edits of the file at once.
+
 ## [0.4.5] - 2026-12-09 (untagged)
 
 ### Added

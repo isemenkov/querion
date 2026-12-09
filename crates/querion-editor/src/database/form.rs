@@ -4,8 +4,8 @@
 use querion_config::discover::{Listen, Listener};
 use querion_config::docker::{Container, Running};
 use querion_config::{
-    CommitMode, Connection, Databases, Engine, Fill, FillEngine, KeyProblem, KeyValue, Place,
-    TlsMode,
+    CommitMode, Connection, ConnectionColor, Databases, Engine, Fill, FillEngine, KeyProblem,
+    KeyValue, Place, TlsMode,
 };
 
 use crate::picker::{self, CellStyle, Item, Target};
@@ -40,6 +40,8 @@ pub enum ConnectionField {
     Password,
     ReadOnly,
     Commit,
+    /// The connection's name and rows are drawn in, its grids tinted.
+    Color,
 }
 
 impl ConnectionField {
@@ -67,6 +69,7 @@ impl ConnectionField {
             Self::Password => "password",
             Self::ReadOnly => "read-only",
             Self::Commit => "commit",
+            Self::Color => "color",
         }
     }
 
@@ -80,7 +83,7 @@ impl ConnectionField {
     }
 }
 
-const ALL: [ConnectionField; 20] = [
+const ALL: [ConnectionField; 21] = [
     ConnectionField::Name,
     ConnectionField::Engine,
     ConnectionField::Path,
@@ -101,6 +104,7 @@ const ALL: [ConnectionField; 20] = [
     ConnectionField::Password,
     ConnectionField::ReadOnly,
     ConnectionField::Commit,
+    ConnectionField::Color,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +171,8 @@ struct Values {
     client_key: String,
     read_only: bool,
     commit: CommitMode,
+    /// As typed, empty for none.
+    color: String,
     keyring: bool,
     /// Given in the form, by typing, a URL, `.env` or a test; sent to
     /// the keyring on save and nowhere else.
@@ -195,6 +201,7 @@ impl Values {
             client_key: String::new(),
             read_only: connection.read_only,
             commit: connection.commit,
+            color: connection.color.map_or_default(|color| color.to_string()),
             keyring: false,
             password: None,
         };
@@ -254,6 +261,7 @@ impl Values {
             ConnectionField::Ca => &self.ca,
             ConnectionField::ClientCert => &self.client_cert,
             ConnectionField::ClientKey => &self.client_key,
+            ConnectionField::Color => &self.color,
             ConnectionField::Engine
             | ConnectionField::Tls
             | ConnectionField::Password
@@ -284,6 +292,7 @@ impl Values {
             ConnectionField::Ca => &mut self.ca,
             ConnectionField::ClientCert => &mut self.client_cert,
             ConnectionField::ClientKey => &mut self.client_key,
+            ConnectionField::Color => &mut self.color,
             ConnectionField::Engine
             | ConnectionField::Tls
             | ConnectionField::Password
@@ -336,6 +345,7 @@ impl Form {
             client_key: String::new(),
             read_only: false,
             commit: CommitMode::Manual,
+            color: String::new(),
             keyring: false,
             password: None,
         };
@@ -584,7 +594,7 @@ impl Form {
                 F::Password,
             ]);
         }
-        fields.extend([F::ReadOnly, F::Commit]);
+        fields.extend([F::ReadOnly, F::Commit, F::Color]);
         fields
     }
 
@@ -683,6 +693,9 @@ impl Form {
         }
         if values.commit == CommitMode::Auto {
             keys.push(("commit", KeyValue::Text("auto".to_owned())));
+        }
+        if !values.color.is_empty() {
+            keys.push(("color", KeyValue::Text(values.color.clone())));
         }
         Ok(keys)
     }
@@ -788,6 +801,17 @@ impl Form {
             ConnectionField::Commit => match values.commit {
                 CommitMode::Manual => ("manual".to_owned(), CellStyle::Normal),
                 CommitMode::Auto => ("auto".to_owned(), CellStyle::Normal),
+            },
+            ConnectionField::Color => match ConnectionColor::parse(&values.color) {
+                _ if values.color.is_empty() => dim("none"),
+                Ok(color) => {
+                    let [red, green, blue, _] = color.rgb.0;
+                    (
+                        format!("█ {}", super::one_line(&values.color)),
+                        CellStyle::Swatch([red, green, blue]),
+                    )
+                }
+                Err(_) => (super::one_line(&values.color), CellStyle::Normal),
             },
             _ => {
                 let text = values.text(field).map_or("", String::as_str);

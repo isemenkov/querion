@@ -30,6 +30,7 @@ Each phase becomes one or more change requests with a plan.
 | [008](plans/changes/008-yanked-pin-project-lite.md) | Replace yanked `pin-project-lite` 0.2.17 with 0.2.19 so `cargo deny` passes again (before 006) | done | 0.3.1 (untagged) |
 | [009](plans/changes/009-test-fixes-and-coverage.md) | Failing MySQL 8.4 tests fixed, MySQL 8.4 tests in `CI`, `make coverage` and tests for the gaps it shows | implemented, CI pending | 0.4.2 (untagged) |
 | [010](plans/changes/010-serde-json-advisory.md) | `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649 so `cargo deny` passes again (before 003) | implemented, CI pending | 0.4.3 (untagged) |
+| [011](plans/changes/011-connection-colors.md) | Connection colors: `color = "#rrggbb"` per connection in `databases.toml` and the form; the Database panel draws the name in it and tints the connection's rows, its result grids are tinted | implemented, CI pending | 0.4.6 (untagged) |
 
 ## From Glyph
 

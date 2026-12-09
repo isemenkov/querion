@@ -499,7 +499,7 @@ pub(crate) fn load_databases(
     }
 }
 
-const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect and :database_console,
+const DATABASES_EXAMPLE: &str = r##"# Database connections, opened with :database_connect and :database_console,
 # added and changed with :database_add and :database_edit.
 # Passwords are not kept here: they come from ~/.pgpass or ~/.my.cnf, from
 # the keyring with keyring = true, or are asked for.
@@ -517,6 +517,7 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # read-only = true              # read-write when left out
 # commit = "manual"              # or "auto": each statement commits
 # keyring = false
+# color = "#e06c75"              # its name and rows drawn in it; #rrggbbaa sets the tint
 #
 # [connections.orders]
 # engine = "mysql"               # MySQL or MariaDB
@@ -527,7 +528,7 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # [connections.local]
 # engine = "sqlite"
 # path = "~/data/local.db"
-"#;
+"##;
 
 /// `databases.toml` of `dir`, made with a commented example when there
 /// is none.

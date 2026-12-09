@@ -414,7 +414,7 @@ fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
 
 fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     match style {
-        CellStyle::Normal => None,
+        CellStyle::Normal | CellStyle::Swatch(_) => None,
         CellStyle::Dim => Some(frame.theme.status_foreground),
         CellStyle::Modified | CellStyle::Warning => Some(frame.theme.warning),
         CellStyle::Error => Some(frame.theme.error),
@@ -452,10 +452,10 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
     let style = style_color(cell.style, frame);
     for (k, c) in cell_text(cell, frame.options.icons).chars().enumerate() {
         let matched = indices.iter().any(|at| at.cell == n && at.index == k);
-        let color = if matched {
-            Some(frame.theme.picker_match)
-        } else {
-            style
+        let color = match cell.style {
+            _ if matched => Some(frame.theme.picker_match),
+            CellStyle::Swatch([red, green, blue]) if k == 0 => Some(Rgba::rgb(red, green, blue)),
+            _ => style,
         };
         out.push((c, color));
     }

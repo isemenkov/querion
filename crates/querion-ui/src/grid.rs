@@ -1,7 +1,7 @@
 use querion_core::RopeSlice;
 use querion_editor::database_grid::Grid;
 use querion_editor::{Editor, ViewId};
-use querion_render::{ColorSpan, Face, Layer, Rect, TextRun};
+use querion_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun};
 
 use crate::component::{Frame, push_clipped};
 use crate::icons::Icon;
@@ -98,6 +98,9 @@ impl GridHeader {
         layer: &mut Layer,
     ) {
         push_clipped(&mut layer.under, area, frame.theme.background, area);
+        if let Some(tint) = editor.grid_tint(self.view) {
+            push_clipped(&mut layer.under, area, Rgba(tint.0), area);
+        }
         let rule = Rect::new(area.x, area.y + area.height - 1.0, area.width, 1.0);
         push_clipped(&mut layer.under, rule, frame.theme.separator, area);
         let (Some(grid), Ok(view)) = (editor.grid_of_view(self.view), editor.view(self.view))

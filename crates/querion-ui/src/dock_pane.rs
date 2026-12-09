@@ -217,7 +217,11 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
         .saturating_sub(if right > 0 { right + 1 } else { 0 });
     let (label, kept) = cut_right(&row.label, room);
     let start = text.len();
-    let base = if row.dim { Some(dim) } else { None };
+    let base = if row.dim {
+        Some(dim)
+    } else {
+        row.label_color.map(|color| Rgba(color.0))
+    };
     for (n, (byte, c)) in label.char_indices().enumerate() {
         let matched = n < kept && row.spans.contains(&n);
         let color = if matched {
@@ -555,9 +559,12 @@ impl Paint<'_> {
         let shown = list.shown();
         drawn.rows = shown.len();
         let selected = list.selected().checked_sub(list.scroll());
-        for (i, _) in shown.iter().enumerate() {
+        for (i, shown_row) in shown.iter().enumerate() {
             let top = rows_top + convert::f32_from_usize(i) * row;
             let rect = Rect::new(content.x, top, content.width, row);
+            if let Some(tint) = shown_row.tint {
+                self.push(&mut layer.under, rect, Rgba(tint.0), rows_area);
+            }
             if Some(i) == selected {
                 let color = if self.focused {
                     theme.selection
@@ -635,6 +642,33 @@ mod tests {
         assert_eq!(drawn.text, "  ▾ short  rustc E1");
         let drawn = row_text(&row("short", "rustc", "1:1"), 13, &frame);
         assert_eq!(drawn.text, "  ▾ short");
+    }
+
+    #[test]
+    fn a_connection_s_name_is_drawn_in_its_color_unless_dimmed() {
+        let theme = Theme::default();
+        let frame = frame(&theme, (400.0, 300.0));
+        let mut colored = row("shop", "postgres", "");
+        colored.label_color = Some(querion_config::Color::rgb(0xff, 0, 0));
+        let drawn = row_text(&colored, 40, &frame);
+        let start = drawn
+            .text
+            .find("shop")
+            .unwrap_or_else(|| panic!("{}", drawn.text));
+        assert!(
+            drawn.colors.iter().any(|span| span.bytes == (start..start + 4)
+                && span.color == Rgba::rgb(0xff, 0, 0)),
+            "{:?}",
+            drawn.colors
+        );
+        colored.dim = true;
+        let drawn = row_text(&colored, 40, &frame);
+        assert!(
+            drawn
+                .colors
+                .iter()
+                .all(|span| span.color != Rgba::rgb(0xff, 0, 0))
+        );
     }
 
     #[test]

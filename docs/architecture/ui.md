@@ -443,6 +443,12 @@ changed cells on `grid-changed`, an added row on `grid-added`, a
 deleted row on `grid-deleted` with a 1 px line through its middle in
 `foreground`, over the text. The tab of a grid with changes shows the
 modified mark.
+A grid of a connection with a `color` (change
+[011](../plans/changes/011-connection-colors.md)) has its tint,
+`Editor::grid_tint`, as one quad over the whole text area in the
+layer's base, after the current line, so the pending-change tints,
+search hits and selections (all in `under`) lie over it; the
+`GridHeader` lays it over its `background` too.
 `GridHeader` is a row of its own (line height plus 4 px) at the top
 of the pane, on `background` with a 1 px `separator` line under it,
 kept while the rows scroll down and empty when there are none: each
@@ -746,7 +752,7 @@ over a 4K frame of two panes costs about 6 µs (`querion-bench`
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 | `DashboardBox` | The start dashboard over the panes: logo, version, menu; hover selects, click runs (changes 053, 054) |
-| `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, a tree row's icon dimmed (with `icons`, change [187](../plans/glyph/187-schema-tree.md)), the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`. Framed (change [159](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/159-panel-frame.md)) by a 1 px `border` line on all four sides, the corners towards the panes rounded by 8 px (left dock: right corners; right dock: left corners; bottom dock: top corners), the window-edge ones square; the inner fill's corners are 7 px, and header, active tab, focus bar and selected row are pushed through the inner `RoundedBox` (`rounded.rs`), so none squares off past an arc |
+| `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, a tree row's icon dimmed (with `icons`, change [187](../plans/glyph/187-schema-tree.md)), the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`; a row's `tint` (its connection's color, change [011](../plans/changes/011-connection-colors.md)) under the selection, and a `label_color` in place of the text color unless the row is dimmed. Framed (change [159](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/159-panel-frame.md)) by a 1 px `border` line on all four sides, the corners towards the panes rounded by 8 px (left dock: right corners; right dock: left corners; bottom dock: top corners), the window-edge ones square; the inner fill's corners are 7 px, and header, active tab, focus bar and selected row are pushed through the inner `RoundedBox` (`rounded.rs`), so none squares off past an arc |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 

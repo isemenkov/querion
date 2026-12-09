@@ -308,7 +308,7 @@ impl Case {
         case
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(crate) fn type_text(&mut self, text: &str) {
         for c in text.chars() {
             let press = KeyPress {
                 key: querion_config::Key::new(KeyCode::Char(c), querion_config::Modifiers::NONE),

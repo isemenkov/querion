@@ -150,6 +150,9 @@ fn keys(connection: &Connection) -> Keys {
     if connection.commit == CommitMode::Auto {
         keys.push(("commit", text("auto")));
     }
+    if let Some(color) = connection.color {
+        keys.push(("color", Written::Text(color.to_string())));
+    }
     keys
 }
 
@@ -478,6 +481,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::color::{Color, ConnectionColor};
     use crate::databases::{ClientCertificate, Server, TlsMode};
 
     const FILE: &str = "/c/databases.toml";
@@ -509,6 +513,7 @@ mod tests {
             },
             read_only: false,
             commit: CommitMode::Manual,
+            color: None,
         }
     }
 
@@ -533,6 +538,7 @@ mod tests {
             }),
             read_only: false,
             commit: CommitMode::Manual,
+            color: None,
         }
     }
 
@@ -599,6 +605,7 @@ mod tests {
         let full = Connection {
             read_only: true,
             commit: CommitMode::Auto,
+            color: ConnectionColor::parse("#FF0000").ok(),
             ..full
         };
         let text = edit(Some(THREE), &DatabaseEdit::Add(full.clone()));
@@ -617,7 +624,8 @@ mod tests {
                  client-key = \"/me.key\"\n\
                  keyring = true\n\
                  read-only = true\n\
-                 commit = \"auto\"\n"
+                 commit = \"auto\"\n\
+                 color = \"#ff0000\"\n"
             )
         );
         assert_eq!(parsed(&text, "shop"), full);
@@ -724,6 +732,37 @@ mod tests {
         assert_eq!(
             edit(Some(source), &change("a", sqlite("a", "/a"))),
             "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\n"
+        );
+    }
+
+    #[test]
+    fn a_color_is_added_changed_and_removed_in_place() {
+        let colored = |text: &str| Connection {
+            color: ConnectionColor::parse(text).ok(),
+            ..sqlite("a", "/a.db")
+        };
+        let added = edit(Some(THREE), &change("a", colored("#00ff00")));
+        assert_eq!(
+            added,
+            THREE.replace(
+                "path = \"/a.db\" # first\n",
+                "path = \"/a.db\" # first\ncolor = \"#00ff00\"\n"
+            )
+        );
+        assert_eq!(parsed(&added, "a"), colored("#00ff00"));
+        let source = added.replace("color = \"#00ff00\"", "color = \"#00FF00\" # local");
+        assert_eq!(
+            edit(Some(&source), &change("a", colored("#00ff00"))),
+            source
+        );
+        let changed = edit(Some(&source), &change("a", colored("#ffff0040")));
+        assert_eq!(
+            changed,
+            source.replace("\"#00FF00\" # local", "\"#ffff0040\" # local")
+        );
+        assert_eq!(
+            edit(Some(&changed), &change("a", sqlite("a", "/a.db"))),
+            THREE
         );
     }
 
@@ -874,9 +913,19 @@ mod tests {
             proptest::option::of("[a-z_]{1,8}"),
             tls,
             any::<(bool, bool, bool)>(),
+            proptest::option::of(any::<[u8; 4]>()),
         )
             .prop_map(
-                move |(engine, path, host, port, database, tls, (keyring, read_only, auto))| {
+                move |(
+                    engine,
+                    path,
+                    host,
+                    port,
+                    database,
+                    tls,
+                    (keyring, read_only, auto),
+                    color,
+                )| {
                     let place = match engine {
                         0 => Place::Sqlite { path },
                         _ => Place::Server(Server {
@@ -906,6 +955,10 @@ mod tests {
                         } else {
                             CommitMode::Manual
                         },
+                        color: color.map(|[red, green, blue, alpha]| ConnectionColor {
+                            rgb: Color::rgb(red, green, blue),
+                            tint: Color::rgba(red, green, blue, alpha),
+                        }),
                     }
                 },
             )

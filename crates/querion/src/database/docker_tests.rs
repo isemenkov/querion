@@ -567,6 +567,7 @@ fn connection() -> Connection {
         }),
         read_only: false,
         commit: CommitMode::Manual,
+        color: None,
     }
 }
 

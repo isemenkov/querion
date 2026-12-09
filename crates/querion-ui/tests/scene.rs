@@ -1459,6 +1459,46 @@ fn left_database() -> Case {
     case.with_docks()
 }
 
+const RED_TINT: Rgba = Rgba::new(0xff, 0, 0, 0x33);
+
+fn red_shop() -> querion_config::Databases {
+    let source = CONNECTIONS.replacen("user = \"me\"\n", "user = \"me\"\ncolor = \"#ff0000\"\n", 1);
+    querion_config::Databases::parse(&source, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"))
+}
+
+#[test]
+fn a_colored_connection_tints_its_rows_under_the_selection() {
+    let mut case = left_database();
+    case.editor.set_databases(red_shop());
+    case.editor.settle_panels();
+    let mut case = case.keys("space [");
+    let theme = Theme::default();
+    let scene = case.scene(true);
+    let under = scene
+        .layers
+        .iter()
+        .map(|layer| &layer.under)
+        .find(|under| under.iter().any(|quad| quad.color == RED_TINT))
+        .unwrap_or_else(|| panic!("no tint"));
+    let tints: Vec<usize> = (0..under.len())
+        .filter(|&n| under[n].color == RED_TINT)
+        .collect();
+    assert_ne!(tints, [] as [usize; 0]);
+    for &n in &tints {
+        let tint = &under[n];
+        assert_eq!(
+            tint.rect.y, under[tints[0]].rect.y,
+            "only shop's row: {under:?}"
+        );
+        let selected = under
+            .iter()
+            .position(|quad| quad.color == theme.selection && quad.rect == tint.rect)
+            .unwrap_or_else(|| panic!("shop not selected: {under:?}"));
+        assert!(n < selected);
+    }
+}
+
 #[test]
 fn a_left_dock_shows_the_connections() {
     let mut case = left_database().keys("space [ j");
@@ -1836,6 +1876,7 @@ fn a_restored_view_names_the_file_it_waits_for() {
 mod grid {
     use insta::assert_snapshot;
     use querion_db_protocol::{Cell, Class, Column, Origin};
+    use querion_db_protocol::{FromHelper, RunId, SessionId};
     use querion_editor::Axis;
     use querion_ui::Hit;
 
@@ -1875,6 +1916,63 @@ mod grid {
 
     fn case(count: usize) -> Case {
         Case::sized("", None, (480.0, 200.0)).grid(columns(), rows(count))
+    }
+
+    #[test]
+    fn a_colored_connection_s_grid_is_tinted_under_its_rows_and_header() {
+        let mut case = Case::sized("", None, (480.0, 200.0));
+        case.editor.set_databases(super::red_shop());
+        let mut case = case.keys("space q c ret");
+        case.editor.take_requests();
+        case.editor.database_message(FromHelper::Opened {
+            session: SessionId(1),
+            server: "PostgreSQL 17".to_owned(),
+        });
+        let mut case = case.keys("space q i");
+        case.type_text("select * from t");
+        let mut case = case.keys("ret");
+        case.editor.take_requests();
+        let run = RunId(1);
+        case.editor.database_message(FromHelper::Columns {
+            run,
+            columns: columns(),
+        });
+        case.editor.database_message(FromHelper::Rows {
+            run,
+            rows: rows(3),
+            more: false,
+        });
+        case.resize();
+        let view = case.editor.focused();
+        assert!(case.editor.grid_of_view(view).is_some());
+        let scene = case.scene(true);
+        let area = case.text_area(view);
+        let layer = scene
+            .layers
+            .iter()
+            .find(|layer| {
+                layer
+                    .base
+                    .quads
+                    .iter()
+                    .any(|quad| quad.color == super::RED_TINT)
+            })
+            .unwrap_or_else(|| panic!("no tint"));
+        let base: Vec<_> = layer
+            .base
+            .quads
+            .iter()
+            .filter(|quad| quad.color == super::RED_TINT)
+            .collect();
+        assert_eq!(base.len(), 1);
+        assert_eq!(base[0].rect, area);
+        let header: Vec<_> = layer
+            .under
+            .iter()
+            .filter(|quad| quad.color == super::RED_TINT)
+            .collect();
+        assert_eq!(header.len(), 1);
+        assert!(header[0].rect.y + header[0].rect.height <= area.y);
     }
 
     #[test]

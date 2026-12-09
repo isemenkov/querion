@@ -10,6 +10,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml::de::DeTable;
 
+use crate::color::ConnectionColor;
 use crate::config::parse_toml;
 use crate::docker::{self, Container, Docker};
 use crate::error::{ConfigError, Location, line_of};
@@ -34,6 +35,8 @@ pub struct Connection {
     pub read_only: bool,
     /// How the transactions of its sessions end at first.
     pub commit: CommitMode,
+    /// Its name drawn in, its rows and grids tinted with.
+    pub color: Option<ConnectionColor>,
 }
 
 /// When a connection's transactions are committed.
@@ -220,6 +223,7 @@ struct Entry {
     #[serde(default)]
     read_only: bool,
     commit: Option<Spanned<String>>,
+    color: Option<Spanned<String>>,
     /// Read so that files from before connections were shown everywhere
     /// still load; its value is not used.
     projects: Option<Spanned<serde::de::IgnoredAny>>,
@@ -282,6 +286,7 @@ impl Check {
         };
         let read_only = entry.read_only;
         let commit = check.commit(entry.commit.take());
+        let color = check.color(entry.color.take());
         let place = check.place(entry);
         match place {
             Some(place) if check.problems.is_empty() => Ok(Connection {
@@ -289,6 +294,7 @@ impl Check {
                 place,
                 read_only,
                 commit,
+                color,
             }),
             _ => Err((name, check.problems)),
         }
@@ -363,6 +369,13 @@ impl Check {
                 CommitMode::default()
             }
         }
+    }
+
+    fn color(&mut self, value: Option<Spanned<String>>) -> Option<ConnectionColor> {
+        let value = value?;
+        ConnectionColor::parse(value.get_ref())
+            .map_err(|message| self.key_error("color", value.span().start, &message))
+            .ok()
     }
 
     fn place(&mut self, entry: Entry) -> Option<Place> {
@@ -845,6 +858,7 @@ mod tests {
              read-only = true\n\
              keyring = true\n\
              commit = \"auto\"\n\
+             color = \"#FF000080\"\n\
              [connections.file]\n\
              engine = \"sqlite\"\n\
              path = \"~/a.db\"\n",
@@ -873,6 +887,7 @@ mod tests {
                     }),
                     read_only: true,
                     commit: CommitMode::Auto,
+                    color: ConnectionColor::parse("#ff000080").ok(),
                 },
                 &Connection {
                     name: "file".to_owned(),
@@ -881,6 +896,7 @@ mod tests {
                     },
                     read_only: false,
                     commit: CommitMode::Manual,
+                    color: None,
                 },
             ]
         );
@@ -949,6 +965,38 @@ mod tests {
             errors(&postgres("commit = \"on\"")),
             [":5: connections.a.commit: \"on\" is not a mode, use manual or auto"]
         );
+    }
+
+    #[test]
+    fn the_color_is_hex_with_an_optional_alpha() {
+        let color = |rest: &str| parse(&postgres(rest)).get("a").and_then(|c| c.color);
+        assert_eq!(color(""), None);
+        assert_eq!(
+            color("color = \"#ff0000\""),
+            ConnectionColor::parse("#ff0000").ok()
+        );
+        assert_eq!(
+            color("color = \"#00FF0040\""),
+            ConnectionColor::parse("#00ff0040").ok()
+        );
+        let sqlite =
+            parse("[connections.f]\nengine = \"sqlite\"\npath = \"/a\"\ncolor = \"#abcdef\"\n");
+        assert_eq!(
+            sqlite.get("f").and_then(|c| c.color),
+            ConnectionColor::parse("#abcdef").ok()
+        );
+        for bad in ["red", "ff0000", "#12345", ""] {
+            assert_eq!(
+                errors(&format!(
+                    "{}[connections.b]\nengine = \"sqlite\"\npath = \"/b\"\n",
+                    postgres(&format!("color = {bad:?}"))
+                )),
+                [format!(
+                    ":5: connections.a.color: {bad:?} is not a color, use #rrggbb or #rrggbbaa"
+                )],
+                "{bad}"
+            );
+        }
     }
 
     #[test]

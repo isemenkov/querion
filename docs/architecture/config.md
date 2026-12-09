@@ -468,6 +468,7 @@ client-key = "~/certs/me.key"
 read-only = true
 commit = "manual"         # or "auto"
 keyring = false
+color = "#e06c75"         # or "#e06c7540", the alpha the tint's strength
 
 [connections.orders]
 engine = "mysql"          # MySQL or MariaDB
@@ -539,6 +540,15 @@ path = "~/data/local.db"
   or `database_rollback`; `auto` commits each statement by itself.
   `database_commit_mode` switches a session; another value is the error
   `"x" is not a mode, use manual or auto`.
+- `color` (change [011](../plans/changes/011-connection-colors.md)), for
+  every engine: `#rrggbb` or `#rrggbbaa`, hex digits in either case,
+  the parser of `config.toml`'s [colors](#colors). The Database panel
+  draws the connection's name in it, opaque, and its rows and result
+  grids are tinted with it: the alpha of `#rrggbbaa` is how strongly
+  the color is laid over the background, 20 % (`33`) for `#rrggbb`.
+  Left out, nothing is tinted. Another value is the error `"x" is not
+  a color, use #rrggbb or #rrggbbaa`. Querion writes it back as
+  `#rrggbb` when the alpha is `33`, else `#rrggbbaa`, lower case.
 - `projects`: Glyph's project binding, gone since change
   [005](../plans/changes/005-no-projects.md). The key is still read,
   ignored, with one start-up warning naming its first line

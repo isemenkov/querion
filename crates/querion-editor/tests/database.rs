@@ -152,6 +152,14 @@ fn a_file_is_asked_for_and_opened() {
 }
 
 #[test]
+fn a_grid_of_a_file_opened_by_path_has_no_tint() {
+    let (editor, _) = paged();
+    let view = editor.focused();
+    assert!(editor.grid_of_view(view).is_some());
+    assert_eq!(editor.grid_tint(view), None);
+}
+
+#[test]
 fn a_file_that_does_not_open_says_why() {
     let mut editor = editor();
     open(&mut editor, "shop.db");
@@ -1199,6 +1207,7 @@ fn a_new_connection_is_named_db() {
             "password  ask",
             "read-only  no",
             "commit  manual",
+            "color  none",
         ]
     );
     assert_eq!(selected_field(&editor).as_deref(), Some("host"));

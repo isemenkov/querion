@@ -134,6 +134,7 @@ mod tests {
             },
             read_only: false,
             commit: CommitMode::Manual,
+            color: None,
         }
     }
 

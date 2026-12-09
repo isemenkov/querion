@@ -551,3 +551,190 @@ fn showing_the_system_schemas_reads_the_shown_schemas_and_objects_again() {
         "the open tables folder, once its schema is listed again"
     );
 }
+
+fn colored(color: Option<&str>) -> querion_config::Databases {
+    let line = color.map_or_default(|color| format!("color = \"{color}\"\n"));
+    let source = CONNECTIONS.replacen("user = \"me\"\n", &format!("user = \"me\"\n{line}"), 1);
+    querion_config::Databases::parse(&source, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"))
+}
+
+fn tint(color: &str) -> Option<querion_config::Color> {
+    querion_config::ConnectionColor::parse(color)
+        .ok()
+        .map(|color| color.tint)
+}
+
+/// Each row's label with its tint and label color.
+fn row_colors(
+    editor: &Editor,
+) -> Vec<(
+    String,
+    Option<querion_config::Color>,
+    Option<querion_config::Color>,
+)> {
+    editor
+        .panel_of(PanelKind::Database)
+        .map_or_default(|panel| {
+            panel
+                .list()
+                .rows()
+                .into_iter()
+                .map(|row| (row.label, row.tint, row.label_color))
+                .collect()
+        })
+}
+
+#[test]
+fn a_colored_connection_tints_its_rows_and_draws_its_name_in_the_color() {
+    let (mut editor, _, run) = expanded();
+    editor.set_databases(colored(Some("#ff0000")));
+    let red = tint("#ff0000");
+    let name = Some(querion_config::Color::rgb(0xff, 0, 0));
+    assert_eq!(
+        row_colors(&editor),
+        [
+            ("shop".to_owned(), red, name),
+            ("loading…".to_owned(), red, None),
+            ("notes".to_owned(), None, None),
+        ]
+    );
+    answer(
+        &mut editor,
+        run,
+        vec![
+            entry("public", EntryKind::Schema),
+            entry("audit", EntryKind::Schema),
+        ],
+        0,
+    );
+    assert_eq!(
+        row_colors(&editor),
+        [
+            ("shop".to_owned(), red, name),
+            ("public".to_owned(), red, None),
+            ("audit".to_owned(), red, None),
+            ("notes".to_owned(), None, None),
+        ]
+    );
+    crate::common::keys(&mut editor, "/ a u d");
+    assert_eq!(
+        row_colors(&editor),
+        [
+            ("shop".to_owned(), red, name),
+            ("audit".to_owned(), red, None),
+        ]
+    );
+    editor.set_databases(colored(Some("#00ff0080")));
+    assert_eq!(row_colors(&editor)[1].1, tint("#00ff0080"));
+    editor.set_databases(colored(None));
+    assert_eq!(
+        row_colors(&editor),
+        [
+            ("shop".to_owned(), None, None),
+            ("audit".to_owned(), None, None)
+        ]
+    );
+}
+
+/// Answers the focused run's columns and one row, the grid shown.
+fn answer_rows(editor: &mut Editor, requests: &[Request]) {
+    let run = requests
+        .iter()
+        .find_map(|request| match request {
+            Request::DatabaseRun { run, .. } => Some(*run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("not run: {requests:?}"));
+    editor.database_message(FromHelper::Columns {
+        run,
+        columns: vec![querion_db_protocol::Column::new(
+            "id",
+            "",
+            querion_db_protocol::Class::Number,
+            None,
+        )],
+    });
+    editor.database_message(FromHelper::Rows {
+        run,
+        rows: vec![vec![querion_db_protocol::Cell::text(b"1")]],
+        more: false,
+    });
+}
+
+#[test]
+fn a_table_s_rows_are_tinted_as_its_connection_is_now() {
+    let mut editor = tables();
+    editor.set_databases(colored(Some("#ff0000")));
+    run(&mut editor, "database_tree_rows");
+    let mut requests = editor.take_requests();
+    assert_eq!(connects(&requests), ["shop"]);
+    let session = requests
+        .iter()
+        .find_map(|request| match request {
+            Request::DatabaseConnect { session, .. } => Some(*session),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no rows session"));
+    editor.database_message(FromHelper::Opened {
+        session,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    requests.extend(editor.take_requests());
+    answer_rows(&mut editor, &requests);
+    let view = editor.focused();
+    assert!(editor.grid_of_view(view).is_some());
+    assert_eq!(editor.grid_tint(view), tint("#ff0000"));
+    editor.set_databases(colored(Some("#0000ff20")));
+    assert_eq!(editor.grid_tint(view), tint("#0000ff20"));
+    editor.set_databases(colored(None));
+    assert_eq!(editor.grid_tint(view), None);
+    editor.set_databases(colored(Some("#00ff00")));
+    assert_eq!(editor.grid_tint(view), tint("#00ff00"));
+    let without_shop = querion_config::Databases::parse(
+        "[connections.notes]\nengine = \"sqlite\"\npath = \"/data/notes.db\"\n",
+        std::path::Path::new("/c"),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_databases(without_shop);
+    assert_eq!(editor.grid_tint(view), None);
+}
+
+#[test]
+fn a_console_s_result_is_tinted_with_its_connection() {
+    let mut editor = editor();
+    editor.set_databases(colored(Some("#ffff00")));
+    run(&mut editor, "database_tree");
+    key(&mut editor, "c");
+    let path = PathBuf::from("/state/consoles/shop.sql");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseConsole { path: path.clone() }]
+    );
+    editor.open_file(
+        path,
+        FileText::new(Rope::from_str("select 1")),
+        Place::Focused,
+    );
+    let session = editor
+        .take_requests()
+        .iter()
+        .find_map(|request| match request {
+            Request::DatabaseConnect { session, .. } => Some(*session),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no console session"));
+    editor.database_message(FromHelper::Opened {
+        session,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    run(&mut editor, "database_run");
+    let requests = editor.take_requests();
+    answer_rows(&mut editor, &requests);
+    let grid = editor
+        .views()
+        .map(|(id, _)| id)
+        .find(|view| editor.grid_of_view(*view).is_some())
+        .unwrap_or_else(|| panic!("no grid"));
+    assert_eq!(editor.grid_tint(grid), tint("#ffff00"));
+}

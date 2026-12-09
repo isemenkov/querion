@@ -254,6 +254,12 @@ field.
 
 - `ret` asks for a value in the minibuffer, or steps a choice (engine,
   tls, password, docker-password, read-only, commit).
+- **Color row** (change
+  [011](../plans/changes/011-connection-colors.md)): `color` after
+  `commit`, for every engine; `ret` asks for it, empty is `none`
+  (dim). A color shows its value after a swatch, `█`, drawn in the
+  color (`CellStyle::Swatch`); a bad value shows the `databases.toml`
+  message in the row and refuses saving.
 - **Container rows**: `docker` and `compose` (empty is `none`) after
   the port; with one of them `host` shows `the container`, the port
   `5432 in the container`, and `docker-context` (`docker's own`) and
@@ -766,6 +772,15 @@ width and where each row's cells lie.
   (`stopped reading`), the end or the cap. The status line shows the
   rows read: `1 200+ rows` while there are more, `1 200 rows; more rows
   were not read` once the run ended early.
+- **Tint.** A grid keeps the connection of the session its rows came
+  from (`Grid::connection`, taken from the run when the run starts),
+  so a console's run, `database_tree_rows` and an attached document's
+  run each name theirs. `Editor::grid_tint` looks its `color` up on
+  each draw, so a reload or a form edit of `databases.toml` recolors
+  open grids, and a grid of a connection removed since, or of a SQLite
+  file opened by path, has none. The UI lays the tint over the text
+  area and the column names, under pending changes, search hits and
+  selections (change [011](../plans/changes/011-connection-colors.md)).
 - **Cap.** 200 000 rows or 256 MiB of cells (a cell weighs its bytes
   and 32): the rows past it are dropped, the run closed (`CloseRun`)
   and `stopped at <n> rows; export reads them all` said.
@@ -997,7 +1012,10 @@ Change [187](../plans/glyph/187-schema-tree.md). The Database panel
 every connection, in file order, as a tree: connection (its engine dimmed, `RO` when read-only) → schema
 (none on SQLite) → `tables`, `views`, `routines` (none on SQLite) →
 table or view → `columns`, `indexes`, `keys`, `triggers` (a view has
-`columns` alone). A folder shows its count once read.
+`columns` alone). A folder shows its count once read. A connection
+with a `color` draws its name in it and tints its row and every row
+under it, notes included, under the selection (`Row::label_color`,
+`Row::tint`; change [011](../plans/changes/011-connection-colors.md)).
 
 - **Reading.** A level is read when a node that holds it is first
   expanded, in any window: `Schema { session, run, read }` with a

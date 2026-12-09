@@ -667,7 +667,8 @@ impl Editor {
         }
         let columns = run.columns.take().unwrap_or_default();
         let offered = rows.len();
-        let (grid, text, capped) = Grid::new(columns, rows);
+        let (mut grid, text, capped) = Grid::new(columns, rows);
+        grid.connection.clone_from(&run.connection);
         let capped = capped && (more || grid.len() < offered);
         let name = format!("result: {}", run.name);
         let document = self.open_document(Rope::from(text.as_str()), None);

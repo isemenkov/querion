@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use querion_config::Connection;
+use querion_config::{Connection, ConnectionColor};
 use querion_core::Rope;
 use querion_db_protocol::{
     Access, ColumnInfo, Definable, EntryKind, FromHelper, KeyKind, Objects, Of, Part, Reference,
@@ -434,10 +434,13 @@ struct Builder<'a> {
     tree: &'a TreeState,
     nodes: Vec<Node>,
     whats: BTreeMap<String, What>,
+    /// The color of the connection whose nodes are pushed.
+    color: Option<ConnectionColor>,
 }
 
 impl Builder<'_> {
-    fn push(&mut self, node: Node, what: What) {
+    fn push(&mut self, mut node: Node, what: What) {
+        node.color = self.color;
         self.whats.insert(node.key.clone(), what);
         self.nodes.push(node);
     }
@@ -454,6 +457,7 @@ impl Builder<'_> {
                 icon: None,
                 branch: false,
                 note: true,
+                color: None,
             },
             What::Note(text.to_owned()),
         );
@@ -495,6 +499,7 @@ impl Builder<'_> {
     }
 
     fn connection(&mut self, connection: &Connection) {
+        self.color = connection.color;
         let name = &connection.name;
         let parent = key(&["c", name]);
         let dialect = dialect_of(connection);
@@ -512,6 +517,7 @@ impl Builder<'_> {
                 icon: Some(TreeIcon::Connection),
                 branch: true,
                 note: false,
+                color: None,
             },
             What::Connection(name.clone()),
         );
@@ -531,6 +537,7 @@ impl Builder<'_> {
                     icon: Some(TreeIcon::Schema),
                     branch: true,
                     note: false,
+                    color: None,
                 },
                 What::Schema {
                     connection: name.clone(),
@@ -566,6 +573,7 @@ impl Builder<'_> {
                     icon: Some(TreeIcon::Folder),
                     branch: true,
                     note: false,
+                    color: None,
                 },
                 What::Folder {
                     connection: connection.to_owned(),
@@ -605,6 +613,7 @@ impl Builder<'_> {
                 icon: Some(icon),
                 branch: !parts.is_empty(),
                 note: false,
+                color: None,
             },
             What::Object {
                 connection: connection.to_owned(),
@@ -631,6 +640,7 @@ impl Builder<'_> {
                     icon: Some(TreeIcon::Folder),
                     branch: true,
                     note: false,
+                    color: None,
                 },
                 What::Parts {
                     connection: connection.to_owned(),
@@ -651,6 +661,7 @@ impl Builder<'_> {
                         icon: Some(icon),
                         branch: false,
                         note: false,
+                        color: None,
                     },
                     What::Part {
                         connection: connection.to_owned(),
@@ -696,6 +707,7 @@ impl Editor {
             tree: &self.database.tree,
             nodes: Vec::new(),
             whats: BTreeMap::new(),
+            color: None,
         };
         for connection in &roots {
             builder.connection(connection);

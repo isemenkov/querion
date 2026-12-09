@@ -468,6 +468,9 @@ impl EditorPane {
                 push_clipped(&mut layer.base.quads, rect, frame.theme.current_line, area);
             }
         }
+        if let Some(tint) = editor.grid_tint(self.view) {
+            push_clipped(&mut layer.base.quads, area, Rgba(tint.0), area);
+        }
         if let Some(grid) = editor.grid_of_view(self.view) {
             rows.grid_marks(grid, frame, layer);
         }

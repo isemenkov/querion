@@ -25,6 +25,8 @@ pub enum CellStyle {
     /// A file or directory's type icon with icons on, in its color; with
     /// icons off the text, `▸` for a directory and nothing for a file.
     File(FileIcon),
+    /// Its first char in the color, a swatch; the rest as `Normal`.
+    Swatch([u8; 3]),
 }
 
 /// One cell of a row; the query matches the `matched` cells.

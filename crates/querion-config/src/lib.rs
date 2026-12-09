@@ -10,7 +10,7 @@ pub mod keymap;
 mod languages;
 mod theme;
 
-pub use color::Color;
+pub use color::{Color, ConnectionColor};
 pub use config::{
     BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, COMPLETION_DELAY_MAX, Colors, Completion,
     CompletionDelay, Config, Diagnostics, Editing, FONT_SIZE_MAX, FONT_SIZE_MIN, Font, FontSize,

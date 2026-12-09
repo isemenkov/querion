@@ -23,11 +23,19 @@ impl TryFrom<String> for Color {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, String> {
-        parse(&text).ok_or_else(|| format!("{text:?} is not a color, use #rrggbb or #rrggbbaa"))
+        parse(&text)
+            .map(|(color, _)| color)
+            .ok_or_else(|| not_a_color(&text))
     }
 }
 
-fn parse(text: &str) -> Option<Color> {
+pub(crate) fn not_a_color(text: &str) -> String {
+    format!("{text:?} is not a color, use #rrggbb or #rrggbbaa")
+}
+
+/// The color of `#rrggbb` or `#rrggbbaa`, and whether the alpha was
+/// written.
+pub(crate) fn parse(text: &str) -> Option<(Color, bool)> {
     let digits = text.strip_prefix('#')?;
     if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -36,7 +44,53 @@ fn parse(text: &str) -> Option<Color> {
     for (channel, pair) in channels.iter_mut().zip(digits.as_bytes().chunks(2)) {
         *channel = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
     }
-    Some(Color(channels))
+    Some((Color(channels), digits.len() == 8))
+}
+
+/// A connection's color: its text drawn in `rgb`, its rows and grids
+/// laid over with `tint`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConnectionColor {
+    /// Opaque.
+    pub rgb: Color,
+    /// `rgb` with the written alpha, or `TINT_ALPHA` without one.
+    pub tint: Color,
+}
+
+impl ConnectionColor {
+    /// The tint's alpha of a `#rrggbb` color, 20 %.
+    pub const TINT_ALPHA: u8 = 0x33;
+
+    /// The color of `#rrggbb` or `#rrggbbaa`, in either case.
+    ///
+    /// # Errors
+    ///
+    /// Why `text` is not one, as `databases.toml` says it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (color, alpha) = parse(text).ok_or_else(|| not_a_color(text))?;
+        let [red, green, blue, written] = color.0;
+        Ok(Self {
+            rgb: Color::rgb(red, green, blue),
+            tint: Color::rgba(
+                red,
+                green,
+                blue,
+                if alpha { written } else { Self::TINT_ALPHA },
+            ),
+        })
+    }
+}
+
+/// `#rrggbb` when the tint is the default, else `#rrggbbaa`.
+impl fmt::Display for ConnectionColor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [red, green, blue, alpha] = self.tint.0;
+        write!(formatter, "#{red:02x}{green:02x}{blue:02x}")?;
+        if alpha != Self::TINT_ALPHA {
+            write!(formatter, "{alpha:02x}")?;
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Display for Color {
@@ -103,11 +157,43 @@ mod tests {
         assert_eq!(Color([0xAB, 0x01, 0xff, 0x40]).to_string(), "#ab01ff40");
     }
 
+    #[test]
+    fn a_connection_color_tints_at_a_fifth_without_alpha() {
+        let red = ConnectionColor::parse("#FF0000").unwrap();
+        assert_eq!(red.rgb, Color::rgb(0xff, 0, 0));
+        assert_eq!(red.tint, Color::rgba(0xff, 0, 0, 0x33));
+        assert_eq!(red.to_string(), "#ff0000");
+        let faint = ConnectionColor::parse("#00ff0010").unwrap();
+        assert_eq!(faint.rgb, Color::rgb(0, 0xff, 0));
+        assert_eq!(faint.tint, Color::rgba(0, 0xff, 0, 0x10));
+        assert_eq!(faint.to_string(), "#00ff0010");
+        assert_eq!(
+            ConnectionColor::parse("#aBcDeF80").unwrap().to_string(),
+            "#abcdef80"
+        );
+        for text in ["", "red", "ff0000", "#12345", "#1234567"] {
+            assert_eq!(
+                ConnectionColor::parse(text),
+                Err(format!("{text:?} is not a color, use #rrggbb or #rrggbbaa"))
+            );
+        }
+    }
+
     proptest! {
         #[test]
         fn display_parses_back(channels in any::<[u8; 4]>()) {
             let color = Color(channels);
             prop_assert_eq!(Color::try_from(color.to_string()), Ok(color));
+        }
+
+        #[test]
+        fn a_connection_color_parses_back(channels in any::<[u8; 4]>()) {
+            let [red, green, blue, alpha] = channels;
+            let color = ConnectionColor {
+                rgb: Color::rgb(red, green, blue),
+                tint: Color::rgba(red, green, blue, alpha),
+            };
+            prop_assert_eq!(ConnectionColor::parse(&color.to_string()), Ok(color));
         }
     }
 }

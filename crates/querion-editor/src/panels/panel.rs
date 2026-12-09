@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use querion_config::{Key, KeyCode, Modifiers};
+use querion_config::{Color, ConnectionColor, Key, KeyCode, Modifiers};
 
 use crate::line::LineInput;
 use crate::picker::{Cell, Item, Items, PickerKind, rank};
@@ -100,6 +100,8 @@ pub(crate) struct Node {
     /// A row that says something of its parent's children (loading, an
     /// error, how many more): dimmed and never matched by the filter.
     pub(crate) note: bool,
+    /// Its connection's color.
+    pub(crate) color: Option<ConnectionColor>,
 }
 
 /// What a row stands for.
@@ -129,6 +131,10 @@ pub struct Row {
     pub icon: Option<TreeIcon>,
     /// Drawn dimmed, as the row of an empty list.
     pub dim: bool,
+    /// Laid over the row's background, under the selection.
+    pub tint: Option<Color>,
+    /// The label's color, opaque, in place of the text color.
+    pub label_color: Option<Color>,
     at: At,
 }
 
@@ -221,6 +227,8 @@ impl PanelList {
             right: String::new(),
             icon: None,
             dim: false,
+            tint: None,
+            label_color: None,
             at,
         };
         match at {
@@ -235,6 +243,11 @@ impl PanelList {
                     right: node.right.clone(),
                     icon: node.icon,
                     dim: node.note,
+                    tint: node.color.map(|color| color.tint),
+                    label_color: node
+                        .color
+                        .filter(|_| node.icon == Some(TreeIcon::Connection))
+                        .map(|color| color.rgb),
                     ..plain
                 }
             }
@@ -697,6 +710,7 @@ mod tests {
             icon: None,
             branch,
             note: false,
+            color: None,
         }
     }
 
