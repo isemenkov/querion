@@ -17,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use log::{debug, info};
+use querion_config::discover::Listener;
 use querion_config::docker::{
     self as parse, CONTEXT_FORMAT, Container, Context, Facts, INFO_FORMAT, INSPECT_FORMAT,
     Inspected, LIST_FORMAT, NETWORK_FORMAT, PS_FORMAT, PasswordSource, Pick, Running,
@@ -157,13 +158,15 @@ impl Runner {
         groups: &Groups,
     ) -> Result<Output, Failed> {
         let command = self.command(args);
-        self.run_command(command, deadline, groups)
+        self.run_command(command, (deadline, OUTPUT_LIMIT), groups)
     }
 
-    fn run_command(
+    /// Runs `command` until `deadline`, at most `limit` bytes of each
+    /// output read.
+    pub(crate) fn run_command(
         &self,
         mut command: Command,
-        deadline: Instant,
+        (deadline, limit): (Instant, usize),
         groups: &Groups,
     ) -> Result<Output, Failed> {
         command
@@ -184,16 +187,14 @@ impl Runner {
         let stdout = child.stdout.take().map(|pipe| {
             thread::spawn(move || {
                 let mut bytes = Zeroizing::new(Vec::new());
-                pipe.take(OUTPUT_LIMIT as u64).read_to_end(&mut bytes).ok();
+                pipe.take(limit as u64).read_to_end(&mut bytes).ok();
                 bytes
             })
         });
         let stderr = child.stderr.take().map(|pipe| {
             thread::spawn(move || {
                 let mut text = String::new();
-                pipe.take(OUTPUT_LIMIT as u64)
-                    .read_to_string(&mut text)
-                    .ok();
+                pipe.take(limit as u64).read_to_string(&mut text).ok();
                 text
             })
         });
@@ -417,7 +418,7 @@ fn is_here(runner: &Runner, inspected: &Inspected, deadline: Instant, groups: &G
         runner
             .run_command(
                 runner.shell(&format!("cat {}", quote(&path))),
-                deadline,
+                (deadline, OUTPUT_LIMIT),
                 groups,
             )
             .map_or_else(|_| String::new(), |output| output.text())
@@ -465,7 +466,7 @@ fn interfaces(
         }
         script.push_str("; do [ -e \"/sys/class/net/$i\" ] && echo \"$i\"; done; true");
         runner
-            .run_command(runner.shell(&script), deadline, groups)
+            .run_command(runner.shell(&script), (deadline, OUTPUT_LIMIT), groups)
             .map_or_else(
                 |_| BTreeSet::new(),
                 |output| output.text().lines().map(str::to_owned).collect(),
@@ -616,6 +617,10 @@ pub(crate) enum DockerDone {
         job: u64,
         result: Result<(Option<String>, Option<String>), String>,
     },
+    Listening {
+        job: u64,
+        result: Result<Vec<Listener>, String>,
+    },
 }
 
 pub(crate) type Deliver = Arc<dyn Fn(DockerDone) + Send + Sync>;
@@ -665,7 +670,12 @@ struct Job {
 
 enum JobKind {
     List,
-    Account { id: String, engine: Engine },
+    Account {
+        id: String,
+        engine: Engine,
+    },
+    /// The servers listening where docker runs.
+    Listening,
 }
 
 impl JobKind {
@@ -677,6 +687,10 @@ impl JobKind {
                 result: Err(why),
             },
             Self::Account { .. } => DockerDone::Account {
+                job,
+                result: Err(why),
+            },
+            Self::Listening => DockerDone::Listening {
                 job,
                 result: Err(why),
             },
@@ -1015,7 +1029,9 @@ impl Dockers {
                 };
                 vec![Effect::Send(ToHelper::Answer { ask, answer })]
             }
-            DockerDone::Listed { .. } | DockerDone::Account { .. } => Vec::new(),
+            DockerDone::Listed { .. }
+            | DockerDone::Account { .. }
+            | DockerDone::Listening { .. } => Vec::new(),
         }
     }
 
@@ -1139,11 +1155,7 @@ impl Dockers {
                     let Some((ip, port)) = way.address() else {
                         continue;
                     };
-                    let route = Route {
-                        ssh: target.clone(),
-                        host: ip.to_string(),
-                        port,
-                    };
+                    let route = Route::tcp(target.clone(), ip.to_string(), port);
                     match tunnels.socket(&route) {
                         Ok(path) => {
                             routes.push(route);
@@ -1322,6 +1334,12 @@ impl Dockers {
         self.job(job, JobKind::List, ssh, tunnels);
     }
 
+    /// Finds the servers listening on `ssh` when given, else here;
+    /// `DockerDone::Listening` says what was found.
+    pub(crate) fn listening(&mut self, job: u64, ssh: Option<SshTarget>, tunnels: &mut Tunnels) {
+        self.job(job, JobKind::Listening, ssh, tunnels);
+    }
+
     /// Reads the user and database the variables of container `id` name.
     pub(crate) fn account(
         &mut self,
@@ -1374,6 +1392,10 @@ impl Dockers {
                 JobKind::Account { id, engine } => DockerDone::Account {
                     job,
                     result: account(&runner, &id, engine, &groups),
+                },
+                JobKind::Listening => DockerDone::Listening {
+                    job,
+                    result: super::discover::listening(&runner, &groups),
                 },
             });
         };

@@ -1176,7 +1176,9 @@ fn a_new_connection_is_named_db() {
     );
     assert_eq!(
         editor.picker().map(querion_editor::Picker::hints),
-        Some("ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env".to_owned())
+        Some(
+            "ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env  A-f find".to_owned()
+        )
     );
     assert_eq!(
         form_rows(&editor),
@@ -2468,4 +2470,236 @@ fn the_end_of_a_tunnel_attempt_drops_its_questions_and_opens_the_next() {
         }]
     );
     assert_eq!(editor.prompt(), None);
+}
+
+fn listener(
+    engine: querion_config::Engine,
+    at: querion_config::discover::Listen,
+) -> querion_config::discover::Listener {
+    querion_config::discover::Listener { engine, at }
+}
+
+/// `A-f` in the form, answered with `listening` and `containers`.
+fn servers_found(
+    editor: &mut Editor,
+    ssh: Option<&str>,
+    listening: Result<Vec<querion_config::discover::Listener>, String>,
+    containers: Result<Vec<querion_config::docker::Running>, String>,
+) {
+    editor.take_requests();
+    key(editor, "A-f");
+    let requests = editor.take_requests();
+    let [
+        Request::DatabaseListening {
+            job: listen,
+            ssh: listen_ssh,
+        },
+        Request::DatabaseDockerList {
+            job: list,
+            ssh: list_ssh,
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(listen_ssh.as_deref(), ssh);
+    assert_eq!(list_ssh.as_deref(), ssh);
+    editor.database_docker_listed(*list, containers.map(|running| (running, None)));
+    assert!(
+        matches!(
+            editor.picker().map(querion_editor::Picker::kind),
+            Some(PickerKind::ConnectionForm { .. })
+        ),
+        "waits for both"
+    );
+    editor.database_listening(*listen, listening);
+}
+
+fn found_servers() -> Vec<querion_config::discover::Listener> {
+    use querion_config::Engine;
+    use querion_config::discover::Listen;
+    vec![
+        listener(
+            Engine::Postgres,
+            Listen::Directory {
+                path: "/run/postgresql".to_owned(),
+                port: 5433,
+            },
+        ),
+        listener(
+            Engine::Postgres,
+            Listen::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 5432,
+            },
+        ),
+        listener(
+            Engine::Mysql,
+            Listen::Socket("/run/mysqld/mysqld.sock".to_owned()),
+        ),
+    ]
+}
+
+#[test]
+fn alt_f_lists_the_servers_of_the_ssh_host_and_fills_the_form() {
+    let mut editor = configured("/w");
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "ssh", "deploy@db1");
+    type_field(&mut editor, "user", "me");
+    type_field(&mut editor, "database", "shop");
+    servers_found(
+        &mut editor,
+        Some("deploy@db1"),
+        Ok(found_servers()),
+        Ok(vec![running("shop-db-1", "postgres:17", "shop")]),
+    );
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::Servers {
+            host: "db1".to_owned()
+        })
+    );
+    let rows = picker_labels(&editor);
+    assert_eq!(
+        rows,
+        [
+            "postgres  socket /run/postgresql, port 5433",
+            "postgres  127.0.0.1:5432",
+            "mysql  socket /run/mysqld/mysqld.sock",
+            "postgres  container shop/db  postgres:17",
+        ]
+    );
+    key(&mut editor, "ret");
+    let rows = form_rows(&editor);
+    for row in [
+        "engine  postgres",
+        "host  /run/postgresql",
+        "port  5433",
+        "ssh  deploy@db1",
+        "user  me",
+        "database  shop",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row}: {rows:?}");
+    }
+    assert!(editor.take_requests().is_empty(), "nothing connects");
+    key(&mut editor, "A-s");
+    let edits = edit_ids(&mut editor);
+    let [(_, querion_config::DatabaseEdit::Add(connection), _)] = edits.as_slice() else {
+        panic!("{edits:?} {:?}", editor.message());
+    };
+    let querion_config::Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
+    assert_eq!(
+        (server.host.as_str(), server.port, server.ssh.as_deref()),
+        ("/run/postgresql", 5433, Some("deploy@db1"))
+    );
+}
+
+#[test]
+fn a_socket_or_container_found_switches_the_engine_and_clears_the_rest() {
+    let mut editor = configured("/w");
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "host", "db.example.com");
+    type_field(&mut editor, "port", "6432");
+    servers_found(&mut editor, None, Ok(found_servers()), Ok(Vec::new()));
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(PickerKind::Servers {
+            host: "this machine".to_owned()
+        })
+    );
+    key(&mut editor, "down");
+    key(&mut editor, "down");
+    key(&mut editor, "ret");
+    let rows = form_rows(&editor);
+    for row in [
+        "engine  mysql",
+        "host",
+        "socket  /run/mysqld/mysqld.sock",
+        "port",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row}: {rows:?}");
+    }
+    servers_found(
+        &mut editor,
+        None,
+        Ok(Vec::new()),
+        Ok(vec![running("lone", "postgres:17", "")]),
+    );
+    key(&mut editor, "ret");
+    let rows = form_rows(&editor);
+    for row in [
+        "engine  postgres",
+        "host  the container",
+        "docker  lone",
+        "compose  none",
+    ] {
+        assert!(rows.contains(&row.to_owned()), "{row}: {rows:?}");
+    }
+    assert_eq!(selected_field(&editor).as_deref(), Some("docker"));
+}
+
+#[test]
+fn nothing_found_or_a_lookup_that_fails_is_said() {
+    let mut editor = configured("/w");
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "ssh", "db1");
+    servers_found(&mut editor, Some("db1"), Ok(Vec::new()), Ok(Vec::new()));
+    assert!(form_rows(&editor).len() > 1, "the form stays");
+    assert_eq!(editor.message(), Some("no database servers found on db1"));
+    servers_found(
+        &mut editor,
+        Some("db1"),
+        Err("db1 has no /proc/net".to_owned()),
+        Ok(vec![running("shop-db-1", "postgres:17", "shop")]),
+    );
+    assert_eq!(picker_labels(&editor).len(), 1);
+    assert_eq!(
+        editor.message(),
+        Some("db1 has no /proc/net; only containers are listed")
+    );
+    key(&mut editor, "esc");
+    assert!(form_rows(&editor).len() > 1, "esc comes back to the form");
+    servers_found(
+        &mut editor,
+        Some("db1"),
+        Ok(found_servers()),
+        Err("docker is not installed on db1".to_owned()),
+    );
+    assert_eq!(picker_labels(&editor).len(), 3);
+    assert_eq!(
+        editor.message(),
+        Some("containers not listed: docker is not installed on db1")
+    );
+}
+
+#[test]
+fn a_bad_ssh_host_is_said_and_a_late_answer_without_the_form_dropped() {
+    let mut editor = configured("/w");
+    run(&mut editor, "database_add");
+    type_field(&mut editor, "ssh", "ssh://h/srv");
+    editor.take_requests();
+    key(&mut editor, "A-f");
+    assert_eq!(editor.take_requests(), [] as [Request; 0]);
+    assert_eq!(
+        editor.message(),
+        Some("ssh: \"ssh://h/srv\" has a path; use host, user@host or ssh://[user@]host[:port]")
+    );
+    type_field(&mut editor, "ssh", "");
+    editor.take_requests();
+    key(&mut editor, "A-f");
+    let requests = editor.take_requests();
+    let [
+        Request::DatabaseListening { job: listen, .. },
+        Request::DatabaseDockerList { job: list, .. },
+    ] = requests.as_slice()
+    else {
+        panic!("{requests:?}");
+    };
+    key(&mut editor, "esc");
+    key(&mut editor, "y");
+    editor.database_docker_listed(*list, Ok((Vec::new(), None)));
+    editor.database_listening(*listen, Ok(found_servers()));
+    assert!(editor.picker().is_none());
 }

@@ -30,6 +30,8 @@ pub enum ActionId {
     FillFromUrl,
     /// Fill the form from a `.env` file.
     FillFromEnv,
+    /// Find the database servers of the form's ssh host, to fill it.
+    FindServers,
 }
 
 /// The rows an action applies to.
@@ -69,6 +71,7 @@ const A_E: Key = key(KeyCode::Char('e'), Modifiers::ALT);
 const A_K: Key = key(KeyCode::Char('k'), Modifiers::ALT);
 const A_T: Key = key(KeyCode::Char('t'), Modifiers::ALT);
 const A_V: Key = key(KeyCode::Char('v'), Modifiers::ALT);
+const A_F: Key = key(KeyCode::Char('f'), Modifiers::ALT);
 
 const fn action(key: Key, label: &'static str, id: ActionId, marks: Marks) -> Action {
     Action {
@@ -114,6 +117,7 @@ const PREFIXES: [Action; 1] = [action(RET, "type", ActionId::Accept, Marks::One)
 
 const PASSWORDS: [Action; 1] = [action(RET, "forget", ActionId::Accept, Marks::One)];
 const CONTAINERS: [Action; 1] = [action(RET, "connect", ActionId::Accept, Marks::One)];
+const SERVERS: [Action; 1] = [action(RET, "fill", ActionId::Accept, Marks::One)];
 const EXPORT_FORMATS: [Action; 1] = [action(RET, "export", ActionId::Accept, Marks::One)];
 
 /// The connections picker's actions: `ret` for its pick, then the keys
@@ -134,13 +138,14 @@ const CONNECTIONS: [Action; 4] = connections(CONNECT);
 const EDIT_CONNECTIONS: [Action; 4] = connections(EDIT);
 const REMOVE_CONNECTIONS: [Action; 4] = connections(REMOVE);
 
-const CONNECTION_FORM: [Action; 6] = [
+const CONNECTION_FORM: [Action; 7] = [
     staying(RET, "change", ActionId::ChangeField, Marks::One),
     staying(A_S, "save", ActionId::SaveConnection, Marks::One),
     staying(A_T, "test", ActionId::TestConnection, Marks::One),
     staying(A_K, "password", ActionId::GivePassword, Marks::One),
     staying(A_U, "URL", ActionId::FillFromUrl, Marks::One),
     staying(A_V, ".env", ActionId::FillFromEnv, Marks::One),
+    staying(A_F, "find", ActionId::FindServers, Marks::One),
 ];
 
 impl PickerKind {
@@ -155,6 +160,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
+            Self::Servers { .. } => &SERVERS,
             Self::ExportFormat => &EXPORT_FORMATS,
             Self::Connections { pick } => match pick {
                 ConnectionPick::Open => &CONNECTIONS,
@@ -320,7 +326,7 @@ mod tests {
                 "ret connect  A-n add  A-e edit  A-d remove",
                 "ret edit  A-n add  A-e edit  A-d remove",
                 "ret remove  A-n add  A-e edit  A-d remove",
-                "ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env",
+                "ret change  A-s save  A-t test  A-k password  A-u URL  A-v .env  A-f find",
             ]
         );
     }

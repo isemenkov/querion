@@ -433,7 +433,7 @@ marked *many* applies to all of them):
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-n` add, `A-e` edit, `A-d` remove |
 | Export formats (`space q e`) | `ret` export in that format |
 | Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
-| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in; `esc` asks before dropping changes |
+| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in, `A-f` find the database servers on the form's ssh host or this machine and fill from the one picked (`esc` back to the form); `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
 
 ### Dashboard

@@ -3,6 +3,7 @@
 //! workers. What it says goes to the editor; when it is lost, every
 //! connection ends and the next open starts it again.
 
+pub(crate) mod discover;
 pub(crate) mod docker;
 pub(crate) mod edit;
 pub(crate) mod env;
@@ -32,7 +33,7 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::activity::{Guard, Loader};
 use crate::database::docker::{DockerDone, Dockers};
-use crate::database::tunnel::{Deliver, Effect, Route, TunnelDone, Tunnels};
+use crate::database::tunnel::{Deliver, Effect, Remote, Route, TunnelDone, Tunnels};
 use crate::groups::Groups;
 use crate::groups::kill;
 use crate::paths;
@@ -136,12 +137,25 @@ fn route(connection: &Connection) -> Option<(Route, String)> {
         return None;
     }
     let ssh = server.ssh.clone()?;
-    let route = Route {
-        ssh: server.ssh_target()?,
-        host: server.host.clone(),
-        port: server.port,
+    let target = server.ssh_target()?;
+    let route = if server.host.starts_with('/') {
+        Route {
+            ssh: target,
+            to: Remote::Socket(socket_path(server.engine, &server.host, server.port)),
+        }
+    } else {
+        Route::tcp(target, server.host.clone(), server.port)
     };
     Some((route, ssh))
+}
+
+/// The socket file of a server whose `host` is a path: MySQL's file, or
+/// libpq's `<dir>/.s.PGSQL.<port>` of PostgreSQL's directory.
+fn socket_path(engine: Engine, host: &str, port: u16) -> String {
+    match engine {
+        Engine::Mysql => host.to_owned(),
+        Engine::Postgres => format!("{}/.s.PGSQL.{port}", host.trim_end_matches('/')),
+    }
 }
 
 fn deliver<T>(workers: &Workers<T>) -> Deliver
@@ -348,6 +362,7 @@ impl Database {
                 self.ask_keyring(editor, workers, ToHelper::Has { item }, shown);
             }
             request @ (Request::DatabaseDockerList { .. }
+            | Request::DatabaseListening { .. }
             | Request::DatabaseDockerAccount { .. }) => self.docker_job(workers, request),
             _ => {}
         }
@@ -589,6 +604,9 @@ impl Database {
             Request::DatabaseDockerList { job, ssh } => {
                 self.dockers.list(job, target(ssh), &mut self.tunnels);
             }
+            Request::DatabaseListening { job, ssh } => {
+                self.dockers.listening(job, target(ssh), &mut self.tunnels);
+            }
             Request::DatabaseDockerAccount {
                 job,
                 id,
@@ -705,6 +723,7 @@ impl Database {
                 if self.is_current(generation)
                     && let Some(message) = self.dockers.seen(message)
                 {
+                    let message = self.tunnels.seen(message);
                     self.shown_by(&message);
                     editor.database_message(message);
                 }
@@ -721,6 +740,10 @@ impl Database {
             DatabaseDone::Docker(DockerDone::Listed { job, result }) => {
                 self.dockers.job_done(job, &mut self.tunnels);
                 editor.database_docker_listed(job, result);
+            }
+            DatabaseDone::Docker(DockerDone::Listening { job, result }) => {
+                self.dockers.job_done(job, &mut self.tunnels);
+                editor.database_listening(job, result);
             }
             DatabaseDone::Docker(DockerDone::Account { job, result }) => {
                 self.dockers.job_done(job, &mut self.tunnels);

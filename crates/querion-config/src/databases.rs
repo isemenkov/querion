@@ -85,7 +85,8 @@ pub struct Server {
     /// Whether passwords are looked for in the keyring and offered to it.
     pub keyring: bool,
     /// The ssh host `host` and `port` are seen from, as written: `host`,
-    /// `user@host` or `ssh://[user@]host[:port]`.
+    /// `user@host` or `ssh://[user@]host[:port]`. A socket `host` is a
+    /// path there.
     pub ssh: Option<String>,
     /// The container the server runs in; `host` is its service's or its
     /// own name then, and `port` the container's.
@@ -127,7 +128,7 @@ pub struct ClientCertificate {
     pub key: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Engine {
     Postgres,
     /// MySQL or MariaDB.
@@ -228,8 +229,6 @@ struct Entry {
 struct Check {
     /// Where the connection's name is.
     at: usize,
-    /// Where its `ssh` is.
-    ssh_at: Option<usize>,
     problems: Vec<Problem>,
 }
 
@@ -279,7 +278,6 @@ impl Check {
     ) -> Result<Connection, (String, Vec<Problem>)> {
         let mut check = Self {
             at,
-            ssh_at: None,
             problems: Vec::new(),
         };
         let read_only = entry.read_only;
@@ -428,9 +426,6 @@ impl Check {
                 self.key_error("socket", at, &format!("not used with {key}"));
                 return self.server(entry, Engine::Mysql, MYSQL_PORT);
             }
-            if let Some(ssh) = &entry.ssh {
-                self.key_error("ssh", ssh.span().start, "not used with socket");
-            }
             if entry.host.is_some() {
                 self.key_error("socket", at, "not used with host");
             } else if !socket.get_ref().starts_with('/') {
@@ -455,13 +450,6 @@ impl Check {
             (None, None) if ssh_given => SSH_HOST.to_owned(),
             (None, host) => self.text("host", host).unwrap_or_default(),
         };
-        if ssh.is_some()
-            && host.starts_with('/')
-            && engine == Engine::Postgres
-            && let Some(at) = self.ssh_at
-        {
-            self.key_error("ssh", at, "not used with a socket");
-        }
         let port = entry.port.map_or(default_port, |port| {
             let number = u16::try_from(*port.get_ref()).unwrap_or(0);
             if number == 0 {
@@ -610,7 +598,6 @@ impl Check {
 
     fn ssh(&mut self, value: Option<Spanned<String>>) -> Option<String> {
         let at = value.as_ref()?.span().start;
-        self.ssh_at = Some(at);
         let text = self.text("ssh", value)?;
         match ssh_target(&text) {
             Ok(_) => Some(text),
@@ -1107,7 +1094,41 @@ mod tests {
     }
 
     #[test]
-    fn ssh_is_refused_with_a_path_a_socket_or_sqlite() {
+    fn ssh_takes_a_socket_on_its_host() {
+        let databases = parse(
+            "[connections.a]\nengine = \"postgres\"\nhost = \"/run/postgresql\"\nport = 5433\n\
+             user = \"me\"\nssh = \"h\"\n\
+             [connections.b]\nengine = \"mysql\"\nsocket = \"/run/mysqld/mysqld.sock\"\n\
+             user = \"me\"\nssh = \"deploy@h\"\n",
+        );
+        let server = |name| match databases.get(name).map(|c| &c.place) {
+            Some(Place::Server(server)) => server.clone(),
+            other => panic!("{other:?}"),
+        };
+        let a = server("a");
+        assert_eq!(
+            (a.host.as_str(), a.port, a.ssh.as_deref()),
+            ("/run/postgresql", 5433, Some("h"))
+        );
+        let b = server("b");
+        assert_eq!(
+            (b.host.as_str(), b.ssh.as_deref()),
+            ("/run/mysqld/mysqld.sock", Some("deploy@h"))
+        );
+        let mysql =
+            |rest: &str| format!("[connections.a]\nengine = \"mysql\"\nuser = \"me\"\n{rest}\n");
+        assert_eq!(
+            errors(&mysql("socket = \"mysqld.sock\"\nssh = \"h\"")),
+            [":4: connections.a.socket: not a path from /"]
+        );
+        assert_eq!(
+            errors(&mysql("socket = \"/s\"\nssh = \"h\"\ntls = \"require\"")),
+            [":6: connections.a.tls: a socket has no TLS"]
+        );
+    }
+
+    #[test]
+    fn ssh_is_refused_with_a_path_or_sqlite() {
         assert_eq!(
             errors(&postgres("ssh = \"ssh://h/srv\"")),
             [
@@ -1117,18 +1138,6 @@ mod tests {
         assert_eq!(
             errors(&postgres("ssh = \"h:x\"")),
             [":5: connections.a.ssh: \"h:x\": \"x\" is not a port"]
-        );
-        assert_eq!(
-            errors(
-                "[connections.a]\nengine = \"postgres\"\nhost = \"/run/postgresql\"\nuser = \"me\"\nssh = \"h\"\n"
-            ),
-            [":5: connections.a.ssh: not used with a socket"]
-        );
-        assert_eq!(
-            errors(
-                "[connections.a]\nengine = \"mysql\"\nsocket = \"/run/m.sock\"\nuser = \"me\"\nssh = \"h\"\n"
-            ),
-            [":5: connections.a.ssh: not used with socket"]
         );
         assert_eq!(
             errors("[connections.a]\nengine = \"sqlite\"\npath = \"/a.db\"\nssh = \"h\"\n"),

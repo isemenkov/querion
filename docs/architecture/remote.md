@@ -1,10 +1,11 @@
 # SSH
 
 Querion reaches database servers over SSH through the system's OpenSSH
-client: tunnels to a server
-([database.md](database.md#ssh-tunnels)) and Docker containers on an
-ssh host. Nothing is installed on the server, and Querion stores no
-secrets. Opening and editing projects over SFTP, which Glyph had since
+client: tunnels to a server's port or Unix socket
+([database.md](database.md#ssh-tunnels)), Docker containers on an ssh
+host, and the connection form's lookup of the servers listening there
+(`A-f`, `/proc/net` read over the tunnel's master). Nothing is
+installed on the server, and Querion stores no secrets. Opening and editing projects over SFTP, which Glyph had since
 change [076](../plans/glyph/076-ssh-remote.md), left in change
 [002](../plans/changes/002-database-client-trim.md).
 

@@ -805,3 +805,47 @@ fn connections_become_targets_with_their_files_under_home() {
         Err("~/a.db: HOME is not set".to_owned())
     );
 }
+
+#[test]
+fn a_socket_behind_ssh_is_forwarded_to_its_file() {
+    let databases = ok_parse(
+        "[connections.p]\nengine = \"postgres\"\nhost = \"/run/postgresql/\"\nport = 5433\n\
+         user = \"me\"\nssh = \"deploy@db1\"\n\
+         [connections.m]\nengine = \"mysql\"\nsocket = \"/run/mysqld/mysqld.sock\"\n\
+         user = \"me\"\nssh = \"db1\"\n\
+         [connections.t]\nengine = \"postgres\"\nuser = \"me\"\nssh = \"db1\"\n",
+    );
+    let to = |name: &str| {
+        let connection = databases.get(name).unwrap_or_else(|| panic!("no {name}"));
+        route(connection).map(|(route, ssh)| (route.to, ssh))
+    };
+    assert_eq!(
+        to("p"),
+        Some((
+            Remote::Socket("/run/postgresql/.s.PGSQL.5433".to_owned()),
+            "deploy@db1".to_owned()
+        ))
+    );
+    assert_eq!(
+        to("m"),
+        Some((
+            Remote::Socket("/run/mysqld/mysqld.sock".to_owned()),
+            "db1".to_owned()
+        ))
+    );
+    assert_eq!(
+        to("t"),
+        Some((
+            Remote::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 5432
+            },
+            "db1".to_owned()
+        ))
+    );
+}
+
+fn ok_parse(text: &str) -> querion_config::Databases {
+    querion_config::Databases::parse(text, Path::new("databases.toml"))
+        .unwrap_or_else(|errors| panic!("{errors:?}"))
+}

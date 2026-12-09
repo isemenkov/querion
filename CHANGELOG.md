@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-12-09 (untagged)
+
+### Added
+
+- A connection with `ssh` may name a Unix socket on the ssh host:
+  PostgreSQL's socket directory as `host`, or MySQL's `socket`, in
+  `databases.toml`, the connection form and URL or `.env` imports. The
+  tunnel forwards to that socket on its ssh connection, so a server
+  listening on a socket only is reached, and peer or `auth_socket`
+  logins work as the ssh user. A socket that cannot be reached says so,
+  with what ssh gave as the reason.
+- `A-f` in the connection form finds the database servers on the
+  form's ssh host, or on this machine: PostgreSQL and MySQL sockets and
+  ports that listen there, and the containers holding a database. The
+  one picked fills the form's engine and place; nothing connects until
+  a test or a connect.
+
 ## [0.4.4] - 2026-12-08 (untagged)
 
 ### Added

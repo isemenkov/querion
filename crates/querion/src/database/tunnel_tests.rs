@@ -83,20 +83,85 @@ fn the_master_keeps_the_users_forwards_and_commands_out() {
     );
 }
 
+fn tcp(host: &str, port: u16) -> Remote {
+    Remote::Tcp {
+        host: host.to_owned(),
+        port,
+    }
+}
+
 #[test]
-fn a_forward_names_an_ipv6_address_in_brackets() {
+fn a_forward_names_an_ipv6_address_in_brackets_and_a_socket_by_path() {
     let socket = Path::new("/r/db-1-2.sock");
     assert_eq!(
-        forward_spec(socket, "db.internal", 5432),
+        forward_spec(socket, &tcp("db.internal", 5432)),
         OsString::from("/r/db-1-2.sock:db.internal:5432")
     );
     assert_eq!(
-        forward_spec(socket, "::1", 3306),
+        forward_spec(socket, &tcp("::1", 3306)),
         OsString::from("/r/db-1-2.sock:[::1]:3306")
     );
     assert_eq!(
-        forward_spec(socket, "[::1]", 3306),
+        forward_spec(socket, &tcp("[::1]", 3306)),
         OsString::from("/r/db-1-2.sock:[::1]:3306")
+    );
+    assert_eq!(
+        forward_spec(
+            socket,
+            &Remote::Socket("/run/postgresql/.s.PGSQL.5432".to_owned())
+        ),
+        OsString::from("/r/db-1-2.sock:/run/postgresql/.s.PGSQL.5432")
+    );
+}
+
+#[test]
+fn ssh_s_channel_refusals_say_why_a_socket_was_not_reached() {
+    let path = "/run/mysqld/mysqld.sock";
+    assert_eq!(
+        socket_failure(
+            "db1",
+            path,
+            "channel 3: open failed: administratively prohibited: open failed"
+        )
+        .as_deref(),
+        Some("db1 does not allow socket forwarding")
+    );
+    assert_eq!(
+        socket_failure(
+            "db1",
+            path,
+            "channel 2: open failed: connect failed: No such file or directory"
+        )
+        .as_deref(),
+        Some("cannot connect to /run/mysqld/mysqld.sock through db1: No such file or directory")
+    );
+    assert_eq!(
+        socket_failure(
+            "db1",
+            path,
+            "channel 2: open failed: connect failed: open failed"
+        )
+        .as_deref(),
+        Some(
+            "cannot connect to /run/mysqld/mysqld.sock through db1: the socket is missing, \
+             the ssh user may not open it, or db1 does not allow socket forwarding"
+        )
+    );
+    assert_eq!(socket_failure("db1", path, "Authenticated to db1"), None);
+}
+
+#[test]
+fn a_socket_path_with_a_colon_is_refused() {
+    let dir = TestDir::new("tunnel-colon");
+    let mut tunnels = Tunnels::with(Groups::default(), Ssh::default(), dir.path().into(), IDLE);
+    let route = Route {
+        ssh: target("ssh://h"),
+        to: Remote::Socket("/run/a:b.sock".to_owned()),
+    };
+    let error = tunnels.socket(&route).err().unwrap_or_default();
+    assert_eq!(
+        error,
+        "/run/a:b.sock: ssh cannot forward to a socket whose path has a ':'"
     );
 }
 
@@ -137,11 +202,7 @@ fn files_of_ended_querions_are_swept_and_others_kept() {
 fn a_dir_too_long_for_a_socket_is_refused() {
     let long = PathBuf::from(format!("/{}", "d".repeat(95)));
     let mut tunnels = Tunnels::with(Groups::default(), Ssh::default(), long, IDLE);
-    let route = Route {
-        ssh: target("ssh://h"),
-        host: "127.0.0.1".to_owned(),
-        port: 5432,
-    };
+    let route = Route::tcp(target("ssh://h"), "127.0.0.1".to_owned(), 5432);
     let error = tunnels.socket(&route).err().unwrap_or_default();
     assert!(error.contains("too long a path"), "{error}");
 }
@@ -170,6 +231,11 @@ fn keygen(path: &Path) {
 
 impl Sshd {
     fn start(name: &str) -> Self {
+        Self::start_with(name, "")
+    }
+
+    /// An sshd whose config has `more` too.
+    fn start_with(name: &str, more: &str) -> Self {
         assert!(
             Path::new(SSHD).exists(),
             "{SSHD} is not installed; rebuild the dev image"
@@ -193,7 +259,7 @@ impl Sshd {
                 "Port {port}\nListenAddress 127.0.0.1\nHostKey {r}/host\n\
                  AuthorizedKeysFile {r}/authorized\nPidFile {r}/sshd.pid\nStrictModes no\n\
                  UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-                 AllowTcpForwarding yes\n",
+                 AllowTcpForwarding yes\n{more}",
                 r = root.display()
             ),
         ));
@@ -338,6 +404,18 @@ fn greeter() -> u16 {
     port
 }
 
+/// A server on a Unix socket at `path` that greets each connection with
+/// `hello` and closes it.
+fn socket_greeter(path: &Path) {
+    let listener = ok(std::os::unix::net::UnixListener::bind(path));
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            stream.write_all(b"hello").ok();
+        }
+    });
+}
+
 /// Tunnels as the database side drives them, with what they did.
 struct Fixture {
     sshd: Sshd,
@@ -359,7 +437,10 @@ impl Fixture {
     }
 
     fn with(name: &str, idle: Duration) -> Self {
-        let sshd = Sshd::start(name);
+        Self::of(Sshd::start(name), idle)
+    }
+
+    fn of(sshd: Sshd, idle: Duration) -> Self {
         let sockets = sshd.dir.path().join("run");
         ok(fs::create_dir(&sockets));
         ok(fs::set_permissions(
@@ -395,23 +476,23 @@ impl Fixture {
     }
 
     fn route(port: u16) -> Route {
-        Route {
-            ssh: target("ssh://t"),
-            host: "127.0.0.1".to_owned(),
-            port,
-        }
+        Route::tcp(target("ssh://t"), "127.0.0.1".to_owned(), port)
     }
 
     /// Opens session `session` to `port`; the socket it is to use.
     fn open(&mut self, session: u64, port: u16) -> PathBuf {
-        let route = Self::route(port);
+        self.open_route(session, Self::route(port))
+    }
+
+    /// Opens session `session` on `route`; the socket it is to use.
+    fn open_route(&mut self, session: u64, route: Route) -> PathBuf {
         let socket = ok(self.tunnels.socket(&route));
         let open = ToHelper::Open {
             session: SessionId(session),
             target: Place::Postgres(Server {
                 name: "a".to_owned(),
-                host: route.host.clone(),
-                port,
+                host: "127.0.0.1".to_owned(),
+                port: 5432,
                 user: "me".to_owned(),
                 database: None,
                 tls: None,
@@ -726,4 +807,85 @@ fn the_users_own_config_opens_no_forward_and_no_master() {
         .collect();
     assert!(own.is_empty(), "the config's ControlPath is not used");
     drop(taken);
+}
+
+fn socket_route(path: &Path) -> Route {
+    Route {
+        ssh: target("ssh://t"),
+        to: Remote::Socket(path.display().to_string()),
+    }
+}
+
+/// What the helper's failed open of session 1 becomes, once ssh said
+/// why it closed the connection.
+fn failure_said(fixture: &Fixture) -> String {
+    let failed = || FromHelper::Failed {
+        of: Of::Session(SessionId(1)),
+        error: Error::new("cannot connect: connection closed"),
+    };
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if let FromHelper::Failed { error, .. } = fixture.tunnels.seen(failed())
+            && error.message != "cannot connect: connection closed"
+        {
+            return error.message;
+        }
+        assert!(Instant::now() < deadline, "ssh said nothing");
+        thread::sleep(POLL);
+    }
+}
+
+#[test]
+fn a_socket_on_the_ssh_host_is_forwarded_and_shared() {
+    let mut fixture = Fixture::new("tunnel-socket");
+    let remote = fixture.sshd.dir.path().join("server.sock");
+    socket_greeter(&remote);
+    let socket = fixture.open_route(1, socket_route(&remote));
+    fixture.until("open sent", |f| f.sent.len() == 1);
+    assert_eq!(greeting(&socket), b"hello");
+    let same = fixture.open_route(2, socket_route(&remote));
+    assert_eq!(same, socket);
+    assert_eq!(fixture.sent.len(), 2, "the forward stands already");
+    assert_eq!(greeting(&socket), b"hello");
+}
+
+#[test]
+fn a_missing_socket_on_the_ssh_host_fails_the_open_with_ssh_s_reason() {
+    let mut fixture = Fixture::new("tunnel-no-socket");
+    let remote = fixture.sshd.dir.path().join("missing.sock");
+    let socket = fixture.open_route(1, socket_route(&remote));
+    fixture.until("open sent", |f| f.sent.len() == 1);
+    assert_eq!(greeting(&socket), b"");
+    let message = failure_said(&fixture);
+    assert!(
+        message.starts_with(&format!(
+            "cannot connect to {} through t: ",
+            remote.display()
+        )),
+        "{message}"
+    );
+    let server = FromHelper::Failed {
+        of: Of::Session(SessionId(1)),
+        error: Error {
+            code: Some("28P01".to_owned()),
+            ..Error::new("password authentication failed")
+        },
+    };
+    assert_eq!(fixture.tunnels.seen(server.clone()), server);
+}
+
+#[test]
+fn a_host_that_forbids_socket_forwarding_says_so() {
+    let sshd = Sshd::start_with("tunnel-socket-forbidden", "AllowStreamLocalForwarding no\n");
+    let mut fixture = Fixture::of(sshd, Duration::from_millis(300));
+    let remote = fixture.sshd.dir.path().join("server.sock");
+    socket_greeter(&remote);
+    let socket = fixture.open_route(1, socket_route(&remote));
+    fixture.until("open sent", |f| f.sent.len() == 1);
+    assert_eq!(greeting(&socket), b"");
+    let message = failure_said(&fixture);
+    assert!(
+        message.ends_with("or t does not allow socket forwarding"),
+        "{message}"
+    );
 }

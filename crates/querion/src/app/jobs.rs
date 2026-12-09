@@ -352,6 +352,7 @@ impl App {
                 | Request::DatabaseStore { .. }
                 | Request::DatabaseHas { .. }
                 | Request::DatabaseDockerList { .. }
+                | Request::DatabaseListening { .. }
                 | Request::DatabaseDockerAccount { .. }) => self.database_request(request),
                 Request::Format {
                     document,

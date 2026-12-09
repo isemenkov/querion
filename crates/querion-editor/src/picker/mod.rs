@@ -61,6 +61,8 @@ pub enum PickerKind {
     /// The running containers that hold a database; `context` names
     /// docker's context when its daemon is not on this machine.
     Containers { context: Option<String> },
+    /// The database servers found on `host`, for the connection form.
+    Servers { host: String },
     /// The fields of a connection being added or changed; `title` names
     /// it.
     ConnectionForm { title: String },
@@ -108,6 +110,11 @@ const CONTAINERS: [Column; 5] = [
     Column::up_to(12).named("health"),
     Column::up_to(16).named("context"),
 ];
+const SERVERS: [Column; 3] = [
+    Column::up_to(12).named("engine"),
+    Column::fill(Cut::Left).named("where"),
+    Column::up_to(32).named("image"),
+];
 const EXPORT_FORMATS: [Column; 2] = [
     Column::up_to(8).named("format"),
     Column::fill(Cut::Right).named("written as"),
@@ -142,6 +149,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::Passwords => &PASSWORDS,
             Self::Containers { .. } => &CONTAINERS,
+            Self::Servers { .. } => &SERVERS,
             Self::ExportFormat => &EXPORT_FORMATS,
             Self::Connections { .. } => &CONNECTIONS,
             Self::ConnectionForm { .. } => &CONNECTION_FORM,
@@ -159,6 +167,7 @@ impl PickerKind {
             | Self::Prefixes
             | Self::Passwords
             | Self::Containers { .. }
+            | Self::Servers { .. }
             | Self::ExportFormat
             | Self::Connections { .. }
             | Self::ConnectionForm { .. } => Source::Static,
@@ -176,6 +185,7 @@ impl PickerKind {
             Self::Prefixes => "prefixes",
             Self::Passwords => "passwords",
             Self::Containers { .. } => "containers",
+            Self::Servers { .. } => "servers",
             Self::ExportFormat => "export-formats",
             Self::Connections { .. } => "connections",
             Self::ConnectionForm { .. } => "connection-form",
@@ -360,6 +370,9 @@ impl Picker {
             },
             PickerKind::ConnectionForm { title } => {
                 return Some(vec![part(title.clone(), None)]);
+            }
+            PickerKind::Servers { host } => {
+                return Some(vec![part(format!("Servers on {host}"), None)]);
             }
             _ => None,
         };

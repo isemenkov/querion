@@ -119,7 +119,8 @@ pub struct Server {
     pub client: Option<ClientCertificate>,
     /// Whether the keyring is looked in and offered.
     pub keyring: bool,
-    /// The ssh tunnel `host` and `port` are reached through.
+    /// The ssh tunnel `host` and `port` are reached through; a socket
+    /// `host` is then a path on the ssh host.
     pub tunnel: Option<Tunnel>,
     /// The container the server runs in; `host` is its service's or its
     /// own name then, for TLS and password files.
@@ -165,7 +166,8 @@ pub enum Address {
 pub struct Tunnel {
     /// The ssh host, as the connection names it.
     pub ssh: String,
-    /// The socket that leads to the server's `host` and `port`.
+    /// The socket that leads to the server's `host` and `port`, or to its
+    /// socket on the ssh host.
     #[serde(with = "path_bytes")]
     pub socket: PathBuf,
 }

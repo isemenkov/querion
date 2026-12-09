@@ -505,9 +505,11 @@ path = "~/data/local.db"
 - `ssh` (change [188](../plans/glyph/188-database-ssh-tunnel.md)):
   the ssh host `host` and `port` are seen from, as `host`, `user@host`
   or `ssh://[user@]host[:port]` without a path, the host maybe an alias
-  of `~/.ssh/config`; `host` may then be left out for `127.0.0.1`. Not
-  for `sqlite`, nor with a socket. How the tunnel works is in
-  [database.md](database.md#ssh-tunnels).
+  of `~/.ssh/config`; `host` may then be left out for `127.0.0.1`. A
+  socket (PostgreSQL's directory as `host`, MySQL's `socket`) is then a
+  path on the ssh host (change
+  [004](../plans/changes/004-remote-servers.md)). Not for `sqlite`. How
+  the tunnel works is in [database.md](database.md#ssh-tunnels).
 - `docker` / `compose` (change
   [195](../plans/glyph/195-database-docker.md)): the container the
   server runs in, by name or id, or by compose project and service as

@@ -4,6 +4,7 @@
 pub mod complete;
 mod connections;
 pub(crate) mod console;
+pub(crate) mod discover;
 pub(crate) mod docker;
 pub(crate) mod edit;
 pub(crate) mod export;
@@ -372,6 +373,7 @@ pub(crate) struct DatabaseState {
     pub(crate) tree: tree::TreeState,
     pub(crate) complete: complete::CompleteState,
     pub(crate) docker: docker::DockerState,
+    pub(crate) discover: discover::DiscoverState,
     pub(crate) export: export::ExportState,
     pub(crate) edit: edit::EditState,
 }

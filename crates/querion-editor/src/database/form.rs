@@ -1,7 +1,8 @@
 //! The form `database_add` and `database_edit` show: the fields of one
 //! connection, each a picker row, checked as `databases.toml` is.
 
-use querion_config::docker::Container;
+use querion_config::discover::{Listen, Listener};
+use querion_config::docker::{Container, Running};
 use querion_config::{
     CommitMode, Connection, Databases, Engine, Fill, FillEngine, KeyProblem, KeyValue, Place,
     TlsMode,
@@ -368,6 +369,87 @@ impl Form {
     /// The host as typed, imported or filled.
     pub(crate) fn host(&self) -> &str {
         &self.values.host
+    }
+
+    /// The ssh host as typed, empty for this machine.
+    pub(crate) fn ssh(&self) -> &str {
+        &self.values.ssh
+    }
+
+    /// Takes the engine and place of a server found listening; the name,
+    /// account, ssh host and the other engine's values stay.
+    pub(crate) fn take_listener(&mut self, listener: &Listener) {
+        let values = &mut self.values;
+        values.engine = match listener.engine {
+            Engine::Postgres => FormEngine::Postgres,
+            Engine::Mysql => FormEngine::Mysql,
+        };
+        values.docker.clear();
+        values.compose.clear();
+        values.docker_context.clear();
+        let port = |port: u16| {
+            if port == listener.engine.default_port() {
+                String::new()
+            } else {
+                port.to_string()
+            }
+        };
+        match &listener.at {
+            Listen::Directory { path, port: at } => {
+                values.host.clone_from(path);
+                values.socket.clear();
+                values.port = port(*at);
+            }
+            Listen::Socket(path) => {
+                values.host.clear();
+                values.socket.clone_from(path);
+                values.port.clear();
+            }
+            Listen::Tcp { host, port: at } => {
+                values.host.clone_from(host);
+                values.socket.clear();
+                values.port = port(*at);
+            }
+        }
+        if !matches!(listener.at, Listen::Tcp { .. }) {
+            values.tls = None;
+            values.ca.clear();
+            values.client_cert.clear();
+            values.client_key.clear();
+        }
+        self.field = ConnectionField::Host;
+    }
+
+    /// Takes the engine and container of `running`, listed in docker's
+    /// `context`; the name, account and ssh host stay.
+    pub(crate) fn take_container(
+        &mut self,
+        running: &Running,
+        engine: Engine,
+        context: Option<&str>,
+    ) {
+        let values = &mut self.values;
+        values.engine = match engine {
+            Engine::Postgres => FormEngine::Postgres,
+            Engine::Mysql => FormEngine::Mysql,
+        };
+        values.host.clear();
+        values.socket.clear();
+        values.port.clear();
+        values.docker.clear();
+        values.compose.clear();
+        match running.container() {
+            Container::Name(name) => values.docker = name,
+            compose @ Container::Compose { .. } => values.compose = compose.to_string(),
+        }
+        context
+            .unwrap_or_default()
+            .clone_into(&mut values.docker_context);
+        self.field = if values.docker.is_empty() {
+            ConnectionField::Compose
+        } else {
+            ConnectionField::Docker
+        };
     }
 
     /// `connection` to change.

@@ -38,7 +38,8 @@ fn keygen(path: &Path) {
     assert!(ok(status).success(), "ssh-keygen failed");
 }
 
-/// An `sshd` and an `ssh -N -L` through it to a port of 127.0.0.1.
+/// An `sshd` and an `ssh -N -L` through it to a port of 127.0.0.1 or a
+/// socket.
 struct Forward {
     _dir: TestDir,
     sshd: Child,
@@ -48,6 +49,15 @@ struct Forward {
 
 impl Forward {
     fn to(port: u16) -> Self {
+        Self::with_remote(&format!("127.0.0.1:{port}"))
+    }
+
+    /// A forward to the socket `path` of the ssh host.
+    fn to_socket(path: &str) -> Self {
+        Self::with_remote(path)
+    }
+
+    fn with_remote(remote: &str) -> Self {
         assert!(
             Path::new(SSHD).exists(),
             "{SSHD} is not installed; rebuild the dev image"
@@ -116,7 +126,7 @@ impl Forward {
             .arg(root.join("user"))
             .args(["-p", &ssh_port.to_string()])
             .arg("-L")
-            .arg(format!("{}:127.0.0.1:{port}", socket.display()))
+            .arg(format!("{}:{remote}", socket.display()))
             .arg("127.0.0.1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -380,4 +390,79 @@ fn mariadb_through_ssh_has_tls_named_for_host_and_stops_statements() {
         Target::Mysql(server("127.0.0.1", Some(TlsMode::Off))),
     ));
     assert!(!plain.ends_with("TLS"), "{plain}");
+}
+
+#[test]
+fn postgres_through_ssh_reaches_its_socket_directory_without_tls() {
+    let postgres = Postgres::with(&Setup {
+        hba: HBA.to_owned(),
+        tls: None,
+    });
+    let forward = Forward::to_socket(&format!("{}/.s.PGSQL.{}", postgres.socket(), postgres.port));
+    let home = TestDir::new();
+    let server = Server {
+        tunnel: Some(forward.tunnel()),
+        ..postgres.server(SUPERUSER)
+    };
+    let mut helper = helper_in(home.path());
+    let greeting = ok(open(&mut helper, Target::Postgres(server)));
+    assert!(
+        greeting.starts_with("PostgreSQL 1") && !greeting.ends_with("TLS"),
+        "{greeting}"
+    );
+    let (_, rows) = helper.select("SELECT 7");
+    assert_eq!(rows, [[text("7")]]);
+}
+
+#[test]
+fn mariadb_through_ssh_reaches_its_socket_file() {
+    let my = Mysql::start();
+    if !my.is_mariadb() {
+        return;
+    }
+    let path = my.server("root").host;
+    let user = my.user("tunnel", PASSWORD, "");
+    let forward = Forward::to_socket(&path);
+    let home = TestDir::new();
+    let server = Server {
+        tunnel: Some(forward.tunnel()),
+        ..my.server(&user)
+    };
+    let mut helper = helper_in(home.path());
+    let greeting = ok(open(&mut helper, Target::Mysql(server)));
+    assert!(
+        greeting.starts_with("MariaDB") && !greeting.ends_with("TLS"),
+        "{greeting}"
+    );
+    let (_, rows) = helper.select("SELECT 8");
+    assert_eq!(rows, [[text("8")]]);
+}
+
+#[test]
+fn a_missing_socket_behind_the_tunnel_names_it_and_ssh() {
+    let dir = TestDir::new();
+    let path = dir.path().join("mysqld.sock").display().to_string();
+    let forward = Forward::to_socket(&path);
+    let home = TestDir::new();
+    let server = Server {
+        name: "my".to_owned(),
+        host: path.clone(),
+        port: 3306,
+        user: "me".to_owned(),
+        database: None,
+        tls: None,
+        ca: None,
+        client: None,
+        keyring: false,
+        tunnel: Some(forward.tunnel()),
+        docker: None,
+    };
+    let mut helper = helper_in(home.path());
+    let error = open(&mut helper, Target::Mysql(server))
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.starts_with(&format!("cannot connect to {path} through bastion: ")),
+        "{error}"
+    );
 }

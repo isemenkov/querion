@@ -41,6 +41,8 @@ enum Job {
         window: WindowId,
         picked: Box<Picked>,
     },
+    /// A lookup of the connection form's `A-f`.
+    Discover,
 }
 
 /// A container of the picker, with what it was listed from.
@@ -75,6 +77,15 @@ pub(crate) fn in_docker(place: &Place) -> bool {
 }
 
 impl Editor {
+    pub(super) fn discover_job(&mut self) -> u64 {
+        self.docker_job(Job::Discover)
+    }
+
+    /// Whether `job` is a lookup of `A-f`, which it no longer waits for.
+    pub(super) fn end_discover_job(&mut self, job: u64) -> bool {
+        matches!(self.database.docker.jobs.remove(&job), Some(Job::Discover))
+    }
+
     fn docker_job(&mut self, job: Job) -> u64 {
         let state = &mut self.database.docker;
         state.next += 1;
@@ -105,6 +116,10 @@ impl Editor {
                 if let Ok((running, _)) = result {
                     self.in_window(window, |editor| editor.offer_compose(&host, &running));
                 }
+                return;
+            }
+            Some(Job::Discover) => {
+                self.containers_found(job, result);
                 return;
             }
             _ => return,

@@ -232,6 +232,12 @@ pub enum Request {
         job: u64,
         ssh: Option<String>,
     },
+    /// Find the database servers listening on the ssh host `ssh`, or on
+    /// this machine; answered with `Editor::database_listening`.
+    DatabaseListening {
+        job: u64,
+        ssh: Option<String>,
+    },
     /// Read the user and database the variables of container `id` name
     /// for `engine`; answered with `Editor::database_docker_account`.
     DatabaseDockerAccount {

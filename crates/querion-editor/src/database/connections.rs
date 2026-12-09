@@ -202,6 +202,7 @@ impl Editor {
             (ActionId::TestConnection, _) => self.test_form(),
             (ActionId::FillFromUrl, _) => self.ask_form_url(),
             (ActionId::FillFromEnv, _) => self.ask_env_file(),
+            (ActionId::FindServers, _) => self.find_servers(),
             _ => return false,
         }
         true

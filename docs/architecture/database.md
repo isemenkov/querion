@@ -310,6 +310,27 @@ field.
   file's directory, Laravel's `database/database.sqlite` when `DB_DATABASE` is
   empty. A filled server takes the URL's or file's whole place and
   account, a socket dropping the TLS settings; `ssh` is kept.
+- **Find** (`A-f`, `crates/querion-editor/src/database/discover.rs`):
+  the database servers on the form's ssh host, or on this machine
+  without `ssh`. Two lookups at once: the listening sockets read from
+  `/proc/net/tcp`, `tcp6` and `unix` (one `sh -c` over the master,
+  `ssh -F none -S <ctl> -T -o BatchMode=yes`, or the files read
+  directly here; 15 s, 4 MiB; `crates/querion/src/database/discover.rs`,
+  parsed in `querion-config/src/discover.rs`), and the containers
+  holding a database as `database_docker` lists them, on the ssh host.
+  Known names only: PostgreSQL's `.s.PGSQL.<port>` sockets and TCP
+  5432–5439, MySQL's `mysqld.sock`, `mysql.sock` and `mariadb.sock`
+  and TCP 3306–3307. A loopback or wildcard listener is `127.0.0.1` (or
+  `::1`, dropped when `127.0.0.1` has the port), another its address.
+  The picker `Servers on <host>` lists engine, where (`socket <path>`,
+  `<host>:<port>`, `container <name>`) and a container's image; `ret`
+  fills the form's engine and place (host or socket, port, or `docker`
+  / `compose` with the context), a socket dropping the TLS settings;
+  name, account and `ssh` stay; nothing connects. `esc` goes back to
+  the form. Nothing found: `no database servers found on <host>`; a
+  lookup that failed is said beside what the other found (`<host> has
+  no /proc/net; only containers are listed`, `containers not listed:
+  …`). An answer that comes when the form no longer shows is dropped.
 - **ssh** row: `tab` completes the host from the ssh config
   ([remote.md](remote.md#host-completion)); empty is `none, this
   machine`, and `host` then defaults to `127.0.0.1` of the ssh host.
@@ -488,9 +509,12 @@ has no access for group or others, unless root owns it.
 Change [188](../plans/glyph/188-database-ssh-tunnel.md). A server
 connection with `ssh` ([config.md](config.md#databasestoml)) is reached
 through the system's OpenSSH; `host` and `port` are seen from the ssh
-host, `127.0.0.1` when `host` is not given. Querion runs ssh
-(`crates/querion/src/database/tunnel.rs`), the helper is given the
-forward's socket in `Server::tunnel`.
+host, `127.0.0.1` when `host` is not given. A socket is a path on the
+ssh host (change [004](../plans/changes/004-remote-servers.md)):
+PostgreSQL's directory as `host` with `port`, forwarded to
+`<dir>/.s.PGSQL.<port>` as libpq builds it, or MySQL's `socket` file.
+Querion runs ssh (`crates/querion/src/database/tunnel.rs`), the helper
+is given the forward's socket in `Server::tunnel`.
 
 - **Master**: one per ssh target, private: `ssh -M -S <ctl> -N -T -a
   -x` with `ControlPersist=no`, `ClearAllForwardings=yes`,
@@ -503,10 +527,18 @@ forward's socket in `Server::tunnel`.
   and `ssh -F none -S <ctl> -O check` says so; ending before that is
   `cannot connect to <ssh host>: <ssh's last line>`.
 - **Forward**: `ssh -F none -S <ctl> -O forward -L
-  <socket>:<host>:<port>`, mode `0600` (`StreamLocalBindMask=0177`),
-  one per server on the master. A port that refuses shows as the
-  session's error, `cannot connect to <host>, port <port> through <ssh>:
-  …`, as the forward itself stands.
+  <socket>:<host>:<port>`, or `-L <socket>:<path>` to a socket (OpenSSH
+  6.7; `AllowStreamLocalForwarding` on the server), mode `0600`
+  (`StreamLocalBindMask=0177`), one per server or socket path on the
+  master. A port that refuses shows as the session's error, `cannot
+  connect to <host>, port <port> through <ssh>: …`, as the forward
+  itself stands. A socket that does not take the connection fails the
+  open with ssh's reason from the master's stderr (`channel N: open
+  failed: …`, read since the session opened): `cannot connect to <path>
+  through <ssh>: …`. sshd gives one reason, `open failed`, whether the
+  socket is missing, not open to the ssh user, or socket forwarding is
+  off, so that message names all three. A socket path with `:` is
+  refused, as `-L` cannot hold it.
 - **Files**: `db-<pid>-<n>.ctl` and `.sock` in the askpass sockets' dir
   (`$XDG_RUNTIME_DIR/querion`, `0700`), removed when the master ends; a
   path longer than a socket takes (107 bytes, the control socket's 17
@@ -533,6 +565,11 @@ forward's socket in `Server::tunnel`.
   (the peer's socket, found in `/proc/net/tcp`, open in
   `/proc/self/fd`); the driver connects there with
   `tls_hostname_override` set to `host`. `KILL QUERY` goes the same way.
+- **Sockets** have no TLS, as without ssh; the ssh connection encrypts
+  them. The MySQL driver connects to the forward's socket directly, no
+  bridge. The server sees the ssh login's OS user as the socket's peer,
+  so peer and `auth_socket` logins work for that user without a
+  password. `~/.pgpass` is not read for them.
 
 ## Docker containers
 

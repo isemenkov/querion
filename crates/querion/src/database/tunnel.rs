@@ -60,18 +60,43 @@ impl Default for Ssh {
     }
 }
 
-/// A server reached through an ssh host: `host` and `port` as seen from
-/// there.
+/// Where a forward leads on its ssh host.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Remote {
+    Tcp {
+        host: String,
+        port: u16,
+    },
+    /// A Unix socket's path.
+    Socket(String),
+}
+
+impl fmt::Display for Remote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp { host, port } => write!(f, "{host}, port {port}"),
+            Self::Socket(path) => f.write_str(path),
+        }
+    }
+}
+
+/// A server reached through an ssh host, as seen from there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Route {
     pub(crate) ssh: Target,
-    pub(crate) host: String,
-    pub(crate) port: u16,
+    pub(crate) to: Remote,
 }
 
 impl Route {
-    fn server(&self) -> (String, u16) {
-        (self.host.clone(), self.port)
+    pub(crate) fn tcp(ssh: Target, host: String, port: u16) -> Self {
+        Self {
+            ssh,
+            to: Remote::Tcp { host, port },
+        }
+    }
+
+    fn server(&self) -> Remote {
+        self.to.clone()
     }
 }
 
@@ -94,7 +119,7 @@ pub(crate) enum TunnelDone {
     Forwarded {
         target: Target,
         attempt: u64,
-        server: (String, u16),
+        server: Remote,
         result: Result<(), String>,
     },
     /// The master ended, with ssh's last line.
@@ -185,7 +210,9 @@ enum State {
 struct Master {
     ctl: PathBuf,
     state: State,
-    forwards: HashMap<(String, u16), Forward>,
+    forwards: HashMap<Remote, Forward>,
+    /// The last line of its ssh's stderr.
+    last: Arc<Mutex<String>>,
     holders: BTreeSet<Holder>,
     /// Raised whenever a session starts or the idle wait begins anew.
     idle: u64,
@@ -229,6 +256,9 @@ pub(crate) struct Tunnels {
     dir: Option<PathBuf>,
     masters: HashMap<Target, Master>,
     sessions: BTreeMap<SessionId, Vec<Route>>,
+    /// The last line of a session's master when it opened, so that only
+    /// what ssh says since is its reason to fail.
+    marks: BTreeMap<SessionId, String>,
     asks: BTreeMap<u64, (u64, Sender<Option<Answer>>)>,
     next_file: u64,
     next_attempt: u64,
@@ -256,6 +286,7 @@ impl Tunnels {
             dir: None,
             masters: HashMap::new(),
             sessions: BTreeMap::new(),
+            marks: BTreeMap::new(),
             asks: BTreeMap::new(),
             next_file: 0,
             next_attempt: 0,
@@ -298,6 +329,13 @@ impl Tunnels {
     ///
     /// No directory for it, or its path is too long for a socket.
     pub(crate) fn socket(&mut self, route: &Route) -> Result<PathBuf, String> {
+        if let Remote::Socket(path) = &route.to
+            && path.contains(':')
+        {
+            return Err(format!(
+                "{path}: ssh cannot forward to a socket whose path has a ':'"
+            ));
+        }
         let dir = self.dir()?;
         if let Some(forward) = self
             .masters
@@ -339,6 +377,7 @@ impl Tunnels {
                 ctl,
                 state: State::Down,
                 forwards: HashMap::new(),
+                last: Arc::default(),
                 holders: BTreeSet::new(),
                 idle: 0,
             },
@@ -456,6 +495,10 @@ impl Tunnels {
     ) -> Option<ToHelper> {
         for route in &routes {
             if let Some(master) = self.masters.get_mut(&route.ssh) {
+                if matches!(route.to, Remote::Socket(_)) {
+                    let last = master.last.lock().map_or_default(|line| line.clone());
+                    self.marks.insert(session, last);
+                }
                 master.idle += 1;
                 if let Some(forward) = master.forwards.get_mut(&route.server()) {
                     forward.users.insert(session);
@@ -505,6 +548,47 @@ impl Tunnels {
         None
     }
 
+    /// `message` of the helper, a failed open through a socket forward
+    /// given the reason ssh closed it, when ssh said one.
+    pub(crate) fn seen(&self, message: FromHelper) -> FromHelper {
+        let FromHelper::Failed {
+            of: Of::Session(session),
+            error,
+        } = &message
+        else {
+            return message;
+        };
+        if error.code.is_some() {
+            return message;
+        }
+        let (Some(routes), Some(mark)) = (self.sessions.get(session), self.marks.get(session))
+        else {
+            return message;
+        };
+        let reason = routes.iter().find_map(|route| {
+            let Remote::Socket(path) = &route.to else {
+                return None;
+            };
+            let last = self
+                .masters
+                .get(&route.ssh)?
+                .last
+                .lock()
+                .map_or_default(|line| line.clone());
+            if last == *mark {
+                return None;
+            }
+            socket_failure(&route.ssh.host, path, &last)
+        });
+        match reason {
+            Some(reason) => FromHelper::Failed {
+                of: Of::Session(*session),
+                error: Error::new(reason),
+            },
+            None => message,
+        }
+    }
+
     /// Drops the held run `run`; whether one was held.
     pub(crate) fn drop_run(&mut self, run: RunId) -> bool {
         let mut found = false;
@@ -534,6 +618,7 @@ impl Tunnels {
 
     /// The session's forwards are no longer its own, its holds stay.
     pub(crate) fn release_routes(&mut self, session: SessionId) {
+        self.marks.remove(&session);
         let Some(routes) = self.sessions.remove(&session) else {
             return;
         };
@@ -684,7 +769,7 @@ impl Tunnels {
                         ctl: master.ctl.clone(),
                     });
                 }
-                let opening: Vec<(String, u16)> = master
+                let opening: Vec<Remote> = master
                     .forwards
                     .iter()
                     .filter(|(_, forward)| forward.way == Way::Opening)
@@ -718,7 +803,7 @@ impl Tunnels {
         &mut self,
         target: &Target,
         attempt: u64,
-        server: &(String, u16),
+        server: &Remote,
         result: Result<(), String>,
         effects: &mut Vec<Effect>,
     ) {
@@ -862,6 +947,7 @@ impl Tunnels {
             ssh: self.ssh.clone(),
             target: target.clone(),
             ctl: master.ctl.clone(),
+            last: Arc::clone(&master.last),
             asker,
             groups: self.groups.clone(),
             attempt,
@@ -903,7 +989,7 @@ impl Tunnels {
     }
 
     /// Asks the standing master of `target` for the forward to `server`.
-    fn forward(&self, target: &Target, attempt: u64, server: &(String, u16)) {
+    fn forward(&self, target: &Target, attempt: u64, server: &Remote) {
         let (Some(deliver), Some(master)) = (self.deliver.clone(), self.masters.get(target)) else {
             return;
         };
@@ -936,6 +1022,7 @@ impl Tunnels {
             master.remove_files();
         }
         self.sessions.clear();
+        self.marks.clear();
         for (_, (_, reply)) in std::mem::take(&mut self.asks) {
             reply.send(None).ok();
         }
@@ -989,17 +1076,41 @@ pub(crate) fn control_args(ctl: &Path, host: &str, operation: &[&OsStr]) -> Vec<
     args
 }
 
-/// `-L`'s value: `socket` to `host` and `port`, an IPv6 address in
-/// brackets.
-pub(crate) fn forward_spec(socket: &Path, host: &str, port: u16) -> OsString {
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
+/// `-L`'s value: `socket` to `remote`, an IPv6 address in brackets.
+pub(crate) fn forward_spec(socket: &Path, remote: &Remote) -> OsString {
     let mut spec = socket.as_os_str().to_owned();
-    spec.push(format!(":{host}:{port}"));
+    match remote {
+        Remote::Tcp { host, port } => {
+            let host = if host.contains(':') && !host.starts_with('[') {
+                format!("[{host}]")
+            } else {
+                host.clone()
+            };
+            spec.push(format!(":{host}:{port}"));
+        }
+        Remote::Socket(path) => spec.push(format!(":{path}")),
+    }
     spec
+}
+
+/// Why ssh closed a connection to the socket `path` on `ssh`, from the
+/// master's line `channel N: open failed: <reason>`; `None` for another
+/// line.
+pub(crate) fn socket_failure(ssh: &str, path: &str, line: &str) -> Option<String> {
+    let (_, reason) = line.split_once("open failed: ")?;
+    if reason.contains("administratively prohibited") {
+        return Some(format!("{ssh} does not allow socket forwarding"));
+    }
+    let reason = reason.strip_prefix("connect failed: ").unwrap_or(reason);
+    // sshd gives this one reason whether the socket is missing, not open
+    // to the user, or socket forwarding is off (AllowStreamLocalForwarding).
+    if reason == "open failed" {
+        return Some(format!(
+            "cannot connect to {path} through {ssh}: the socket is missing, \
+             the ssh user may not open it, or {ssh} does not allow socket forwarding"
+        ));
+    }
+    Some(format!("cannot connect to {path} through {ssh}: {reason}"))
 }
 
 /// Runs `ssh -O` with `operation`; `Err` with ssh's last line.
@@ -1040,9 +1151,9 @@ fn open_forward(
     ctl: &Path,
     ssh_host: &str,
     socket: &Path,
-    (host, port): &(String, u16),
+    remote: &Remote,
 ) -> Result<(), String> {
-    let spec = forward_spec(socket, host, *port);
+    let spec = forward_spec(socket, remote);
     let operation = [
         OsStr::new("-o"),
         OsStr::new("StreamLocalBindMask=0177"),
@@ -1054,7 +1165,7 @@ fn open_forward(
         spec.as_os_str(),
     ];
     control(ssh, ctl, ssh_host, &operation)
-        .map_err(|line| format!("cannot forward to {host}, port {port} on {ssh_host}: {line}"))
+        .map_err(|line| format!("cannot forward to {remote} on {ssh_host}: {line}"))
 }
 
 fn kill(pid: i32) {
@@ -1111,6 +1222,7 @@ struct Opening {
     ssh: Ssh,
     target: Target,
     ctl: PathBuf,
+    last: Arc<Mutex<String>>,
     asker: Option<Asker>,
     groups: Groups,
     attempt: u64,
@@ -1181,10 +1293,14 @@ impl Opening {
             .map_err(|err| format!("cannot start ssh: {err}"))?;
         let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
         self.groups.add(pid);
-        let (last, stderr) = match child.stderr.take() {
-            Some(pipe) => ssh::read_stderr(pipe),
-            None => (Arc::default(), None),
-        };
+        if let Ok(mut last) = self.last.lock() {
+            last.clear();
+        }
+        let last = Arc::clone(&self.last);
+        let stderr = child
+            .stderr
+            .take()
+            .and_then(|pipe| ssh::read_stderr(pipe, Arc::clone(&last)));
         loop {
             if !matches!(child.try_wait(), Ok(None)) {
                 kill(pid);

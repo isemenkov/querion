@@ -1590,10 +1590,19 @@ async fn connect(
     let work = connect_now(server, account, password, notices, access);
     timeout(CONNECT_TIMEOUT, work).await.unwrap_or_else(|_| {
         Err(Refused::Other(Error::new(format!(
-            "cannot connect to {}, port {}: timed out",
-            server.host, server.port
+            "cannot connect to {}: timed out",
+            place(server)
         ))))
     })
+}
+
+/// The server as errors name it: its socket, or its host and port.
+fn place(server: &Server) -> String {
+    if server.host.starts_with('/') {
+        server.host.clone()
+    } else {
+        format!("{}, port {}", server.host, server.port)
+    }
 }
 
 async fn connect_now(
@@ -1606,8 +1615,10 @@ async fn connect_now(
     let through = |refused: Refused| match (&server.tunnel, refused) {
         (Some(tunnel), Refused::Other(error)) if error.code.is_none() => {
             Refused::Other(Error::new(format!(
-                "cannot connect to {}, port {} through {}: {}",
-                server.host, server.port, tunnel.ssh, error.message
+                "cannot connect to {} through {}: {}",
+                place(server),
+                tunnel.ssh,
+                error.message
             )))
         }
         (_, refused) => refused,
@@ -1744,6 +1755,14 @@ fn options(
         // statement of an apply is seen to find its row.
         .client_found_rows(true)
         .connect_attribute("program_name", "querion");
+    // A socket has no TLS, so the forward of one needs no bridge: the
+    // bridge only lets the driver's TLS run over a Unix socket.
+    if let (None, Some(tunnel)) = (&into, &server.tunnel)
+        && host.starts_with('/')
+    {
+        let path = tunnel.socket.to_string_lossy().into_owned();
+        return Ok((builder.socket(Some(path)), None));
+    }
     let bridge = match into {
         Some(bridge) => Some(bridge),
         None => server

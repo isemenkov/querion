@@ -298,6 +298,7 @@ pub(crate) fn shown(request: &Request) -> Shown {
         | Request::DatabaseStore { .. }
         | Request::DatabaseHas { .. } => label("asking the keyring"),
         Request::DatabaseDockerList { .. } => label("listing containers"),
+        Request::DatabaseListening { .. } => label("finding database servers"),
         Request::DatabaseDockerAccount { .. } => label("reading the container"),
         Request::DatabaseEnv { .. } => label("reading .env"),
         Request::DatabaseExportPath { .. } => label("checking the export path"),

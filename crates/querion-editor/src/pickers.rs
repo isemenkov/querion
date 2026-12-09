@@ -231,6 +231,7 @@ impl Editor {
             | PickerKind::Prefixes
             | PickerKind::Passwords
             | PickerKind::Containers { .. }
+            | PickerKind::Servers { .. }
             | PickerKind::ExportFormat => None,
             PickerKind::Connections { .. } => Some((self.connection_rows(), Vec::new())),
             PickerKind::ConnectionForm { .. } => Some((self.form_items(), Vec::new())),
@@ -347,6 +348,9 @@ impl Editor {
             KeyResult::Action(id) => return self.picker_action(id, now),
             KeyResult::Close if matches!(picker.kind(), PickerKind::ConnectionForm { .. }) => {
                 self.leave_form();
+            }
+            KeyResult::Close if matches!(picker.kind(), PickerKind::Servers { .. }) => {
+                self.show_form();
             }
             KeyResult::Close => self.close_picker(),
             KeyResult::History(back) => {
@@ -498,6 +502,7 @@ impl Editor {
             | Target::Connection(_)
             | Target::NewConnection
             | Target::Container(_)
+            | Target::Server(_)
             | Target::ExportFormat(_)
             | Target::FormField(_) => Ok(()),
         }
@@ -551,6 +556,10 @@ impl Editor {
             }
             target @ (Target::Connection(_) | Target::Container(_)) => {
                 self.database_target(kind, target);
+                return Ok(());
+            }
+            Target::Server(found) => {
+                self.server_picked(&found);
                 return Ok(());
             }
             Target::ExportFormat(format) => {
@@ -668,7 +677,8 @@ impl Editor {
             | ActionId::GivePassword
             | ActionId::TestConnection
             | ActionId::FillFromUrl
-            | ActionId::FillFromEnv => {}
+            | ActionId::FillFromEnv
+            | ActionId::FindServers => {}
         }
     }
 

@@ -125,7 +125,7 @@ fn each_engine_has_its_fields() {
 }
 
 #[test]
-fn an_ssh_host_lets_the_host_default_to_its_loopback() {
+fn an_ssh_host_lets_the_host_default_to_its_loopback_and_takes_a_socket() {
     let databases = databases();
     let mut form = form("api");
     form.set(ConnectionField::Host, "");
@@ -147,12 +147,15 @@ fn an_ssh_host_lets_the_host_default_to_its_loopback() {
     assert_eq!(problems[0].field, ConnectionField::Ssh);
     let mut socket = self::form("shop");
     socket.set(ConnectionField::Ssh, "bastion");
+    let connection = socket
+        .check(&databases)
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("{connection:?}");
+    };
     assert_eq!(
-        socket.check(&databases).err(),
-        Some(vec![Problem {
-            field: ConnectionField::Ssh,
-            text: "not used with socket".to_owned(),
-        }])
+        (server.host.as_str(), server.ssh.as_deref()),
+        ("/run/mysqld.sock", Some("bastion"))
     );
 }
 
@@ -350,6 +353,39 @@ fn a_socket_url_fills_mysql_s_socket() {
         matches!(&connection.place, Place::Server(server) if server.host == "/run/mysqld.sock")
     );
     assert_eq!(form.password(), None);
+}
+
+#[test]
+fn a_socket_url_or_env_keeps_the_ssh_host() {
+    let databases = databases();
+    let mut form = form("api");
+    form.set(ConnectionField::Ssh, "deploy@db1");
+    form.fill(&fill("postgres://me@%2Frun%2Fpostgresql:5433/shop"), None);
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("not a server");
+    };
+    assert_eq!(
+        (server.host.as_str(), server.port, server.ssh.as_deref()),
+        ("/run/postgresql", 5433, Some("deploy@db1"))
+    );
+    let env = querion_config::parse_env(
+        "DB_CONNECTION=mysql\nDB_SOCKET=/run/mysqld/mysqld.sock\nDB_USERNAME=me\n",
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    form.fill(&env, None);
+    let connection = form
+        .check(&databases)
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let Place::Server(server) = &connection.place else {
+        panic!("not a server");
+    };
+    assert_eq!(
+        (server.host.as_str(), server.ssh.as_deref()),
+        ("/run/mysqld/mysqld.sock", Some("deploy@db1"))
+    );
 }
 
 const CONTAINERS: &str = "[connections.box]\n\

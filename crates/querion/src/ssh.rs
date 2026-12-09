@@ -31,14 +31,13 @@ pub(crate) struct Asker {
     pub(crate) ask: Ask,
 }
 
-/// Logs ssh's stderr and keeps its last line, the reason a connection
-/// that fails gives.
+/// Logs ssh's stderr and keeps its last line in `kept`, the reason a
+/// connection that fails gives.
 pub(crate) fn read_stderr(
     stderr: ChildStderr,
-) -> (Arc<Mutex<String>>, Option<thread::JoinHandle<()>>) {
-    let last_line = Arc::new(Mutex::new(String::new()));
-    let kept = Arc::clone(&last_line);
-    let thread = thread::Builder::new()
+    kept: Arc<Mutex<String>>,
+) -> Option<thread::JoinHandle<()>> {
+    thread::Builder::new()
         .name("querion-ssh-stderr".to_owned())
         .spawn(move || {
             for line in BufReader::new(stderr).split(b'\n') {
@@ -52,8 +51,7 @@ pub(crate) fn read_stderr(
                 }
             }
         })
-        .ok();
-    (last_line, thread)
+        .ok()
 }
 
 /// What an ssh that ended before it connected says, from its last line

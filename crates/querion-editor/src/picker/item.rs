@@ -209,6 +209,8 @@ pub enum Target {
     NewConnection,
     /// A running container that holds a database.
     Container(Box<crate::database::docker::Picked>),
+    /// A database server found for the connection form.
+    Server(Box<crate::database::discover::Found>),
     /// A field of the connection form.
     FormField(crate::database::ConnectionField),
     /// A file picker prefix, to type.

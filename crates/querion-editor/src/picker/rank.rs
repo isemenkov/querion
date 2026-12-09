@@ -149,6 +149,7 @@ fn ranked_on(
         | PickerKind::Prefixes
         | PickerKind::Passwords
         | PickerKind::Containers { .. }
+        | PickerKind::Servers { .. }
         | PickerKind::ExportFormat
         | PickerKind::Connections { .. }
         | PickerKind::ConnectionForm { .. } => Config::DEFAULT,

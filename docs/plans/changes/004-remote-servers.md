@@ -167,10 +167,18 @@ Docs: `database.md`, `remote.md`, `config.md`, `keymap.md` (form keys),
 
 | Planned | Implemented | Why |
 |---|---|---|
+| A refused socket says `cannot connect to <path> through <ssh>: …`, a forbidden one `<ssh> does not allow socket forwarding` | One message, read from the master's stderr since the session opened, for sshd's `open failed`: `cannot connect to <path> through <ssh>: the socket is missing, the ssh user may not open it, or <ssh> does not allow socket forwarding`; `administratively prohibited`, if sshd says it, gives the second message | sshd answers a missing socket, one the user may not open and `AllowStreamLocalForwarding no` with the same reason, so the client cannot tell them apart |
+| `cannot list containers on <host>: …` beside the listeners | `containers not listed: …`, as `database_docker` says | docker's own messages already name the ssh host |
+| One row per engine and address | `::1` is also dropped when `127.0.0.1` has the same port | A dual-stack server listens on both; two rows would be one server |
+| Runner in `querion/src/database/discover.rs` alone | Run as a job of `database/docker.rs` (`JobKind::Listening`), which holds the master as for container listings; `Runner::run_command` takes an output limit; `ssh::read_stderr` writes into the master's shared last line | Same master, askpass and hold logic as the container listing, no second copy |
+| Files modified | Also `querion/src/ssh.rs`, `querion/src/database/docker.rs`, `querion/src/activity.rs`, `querion/src/app/jobs.rs`, `querion-editor/src/database/docker.rs`, `mod.rs`, `connections.rs`, `picker/mod.rs`, `item.rs`, `rank.rs`, `pickers.rs`; `Engine` derives `Ord` and `Hash` | Request routing, the picker kind `Servers` and its target, sorting the rows |
 
 ## Status
 
-Planned 2026-12-05.
+Planned 2026-12-05. Implemented 2026-12-09 as 0.4.5 (untagged): Phases
+A–C, the tests above, `make lint` clean; `CI` pending. Not done here:
+the by-hand checks on a real host (PostgreSQL on `/run/postgresql`
+with peer login, MySQL with `auth_socket`, `A-f` on it).
 
 | Deferred | Why | Where it would go |
 |---|---|---|
