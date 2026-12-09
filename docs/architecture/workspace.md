@@ -171,8 +171,10 @@ for 16 to 512), `share/doc/querion/README.md` and the licenses
   is listed once), `MimeType` for text and the source types Querion
   highlights. The window's Wayland `app_id` is `querion`
   (`with_name` in `App::open`), matching the desktop file's basename.
-- Icon: `dist/icons/querion.svg`, the logo's "G|" mark on a dark rounded
-  tile (the word mark is unreadable at panel sizes). The PNGs are
+- Icon: `dist/icons/querion.svg`, the logo's mark on a dark rounded
+  tile: a C holding a database stack (solid disc and two bands), a
+  cursor under its lower end and the blue bar beside its top, all plain
+  filled shapes (the word mark is unreadable at panel sizes). The PNGs are
   rendered from it once and committed, so the build needs no SVG
   renderer:
   `for n in 16 24 32 48 64 128 256 512; do rsvg-convert -w $n -h $n dist/icons/querion.svg -o dist/icons/$n.png; done`.

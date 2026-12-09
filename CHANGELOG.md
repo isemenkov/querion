@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2026-12-09 (untagged)
+
+### Changed
+
+- The app icon shows Querion's own mark, a C holding a database stack
+  with a cursor at its foot and the blue bar, in place of Glyph's "G|".
+
 ## [0.4.6] - 2026-12-09 (untagged)
 
 ### Added
