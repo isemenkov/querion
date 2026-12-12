@@ -193,9 +193,8 @@ Not in `keymap.toml`; no binding may start with them.
 
 ### Toggles (`space t`)
 
-`space t w` and `space t b` flip a `config.toml` setting until the
-next reload; `space t d` and `space t c` last for the rest of the run;
-`space t h` changes the focused file alone.
+`space t w` flips a `config.toml` setting until the next reload;
+`space t d` lasts for the rest of the run.
 
 | Keys | Command | What it does |
 |---|---|---|
@@ -432,8 +431,9 @@ marked *many* applies to all of them):
 | Commands (`space ?`) | `ret` run |
 | Connections (`space q c`, `space q q`, `space q a`, `space q C`, `space q D`) | `ret` connect / open the console / attach / edit / remove; `A-n` add, `A-e` edit, `A-d` remove |
 | Export formats (`space q e`) | `ret` export in that format |
+| Passwords (`space q k`) | `ret` forget, after a question |
 | Containers (`space q o`) | `ret` connect, through a connection of `databases.toml` on the container when there is one |
-| Connection form (`space q N`, `space q C`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in, `A-f` find the database servers on the form's ssh host or this machine and fill from the one picked (`esc` back to the form); `esc` asks before dropping changes |
+| Connection form (`space q N`, `space q C`, `space q O`) | `ret` change the field, `A-s` save, `A-t` test, `A-k` type the password, `A-u` fill from a URL, `A-v` fill from a `.env` file, asked for with the working directory's `.env` filled in, `A-f` find the database servers on the form's ssh host or this machine and fill from the one picked (`esc` back to the form); `esc` asks before dropping changes |
 | Line, prefixes | `ret` go to / type |
 
 ### Dashboard
@@ -476,6 +476,16 @@ marked *many* applies to all of them):
 | Quit with unsaved files | `y` save and quit, `n` quit without saving, `esc` / `C-c` stay |
 | Restore unsaved documents from a crash | `y` restore, `n` discard, `esc` / `C-c` later (the files stay) |
 | ssh asks (password, passphrase, host key) | Type or paste (`C-v`, `C-r`) the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
+| Keep a database's password in the keyring, after it was typed to connect | `y` keep, `n` / `esc` / `C-c` do not |
+| Keep the connection form's password in the keyring, on save (`A-s`) | `y` keep it and save, `n` save without it, any other key back to the form |
+| Drop the connection form's changes (`esc` on a changed form) | `y` drop them, any other key back to the form |
+| Forget a password: one picked in the passwords picker, or the old one after the form changed it | `y` delete it from the keyring, any other key keep it |
+| Remove a connection (`space q D`, `A-d` in the connections picker) | `y` remove it, any other key keep it |
+| Run a statement a danger was found in (`UPDATE` or `DELETE` without `WHERE`, `DROP`, `TRUNCATE`, `ALTER … DROP`, a statement that commits an open MySQL transaction), one question each | `y` go on to the next question or run, any other key run nothing |
+| Roll back the open transaction to go on (close, disconnect, quit) | `y` roll back and go on, any other key keep the transaction |
+| Replace the file on export (`space q e`) | `y` replace it, any other key export nothing |
+| Submit a grid's changes (`space q s`) | `y` apply them, any other key keep them waiting |
+| Drop grid changes not submitted to go on (close the grid, quit) | `y` drop them and go on, any other key keep them |
 
 ### Mouse
 
@@ -542,7 +552,7 @@ same table. Keys outside the tables above are fixed.
 Keys that planned changes bind, so later changes do not take them.
 Each moves into the tables above when its change lands.
 
-None now: changes 131 and 134 landed theirs above.
+None now.
 
 ## Not yet a command
 
