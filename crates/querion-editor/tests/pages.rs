@@ -19,7 +19,11 @@ fn pos(editor: &Editor, line: usize, column: usize) -> usize {
 /// An editor on 100 numbered lines, 10 rows tall, cursors at the
 /// `(line, column)`s of `at`, the first primary.
 fn lines_at(mode: Mode, at: &[(usize, usize)]) -> Editor {
-    let mut editor = file_editor(Mode::Normal, &format!("#[|]#{}", numbered()), "a.txt");
+    text_at(mode, &numbered(), at)
+}
+
+fn text_at(mode: Mode, text: &str, at: &[(usize, usize)]) -> Editor {
+    let mut editor = file_editor(Mode::Normal, &format!("#[|]#{text}"), "a.txt");
     let view = editor.focused();
     assert_eq!(editor.set_view_size(view, 10, 80), Ok(()));
     let ranges = at
@@ -33,6 +37,12 @@ fn lines_at(mode: Mode, at: &[(usize, usize)]) -> Editor {
     assert_eq!(editor.set_selection(view, selection), Ok(()));
     editor.set_mode(mode);
     editor
+}
+
+/// As `lines_at`, with line 15 holding `x` alone.
+fn short_line_at(at: &[(usize, usize)]) -> Editor {
+    let text = numbered().replace("line 15", "x");
+    text_at(Mode::Normal, &text, at)
 }
 
 /// The line and column of each cursor, and the view's top line.
@@ -230,4 +240,22 @@ fn repeat_grows_a_text_object() {
 #[test]
 fn repeat_goes_on_to_the_next_paragraph() {
     check("#[a|]#\n\nb\n\nc", "] p A-.", "a\n\n#[b\n\n|]#c");
+}
+
+#[test]
+fn pages_keep_each_column_across_a_short_line() {
+    let mut editor = short_line_at(&[(10, 5), (11, 3)]);
+    keys(&mut editor, "C-d");
+    assert_eq!(cursors(&editor).0, [(15, 0), (16, 3)]);
+    keys(&mut editor, "C-d");
+    assert_eq!(cursors(&editor).0, [(20, 5), (21, 3)]);
+}
+
+#[test]
+fn cursors_merged_by_a_page_lose_their_columns() {
+    let mut editor = short_line_at(&[(10, 5), (10, 2)]);
+    keys(&mut editor, "C-d");
+    assert_eq!(cursors(&editor).0, [(15, 0)]);
+    keys(&mut editor, "C-d");
+    assert_eq!(cursors(&editor).0, [(20, 0)]);
 }

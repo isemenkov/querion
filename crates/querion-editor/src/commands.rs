@@ -517,14 +517,7 @@ fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), Ed
         moved.push(to);
         to
     });
-    let mut order: Vec<usize> = (0..moved.len()).collect();
-    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
-    let kept = selection.len() == moved.len()
-        && order
-            .iter()
-            .zip(selection.iter())
-            .all(|(&idx, range)| moved[idx] == *range);
-    let sticky = kept.then(|| {
+    let sticky = apart_order(&selection, &moved).map(|order| {
         let columns = order.iter().map(|&idx| columns[idx]).collect();
         (selection.clone(), columns)
     });
@@ -579,18 +572,24 @@ fn row_motion(
         moved.push(to);
         to
     });
-    let mut order: Vec<usize> = (0..moved.len()).collect();
-    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
-    let kept = selection.len() == moved.len()
-        && order
-            .iter()
-            .zip(selection.iter())
-            .all(|(&idx, range)| moved[idx] == *range);
-    let sticky = kept.then(|| {
+    let sticky = apart_order(&selection, &moved).map(|order| {
         let xs = order.iter().map(|&idx| xs[idx]).collect();
         (selection.clone(), xs)
     });
     (selection, sticky)
+}
+
+/// The order by place of the ranges a motion `moved` to, when `selection`,
+/// made of them, still holds each apart; `None` when some merged.
+fn apart_order(selection: &Selection, moved: &[Range]) -> Option<Vec<usize>> {
+    let mut order: Vec<usize> = (0..moved.len()).collect();
+    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
+    let apart = selection.len() == moved.len()
+        && order
+            .iter()
+            .zip(selection.iter())
+            .all(|(&idx, range)| moved[idx] == *range);
+    apart.then_some(order)
 }
 
 /// The text row nearest `row`: at or below it when `down`, else at or
@@ -636,14 +635,8 @@ pub(crate) fn screen_row_motion(
         moved.push(to);
         to
     });
-    let mut order: Vec<usize> = (0..moved.len()).collect();
-    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
-    let kept = selection.len() == moved.len()
-        && order
-            .iter()
-            .zip(selection.iter())
-            .all(|(&idx, range)| moved[idx] == *range);
-    let sticky = kept.then(|| (selection.clone(), wanted.reordered(&order)));
+    let sticky =
+        apart_order(&selection, &moved).map(|order| (selection.clone(), wanted.reordered(&order)));
     (selection, sticky)
 }
 

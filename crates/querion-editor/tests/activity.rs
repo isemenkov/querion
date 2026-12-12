@@ -217,3 +217,18 @@ fn a_list_says_it_loads_after_the_delay_from_the_first_look() {
     assert!(!editor.list_loading());
     assert_eq!(editor.activity_deadline(start + ms(400)), None);
 }
+
+#[test]
+fn the_editor_shows_the_loader_of_its_activities() {
+    let start = Instant::now();
+    let mut editor = Editor::with_builtin_commands();
+    assert_eq!(editor.loader(), None);
+    editor
+        .activities_mut()
+        .start(A, "opening a".to_owned(), start);
+    editor.tick_activities(start + LOADER_DELAY);
+    assert_eq!(
+        editor.loader().map(|loader| loader.label.as_str()),
+        Some("opening a")
+    );
+}

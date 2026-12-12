@@ -120,7 +120,6 @@ pub fn parse_url(url: &str) -> Result<Fill, String> {
 fn sqlite(rest: &str) -> Result<Fill, String> {
     let rest = rest.split_once('?').map_or(rest, |(path, _)| path);
     let path = match rest.strip_prefix("//") {
-        Some(path) if path.starts_with('/') => path,
         Some(path) => path.strip_prefix("localhost").unwrap_or(path),
         None => rest,
     };

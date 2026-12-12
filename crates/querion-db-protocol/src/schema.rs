@@ -250,3 +250,63 @@ pub fn catalog(tables: Vec<CatalogTable>) -> Catalog {
         truncated,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(count: usize) -> Vec<SchemaEntry> {
+        (0..count)
+            .map(|n| SchemaEntry {
+                name: format!("t{n}"),
+                kind: EntryKind::Schema,
+            })
+            .collect()
+    }
+
+    fn table(name: &str, columns: usize) -> CatalogTable {
+        CatalogTable {
+            name: name.to_owned(),
+            view: false,
+            comment: None,
+            columns: (0..columns)
+                .map(|n| CatalogColumn {
+                    name: format!("c{n}"),
+                    type_name: "int".to_owned(),
+                    primary: false,
+                    comment: None,
+                })
+                .collect(),
+            foreign: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_level_keeps_5000_entries_and_counts_the_rest() {
+        let (kept, more) = limited(entries(5_000));
+        assert_eq!((kept.len(), more), (5_000, 0));
+        assert_eq!(kept.last().map(|entry| entry.name.as_str()), Some("t4999"));
+        let (kept, more) = limited(entries(5_001));
+        assert_eq!((kept.len(), more), (5_000, 1));
+        assert_eq!(limited(entries(3)).0, entries(3));
+    }
+
+    #[test]
+    fn a_catalog_keeps_50_000_columns_and_cuts_whole_tables() {
+        let full = catalog(vec![table("a", 20_000), table("b", 30_000)]);
+        assert_eq!(full.tables.len(), 2);
+        assert!(!full.truncated);
+        let over = catalog(vec![
+            table("a", 20_000),
+            table("b", 30_000),
+            table("c", 1),
+            table("d", 0),
+        ]);
+        assert_eq!(over.tables.len(), 2);
+        assert_eq!(over.tables[1].name, "b");
+        assert!(over.truncated);
+        let first = catalog(vec![table("a", 50_001)]);
+        assert_eq!(first.tables, []);
+        assert!(first.truncated);
+    }
+}

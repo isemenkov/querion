@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.9] - 2026-12-12 (untagged)
+
+### Fixed
+
+- SQL completion keeps offering columns after `SELECT DISTINCT ON (…)`
+  and a comma, and a subquery with `DISTINCT ON` gives its columns
+  instead of tables named after its select items.
+- SQL completion reads the statement after `EXPLAIN` and its options:
+  CTEs, an `INSERT`'s column list and `DELETE … USING` work there too.
+- SQL completion knows CTEs of a `WITH` after `INSERT INTO t`, `CREATE
+  TABLE … AS` and `CREATE VIEW … AS`, and no longer takes `WITH` for a
+  table's alias (`unnest(a) WITH ORDINALITY AS u` is `u`).
+- After `LEFT`, `INNER`, `FULL`, `NATURAL` and the other join words
+  completion offers keywords, not columns and functions.
+- "Around function" in the body of a `CREATE TABLE`, `VIEW`,
+  `MATERIALIZED VIEW`, `FUNCTION` or `PROCEDURE` selects the whole
+  statement, and "inside function" from the words before the body
+  selects the body.
+- An SQL comment line starting with `--[[` joins its neighbours into one
+  comment.
+- `database_export` of a grid whose columns all come from one table
+  suggests that table's name for the file again, not the connection's.
+
 ## [0.4.8] - 2026-12-12 (untagged)
 
 ### Fixed

@@ -137,6 +137,52 @@ fn a_quote_not_closed_is_an_error_without_the_value() {
 }
 
 #[test]
+fn errors_count_the_lines_of_quoted_values() {
+    let line_of = |text: &str| parse_env(text).err().unwrap_or_default();
+    assert_eq!(
+        line_of("A=\"x\"\nB='y'\nC=\"open\n"),
+        ".env line 3: a quote is not closed"
+    );
+    assert_eq!(
+        line_of("A=\"multi\nline\"\nB='two\nlines'\nC=\"open\n"),
+        ".env line 5: a quote is not closed"
+    );
+    assert_eq!(
+        line_of("A=\"x\" # c\nB='y'   \nC='open\n"),
+        ".env line 3: a quote is not closed"
+    );
+    assert_eq!(value("A=\"x\" # c\nB=2\n", "B").as_deref(), Some("2"));
+    assert_eq!(value("A=\"x\"\nB=2", "B").as_deref(), Some("2"));
+    assert_eq!(value("A='x'\nB=2", "B").as_deref(), Some("2"));
+    assert_eq!(value("A=\"x\"", "A").as_deref(), Some("x"));
+    assert_eq!(value("A=\"x\" B=2", "B"), None);
+    assert_eq!(value("A='x' B=2", "B"), None);
+}
+
+#[test]
+fn names_start_with_a_letter_or_underscore() {
+    let text = "1A=x\nA-B=x\n_A=x\nA.b_2=x\n";
+    assert_eq!(value(text, "1A"), None);
+    assert_eq!(value(text, "A-B"), None);
+    assert_eq!(value(text, "_A").as_deref(), Some("x"));
+    assert_eq!(value(text, "A.b_2").as_deref(), Some("x"));
+}
+
+#[test]
+fn port_zero_is_no_port() {
+    assert_eq!(
+        parse_env("DB_CONNECTION=mysql\nDB_PORT=0\n")
+            .err()
+            .as_deref(),
+        Some("DB_PORT is not a port")
+    );
+    assert_eq!(
+        parsed("DB_CONNECTION=mysql\nDB_PORT=1\n").port.as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
 fn errors_never_quote_a_value() {
     for text in [
         "DATABASE_URL=hunter2",

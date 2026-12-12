@@ -363,33 +363,18 @@ fn joined_comment(text: &Rope, markers: &[&str], node: Node<'_>) -> Range<usize>
     first.start_byte()..last.end_byte()
 }
 
-/// A comment opened by one of the grammar's line comment markers, on one
-/// line with only whitespace before it. A Lua long comment (`--[[`,
-/// `--[==[`) is not one.
+/// A comment opened by one of the grammar's line comment markers, with
+/// only spaces and tabs before it on its line.
 fn own_line_comment(text: &Rope, markers: &[&str], node: Node<'_>) -> bool {
     let start = node.start_byte();
-    let end = node.end_byte();
-    let Some(slice) = text.get_byte_slice(start..end) else {
+    let Some(slice) = text.get_byte_slice(start..node.end_byte()) else {
         return false;
     };
-    let marked = markers.iter().any(|marker| {
-        slice.bytes().take(marker.len()).eq(marker.bytes())
-            && !(*marker == "--" && long_bracket(slice.bytes().skip(2)))
-    });
-    let one_line = slice
-        .bytes()
-        .take(slice.len_bytes().saturating_sub(1))
-        .all(|b| b != b'\n');
+    let marked = markers
+        .iter()
+        .any(|marker| slice.bytes().take(marker.len()).eq(marker.bytes()));
     let line_start = text.line_to_byte(text.byte_to_line(start));
-    marked && one_line && (line_start..start).all(|at| matches!(text.byte(at), b' ' | b'\t'))
-}
-
-/// Whether the bytes open a Lua long bracket: `[`, any `=`, `[`.
-fn long_bracket(mut bytes: impl Iterator<Item = u8>) -> bool {
-    if bytes.next() != Some(b'[') {
-        return false;
-    }
-    bytes.find(|&b| b != b'=') == Some(b'[')
+    marked && (line_start..start).all(|at| matches!(text.byte(at), b' ' | b'\t'))
 }
 
 fn adjacent(text: &Rope, markers: &[&str], first: Node<'_>, second: Node<'_>) -> bool {
@@ -715,6 +700,152 @@ mod tests {
             })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn create_statements_are_around_and_their_bodies_inside() {
+        let function = "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n    RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;\n";
+        let body = "CREATE FUNCTION f() RETURNS int [AS $$\nBEGIN\n    RETURN 1;\nEND;\n$$] LANGUAGE plpgsql;\n";
+        let whole = |source: &str| format!("[{}];\n", source.trim_end().trim_end_matches(';'));
+        let marks = |source: &str, word: &str| source.replacen(word, &format!("^{word}"), 1);
+        let cases: Vec<(String, bool, String)> = vec![
+            (
+                marks("CREATE TABLE t (a int, b text);\n", "b text"),
+                true,
+                whole("CREATE TABLE t (a int, b text);"),
+            ),
+            (
+                marks("CREATE TABLE t (a int, b text);\n", "TABLE"),
+                true,
+                whole("CREATE TABLE t (a int, b text);"),
+            ),
+            (
+                marks("CREATE TABLE t (a int, b text);\n", "TABLE"),
+                false,
+                "CREATE TABLE t ([a int, b text]);\n".to_owned(),
+            ),
+            (
+                marks("CREATE VIEW v AS SELECT a FROM t;\n", "a FROM"),
+                true,
+                whole("CREATE VIEW v AS SELECT a FROM t;"),
+            ),
+            (
+                marks("CREATE VIEW v AS SELECT a FROM t;\n", "v AS"),
+                false,
+                "CREATE VIEW v AS [SELECT a FROM t];\n".to_owned(),
+            ),
+            (
+                marks("CREATE MATERIALIZED VIEW v AS SELECT a FROM t;\n", "a FROM"),
+                true,
+                whole("CREATE MATERIALIZED VIEW v AS SELECT a FROM t;"),
+            ),
+            (
+                marks("CREATE MATERIALIZED VIEW v AS SELECT a FROM t;\n", "v AS"),
+                false,
+                "CREATE MATERIALIZED VIEW v AS [SELECT a FROM t];\n".to_owned(),
+            ),
+            (marks(function, "1;"), true, whole(function)),
+            (marks(function, "f()"), false, body.to_owned()),
+            (
+                marks(
+                    "CREATE PROCEDURE p() BEGIN ATOMIC\n    DELETE FROM t;\nEND;\n",
+                    "p()",
+                ),
+                true,
+                whole("CREATE PROCEDURE p() BEGIN ATOMIC\n    DELETE FROM t;\nEND;"),
+            ),
+            (
+                marks(
+                    "CREATE PROCEDURE p() BEGIN ATOMIC\n    DELETE FROM t;\nEND;\n",
+                    "p()",
+                ),
+                false,
+                "CREATE PROCEDURE p() [BEGIN ATOMIC\n    DELETE FROM t;\nEND];\n".to_owned(),
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(marked, around, expected)| {
+                let found = object(Grammar::Sql, marked, TextObject::Function, *around);
+                (found.as_deref() != Some(expected.as_str()))
+                    .then(|| format!("around={around} {marked:?}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn only_line_comments_alone_on_adjacent_lines_join() {
+        let comment = |grammar, marked| object(grammar, marked, TextObject::Comment, true);
+        let cases = [
+            (
+                Grammar::Sql,
+                "SELECT 1; -- a\n-- ^b\n",
+                "SELECT 1; -- a\n[-- b]\n",
+            ),
+            (
+                Grammar::Sql,
+                "SELECT 1; -- ^a\n-- b\n",
+                "SELECT 1; [-- a]\n-- b\n",
+            ),
+            (Grammar::Toml, "a = 1 # x\n# ^y\n", "a = 1 # x\n[# y]\n"),
+            (Grammar::Toml, "a = 1 # ^x\n# y\n", "a = 1 [# x]\n# y\n"),
+            (Grammar::Sql, "/* a */\n/* ^b */\n", "/* a */\n[/* b */]\n"),
+            (
+                Grammar::Json,
+                "/* a */\n// ^b\n[1]\n",
+                "/* a */\n[// b]\n[1]\n",
+            ),
+            (
+                Grammar::Json,
+                "// ^a\n/* b */\n[1]\n",
+                "[// a]\n/* b */\n[1]\n",
+            ),
+            (Grammar::Sql, "-- a\n\n-- ^b\n", "-- a\n\n[-- b]\n"),
+            (
+                Grammar::Sql,
+                "-- a\n--[[ ^b\n-- c\n",
+                "[-- a\n--[[ b\n-- c]\n",
+            ),
+            (Grammar::Sql, "\t-- a\n  -- ^b\n", "\t[-- a\n  -- b]\n"),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|&(grammar, marked, expected)| {
+                let found = comment(grammar, marked);
+                (found.as_deref() != Some(expected))
+                    .then(|| format!("{grammar:?} {marked:?}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn shrink_never_gives_a_made_up_node() {
+        let source = "{\"a\": }\n";
+        let text = Rope::from_str(source);
+        let syntax = syntax(Grammar::Json, &text);
+        let colon = source.find(':').unwrap_or_default();
+        assert_eq!(shrink(&syntax, colon..colon + 1), None);
+        assert_eq!(shrink(&syntax, colon - 1..colon + 1), None);
+        assert_eq!(shrink(&syntax, 0..source.len() - 1), Some(1..colon + 1));
+    }
+
+    #[test]
+    fn a_point_between_two_arguments_takes_the_first_of_equal_ones() {
+        let argument = |marked, around| object(Grammar::Sql, marked, TextObject::Argument, around);
+        assert_eq!(
+            argument("SELECT f(a,^^b);\n", true),
+            Some("SELECT f([a,]b);\n".to_owned())
+        );
+        assert_eq!(
+            argument("SELECT f(aa, ^^b);\n", true),
+            Some("SELECT f(aa[, b]);\n".to_owned())
+        );
+        assert_eq!(
+            argument("SELECT f(a, ^^bb);\n", true),
+            Some("SELECT f([a, ]bb);\n".to_owned())
+        );
     }
 
     const ITEMS: [&str; 8] = [

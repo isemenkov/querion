@@ -2712,3 +2712,58 @@ fn a_bad_ssh_host_is_said_and_a_late_answer_without_the_form_dropped() {
     editor.database_listening(*listen, Ok(found_servers()));
     assert!(editor.picker().is_none());
 }
+
+fn of_table(name: &str, schema: &str, table: &str) -> Column {
+    Column::new(
+        name,
+        "",
+        Class::Other,
+        Some(querion_db_protocol::Origin {
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+            column: name.to_owned(),
+            key: false,
+            key_size: 0,
+        }),
+    )
+}
+
+/// The name `database_export` suggests for a grid of `columns`.
+fn suggested(columns: Vec<Column>) -> String {
+    let mut editor = asked();
+    editor.database_message(FromHelper::Columns { run: RUN, columns });
+    editor.database_message(rows(RUN, &["1"], true));
+    editor.take_requests();
+    run(&mut editor, "database_export");
+    pick_format(&mut editor, Format::Csv);
+    input(&editor).to_owned()
+}
+
+#[test]
+fn an_export_is_named_after_the_table_of_every_column() {
+    assert_eq!(
+        suggested(vec![
+            of_table("id", "main", "orders"),
+            of_table("total", "main", "orders")
+        ]),
+        "orders.csv"
+    );
+    assert_eq!(
+        suggested(vec![
+            of_table("id", "main", "orders"),
+            of_table("name", "main", "users")
+        ]),
+        "shop.csv"
+    );
+    assert_eq!(
+        suggested(vec![
+            of_table("id", "main", "orders"),
+            of_table("id", "old", "orders")
+        ]),
+        "shop.csv"
+    );
+    assert_eq!(
+        suggested(vec![of_table("id", "main", "orders"), column("n")]),
+        "shop.csv"
+    );
+}

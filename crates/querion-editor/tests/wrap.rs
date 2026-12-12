@@ -233,3 +233,45 @@ fn pages_and_screen_motions_count_wrapped_rows() {
     assert_eq!(cursor(&editor), line(7) + 10);
     assert_eq!(editor.focused_view().anchor(), Top { line: 4, skip: 1 });
 }
+
+fn cursors(editor: &Editor) -> Vec<usize> {
+    let text = editor.focused_document().text().slice(..);
+    editor
+        .focused_view()
+        .selection()
+        .iter()
+        .map(|&range| cursor_position(text, range))
+        .collect()
+}
+
+fn place_all(editor: &mut Editor, at: &[usize]) {
+    let view = editor.focused();
+    let ranges = at
+        .iter()
+        .map(|&pos| querion_core::Range::new(pos, pos + 1))
+        .collect();
+    let selection = Selection::new(ranges, 0).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.set_selection(view, selection), Ok(()));
+}
+
+#[test]
+fn row_moves_keep_each_x_across_a_short_row() {
+    let mut editor = editor_with("aaaaaaaa x\nb\naaaaaaaa\nc\naaaaaaaa\naaaaaaaa\n", 10, 10);
+    place_all(&mut editor, &[6, 17]);
+    run(&mut editor, "move_line_down", 1);
+    assert_eq!(cursors(&editor), [9, 22]);
+    run(&mut editor, "move_line_down", 1);
+    assert_eq!(cursors(&editor), [11, 28]);
+    run(&mut editor, "move_line_down", 1);
+    assert_eq!(cursors(&editor), [19, 37]);
+}
+
+#[test]
+fn cursors_merged_on_a_short_row_lose_their_x() {
+    let mut editor = editor_with("aaaaaaaa x\nb\naaaaaaaaaa\n", 10, 10);
+    place_all(&mut editor, &[2, 6]);
+    run(&mut editor, "move_line_down", 1);
+    assert_eq!(cursors(&editor), [9]);
+    run(&mut editor, "move_line_down", 2);
+    assert_eq!(cursors(&editor), [13]);
+}

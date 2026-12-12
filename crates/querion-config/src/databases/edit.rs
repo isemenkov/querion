@@ -839,6 +839,32 @@ mod tests {
     }
 
     #[test]
+    fn kept_comments_go_to_the_next_table_in_the_file() {
+        let header_last = "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\n\n# Production:\n\n[connections.b]\nengine = \"sqlite\"\npath = \"/b\"\n\n[connections.c]\nengine = \"sqlite\"\npath = \"/c\"\n\n[connections]\n";
+        assert_eq!(
+            edit(Some(header_last), &remove("b")),
+            "[connections.a]\nengine = \"sqlite\"\npath = \"/a\"\n\n# Production:\n\n[connections.c]\nengine = \"sqlite\"\npath = \"/c\"\n\n[connections]\n"
+        );
+    }
+
+    #[test]
+    fn docker_password_is_written_only_when_off() {
+        let docker = |password| {
+            with_server(server("d", Engine::Postgres, "127.0.0.1"), |s| {
+                s.docker = Some(Box::new(crate::docker::Docker {
+                    container: Container::Name("db".to_owned()),
+                    context: None,
+                    password,
+                }));
+            })
+        };
+        let off = edit(None, &DatabaseEdit::Add(docker(false)));
+        assert!(off.contains("\ndocker-password = false\n"), "{off}");
+        let on = edit(None, &DatabaseEdit::Add(docker(true)));
+        assert!(!on.contains("docker-password"), "{on}");
+    }
+
+    #[test]
     fn removing_from_dotted_and_inline_tables() {
         let dotted = "[connections]\na.engine = \"sqlite\"\na.path = \"/a\"\nb.engine = \"sqlite\"\nb.path = \"/b\"\n";
         assert_eq!(

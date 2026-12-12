@@ -125,14 +125,11 @@ fn next_entry<'a>(
     let value = text[start..].trim_start_matches([' ', '\t']);
     let at = text.len() - value.len();
     if let Some(quote @ ('\'' | '"')) = value.chars().next() {
-        let (parsed, used) = quoted(&value[1..], quote, vars)
+        let (parsed, after) = quoted(&value[1..], quote, vars)
             .ok_or_else(|| format!(".env line {line}: a quote is not closed"))?;
-        let close = at + 1 + used;
-        let end = text[close..]
-            .find('\n')
-            .map_or(text.len(), |at| close + at + 1);
-        let lines = text[..end].matches('\n').count().max(1);
-        return Ok((Some((name.to_owned(), parsed)), &text[end..], lines));
+        let rest = after.split_once('\n').map_or("", |(_, rest)| rest);
+        let lines = text[..text.len() - rest.len()].matches('\n').count().max(1);
+        return Ok((Some((name.to_owned(), parsed)), rest, lines));
     }
     let raw = text[at..end].trim_end_matches(['\n', '\r']);
     let raw = cut_comment(raw).trim_end();
@@ -162,19 +159,19 @@ fn cut_comment(raw: &str) -> &str {
         .map_or(raw, |((at, _), _)| &raw[..at])
 }
 
-/// The value of a quoted text after its opening `quote`, and the bytes
-/// up to and with its closing one; `None` when it is not closed.
-fn quoted(text: &str, quote: char, vars: &Vars) -> Option<(Zeroizing<String>, usize)> {
+/// The value of a quoted text after its opening `quote`, and the text
+/// after its closing one; `None` when it is not closed.
+fn quoted<'a>(text: &'a str, quote: char, vars: &Vars) -> Option<(Zeroizing<String>, &'a str)> {
     if quote == '\'' {
-        let close = text.find('\'')?;
-        return Some((Zeroizing::new(text[..close].to_owned()), close + 1));
+        let (inner, after) = text.split_once('\'')?;
+        return Some((Zeroizing::new(inner.to_owned()), after));
     }
     let mut value = Zeroizing::new(String::with_capacity(text.len()));
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
         let tail = &text[at..];
         match c {
-            '"' => return Some((value, at + 1)),
+            '"' => return Some((value, &tail[1..])),
             '\\' => {
                 let escaped = tail[1..].chars().next()?;
                 match escaped {

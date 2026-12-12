@@ -459,3 +459,46 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn every_way_has_its_label_and_address() {
+    let (bridge, published) = (v4("172.17.0.2"), v4("10.0.0.5"));
+    let cases = [
+        (
+            Way::Loopback(5432),
+            "host network, port 5432",
+            Some((v4("127.0.0.1"), 5432)),
+        ),
+        (
+            Way::Address(bridge, 5433),
+            "container address 172.17.0.2, port 5433",
+            Some((bridge, 5433)),
+        ),
+        (
+            Way::Published(published, 15432),
+            "published port 10.0.0.5, port 15432",
+            Some((published, 15432)),
+        ),
+        (Way::Relay(3306), "docker exec relay to port 3306", None),
+    ];
+    for (way, label, address) in cases {
+        assert_eq!(way.label(), label);
+        assert_eq!(way.address(), address, "{label}");
+    }
+}
+
+#[test]
+fn compose_names_a_container_only_with_project_and_service() {
+    let running = |project: &str, service: &str| Running {
+        id: "a".to_owned(),
+        names: "shop-db-1".to_owned(),
+        image: "postgres".to_owned(),
+        ports: String::new(),
+        status: String::new(),
+        project: project.to_owned(),
+        service: service.to_owned(),
+    };
+    let named = Container::Name("shop-db-1".to_owned());
+    assert_eq!(running("shop", "").container(), named);
+    assert_eq!(running("", "db").container(), named);
+}

@@ -731,3 +731,23 @@ fn a_read_only_connection_says_so() {
     run(&mut editor, "database_commit");
     assert_eq!(editor.message(), Some("ro is read-only"));
 }
+
+#[test]
+fn a_statement_not_answered_keeps_the_console_and_its_session_busy() {
+    let (mut editor, _) = shop("insert into t values (1);\n");
+    run(&mut editor, "database_run");
+    assert_eq!(ran(&editor.take_requests()).len(), 1);
+    state(&mut editor, Transaction::Open);
+    let busy = Some("shop is running a statement; database_cancel stops it");
+    run(&mut editor, "database_run");
+    assert_eq!(editor.message(), busy);
+    run(&mut editor, "database_commit");
+    assert_eq!(editor.message(), busy);
+    assert_eq!(editor.take_requests(), NONE);
+    editor.database_message(done(statement_run(1), Some(1)));
+    run(&mut editor, "database_commit");
+    assert_eq!(
+        ran(&editor.take_requests()),
+        [(statement_run(2), "COMMIT".to_owned())]
+    );
+}

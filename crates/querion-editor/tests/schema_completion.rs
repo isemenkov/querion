@@ -515,3 +515,13 @@ fn a_schema_name_offers_its_tables_read_when_first_asked() {
         "the table without its schema"
     );
 }
+
+#[test]
+fn distinct_on_keeps_offering_columns_after_a_comma() {
+    let sql = "select distinct on (id) name,  from customers";
+    let (mut editor, _) = loaded(sql);
+    menu_at(&mut editor, end_of(sql, "name, "));
+    let labels = labels(&editor);
+    assert!(labels.contains(&"email".to_owned()), "{labels:?}");
+    assert!(!labels.contains(&"orders".to_owned()), "{labels:?}");
+}

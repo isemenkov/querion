@@ -61,26 +61,16 @@ impl PartialEq for Tree {
 impl Eq for Tree {}
 
 /// The byte ranges of `new` whose syntax differs from `old`, the tree
-/// `new` was parsed from after it was edited to `new`'s text; sorted and
-/// apart. Tree-sitter compares the node structure, so a token whose text
-/// changed but whose kind stayed may be left out.
+/// `new` was parsed from after it was edited to `new`'s text; sorted,
+/// apart and not empty, as tree-sitter gives them. Tree-sitter compares
+/// the node structure, so a token whose text changed but whose kind
+/// stayed may be left out.
 #[must_use]
 pub fn changed_bytes(old: &Tree, new: &Tree) -> Vec<Range<usize>> {
-    let mut changed: Vec<Range<usize>> = old
-        .root
+    old.root
         .changed_ranges(&new.root)
         .map(|range| range.start_byte..range.end_byte)
-        .filter(|range| range.start < range.end)
-        .collect();
-    changed.sort_unstable_by_key(|range| (range.start, range.end));
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(changed.len());
-    for range in changed {
-        match merged.last_mut() {
-            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => merged.push(range),
-        }
-    }
-    merged
+        .collect()
 }
 
 /// Parses `text` reading it chunk by chunk; `old` is the document's
@@ -324,6 +314,25 @@ mod tests {
             changed[0].end <= 13 && changed[1].start >= 13,
             "{changed:?}"
         );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn changes_come_sorted_apart_and_not_empty(
+            at in proptest::sample::select(vec![0_usize, 7, 9, 10, 17, 21, 30, 38]),
+            inserted in proptest::sample::select(vec!["1, ", "'", "(", ")", "-- c\n", "/*", " ", ";"]),
+            second in proptest::sample::select(vec![3_usize, 12, 25, 40]),
+        ) {
+            let source = "select a;\nselect b, (c);\ninsert into t values (1);\n";
+            let mut inserts = vec![(at, inserted), (second, "x")];
+            inserts.sort_unstable();
+            let (old, new) = edited_pair(Grammar::Sql, source, &inserts);
+            let changed = changed_bytes(&old, &new);
+            proptest::prop_assert!(changed.iter().all(|range| range.start < range.end), "{changed:?}");
+            proptest::prop_assert!(changed.windows(2).all(|pair| pair[0].end < pair[1].start), "{changed:?}");
+        }
     }
 
     #[test]

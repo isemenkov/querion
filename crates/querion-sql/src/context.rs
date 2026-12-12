@@ -266,6 +266,13 @@ const NOT_ALIAS: [&str; 8] = [
     "straight_join",
 ];
 
+/// Words that name the statement `EXPLAIN` explains; the words before
+/// one are its options.
+const EXPLAINED: [&str; 13] = [
+    "select", "insert", "update", "delete", "replace", "merge", "values", "table", "create",
+    "drop", "alter", "execute", "declare",
+];
+
 /// Words that never alias a select item without `AS`.
 const NOT_ITEM_ALIAS: [&str; 14] = [
     "end", "null", "true", "false", "and", "or", "not", "else", "then", "is", "in", "like",
@@ -299,6 +306,8 @@ enum Want {
     /// After its `AS`.
     Alias(usize),
     Aliased,
+    /// After a join word such as `LEFT`, before its `JOIN`.
+    Join,
 }
 
 /// Where the select items of a query are read.
@@ -350,6 +359,16 @@ struct Query {
     insert: Option<usize>,
     /// The subquery to come is `LATERAL`.
     lateral: bool,
+    lead: Lead,
+}
+
+/// What comes before a statement's first word.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Lead {
+    #[default]
+    Nothing,
+    /// An `EXPLAIN` and its options, waiting for the statement.
+    Explain,
 }
 
 impl Query {
@@ -388,7 +407,9 @@ impl Query {
     /// Reads a keyword that moves the clause; false when `word` is not one.
     fn keyword(&mut self, word: &str, start: bool) -> bool {
         match word {
-            "with" if self.clause == Clause::Start && self.first.is_none() => self.cte = Cte::Name,
+            "with" if self.opens_ctes() => self.cte = Cte::Name,
+            "with" => {}
+            "ordinality" if self.last.as_deref() == Some("with") => {}
             "select" => {
                 self.clause = Clause::Select;
                 self.want = Want::Nothing;
@@ -411,13 +432,15 @@ impl Query {
                 self.on = None;
             }
             "inner" | "left" | "right" | "full" | "cross" | "natural" | "outer" => {
-                if self.want != Want::Table {
-                    self.want = Want::Nothing;
+                match self.want {
+                    Want::After(_) | Want::Aliased | Want::Join => self.want = Want::Join,
+                    _ => self.want = Want::Nothing,
                 }
                 self.on = None;
             }
             "lateral" if self.want == Want::Table => self.lateral = true,
             "only" if self.want == Want::Table => {}
+            "on" if self.last.as_deref() == Some("distinct") => {}
             "on" if self.first.as_deref() == Some("create") => self.want = Want::Table,
             "on" => {
                 self.clause = Clause::On;
@@ -473,6 +496,16 @@ impl Query {
         true
     }
 
+    /// Whether a `WITH` here starts a list of CTEs: at a statement's
+    /// start, after the `AS` of a `CREATE`, or after an `INSERT`'s table.
+    fn opens_ctes(&self) -> bool {
+        match self.first.as_deref() {
+            None => true,
+            Some("create") => self.last.as_deref() == Some("as"),
+            Some(_) => self.clause == Clause::Into && self.insert.is_some(),
+        }
+    }
+
     fn stop_items(&mut self) {
         if self.reading == Items::Reading {
             self.reading = Items::Read;
@@ -495,7 +528,7 @@ impl Query {
         match self.want {
             Want::Table | Want::Name { dot: true, .. } => Place::Table,
             Want::Alias(_) => Place::Nothing,
-            Want::Name { .. } | Want::After(_) | Want::Aliased => Place::Keyword,
+            Want::Name { .. } | Want::After(_) | Want::Aliased | Want::Join => Place::Keyword,
             Want::Nothing => match self.clause {
                 Clause::Start | Clause::Into => Place::Keyword,
                 Clause::Select | Clause::From | Clause::On | Clause::Expr => {
@@ -734,7 +767,7 @@ impl<'a> Scan<'a> {
         let starts_query = matches!(
             self.keyword(n + 1).as_deref(),
             Some("select" | "with" | "values")
-        ) && n + 1 < end;
+        );
         if q.collecting()
             && let Some(item) = q.items.last_mut()
         {
@@ -787,7 +820,7 @@ impl<'a> Scan<'a> {
             }
             return end;
         }
-        let aliased = q.want == Want::Aliased && n > 0 && self.name(n - 1).is_some();
+        let aliased = q.want == Want::Aliased && self.name(n - 1).is_some();
         if aliased {
             let names = self.names_in(n, end);
             if let Some(Source {
@@ -809,16 +842,14 @@ impl<'a> Scan<'a> {
     /// The names at the top of the group `(` `n` to `end`.
     fn names_in(&self, n: usize, end: usize) -> Vec<String> {
         let mut names = Vec::new();
-        let mut k = n + 1;
-        while k < end {
-            if self.toks[k].kind == Kind::Open {
-                k = self.close[k] + 1;
-                continue;
+        let mut depth = 0;
+        for k in n + 1..end {
+            match self.toks[k].kind {
+                Kind::Open => depth += 1,
+                Kind::Close => depth -= 1,
+                _ if depth == 0 => names.extend(self.name(k)),
+                _ => {}
             }
-            if let Some(name) = self.name(k) {
-                names.push(name);
-            }
-            k += 1;
         }
         names
     }
@@ -836,7 +867,7 @@ impl<'a> Scan<'a> {
                 let starts_query = matches!(
                     self.keyword(k + 1).as_deref(),
                     Some("select" | "with" | "values")
-                ) && k + 1 < close;
+                );
                 if starts_query {
                     self.query(k + 1, close, Some(me), false);
                 } else {
@@ -876,8 +907,8 @@ impl<'a> Scan<'a> {
         }
         if text == "," {
             match q.clause {
-                Clause::Select if q.collecting() => q.items.push(Vec::new()),
-                Clause::From | Clause::On if q.want != Want::Table => {
+                Clause::Select => q.items.push(Vec::new()),
+                Clause::From | Clause::On => {
                     q.clause = Clause::From;
                     q.want = Want::Table;
                     q.on = None;
@@ -900,8 +931,15 @@ impl<'a> Scan<'a> {
         if !handled && let Some(name) = name {
             self.name_token(q, me, name, &word);
         }
-        if start && q.first.is_none() && word != "with" {
-            q.first = Some(word.clone());
+        if start && q.first.is_none() {
+            match word.as_str() {
+                "with" => {}
+                "explain" => q.lead = Lead::Explain,
+                _ if q.lead == Lead::Nothing || EXPLAINED.contains(&word.as_str()) => {
+                    q.first = Some(word.clone());
+                }
+                _ => {}
+            }
         }
         if word != "select" {
             collect(q, n);
@@ -933,7 +971,7 @@ impl<'a> Scan<'a> {
         while let Some((&first, rest)) = item.split_first() {
             match self.keyword(first).as_deref() {
                 Some("distinct" | "all") => item = rest,
-                Some("on") if self.toks[first].kind == Kind::Word => {
+                Some("on") => {
                     item = rest.get(1..).unwrap_or_default();
                 }
                 _ => break,

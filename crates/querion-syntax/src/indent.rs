@@ -430,6 +430,62 @@ mod tests {
         assert_eq!(sql("SELECT '(|';\n"), None);
     }
 
+    #[test]
+    fn a_call_opened_inside_a_subquery_indents_from_its_own_line() {
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(
+            sql("SELECT a FROM t WHERE a IN (\n    SELECT f(|\n    ) FROM u\n);\n"),
+            Some(at(1, false))
+        );
+        assert_eq!(
+            sql("SELECT a FROM t WHERE a IN (\n    SELECT b,\n        f(|\n);\n"),
+            Some(at(2, false))
+        );
+    }
+
+    #[test]
+    fn a_header_allows_blanks_and_a_comment_around_the_cursor() {
+        let sql = |marked| indent(Grammar::Sql, marked);
+        for marked in [
+            "SELECT 1;\nSELECT f(|\n",
+            "SELECT 1;\nSELECT f( \t|\n",
+            "SELECT 1;\nSELECT f(| \t\n",
+            "SELECT 1;\nSELECT f(\t| \n",
+            "SELECT 1;\nSELECT f(| -- c\n",
+            "SELECT 1;\nSELECT f(|\t/* c */\n",
+            "SELECT 1;\nSELECT f(|",
+            "SELECT 1;\nSELECT f(|  ",
+            "SELECT 1;\nSELECT f(|\r\n",
+        ] {
+            assert_eq!(sql(marked), Some(at(1, false)), "{marked:?}");
+        }
+        assert_eq!(sql("SELECT 1;\nSELECT f(| a\n"), None);
+        assert_eq!(sql("SELECT 1;\nSELECT f(| a"), None);
+    }
+
+    #[test]
+    fn a_cursor_before_a_bracket_is_outside_it() {
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(sql("CREATE TABLE t |(a int);\n"), None);
+        assert_eq!(sql("CREATE TABLE t (a int)|;\n"), None);
+    }
+
+    #[test]
+    fn blanks_before_a_closing_bracket_move_it() {
+        let sql = |marked| indent(Grammar::Sql, marked);
+        assert_eq!(sql("CREATE TABLE t (a int|\t);\n"), Some(at(0, true)));
+        assert_eq!(sql("CREATE TABLE t (a int| \t );\n"), Some(at(0, true)));
+        assert_eq!(
+            sql("CREATE TABLE t (\n    a int\n\t|\t);\n"),
+            Some(closing(0))
+        );
+        assert_eq!(
+            sql("CREATE TABLE t (\n    a int\n |  );\n"),
+            Some(closing(0))
+        );
+        assert_eq!(sql("CREATE TABLE t (a int|\tb);\n"), Some(at(0, false)));
+    }
+
     fn line(grammar: Grammar, marked: &str) -> Option<LineIndent> {
         let byte = marked.find('|').unwrap_or_default();
         let source = marked.replacen('|', "", 1);

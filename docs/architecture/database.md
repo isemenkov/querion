@@ -1078,8 +1078,15 @@ its labels is left out. A document bound to nothing is as before.
   place: a table after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`;
   a member after `name.`; an expression, with the join just made when
   the cursor follows its `ON`; the column list of `INSERT INTO t (`;
-  a keyword at a statement's start; nothing inside strings, comments,
-  numbers, parameters or quoted names. It gives the sources too: tables
+  a keyword at a statement's start and after a join word (`LEFT`,
+  `NATURAL`, …) that follows a table; nothing inside strings, comments,
+  numbers, parameters or quoted names. `DISTINCT ON (…)` stays in the
+  select list. `EXPLAIN` and its options (`ANALYZE`, `QUERY PLAN`,
+  `FORMAT=TREE`, …) are passed over to the statement it explains,
+  named by its first statement word. `WITH` opens CTEs at a statement's
+  start, after the `AS` of a `CREATE` and after an `INSERT`'s table or
+  columns; elsewhere it is never an alias, and `WITH ORDINALITY` leaves
+  the alias to come. It gives the sources too: tables
   with their aliases (`t a`, `t AS a`), subqueries and CTEs with their
   plain output columns, `UPDATE` and `DELETE` targets, each with its
   depth, so an inner query sees outer ones (correlated) and a CTE body

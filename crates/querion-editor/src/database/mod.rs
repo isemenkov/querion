@@ -314,20 +314,20 @@ impl Run {
     pub(crate) fn sql(&self) -> &str {
         &self.sql
     }
+}
 
-    /// The table every column of the result is of, when there is one.
-    pub(crate) fn common_table(&self) -> Option<String> {
-        let columns = self.columns.as_ref()?;
-        let first = columns.first()?.origin.as_ref()?;
-        columns
-            .iter()
-            .all(|column| {
-                column.origin.as_ref().is_some_and(|origin| {
-                    origin.schema == first.schema && origin.table == first.table
-                })
-            })
-            .then(|| first.table.clone())
-    }
+/// The table every one of `columns` is of, when there is one.
+pub(crate) fn common_table(columns: &[Column]) -> Option<String> {
+    let first = columns.first()?.origin.as_ref()?;
+    columns
+        .iter()
+        .all(|column| {
+            column
+                .origin
+                .as_ref()
+                .is_some_and(|origin| origin.schema == first.schema && origin.table == first.table)
+        })
+        .then(|| first.table.clone())
 }
 
 /// The directory `tab` listed for the file prompt.

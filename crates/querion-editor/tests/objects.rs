@@ -141,7 +141,7 @@ fn syntax_objects() {
     sql(
         "create table t (\n    #[a|]# int\n);\n",
         "m a f",
-        "create table t #[(\n    a int\n)|]#;\n",
+        "#[create table t (\n    a int\n)|]#;\n",
     );
     sql("select g(#[a|]#, b);\n", "m a a", "select g(#[a, |]#b);\n");
     sql("select g(a, #[b|]#);\n", "m a a", "select g(a#[, b|]#);\n");

@@ -117,7 +117,7 @@ impl<'a> Iterator for Graphemes<'a> {
         } else {
             Cow::Owned(self.text.byte_slice(from..to).chunks().collect())
         };
-        if to >= self.chunk.end() && to < self.text.len_bytes() {
+        if to >= self.chunk.end() {
             self.chunk = Chunk::containing(self.text, to);
         }
         Some(grapheme)

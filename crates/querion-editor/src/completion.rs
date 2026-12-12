@@ -275,6 +275,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_after_the_same_word_at_the_text_start_is_edited_too() {
+        let text = Rope::from_str("ab ab");
+        assert_eq!(
+            accept_edits(text.slice(..), 3, 5, &[2], "xy"),
+            [Edit::replace(0, 2, "xy"), Edit::replace(3, 5, "xy")]
+        );
+        assert_eq!(
+            accept_edits(text.slice(..), 3, 5, &[1], "xy"),
+            [Edit::replace(3, 5, "xy")]
+        );
+    }
+
+    #[test]
     fn ranked_by_score_then_order() {
         let items = vec![
             item("into_iter"),

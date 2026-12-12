@@ -182,6 +182,48 @@ fn sqlite_urls_name_their_file() {
 }
 
 #[test]
+fn a_url_may_have_64_kib() {
+    let url = |len: usize| {
+        let head = "postgres://h/";
+        format!("{head}{}", "d".repeat(len - head.len()))
+    };
+    assert_eq!(url(65_536).len(), 65_536);
+    assert!(parse_url(&url(65_536)).is_ok());
+    assert_eq!(
+        parse_url(&url(65_537)).err().as_deref(),
+        Some("the URL is over 64 KiB")
+    );
+}
+
+#[test]
+fn only_a_port_may_follow_an_ipv6_host() {
+    assert_eq!(
+        parse_url("postgres://[::1]x/d").err().as_deref(),
+        Some("a host is followed by more than its port")
+    );
+    assert_eq!(parsed("postgres://[::1]/d").port, None);
+}
+
+#[test]
+fn postgres_takes_no_socket_parameter() {
+    let fill = parsed("postgres://h/d?socket=/tmp/s");
+    assert_eq!(fill.socket, None);
+    assert_eq!(fill.notes, ["not taken: socket"]);
+}
+
+#[test]
+fn port_zero_is_no_port() {
+    for url in ["postgres://h:0/d", "postgres://h/d?port=0"] {
+        assert_eq!(
+            parse_url(url).err().as_deref(),
+            Some("the URL's port is not a port"),
+            "{url}"
+        );
+    }
+    assert_eq!(parsed("postgres://h:1/d").port.as_deref(), Some("1"));
+}
+
+#[test]
 fn errors_never_quote_the_url() {
     for url in [
         "hunter2",

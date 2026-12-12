@@ -11,7 +11,9 @@ use querion_db_protocol::{Access, Export, Format, FromHelper, Of, RunId, Session
 
 use crate::command::{Command, Context, Handler, Scope};
 use crate::database::grid::{size, thousands};
-use crate::database::{Link, NewSession, Purpose, dialect_of, elapsed, error_text, one_line};
+use crate::database::{
+    Link, NewSession, Purpose, common_table, dialect_of, elapsed, error_text, one_line,
+};
 use crate::editor::Editor;
 use crate::picker::{self, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{Prompt, PromptKind};
@@ -158,9 +160,10 @@ impl Editor {
         if self.tree_selected_connection().is_some() {
             return Err("select a table or view".to_owned());
         }
+        let document = self.focused_view().document;
         let run = self
             .database
-            .run_of(self.focused_view().document)
+            .run_of(document)
             .and_then(|id| self.database.runs.get(&id))
             .ok_or(NOTHING)?;
         let session = self
@@ -175,7 +178,12 @@ impl Editor {
             (None, Some(path)) => Opening::File(path.clone()),
             (None, None) => return Err("the connection of this result is closed".to_owned()),
         };
-        let name = run.common_table().unwrap_or_else(|| match &opening {
+        let common = self
+            .database
+            .grids
+            .get(&document)
+            .and_then(|grid| common_table(grid.columns()));
+        let name = common.unwrap_or_else(|| match &opening {
             Opening::File(path) => path.file_stem().map_or_else(
                 || session.name.clone(),
                 |stem| stem.to_string_lossy().into_owned(),

@@ -126,7 +126,9 @@ one tree per document.
   `Tree::id` is that identity.
 - `changed_bytes(old, new)` gives `Tree::changed_ranges` as byte
   ranges: where the node structure of the re-parsed tree differs from
-  the edited old one. A token whose text changed but whose kind stayed
+  the edited old one. They come sorted, apart and not empty, as
+  Tree-sitter gives them (`ts_range_array_add` merges touching ranges
+  and drops empty ones); a property test holds it. A token whose text changed but whose kind stayed
   may be left out; its line was queried again at the edit already.
 
 ## Highlighting
@@ -215,13 +217,19 @@ ranges in and out, the editor converts to chars
     element (and a trailing comma). Comments inside a list are not
     arguments (`Node::is_extra`).
   - Line comments each alone on adjacent lines, of one node kind, join
-    into one comment. `Grammar::line_comments` gives the markers:
-    `//` (JSON), `#` (TOML), `--` (SQL).
+    into one comment: a comment that opens with a line comment marker
+    and has only spaces and tabs before it on its line. A comment after
+    code, a block comment and a blank line between end the run.
+    `Grammar::line_comments` gives the markers: `//` (JSON), `#`
+    (TOML), `--` (SQL, `--[[` too).
   - SQL (change [185](../plans/glyph/185-sql-language.md)): a
     statement as a function, its around without the `;` (the grammar
     keeps `;` outside the statement), also top-level `BEGIN … END`
     blocks and transactions; inside: a created function's or
-    procedure's body, a table's column list, a view's query. Column
+    procedure's body, a table's column list, a view's query. A `CREATE`
+    pattern captures the statement as around and the body as inside in
+    one match, so around from the body selects the whole statement and
+    inside from the words before the body selects the body. Column
     definitions and table constraints, function arguments, call
     arguments, value lists, column lists, index fields, select terms
     and enum values as arguments; `SET a = 1` and a column's name and

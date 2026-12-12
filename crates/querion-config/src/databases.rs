@@ -455,12 +455,11 @@ impl Check {
     fn server(&mut self, mut entry: Entry, engine: Engine, default_port: u16) -> Server {
         self.not_for("path", entry.path.as_ref(), engine.name());
         let docker = self.docker(&mut entry);
-        let ssh_given = entry.ssh.is_some();
         let ssh = self.ssh(entry.ssh.take());
         self.needs("user", entry.user.as_ref());
         let host = match (&docker, entry.host) {
             (Some(docker), _) => docker.container.host().to_owned(),
-            (None, None) if ssh_given => SSH_HOST.to_owned(),
+            (None, None) => SSH_HOST.to_owned(),
             (None, host) => self.text("host", host).unwrap_or_default(),
         };
         let port = entry.port.map_or(default_port, |port| {
@@ -946,7 +945,18 @@ mod tests {
                 panic!("no server");
             };
             assert_eq!(server.tls, Some(mode), "{name}");
+            assert_eq!(mode.name(), name);
         }
+        assert_eq!(
+            [
+                TlsMode::Off,
+                TlsMode::Prefer,
+                TlsMode::Require,
+                TlsMode::Verify
+            ]
+            .map(TlsMode::name),
+            ["off", "prefer", "require", "verify"]
+        );
         assert_eq!(
             errors(&postgres("tls = \"verify-full\"")),
             [

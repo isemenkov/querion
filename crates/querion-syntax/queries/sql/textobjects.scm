@@ -2,11 +2,11 @@
 (block) @function.around
 (transaction) @function.around
 
-(create_function (function_body) @function.inside)
-(create_procedure (procedure_body) @function.inside)
-(create_table (column_definitions) @function.inside)
-(create_view (create_query) @function.inside)
-(create_materialized_view (create_query) @function.inside)
+(statement (create_function (function_body) @function.inside)) @function.around
+(statement (create_procedure (procedure_body) @function.inside)) @function.around
+(statement (create_table (column_definitions) @function.inside)) @function.around
+(statement (create_view (create_query) @function.inside)) @function.around
+(statement (create_materialized_view (create_query) @function.inside)) @function.around
 
 (column_definitions (column_definition) @parameter.inside)
 (column_definitions (constraints (constraint) @parameter.inside))

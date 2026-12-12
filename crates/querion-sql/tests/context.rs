@@ -358,6 +358,209 @@ fn mysql_and_sqlite_read_the_same_clauses() {
     assert_eq!(at("SELECT 1// SELECT |", Dialect::Mysql).place, expr());
 }
 
+fn ctes(context: &Context) -> Vec<&str> {
+    context.ctes.iter().map(String::as_str).collect()
+}
+
+fn columns(listed: &[&str]) -> Place {
+    Place::Columns {
+        table: 0,
+        listed: listed.iter().map(|&name| name.to_owned()).collect(),
+    }
+}
+
+#[test]
+fn distinct_on_stays_in_the_select_list() {
+    assert_eq!(place("SELECT DISTINCT ON (a) b, | FROM t"), expr());
+    let context =
+        pg("SELECT | FROM (SELECT DISTINCT ON (x) t.a, b + c, CASE WHEN y THEN 1 END FROM t) s");
+    assert_eq!(sources(&context), ["s=()"]);
+    assert_eq!(derived(&context.sources[0]), [name("a")]);
+    let Relation::Derived { sources: inner, .. } = &context.sources[0].relation else {
+        panic!("not derived");
+    };
+    assert_eq!(inner.len(), 1);
+    assert_eq!(
+        place("SELECT * FROM a JOIN b ON a.x IS DISTINCT FROM |"),
+        expr()
+    );
+}
+
+#[test]
+fn explain_reads_the_statement_it_explains() {
+    let context = pg("EXPLAIN WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(sources(&context), ["(a)"]);
+    assert_eq!(ctes(&context), ["a"]);
+    let context = pg("EXPLAIN (ANALYZE, VERBOSE) WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(ctes(&context), ["a"]);
+    assert_eq!(place("EXPLAIN INSERT INTO t (|"), columns(&[]));
+    assert_eq!(
+        place("EXPLAIN ANALYZE VERBOSE DELETE FROM a USING |"),
+        Place::Table
+    );
+    assert_eq!(
+        at("EXPLAIN QUERY PLAN INSERT INTO t (|", Dialect::Sqlite).place,
+        columns(&[])
+    );
+    assert_eq!(
+        at("EXPLAIN FORMAT=TREE DELETE FROM a USING |", Dialect::Mysql).place,
+        Place::Table
+    );
+    assert_eq!(place("EXPLAIN |"), Place::Keyword);
+    assert_eq!(place("EXPLAIN SELECT * FROM |"), Place::Table);
+}
+
+#[test]
+fn with_opens_ctes_where_the_engines_take_them() {
+    let context = pg("INSERT INTO t WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(sources(&context), ["t", "(a)"]);
+    assert_eq!(ctes(&context), ["a"]);
+    let context = pg("INSERT INTO t (p) WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(sources(&context), ["t", "(a)"]);
+    let context = pg("CREATE TABLE n AS WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(sources(&context), ["n", "(a)"]);
+    assert_eq!(ctes(&context), ["a"]);
+    let context = pg("CREATE VIEW v AS WITH a AS (SELECT 1 x) SELECT | FROM a");
+    assert_eq!(sources(&context), ["(a)"]);
+    assert_eq!(ctes(&context), ["a"]);
+    let context = pg("SELECT | FROM unnest(b) WITH ORDINALITY AS u");
+    assert_eq!(sources(&context), ["u=unnest"]);
+    let context = pg("SELECT | FROM unnest(b) WITH ORDINALITY u");
+    assert_eq!(sources(&context), ["u=unnest"]);
+    assert_eq!(sources(&pg("SELECT | FROM t ordinality")), ["ordinality=t"]);
+    assert_eq!(place("CREATE TABLE t (a int) WITH |"), Place::Keyword);
+    assert_eq!(
+        at("SELECT a FROM t GROUP BY a WITH ROLLUP |", Dialect::Mysql).place,
+        expr()
+    );
+    assert_eq!(
+        at(
+            "INSERT INTO t SELECT a FROM u GROUP BY a WITH ROLLUP |",
+            Dialect::Mysql
+        )
+        .place,
+        expr()
+    );
+    assert_eq!(
+        ctes(&pg("SELECT 1 x WITH a AS (SELECT 1) SELECT | FROM a")),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn a_join_word_after_a_table_asks_for_its_join() {
+    for word in ["LEFT", "INNER", "FULL", "NATURAL", "CROSS", "LEFT OUTER"] {
+        let marked = format!("SELECT * FROM t {word} |");
+        assert_eq!(place(&marked), Place::Keyword, "{marked}");
+        let marked = format!("SELECT * FROM t x {word} |");
+        assert_eq!(place(&marked), Place::Keyword, "{marked}");
+    }
+    assert_eq!(
+        sources(&pg("SELECT | FROM a LEFT JOIN b ON true")),
+        ["a", "b"]
+    );
+    assert_eq!(place("SELECT * FROM t LEFT JOIN |"), Place::Table);
+    assert_eq!(place("SELECT left(|"), expr());
+    assert_eq!(place("SELECT * FROM t WHERE x = left(|"), expr());
+    assert_eq!(place("SELECT * FROM t JOIN u ON x = left(|"), expr());
+}
+
+#[test]
+fn queries_in_nested_groups_see_the_outer_ones() {
+    let context = pg("SELECT * FROM a WHERE (x = 1 AND y IN (SELECT | FROM b))");
+    assert_eq!(sources(&context), ["b", "a@1"]);
+    assert_eq!(context.place, expr());
+    assert_eq!(place("SELECT * FROM (| SELECT 1) s"), Place::Keyword);
+    assert_eq!(
+        place("SELECT * FROM (SELECT a FROM t) s (|"),
+        Place::Nothing
+    );
+    assert_eq!(place("SELECT a INTO b (|"), expr());
+}
+
+#[test]
+fn cte_lists_need_their_as() {
+    assert_eq!(place("WITH a SELECT |"), expr());
+    assert_eq!(place("WITH a AS SELECT |"), expr());
+    assert_eq!(
+        place("WITH x AS MATERIALIZED (SELECT 1) INSERT INTO t (|"),
+        columns(&[])
+    );
+    assert_eq!(
+        place("WITH x AS NOT MATERIALIZED (SELECT 1) INSERT INTO t (a, |"),
+        columns(&["a"])
+    );
+}
+
+#[test]
+fn some_words_only_count_where_a_table_goes() {
+    assert_eq!(sources(&pg("SELECT | FROM ONLY t")), ["t"]);
+    for word in ["only", "lateral"] {
+        let marked = format!("SELECT | FROM t {word}");
+        assert_eq!(
+            sources(&at(&marked, Dialect::Sqlite)),
+            [format!("{word}=t")],
+            "{marked}"
+        );
+    }
+    assert_eq!(
+        at(
+            "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE |",
+            Dialect::Mysql
+        )
+        .place,
+        expr()
+    );
+    assert_eq!(place("DROP TABLE a, |"), Place::Table);
+    assert_eq!(place("SELECT a FROM t ORDER BY a DESC, |"), expr());
+    assert_eq!(place("SELECT a FROM t ORDER BY a ASC, b DESC, |"), expr());
+}
+
+#[test]
+fn only_the_first_select_gives_columns() {
+    let context = pg("SELECT | FROM (SELECT a FROM t SELECT b FROM u) s");
+    assert_eq!(derived(&context.sources[0]), [name("a")]);
+}
+
+#[test]
+fn select_items_give_a_column_only_when_plain() {
+    let outputs = |sql: &str| derived(&pg(sql).sources[0]);
+    assert_eq!(
+        outputs("SELECT | FROM (SELECT DISTINCT t.a, b FROM t) s"),
+        [name("a"), name("b")]
+    );
+    assert_eq!(
+        outputs("SELECT | FROM (SELECT ALL a FROM t) s"),
+        [name("a")]
+    );
+    assert_eq!(
+        outputs("SELECT | FROM (SELECT DISTINCT * FROM t) s"),
+        [Output::All(None)]
+    );
+    assert_eq!(
+        outputs("SELECT | FROM (SELECT a + b, x + *, CASE WHEN y THEN 1 END FROM t) s"),
+        []
+    );
+}
+
+#[test]
+fn a_cursor_right_after_a_string_or_comment_is_past_it() {
+    assert_eq!(place("SELECT 'a'|"), expr());
+    assert_eq!(place("SELECT a /* b */|"), expr());
+    assert_eq!(place("SELECT \"a\"|"), expr());
+}
+
+#[test]
+fn quoted_names_lose_their_quotes() {
+    assert_eq!(sources(&pg("SELECT | FROM \"a\"\"b\"")), ["a\"b"]);
+    assert_eq!(quote_name("user_id2", Dialect::Postgres, false), "user_id2");
+    assert_eq!(place("INSERT INTO t (a, (b), |"), columns(&["a"]));
+    assert_eq!(
+        place("INSERT INTO t (a, ((b), c), d, |"),
+        columns(&["a", "d"])
+    );
+}
+
 proptest! {
     #[test]
     fn cut_statements_never_panic(sql in text(), cut in any::<prop::sample::Index>()) {
