@@ -116,6 +116,53 @@ pub fn char_to_byte(text: RopeSlice<'_>, char_idx: usize) -> Result<usize, Posit
     Ok(text.char_to_byte(char_idx))
 }
 
+/// The bytes of chars of a text asked for in ascending order, each found
+/// from the chunk of the one before, chars counted many at a time.
+#[derive(Debug, Clone)]
+pub struct CharBytes<'a> {
+    text: RopeSlice<'a>,
+    chunks: ropey::iter::Chunks<'a>,
+    chunk: &'a str,
+    /// Chars and bytes before `chunk`.
+    char: usize,
+    byte: usize,
+    chunk_chars: usize,
+}
+
+impl<'a> CharBytes<'a> {
+    #[must_use]
+    pub fn new(text: RopeSlice<'a>) -> Self {
+        let mut chunks = text.chunks();
+        let chunk = chunks.next().unwrap_or_default();
+        Self {
+            text,
+            chunks,
+            chunk,
+            char: 0,
+            byte: 0,
+            chunk_chars: str_indices::chars::count(chunk),
+        }
+    }
+
+    /// The byte of `char`, the text's length past its end. A char before
+    /// the one asked last is looked up in the rope's tree.
+    pub fn byte(&mut self, char: usize) -> usize {
+        if char < self.char {
+            return self.text.char_to_byte(char);
+        }
+        while char >= self.char + self.chunk_chars {
+            let Some(next) = self.chunks.next() else {
+                return self.byte + self.chunk.len();
+            };
+            self.char += self.chunk_chars;
+            self.byte += self.chunk.len();
+            self.chunk = next;
+            self.chunk_chars = str_indices::chars::count(next);
+        }
+        self.byte + str_indices::chars::to_byte_idx(self.chunk, char - self.char)
+    }
+}
+
 /// # Errors
 ///
 /// `ByteOutOfBounds` past the end, `NotCharBoundary` inside a multi-byte char.
@@ -332,5 +379,26 @@ mod tests {
                 "offset 2 falls inside a character",
             ]
         );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn char_bytes_equal_the_ropes_own(
+            text in "[aж日🦀\r\n\u{301}]{0,400}",
+            mut chars in proptest::collection::vec(0_usize..420, 0..40),
+            back in 0_usize..420,
+            skip in 0_usize..60,
+        ) {
+            let rope = Rope::from_str(&text);
+            let slice = rope.slice(skip.min(rope.len_chars())..);
+            let len = slice.len_chars();
+            chars.sort_unstable();
+            let mut bytes = CharBytes::new(slice);
+            for &char in &chars {
+                let want = slice.char_to_byte(char.min(len));
+                proptest::prop_assert_eq!(bytes.byte(char), want, "char {}", char);
+            }
+            proptest::prop_assert_eq!(bytes.byte(back), slice.char_to_byte(back.min(len)));
+        }
     }
 }

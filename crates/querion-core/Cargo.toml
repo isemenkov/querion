@@ -12,10 +12,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+memchr.workspace = true
 regex-cursor.workspace = true
 regex-syntax.workspace = true
 ropey.workspace = true
 similar.workspace = true
+str_indices.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]

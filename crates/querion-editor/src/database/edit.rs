@@ -12,7 +12,7 @@ use querion_db_protocol::{
 };
 use querion_sql::Dialect;
 
-use super::grid::{Grid, Moved, RowState, block_of, place_of};
+use super::grid::{Changed, Grid, Moved, RowState, block_of, place_of};
 use super::{Link, NewSession, Purpose, Run, access_of, counted, error_text, one_line};
 use crate::command::{Command, Context, Handler, Scope};
 use crate::cursor::cursor_position;
@@ -515,7 +515,7 @@ impl Editor {
                     }
                 }
             }
-            Some(Moved::Same)
+            Some(Changed::rows(Moved::Same, cells.keys().copied().collect()))
         });
         true
     }
@@ -679,7 +679,7 @@ impl Editor {
         let column = at.map_or(0, |(_, column)| column);
         self.lay_out_grid(document, |grid| {
             grid.insert_row(row, cells, defaults);
-            Some(Moved::Inserted(row))
+            Some(Changed::rows(Moved::Inserted(row), BTreeSet::new()))
         });
         let span = self
             .database
@@ -707,7 +707,7 @@ impl Editor {
                 }
             }
             let mut at = 0;
-            let map = (0..len)
+            let map: Vec<Option<usize>> = (0..len)
                 .map(|row| {
                     if gone.contains(&row) {
                         None
@@ -717,7 +717,11 @@ impl Editor {
                     }
                 })
                 .collect();
-            Some(Moved::Map(map))
+            let changed = rows
+                .iter()
+                .filter_map(|&row| map.get(row).copied().flatten())
+                .collect();
+            Some(Changed::rows(Moved::Map(map), changed))
         });
     }
 
@@ -1119,7 +1123,7 @@ impl Editor {
                     Some((row, cells))
                 })
                 .collect();
-            self.lay_out_grid(submit.grid, |grid| Some(Moved::Map(grid.submitted(read))));
+            self.lay_out_grid(submit.grid, |grid| Some(grid.submitted(read)));
         }
         self.say_in(submit.window, text);
     }

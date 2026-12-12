@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.8] - 2026-12-12 (untagged)
+
+### Fixed
+
+- Editing a result grid no longer stalls on large results: setting a
+  cell, adding, copying, deleting or reverting a row and submitting
+  lay out the changed rows alone. On 100 000 rows of 30 columns a cell
+  set to `NULL` went from about 400 ms to 0.05 ms, a row added or
+  deleted to 0.3 ms; widening a column takes about half as long.
+- Result grids draw faster: a 4K frame over a grid takes about half
+  the time, and every text pane finds its line breaks faster.
+- Profiles from `make bench-profile` nest callers over their callees,
+  and their hot tables list whole functions instead of inlined pieces.
+
 ## [0.4.7] - 2026-12-09 (untagged)
 
 ### Changed

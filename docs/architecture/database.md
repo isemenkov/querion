@@ -830,8 +830,13 @@ by `crates/querion-db/src/apply.rs` with each engine's session.
   an added row has nothing read. A cell set back to its read value is
   no change. Nothing is sent before a submit. Changed cells, added rows
   and deleted rows are drawn by the UI ([ui.md](ui.md#result-grid)); the
-  tab shows `●`. Pages still come in under added rows. Every change
-  lays the text out again, each cursor kept on its cell.
+  tab shows `●`. Pages still come in under added rows. A change lays
+  out the lines of the rows it changed alone, in a clone of the rope,
+  neighbours as one edit, rows added and gone as line edits; a column's
+  width, or a change of more than a quarter of the rows, lays the whole
+  text out again, line by line into a rope builder, which costs less
+  there (change [013](../plans/changes/013-grid-layout-cost.md)). Each
+  cursor is kept on its cell.
 - **Commands** (keys in [keymap.md](../keymap.md)):
 
 | Command | Does |

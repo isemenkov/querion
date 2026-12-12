@@ -100,6 +100,37 @@ build() {
     echo "$exe"
 }
 
+# perf script prints a function's own symbol above the frames inlined
+# into it at the same address when the symbol differs from its name in
+# the debug info, as mangled Rust symbols do, so callers would show under
+# their callees. Moves such a symbol below those frames.
+reorder_inlined() {
+    awk '
+        function flush() {
+            if (held != "") print held
+            held = ""
+        }
+        /^\t/ {
+            if ($1 != at) {
+                flush()
+                at = $1
+                if ($2 ~ /^_(R|ZN)/) {
+                    held = $0
+                    next
+                }
+            }
+            print
+            next
+        }
+        {
+            flush()
+            at = ""
+            print
+        }
+        END { flush() }
+    '
+}
+
 # The functions with the most self time (the weight of the stacks where
 # they are the innermost frame) in collapsed stacks, as Markdown.
 hot_table() {
@@ -260,7 +291,7 @@ divan_run() {
 }
 
 profile_one() {
-    local bench=$1 filter=$2 stem exe data folded
+    local bench=$1 filter=$2 stem exe data folded symbols
     stem=$(stem_of "$bench" "$filter")
     exe=$(build "$bench")
     if [ "$timings" = true ]; then
@@ -271,13 +302,18 @@ profile_one() {
     echo "\$ perf record ${record[*]} ${event[*]} ${perf_args[*]} -o $data -- $exe --bench --min-time 1 $filter"
     perf record "${record[@]}" "${event[@]}" "${perf_args[@]}" -o "$data" -- \
         "$exe" --bench --min-time 1 ${filter:+"$filter"} >/dev/null
-    perf script -i "$data" 2>/dev/null | rustfilt | inferno-collapse-perf >"$folded"
+    perf script -i "$data" 2>/dev/null | reorder_inlined | rustfilt | inferno-collapse-perf >"$folded"
     inferno-flamegraph --title "$stem" <"$folded" >"$out/$stem.svg"
     echo "$out/$stem.svg"
-    [ "$keep_data" = true ] || rm -f "$data" "$data.old"
     if [ "$hot" = true ]; then
-        hot_table "$stem" "$folded" | tee "$out/$stem.hot.md"
+        # Self time per function symbol: inlined frames would split it
+        # into `next`, `index` and closures.
+        symbols=$(mktemp)
+        perf script --no-inline -i "$data" 2>/dev/null | rustfilt | inferno-collapse-perf >"$symbols"
+        hot_table "$stem" "$symbols" | tee "$out/$stem.hot.md"
+        rm -f "$symbols"
     fi
+    [ "$keep_data" = true ] || rm -f "$data" "$data.old"
 }
 
 cmd_record() {

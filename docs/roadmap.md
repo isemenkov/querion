@@ -32,6 +32,7 @@ Each phase becomes one or more change requests with a plan.
 | [010](plans/changes/010-serde-json-advisory.md) | `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649 so `cargo deny` passes again (before 003) | implemented, CI pending | 0.4.3 (untagged) |
 | [011](plans/changes/011-connection-colors.md) | Connection colors: `color = "#rrggbb"` per connection in `databases.toml` and the form; the Database panel draws the name in it and tints the connection's rows, its result grids are tinted | implemented, CI pending | 0.4.6 (untagged) |
 | [012](plans/changes/012-app-icon.md) | App icon: Querion's mark (C with a database stack, cursor and blue bar) in place of Glyph's "G\|" | implemented, CI pending | 0.4.7 (untagged) |
+| [013](plans/changes/013-grid-layout-cost.md) | Grid edits and frames without whole-text work, from the last profile: a change of a result grid lays out its changed rows alone, cheaper cells, `NULL` colors and line breaks, and profiles that name the right functions | implemented, CI pending | 0.4.8 (untagged) |
 | [016](plans/changes/016-keymap-doc-sync.md) | Keymap doc in step with the code: stale `space t` toggles and Glyph change numbers go, the passwords picker and every yes / no question get their keys | done | none (docs only) |
 
 ## From Glyph

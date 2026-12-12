@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -31,6 +31,7 @@ globset = { version = "0.4.21", default-features = false }
 ignore = "0.4.34"
 insta = { version = "1.49.0", default-features = false }
 log = { version = "0.4.35", features = ["std"] }
+memchr = "2.8.3"
 mysql_async = { version = "0.37.1", default-features = false, features = ["default-rustls-no-provider", "ring", "client_ed25519"] }
 nucleo-matcher = "0.3.1"
 png = "0.18.1"
@@ -49,6 +50,7 @@ similar = { version = "3.2.1", default-features = false, features = ["std", "tex
 smol = "2.0.2"
 sqlparser = { version = "0.64.0", default-features = false, features = ["std"] }
 streaming-iterator = "0.1.9"
+str_indices = "0.4.4"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime"] }

@@ -1,4 +1,5 @@
 use querion_core::RopeSlice;
+use querion_core::position::CharBytes;
 use querion_editor::database_grid::Grid;
 use querion_editor::{Editor, ViewId};
 use querion_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun};
@@ -11,7 +12,7 @@ use querion_render::convert;
 const PADDING: f32 = 2.0;
 
 /// A row's colors: `NULL` values dim. Their chars are turned into bytes
-/// in one pass over the line.
+/// from one cell to the next.
 pub(crate) fn colors(
     grid: &Grid,
     row: usize,
@@ -23,21 +24,10 @@ pub(crate) fn colors(
         return Vec::new();
     }
     let mut out = Vec::with_capacity(nulls.len());
-    let mut chars = line.chars();
-    let (mut char, mut byte) = (0, 0);
-    let mut to = |target: usize| {
-        while char < target {
-            let Some(c) = chars.next() else {
-                break;
-            };
-            char += 1;
-            byte += c.len_utf8();
-        }
-        byte
-    };
+    let mut bytes = CharBytes::new(line);
     for range in nulls {
-        let start = to(range.start);
-        let end = to(range.end);
+        let start = bytes.byte(range.start);
+        let end = bytes.byte(range.end);
         if start < end {
             out.push(ColorSpan {
                 bytes: start..end,

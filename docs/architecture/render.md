@@ -950,6 +950,23 @@ Change [029](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/0
   image `typing full_4k type_char`'s key went from 195 to 93 µs and
   its frame from 627 to 415 µs, `frames code_blocks_key_4k true`
   from 526–532 to 404–427 µs (off 200–243 µs).
+- **Grid frames without char walks** (change
+  [013](../plans/changes/013-grid-layout-cost.md)). The bytes of a grid
+  row's `NULL` cells come from `position::CharBytes`, which counts the
+  chars of whole chunks (`str_indices`) from one cell to the next, not
+  char by char; `LineTable` finds line breaks with `memchr2`. After it
+  `LineTable::new` is about 4 % of a grid frame, so `lines_in` and
+  `render_in` still build their own. Medians in the dev container, base
+  and head run back to back on the maintainer's machine (i3-6100T):
+
+| Case | Before 013 | After 013 |
+|---|---|---|
+| `database_grid frame_4k false` | 749.5 µs | 367.3 µs |
+| `database_grid frame_4k true` (scrolled to the last column) | 884 µs | 505.3 µs |
+| `frames long_line_4k false` | 148.9 µs | 121.6 µs |
+| `frames wheel_wrapped_4k false` | 243.4 µs | 167 µs |
+| `frames wheel_wrapped_4k true` | 562 µs | 490.1 µs |
+| `panels frame_4k_docks true` | 198.1 µs | 186.4 µs |
 
 ## Platform integration
 

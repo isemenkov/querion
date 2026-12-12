@@ -181,6 +181,17 @@ scroll/100	50000.000000" "$(divan_medians "$fixtures/divan.txt")"
     check "hot table escapes" '| 10.0% | 10 | `core::str::<impl str>::len\|x` |' \
         "$(hot_table typing "$fixtures/stacks.folded" 4 | tail -n 1)"
 
+    check "inlined frames above their mangled symbol" "do_lookup_x _dl_lookup_symbol_x resolve_map \
+elf_machine_rela elf_dynamic_do_Rela _dl_relocate_object_no_relro _dl_relocate_object dl_main \
+_dl_sysdep_start _dl_start_final _dl_start _start | next {closure#0} \
+_RNCNvNtCsge7qAWDvFzv_10querion_ui4grid6colors0B5_ map grid_colors lines_in lines find_key_index \
+_RNvMNtCsge7qAWDvFzv_10querion_ui10compositorNtB2_10Compositor5shape |" \
+        "$(reorder_inlined <"$fixtures/perf-script.txt" |
+            awk '/^\t/ { split($2, name, /[<+]/); printf "%s ", name[1]; next } !NF { printf "| " }' |
+            sed 's/ $//')"
+    check "headers and blank lines kept" "$(grep -c -v '^\t' "$fixtures/perf-script.txt")" \
+        "$(reorder_inlined <"$fixtures/perf-script.txt" | grep -c -v '^\t')"
+
     awk 'BEGIN { for (i = 1; i <= 50000; i++) printf "main;work;function_%06d %d\n", i, i % 97 + 1 }' \
         >"$work/large.folded"
     hot_table large "$work/large.folded" >"$work/large.md"

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use proptest::prelude::*;
 use querion_config::{Key, KeyCode, Modifiers, keymap};
 use querion_db_protocol::{
     Apply, Cell, Change, Class, Column, Datum, Error, FromHelper, Origin, ReadBack, RunId,
@@ -613,4 +614,247 @@ fn a_value_of_several_lines_is_set_by_write() {
         .unwrap_or_else(|| panic!("no grid"));
     assert_eq!(grid.value(0, 1), Ok(Some("za\nb".to_owned())));
     assert_eq!(grid.row_state(0), RowState::Changed);
+}
+
+/// The focused grid's text and the cells of each row against the same
+/// grid laid out whole.
+fn assert_laid_out_as_whole(editor: &Editor, document: DocumentId, after: &str) {
+    let grid = editor
+        .database_grid(document)
+        .unwrap_or_else(|| panic!("no grid"));
+    let mut whole = grid.clone();
+    let text = whole.text();
+    let shown = editor
+        .document(document)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .text()
+        .to_string();
+    assert_eq!(shown, text, "{after}");
+    for row in 0..grid.len() {
+        for column in 0..=grid.columns().len() {
+            assert_eq!(
+                grid.cell_span(row, column),
+                whole.cell_span(row, column),
+                "{after}: row {row}, column {column}"
+            );
+        }
+    }
+}
+
+/// Selects the cells from `row`, `column` down `down` rows.
+fn select_cells(editor: &mut Editor, row: usize, column: usize, down: usize) {
+    let document = editor.focused_view().document();
+    let Some(grid) = editor.database_grid(document) else {
+        return;
+    };
+    if grid.is_empty() {
+        return;
+    }
+    let row = row % grid.len();
+    let last = (row + down).min(grid.len() - 1);
+    let rope = editor.focused_document().text();
+    let at = |row: usize| {
+        rope.line_to_char(row) + grid.cell_span(row, column).map_or(0, |span| span.start)
+    };
+    let range = if down == 0 {
+        querion_core::Range::point(at(row))
+    } else {
+        querion_core::Range::new(at(row), at(last) + 1)
+    };
+    let selection =
+        querion_core::Selection::new(vec![range], 0).unwrap_or_else(|err| panic!("{err:?}"));
+    let view = editor.focused();
+    editor
+        .set_selection(view, selection)
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Submits the grid's changes and applies them, each row read back as
+/// `back`.
+fn submit_all(editor: &mut Editor, back: &[Cell]) {
+    run(editor, "database_submit");
+    if editor.prompt().is_none() {
+        return;
+    }
+    key(editor, "y");
+    let sent = requests(editor);
+    let Some((_, run_id, apply)) = applied(&sent) else {
+        return;
+    };
+    let rows = apply
+        .changes
+        .iter()
+        .enumerate()
+        .filter(|(_, change)| !matches!(change, Change::Delete { .. }))
+        .map(|(change, _)| ReadBack {
+            change: u32::try_from(change).unwrap_or(u32::MAX),
+            cells: vec![text(&change.to_string()), back[0].clone(), back[1].clone()],
+        })
+        .collect();
+    editor.database_message(FromHelper::Applied { run: run_id, rows });
+}
+
+/// Sets the cell under the cursor to `value`, in the prompt or, for a
+/// value of several lines, in its document, then shows the grid again.
+fn edit_any(editor: &mut Editor, grid: DocumentId, value: &str) {
+    run(editor, "database_cell_edit");
+    if editor.prompt().is_some() {
+        key(editor, "C-u");
+        type_text(editor, value);
+        key(editor, "ret");
+    } else if editor.focused_view().document() != grid {
+        key(editor, "i");
+        type_text(editor, value);
+        key(editor, "esc");
+        editor
+            .run_typed("write", Instant::now())
+            .unwrap_or_else(|err| panic!("{err}"));
+        editor
+            .show_document(grid)
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+#[derive(Debug, Clone)]
+enum GridOp {
+    Select(usize, usize, usize),
+    Edit(String),
+    Null,
+    Default,
+    Add,
+    Copy,
+    Delete,
+    Revert,
+    RevertAll,
+    Submit(Cell, Cell),
+    Widen,
+    Narrow,
+    Fit,
+    Page(Vec<Vec<Cell>>),
+}
+
+fn grid_cell() -> impl Strategy<Value = Cell> {
+    prop_oneof![
+        Just(Cell::Null),
+        "[a-zжЖé日\u{301}🦀 \t\r\n]{0,14}".prop_map(|text| Cell::Text { text, full: None }),
+        "[a-zж日]{0,6}".prop_map(|text| Cell::Text {
+            text,
+            full: Some(100_000),
+        }),
+        prop::collection::vec(any::<u8>(), 0..20).prop_map(|head| Cell::Bytes { head, full: None }),
+    ]
+}
+
+fn grid_row() -> impl Strategy<Value = Vec<Cell>> {
+    (0_u32..1000, grid_cell(), grid_cell())
+        .prop_map(|(id, name, note)| vec![text(&id.to_string()), name, note])
+}
+
+fn grid_op() -> impl Strategy<Value = GridOp> {
+    prop_oneof![
+        3 => (0_usize..64, 0_usize..3, 0_usize..4)
+            .prop_map(|(row, column, down)| GridOp::Select(row, column, down)),
+        2 => "[a-z ж日é\u{301}]{0,10}".prop_map(GridOp::Edit),
+        1 => Just(GridOp::Null),
+        1 => Just(GridOp::Default),
+        1 => Just(GridOp::Add),
+        1 => Just(GridOp::Copy),
+        1 => Just(GridOp::Delete),
+        1 => Just(GridOp::Revert),
+        1 => Just(GridOp::RevertAll),
+        1 => (grid_cell(), grid_cell()).prop_map(|(name, note)| GridOp::Submit(name, note)),
+        1 => Just(GridOp::Widen),
+        1 => Just(GridOp::Narrow),
+        1 => Just(GridOp::Fit),
+        1 => prop::collection::vec(grid_row(), 0..4).prop_map(GridOp::Page),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+    #[test]
+    fn a_grid_changed_line_by_line_equals_it_laid_out_whole(
+        rows in prop::collection::vec(grid_row(), 0..48),
+        ops in prop::collection::vec(grid_op(), 1..24),
+    ) {
+        let mut editor = editor();
+        run(&mut editor, "database_open");
+        type_text(&mut editor, "shop.db");
+        key(&mut editor, "ret");
+        editor.database_message(FromHelper::Opened {
+            session: SESSION,
+            server: "SQLite 3".to_owned(),
+        });
+        run(&mut editor, "database_statement");
+        type_text(&mut editor, "select * from t");
+        key(&mut editor, "ret");
+        editor.take_requests();
+        editor.database_message(FromHelper::Columns {
+            run: RUN,
+            columns: people_columns(),
+        });
+        editor.database_message(FromHelper::Rows { run: RUN, rows, more: true });
+        let document = editor.focused_view().document();
+        assert_laid_out_as_whole(&editor, document, "first page");
+        for op in ops {
+            match &op {
+                GridOp::Select(row, column, down) => select_cells(&mut editor, *row, *column, *down),
+                GridOp::Edit(value) => edit_any(&mut editor, document, value),
+                GridOp::Null => run(&mut editor, "database_cell_null"),
+                GridOp::Default => run(&mut editor, "database_cell_default"),
+                GridOp::Add => run(&mut editor, "database_row_add"),
+                GridOp::Copy => run(&mut editor, "database_row_copy"),
+                GridOp::Delete => run(&mut editor, "database_row_delete"),
+                GridOp::Revert => run(&mut editor, "database_revert"),
+                GridOp::RevertAll => run(&mut editor, "database_revert_all"),
+                GridOp::Submit(name, note) => submit_all(&mut editor, &[name.clone(), note.clone()]),
+                GridOp::Widen => run(&mut editor, "database_column_widen"),
+                GridOp::Narrow => run(&mut editor, "database_column_narrow"),
+                GridOp::Fit => run(&mut editor, "database_column_fit"),
+                GridOp::Page(rows) => editor.database_message(FromHelper::Rows {
+                    run: RUN,
+                    rows: rows.clone(),
+                    more: true,
+                }),
+            }
+            assert_laid_out_as_whole(&editor, document, &format!("{op:?}"));
+        }
+    }
+}
+
+#[test]
+fn rows_added_and_removed_at_the_edges_keep_the_text_whole() {
+    let (mut editor, document) = shown(people_columns(), Vec::new());
+    assert_eq!(editor.focused_document().text().to_string(), "");
+    run(&mut editor, "database_row_add");
+    assert_laid_out_as_whole(&editor, document, "a row in an empty grid");
+    assert_eq!(lines(&editor).len(), 1);
+    run(&mut editor, "database_row_delete");
+    assert_laid_out_as_whole(&editor, document, "the only row gone");
+    assert_eq!(editor.focused_document().text().to_string(), "");
+
+    let (mut editor, document) = people();
+    for what in ["first", "last"] {
+        let len = editor
+            .database_grid(document)
+            .map_or(0, querion_editor::database_grid::Grid::len);
+        let row = if what == "first" { 0 } else { len - 1 };
+        select_cells(&mut editor, row, 1, 0);
+        run(&mut editor, "database_row_copy");
+        assert_laid_out_as_whole(&editor, document, &format!("added after the {what}"));
+        assert!(!editor.focused_document().text().to_string().ends_with('\n'));
+    }
+    select_cells(&mut editor, 0, 0, 0);
+    run(&mut editor, "database_row_add");
+    run(&mut editor, "database_row_delete");
+    assert_laid_out_as_whole(&editor, document, "added below the first and gone");
+    let last = editor
+        .database_grid(document)
+        .map_or(0, querion_editor::database_grid::Grid::len)
+        - 1;
+    select_cells(&mut editor, last, 0, 0);
+    run(&mut editor, "database_row_delete");
+    assert_laid_out_as_whole(&editor, document, "the last row gone");
+    assert_eq!(lines(&editor).len(), 4);
+    assert!(!editor.focused_document().text().to_string().ends_with('\n'));
 }

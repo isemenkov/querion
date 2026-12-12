@@ -433,10 +433,18 @@ code and read-only pages), `--timings` runs it once without perf into
 2 into `<bench>.divan.2.txt`, building only when the binary is stale),
 then `perf record -F 999 --all-user --call-graph
 dwarf` with `--min-time 1`, on `cycles` or on `cpu-clock` where the VM
-has no hardware counters (exit 3 when perf has neither). Stacks are
-demangled with `rustfilt` and collapsed with `inferno` into
-`<bench>.folded` and `<bench>.svg`; `--hot` writes the 15 functions
-with the most self time and their share (`<bench>.hot.md`), with
+has no hardware counters (exit 3 when perf has neither). Stacks keep
+inlined frames; where `perf script` prints a mangled symbol above the
+frames inlined into it at one address (Rust's symbols differ from their
+names in the debug info), the symbol is moved below them first, so
+callers nest over their callees (change
+[013](../plans/changes/013-grid-layout-cost.md), `ci/test.sh` holds a
+raw `perf` 6.12 sample). They are demangled with `rustfilt` and
+collapsed with `inferno` into `<bench>.folded` and `<bench>.svg`;
+`--hot` writes the 15 function symbols with the most self time and
+their share (`<bench>.hot.md`), from a second collapse of `perf script
+--no-inline`, since inlined frames would split a function's time into
+`next`, `index` and closures, with
 lavapipe's JIT-compiled shaders (`[perf-<pid>.map]`, no symbols by
 nature) as `[JIT code]`; libc's functions are named through the dev
 image's `libc6-dbg`; the

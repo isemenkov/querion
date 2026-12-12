@@ -1,0 +1,25 @@
+database_grid-7     208   653.034027:     500500 cycles:Pu: 
+	    7fe838c37520 do_lookup_x+0x380 (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c37f3b _dl_lookup_symbol_x+0x12b (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c3c054 resolve_map+0x864 (inlined)
+	    7fe838c3c054 elf_machine_rela+0x864 (inlined)
+	    7fe838c3c054 elf_dynamic_do_Rela+0x864 (inlined)
+	    7fe838c3c054 _dl_relocate_object_no_relro+0x864 (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c3e038 _dl_relocate_object+0x18 (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c4d41b dl_main+0x1ddb (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c49cce _dl_sysdep_start+0x7e (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c4b479 _dl_start_final+0x609 (inlined)
+	    7fe838c4b479 _dl_start+0x609 (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+	    7fe838c4a307 _start+0x7 (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)
+
+database_grid-7     208   654.627228:    3089966 cycles:Pu: 
+	    55ebe1b13a50 _RNCNvNtCsge7qAWDvFzv_10querion_ui4grid6colors0B5_+0x340 (inlined)
+	    55ebe1b13a50 next+0x340 (inlined)
+	    55ebe1b13a50 {closure#0}+0x340 (inlined)
+	    55ebe1ca53e9 map<&querion_editor::database::grid::Grid, alloc::vec::Vec<querion_render::text::ColorSpan, alloc::alloc::Global>, querion_ui::pane::grid_colors::{closure_env#0}>+0x1339 (inlined)
+	    55ebe1ca53e9 grid_colors+0x1339 (inlined)
+	    55ebe1ca53e9 lines_in+0x1339 (inlined)
+	    55ebe1ca53e9 lines+0x1339 (inlined)
+	    55ebe1ed0c6e _RNvMNtCsge7qAWDvFzv_10querion_ui10compositorNtB2_10Compositor5shape+0x4be (inlined)
+	    55ebe1ed0c6e find_key_index<alloc::collections::btree::node::marker::Mut, u64, u64, alloc::collections::btree::node::marker::LeafOrInternal, u64>+0x4be (inlined)
+

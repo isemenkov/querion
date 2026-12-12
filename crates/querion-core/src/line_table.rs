@@ -146,7 +146,7 @@ impl<'a> Walk<'a> {
                     return;
                 }
             }
-            while let Some(at) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
+            while let Some(at) = memchr::memchr2(b'\n', b'\r', rest.as_bytes()) {
                 self.extend(&rest[..at]);
                 let tail = &rest[at + 1..];
                 if rest.as_bytes()[at] == b'\n' {
@@ -297,6 +297,30 @@ mod tests {
         assert!(rope.chunks().count() > 10);
         let count = rope.len_lines();
         for (first, last) in [(0, count), (3, 17), (count - 1, count), (count, count)] {
+            assert_table_matches_rope(&text, first..last);
+        }
+    }
+
+    #[test]
+    fn line_breaks_at_chunk_edges_are_found() {
+        let breaks = ["\n", "\r", "\r\n"];
+        let mut text = String::new();
+        for len in 0..120 {
+            text.push_str(&"aж日".repeat(len % 7).chars().take(len).collect::<String>());
+            text.push_str(&"x".repeat(len));
+            text.push_str(breaks[len % 3]);
+        }
+        let rope = Rope::from_str(&text);
+        let chunks: Vec<&str> = rope.chunks().collect();
+        let edge = |found: fn(&str) -> bool| chunks.iter().filter(|chunk| found(chunk)).count();
+        assert!(edge(|chunk| chunk.ends_with('\n')) > 0, "{chunks:?}");
+        assert!(edge(|chunk| chunk.ends_with('\r')) > 0, "{chunks:?}");
+        assert!(
+            edge(|chunk| chunk.starts_with(['\n', '\r'])) > 0,
+            "{chunks:?}"
+        );
+        let count = rope.len_lines();
+        for (first, last) in [(0, count), (1, count - 1), (count / 2, count)] {
             assert_table_matches_rope(&text, first..last);
         }
     }
