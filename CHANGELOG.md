@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.10] - 2026-12-12 (untagged)
+
+### Fixed
+
+- A colored connection's result grid tints its line-number gutter too,
+  so the color no longer stops at the gutter's edge.
+
 ## [0.4.9] - 2026-12-12 (untagged)
 
 ### Fixed

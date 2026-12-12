@@ -34,6 +34,7 @@ Each phase becomes one or more change requests with a plan.
 | [012](plans/changes/012-app-icon.md) | App icon: Querion's mark (C with a database stack, cursor and blue bar) in place of Glyph's "G\|" | implemented, CI pending | 0.4.7 (untagged) |
 | [013](plans/changes/013-grid-layout-cost.md) | Grid edits and frames without whole-text work, from the last profile: a change of a result grid lays out its changed rows alone, cheaper cells, `NULL` colors and line breaks, and profiles that name the right functions | implemented, CI pending | 0.4.8 (untagged) |
 | [014](plans/changes/014-missed-mutants.md) | Missed mutants of the 2026-12-10 run: six bugs fixed (SQL completion with `DISTINCT ON`, `EXPLAIN`, `WITH` and join words; "around function" of a `CREATE`; export named after the grid's table), tests for the rest, code without effect removed | implemented, CI pending | 0.4.9 (untagged) |
+| [015](plans/changes/015-grid-gutter-tint.md) | Grid tint in the gutter: a colored connection's result grid tints its line-number gutter too, not only the rows and header | implemented, CI pending | 0.4.10 (untagged) |
 | [016](plans/changes/016-keymap-doc-sync.md) | Keymap doc in step with the code: stale `space t` toggles and Glyph change numbers go, the passwords picker and every yes / no question get their keys | done | none (docs only) |
 
 ## From Glyph

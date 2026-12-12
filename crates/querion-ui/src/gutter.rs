@@ -5,7 +5,7 @@ use querion_core::RopeSlice;
 use querion_editor::{
     Diagnostic, Editor, Mode, RowMap, Severity, ViewId, ViewRow, cursor_position,
 };
-use querion_render::{Layer, Rect, TextRun};
+use querion_render::{Layer, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipped};
 use crate::icons::Icon;
@@ -255,6 +255,9 @@ impl Gutter {
                 let rect = Rect::new(area.x, y_n(n), area.width, frame.line_height);
                 push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
             }
+        }
+        if let Some(tint) = editor.grid_tint(self.view) {
+            push_clipped(&mut layer.under, area, Rgba(tint.0), area);
         }
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());

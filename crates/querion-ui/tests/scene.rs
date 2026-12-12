@@ -1971,8 +1971,22 @@ mod grid {
             .iter()
             .filter(|quad| quad.color == super::RED_TINT)
             .collect();
-        assert_eq!(header.len(), 1);
+        assert_eq!(header.len(), 2);
         assert!(header[0].rect.y + header[0].rect.height <= area.y);
+        let gutter = header[1].rect;
+        assert_eq!(gutter.x + gutter.width, area.x);
+        assert_eq!((gutter.y, gutter.height), (area.y, area.height));
+        let tint_at = layer
+            .under
+            .iter()
+            .rposition(|quad| quad.color == super::RED_TINT)
+            .unwrap_or_else(|| panic!("no gutter tint"));
+        let fill_at = layer
+            .under
+            .iter()
+            .position(|quad| quad.rect == gutter && quad.color != super::RED_TINT)
+            .unwrap_or_else(|| panic!("no gutter fill"));
+        assert!(fill_at < tint_at);
     }
 
     #[test]

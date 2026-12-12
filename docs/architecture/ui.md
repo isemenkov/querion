@@ -328,7 +328,8 @@ shaped line is its text alone.
 [046](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/046-gutter-scrollbar-tab-bar.md)), drawn by
 `Panes` left of each text area, as tall as it, filled with
 `gutter-background` in every pane, focused or not (change
-[145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)). From the left: 8 px,
+[145](https://github.com/isemenkov/glyph/blob/master/docs/plans/changes/145-gutter-style.md)). A colored connection's grid
+lays its tint over that fill ([result grid](#result-grid)). From the left: 8 px,
 the sign cell (one cell, always there, so a first diagnostic does not
 move the text), one cell of gap, the number column, one cell
 of gap: width `8 + cell × (number cells + 3)`. Glyph's 4 px diff
@@ -448,7 +449,9 @@ A grid of a connection with a `color` (change
 `Editor::grid_tint`, as one quad over the whole text area in the
 layer's base, after the current line, so the pending-change tints,
 search hits and selections (all in `under`) lie over it; the
-`GridHeader` lays it over its `background` too.
+`GridHeader` lays it over its `background` too, and the gutter over
+its `gutter-background` and current line, under its numbers and signs
+(change [015](../plans/changes/015-grid-gutter-tint.md)).
 `GridHeader` is a row of its own (line height plus 4 px) at the top
 of the pane, on `background` with a 1 px `separator` line under it,
 kept while the rows scroll down and empty when there are none: each
